@@ -38,11 +38,20 @@ describe('the prompts for a player’s own story', () => {
       context,
       story: SEED_STORIES['close-friends'],
     }).system;
-    // The writer is told what a hook may name; the check lets exactly that through.
-    expect(writer).toContain('It never says what');
-    expect(writer).toContain('what anyone does or decides, or a twist');
-    expect(check).toContain('an event, a');
-    expect(check).toContain('the setting, the people and the situation they start in is not a');
+    // The writer is told what a hook may name; the check lets exactly that
+    // through. Both draw the line at the moment the story begins: naming the
+    // situation, an event in itself, is never a spoiler (it was, briefly, on
+    // 2026-11-28, and 28% of stories were turned down for it).
+    const flat = (text: string) => text.replace(/\s+/g, ' ');
+    for (const system of [flat(writer), flat(check)]) {
+      expect(system).toContain(
+        'who is there and the situation you start in, including what has just happened to bring you there'
+      );
+      expect(system).toContain('after');
+      expect(system).toContain('a twist still to come');
+    }
+    expect(flat(check)).toContain('is never a spoiler: every hook does that');
+    expect(flat(check)).not.toContain('says what happens in the story');
   });
 
   it('remind the writer of the rule an earlier version broke, and only then', () => {
