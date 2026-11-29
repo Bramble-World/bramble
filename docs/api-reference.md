@@ -1000,8 +1000,10 @@ Answering it sets the session's **`waiting`**:
   passed.
 
 A pause comes only in a story that isn't the reader's first, after at least six
-beats in a day, at most once a day, and not as the story closes. It's rolled
-out to admins first (`PAUSES_ROLLOUT`).
+beats in a day, at most once a day, and not as the story closes. Once a reader
+qualifies, the server makes the next beat pause (someone texting goes quiet),
+so a reader in the feature gets one most days they play that much. Who's in it
+is `PAUSES_ROLLOUT`: admins, or half of players and every admin (`test`).
 
 #### Streamed (`Accept: text/event-stream`)
 
