@@ -48,6 +48,8 @@ export type AnalyticsEvent =
         first_story_beats?: number;
         /** While the pauses test runs, which half this player is in (pauses.ts). */
         pauses_arm?: 'pauses' | 'none';
+        /** With `pauses_arm`: the pause rule (`required` since 2026-11-29: the server picks the beat). */
+        pauses_rule?: 'required';
       };
     }
   | {
