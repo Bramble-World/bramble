@@ -81,6 +81,19 @@ describe('turn prompt', () => {
     expect(render({ beyondScript: true }).prompt).toContain('has run out');
     expect(render({ beyondScript: false }).prompt).not.toContain('has run out');
   });
+
+  it('makes the beat the server chose pause, and no other', () => {
+    const chosen = render({ pausesAllowed: true }).prompt;
+    expect(chosen).toContain('This beat pauses the story.');
+    expect(chosen).toContain('Never none.');
+    expect(chosen).not.toContain('when in doubt');
+    expect(chosen).not.toContain('replyLater is none.');
+
+    for (const prompt of [render({ pausesAllowed: false }).prompt, render().prompt]) {
+      expect(prompt).toContain('replyLater is none.');
+      expect(prompt).not.toContain('This beat pauses the story.');
+    }
+  });
 });
 
 /**

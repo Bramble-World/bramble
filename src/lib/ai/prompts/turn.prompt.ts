@@ -31,9 +31,9 @@ export type TurnVars = {
    */
   beatsToEnding: number | null;
   /**
-   * Whether this beat may end with someone replying later, in real time
-   * (`pausesAllowed`). Optional so a caller that never pauses (the lab,
-   * scripts) needn't say; absent is false.
+   * Whether this beat pauses, ending with someone replying later in real time
+   * (`pausesAllowed`: the server chose it). Optional so a caller that never
+   * pauses (the lab, scripts) needn't say; absent is false.
    */
   pausesAllowed?: boolean;
   /**
@@ -385,18 +385,23 @@ const ENDING_SHAPE = [
 ];
 
 /**
- * When a beat may pause for a reply in real time (pauses.ts). Rendered only
- * when the server allows one; the beat after the answer is then written when
- * the reply is due, and arrives by notification.
+ * When this beat pauses for a reply in real time (pauses.ts). Rendered only
+ * when the server has chosen this beat to pause; the beat after the answer is
+ * then written when the reply is due, and arrives by notification.
+ *
+ * Since 2026-11-29 the server decides when (the user's call): the model was
+ * only told it *may* pause, and with "when in doubt, none" it took fewer than
+ * 1 in 100 beats it was offered, so almost no one in the test's half saw one.
  */
 const PAUSE_RULES = [
-  '- This beat may pause the story: set replyLater when someone here would',
-  '  naturally answer later, not now. They say they will get back to you, they',
-  '  are going to sleep, the night is ending, or they need time to think.',
-  '  soon is within the hour, tonight is a few hours, tomorrow is the next',
-  '  morning. The choices are then what you say before they go quiet.',
-  '- Most beats do not pause. Never pause mid-conversation just to make the',
-  '  reader wait; when in doubt, replyLater is none.',
+  '- This beat pauses the story. Someone texts you in it and, after you',
+  '  answer, goes quiet for a while, for a reason that fits who they are and',
+  '  what is happening: they will get back to you, they are going to sleep,',
+  '  they are with someone, they need time to think, they are upset. Their',
+  '  last text should leave you wanting the reply.',
+  '- Set replyLater to how long the quiet lasts: soon is within the hour,',
+  '  tonight is a few hours, tomorrow is the next morning. Never none.',
+  '- The choices are what you say to them before they go quiet.',
 ];
 
 const PHASE_RULES: Record<StoryPhase, string[]> = {
