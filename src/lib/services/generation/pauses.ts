@@ -14,11 +14,17 @@ import type { StoryPhase } from './story-phase';
  * not written until the reply is due, and then the reply sweep writes it and
  * sends a notification. No skip: the wait is the point.
  *
- * The model marks where a story naturally pauses (`replyLater` on the beat).
- * Whether it may is the server's, by `pausesAllowed`: only once the reader has
- * played a good session (`PAUSE_MIN_BEATS` beats in a day), at most once a day,
- * never in the first story, and never as the story closes.
+ * The server decides which beat pauses, by `pausesAllowed`: once the reader
+ * has played a good session (`PAUSE_MIN_BEATS` beats in a day), at most once a
+ * day, never in the first story, and never as the story closes. That beat's
+ * prompt tells the model it pauses (someone texting goes quiet), and the model
+ * picks how long (`replyLater`). Until 2026-11-29 the model was only told it
+ * *may* pause, and it took fewer than 1 in 100 beats it was offered; if it
+ * still writes `none`, the next allowed beat tries again (`PAUSES_RULE`).
  */
+
+/** Which pause rule a beat ran under, on `beat_played` while the test runs: read the test from its start. */
+export const PAUSES_RULE = 'required' as const;
 
 export const REPLY_LATER = ['soon', 'tonight', 'tomorrow'] as const;
 export type ReplyLater = (typeof REPLY_LATER)[number];
@@ -248,11 +254,11 @@ export async function pauseFactsFor(
   };
 }
 
-/** The `pauses_arm` analytics property: only while the 50/50 test runs, and not for admins. */
+/** The `pauses_arm` and `pauses_rule` analytics properties: only while the 50/50 test runs, and not for admins. */
 export async function pausesArmProperty(
   userId: string,
   rollout: PausesRollout = env.PAUSES_ROLLOUT
-): Promise<{ pauses_arm?: PausesArm }> {
+): Promise<{ pauses_arm?: PausesArm; pauses_rule?: typeof PAUSES_RULE }> {
   if (rollout !== 'test' || (await userReader.isAdmin(userId))) return {};
-  return { pauses_arm: pausesArm(userId) };
+  return { pauses_arm: pausesArm(userId), pauses_rule: PAUSES_RULE };
 }
