@@ -10,6 +10,9 @@ import {
   storyTemplates,
   users,
   chatgptContexts,
+  personStandings,
+  personStandingChanges,
+  personFacts,
 } from '@/db/schema/tables';
 import { SEED_STORIES } from '@/lib/pool/seeds';
 import { instantiateTemplate } from '@/lib/services/pool/next.service';
@@ -116,7 +119,37 @@ async function makeAccount(clerkId: string, email: string) {
   const fake = createFakeGenerator();
   registerFixtures(fake);
   const session = await sessions.startSession(userId, storyline.id);
-  await generateTurn(userId, session.id, { generator: fake });
+  const turn = await generateTurn(userId, session.id, { generator: fake });
+  // Life state: how Maya sees them, a change and something she knows.
+  await db.insert(personStandings).values({
+    userId,
+    personId: maya.id,
+    closeness: 40,
+    trust: 50,
+    tension: 25,
+    line: 'still a bit hurt',
+  });
+  await db.insert(personStandingChanges).values({
+    userId,
+    personId: maya.id,
+    storylineId: storyline.id,
+    turnId: turn.id,
+    source: 'consequence',
+    closenessDelta: -2,
+    trustDelta: 0,
+    tensionDelta: 3,
+    closenessAfter: 40,
+    trustAfter: 50,
+    tensionAfter: 25,
+  });
+  await db.insert(personFacts).values({
+    userId,
+    personId: maya.id,
+    storylineId: storyline.id,
+    turnId: turn.id,
+    source: 'consequence',
+    content: 'knows you read the texts',
+  });
   // A story they reported.
   await db.insert(storyReports).values({ userId, storylineId: storyline.id, reason: 'harmful' });
 
