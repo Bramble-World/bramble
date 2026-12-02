@@ -31,6 +31,7 @@ const ENTRIES = {
   'src/scripts/delete-account.ts': `${OUT}/scripts/delete-account.js`,
   'src/scripts/send-test-push.ts': `${OUT}/scripts/send-test-push.js`,
   'src/scripts/review-reports.ts': `${OUT}/scripts/review-reports.js`,
+  'src/scripts/show-life.ts': `${OUT}/scripts/show-life.js`,
   'src/scripts/play-through.ts': `${OUT}/scripts/play-through.js`,
 };
 

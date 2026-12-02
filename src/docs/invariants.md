@@ -261,6 +261,19 @@ is rows silently left on a guest that is then deleted — and they go with it.
 Swapping the self person also re-sorts `person_relationships` (the CHECK in §2)
 and re-points `characters.personId` and `motif_participants`.
 
+**Life state never costs a story its consequences.** `person_standings`,
+`person_standing_changes` and `person_facts` (how each person sees the player,
+kept across stories) are written by the consequence step only after the story's
+own consequences have committed, in a transaction of their own, and only by the
+caller that won `claimConsequences`, so a retry never records a decision twice.
+A failure there is logged as `life_state_failed` (ids and codes only) and
+dropped. Only people shown to the model move, never the player's own person, a
+step is clamped to `MAX_STEP`, and every change to a standing is logged with the
+beat that caused it, its deltas being what really moved. `LIFE_STATE=off` gives
+every player exactly the consequence prompt from before life state existed.
+Like every story row, life state is the player's alone (§3): it is never read
+into another player's story and never reaches analytics.
+
 ---
 
 ## 6. Conventions with no enforcement

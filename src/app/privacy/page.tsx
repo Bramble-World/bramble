@@ -27,7 +27,7 @@ export const metadata: Metadata = {
 
 export default function Privacy() {
   return (
-    <LegalPage title="Privacy Policy" effective="November 28, 2026">
+    <LegalPage title="Privacy Policy" effective="December 2, 2026">
       <p>
         Bramble turns conversations you choose, or on iPhone the people you name, into interactive
         stories you can play. That means handling some of the most personal data there is, so this
@@ -59,6 +59,11 @@ export default function Privacy() {
         <li>
           We keep the story: the characters, events and relationships an AI model wrote from your
           conversation, and the choices you make while playing.
+        </li>
+        <li>
+          We keep how each person in your stories feels about you and what they know about you, as
+          the AI model writes it from your choices, with your account. It is only used to write your
+          own stories, and deleting your account deletes it.
         </li>
         <li>
           On iPhone you can play before signing up. What you enter and play then is kept for 7 days
