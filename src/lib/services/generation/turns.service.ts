@@ -3,7 +3,16 @@ import { NotFoundError, ReplyPendingError, ValidationError } from '@/lib/utils/e
 import { Generator, getGenerator } from '@/lib/ai';
 import { turnIsUsable, turnPrompt, type TurnOutput } from '@/lib/ai/prompts/turn.prompt';
 import { beatsToEnding, endingBounds, storyPhase } from './story-phase';
-import { consequencePrompt, duetConsequencePrompt } from '@/lib/ai/prompts/consequence.prompt';
+import {
+  consequencePrompt,
+  duetConsequencePrompt,
+  lifeConsequencePrompt,
+  lifeDuetConsequencePrompt,
+  type ConsequenceOutput,
+  type ConsequenceVars,
+  type LifeConsequenceOutput,
+} from '@/lib/ai/prompts/consequence.prompt';
+import * as life from '../life/life.service';
 import * as crossings from '../duets/crossings.service';
 import * as sessions from '../sessions/sessions.service';
 import * as sessionReader from '../sessions/sessions.reader';
@@ -13,6 +22,7 @@ import * as timelineWriter from '../timeline/timeline.writer';
 import { TurnWithChoices } from '../sessions/sessions.types';
 import { NewEvent } from '../timeline/timeline.types';
 import { assembleSessionContext, assembleStorylineContext } from './context.reader';
+import type { StorylineContext } from './generation.types';
 import { contextAsOf, scriptExhausted } from './playhead';
 import * as sessionWriter from '../sessions/sessions.writer';
 import { assertMayPlay } from '../sessions/energy.service';
@@ -442,28 +452,57 @@ async function workOutConsequences(
   const duet = await crossings.duetSideOf(db, session.storylineId);
   const partnerCharacterId = duet?.otherUserId ? (duet.partnerCharacterId ?? undefined) : undefined;
 
+  // Life state (life.service.ts): shown to the model and recorded only for
+  // players `LIFE_STATE` covers. Reading it can't fail the decision: without
+  // it, the decision gets exactly the prompt it had before life state existed.
+  const standings = await lifeStandings(userId, storyline);
+
   const generator = deps.generator ?? getGenerator();
-  const { value } = await runOnceMore(
-    () =>
-      generator.run(
-        partnerCharacterId ? duetConsequencePrompt : consequencePrompt,
-        {
-          storyline,
-          playheadOrder: session.playheadOrder,
-          ...(partnerCharacterId ? { partnerCharacterId } : {}),
-          decision: {
-            headline: turn.headline,
-            narrativeContent: turn.narrativeContent,
-            surfaceLines: turn.surfaces.map(surfaceHistoryLine),
-            chosenLabel: chosen.label,
-            chosenDescription: chosen.description,
-            rejectedLabels: turn.choices.filter((c) => c.id !== chosen.id).map((c) => c.label),
-          },
-        },
-        { signal: deps.signal, cacheKey: `consequence:${session.id}` }
-      ),
-    deps.signal
-  );
+  const vars: ConsequenceVars = {
+    storyline,
+    playheadOrder: session.playheadOrder,
+    ...(partnerCharacterId ? { partnerCharacterId } : {}),
+    decision: {
+      headline: turn.headline,
+      narrativeContent: turn.narrativeContent,
+      surfaceLines: turn.surfaces.map(surfaceHistoryLine),
+      chosenLabel: chosen.label,
+      chosenDescription: chosen.description,
+      rejectedLabels: turn.choices.filter((c) => c.id !== chosen.id).map((c) => c.label),
+    },
+  };
+  const options = { signal: deps.signal, cacheKey: `consequence:${session.id}` };
+  const usual = () =>
+    runOnceMore(
+      () =>
+        generator.run<ConsequenceVars, ConsequenceOutput>(
+          partnerCharacterId ? duetConsequencePrompt : consequencePrompt,
+          vars,
+          options
+        ),
+      deps.signal
+    );
+
+  // With life state, one try at the life prompt; if it fails for any reason
+  // but the reader leaving, the decision falls back to exactly the usual
+  // prompt (and records no standing), so life state can't cost a story its
+  // consequences.
+  let value: ConsequenceOutput | LifeConsequenceOutput;
+  if (standings) {
+    try {
+      ({ value } = await generator.run<ConsequenceVars, LifeConsequenceOutput>(
+        partnerCharacterId ? lifeDuetConsequencePrompt : lifeConsequencePrompt,
+        { ...vars, standings },
+        options
+      ));
+    } catch (error) {
+      if (deps.signal?.aborted) throw error;
+      life.logLifeStateFailure(turnId, error);
+      ({ value } = await usual());
+    }
+  } else {
+    ({ value } = await usual());
+  }
 
   // Consequences land where the reader is, not where a model guesses. Asked for
   // a position, it used to pick one well behind the narration — anchoring at
@@ -494,7 +533,8 @@ async function workOutConsequences(
     actorCharacterId: character(event.actorCharacterId),
   }));
 
-  return db.transaction(async (tx) => {
+  let claimed = false;
+  const settled = await db.transaction(async (tx) => {
     // The session's lock before anything else, as answering takes it first too:
     // settled after the beat, this can run while the reader answers the next
     // one, and both write the playhead. See `lockSession`.
@@ -503,6 +543,7 @@ async function workOutConsequences(
     // committing must write nothing at all — a second set of beats for one
     // decision is worse than a wasted call.
     if (!(await sessionWriter.claimConsequences(tx, turnId))) return empty;
+    claimed = true;
 
     const written = await insertAtOrAfter(tx, session.storylineId, anchor, events);
 
@@ -565,6 +606,44 @@ async function workOutConsequences(
       relationshipStates: states,
     };
   });
+
+  // After the story's own consequences have committed, and only by the caller
+  // that won the claim, so a retry never records a decision twice. Its own
+  // transaction: a failure here is logged and dropped, never the story's.
+  if (standings && claimed && 'standing' in value) {
+    try {
+      await life.recordStandings({
+        userId,
+        storylineId: session.storylineId,
+        turnId,
+        shown: standings,
+        proposed: value.standing.flatMap((update) => {
+          const characterId = character(update.characterId);
+          return characterId ? [{ ...update, characterId }] : [];
+        }),
+      });
+    } catch (error) {
+      life.logLifeStateFailure(turnId, error);
+    }
+  }
+
+  return settled;
+}
+
+/** The standings shown to the consequence step, or undefined when life state is off for this player or can't be read. */
+async function lifeStandings(
+  userId: string,
+  storyline: StorylineContext
+): Promise<life.StandingView[] | undefined> {
+  try {
+    if (!(await life.recordsLifeState(userId))) return undefined;
+    const standings = await life.standingsFor(userId, storyline);
+    // Nobody but the reader in the story: nothing to record, so the usual prompt.
+    return standings.length > 0 ? standings : undefined;
+  } catch (error) {
+    life.logLifeStateFailure('read', error);
+    return undefined;
+  }
 }
 
 /**

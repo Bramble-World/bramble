@@ -16,6 +16,9 @@ import {
   storylines,
   users,
   chatgptContexts,
+  personStandings,
+  personStandingChanges,
+  personFacts,
 } from '@/db/schema/tables';
 import { ConflictError, ForbiddenError, UnauthorizedError } from '@/lib/utils/errors';
 import { track, trackAlias } from '@/lib/analytics/analytics';
@@ -64,6 +67,9 @@ export const USER_OWNED_TABLES = [
   storyTemplates,
   storyReports,
   chatgptContexts,
+  personStandings,
+  personStandingChanges,
+  personFacts,
 ] as const;
 
 export type ClaimMethod = 'apple' | 'passkey' | 'email';

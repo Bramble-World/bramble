@@ -35,3 +35,9 @@ export { storylineLinks, storylineLinkTypeEnum } from './storylines/storylineLin
 export { storylineStatusEnum } from './storylines';
 export { contextSourceEnum } from './contextEntries';
 export { eventOriginEnum } from './events';
+export {
+  personStandings,
+  personStandingChanges,
+  personFacts,
+  standingSourceEnum,
+} from './personStandings';

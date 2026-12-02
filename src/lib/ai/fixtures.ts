@@ -5,6 +5,8 @@ import { turnPrompt } from './prompts/turn.prompt';
 import {
   consequencePrompt,
   duetConsequencePrompt,
+  lifeConsequencePrompt,
+  lifeDuetConsequencePrompt,
   type ConsequenceVars,
 } from './prompts/consequence.prompt';
 import { shortId } from './prompts/short-ids';
@@ -97,6 +99,37 @@ export function registerFixtures(fake: FakeGenerator): void {
     const crosses = !args.vars.decision.chosenLabel.startsWith('Say nothing');
     return { ...value, events: value.events.map((event) => ({ ...event, partnerKnows: crosses })) };
   });
+
+  // With life state: the same consequences, and the first person shown moves.
+  fake.register(lifeConsequencePrompt, (args) => ({
+    ...consequenceFixture(args),
+    standing: standingFixture(args),
+  }));
+  fake.register(lifeDuetConsequencePrompt, (args) => {
+    const value = consequenceFixture(args);
+    const crosses = !args.vars.decision.chosenLabel.startsWith('Say nothing');
+    return {
+      ...value,
+      events: value.events.map((event) => ({ ...event, partnerKnows: crosses })),
+      standing: standingFixture(args),
+    };
+  });
+
+  function standingFixture({ vars, seed }: { vars: ConsequenceVars; seed: number }) {
+    const person = vars.standings?.[0];
+    if (!person || seed % 3 === 0) return [];
+    return [
+      {
+        characterId: shortId(person.characterId),
+        closeness: seed % 2 === 0 ? 3 : -2,
+        trust: seed % 2 === 0 ? 1 : -3,
+        tension: seed % 2 === 0 ? -1 : 4,
+        line: seed % 2 === 0 ? 'warming up to you again' : 'a little wary of you now',
+        memory: null,
+        facts: ['knows you said it out loud'],
+      },
+    ];
+  }
 
   function consequenceFixture({ vars, seed }: { vars: ConsequenceVars; seed: number }) {
     // Every third decision changes nothing permanent, which is the realistic

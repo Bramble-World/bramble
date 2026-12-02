@@ -6,6 +6,7 @@ import { shortId } from './short-ids';
 import { CACHE_BREAK, joinLines, PromptLine, steppedBreaks, withBreaks } from './cache';
 import { PRONOUN_LABELS } from './turn.prompt';
 import { relationshipToReader } from './relationship';
+import { describeStanding, type Standing } from '@/lib/life/standing';
 
 export type ConsequenceVars = {
   storyline: StorylineContext;
@@ -22,6 +23,12 @@ export type ConsequenceVars = {
    * else, and the prompt is then exactly the usual one.
    */
   partnerCharacterId?: string;
+  /**
+   * Life state (src/lib/services/life): how each person in the story sees the
+   * reader, kept across stories. Only while `LIFE_STATE` records it for this
+   * player; absent, the prompt is exactly the one before life state existed.
+   */
+  standings?: PromptStanding[];
   /** What the user was shown, and what they picked. */
   decision: {
     headline: string | null;
@@ -100,6 +107,69 @@ export const consequenceOutputSchema = z.object({
 
 export type ConsequenceOutput = z.infer<typeof consequenceOutputSchema>;
 
+/** One person as the life version is shown them. */
+export type PromptStanding = {
+  characterId: string;
+  name: string;
+  standing: Standing;
+  line: string | null;
+  memory: string | null;
+  facts: string[];
+};
+
+/**
+ * What the life version adds: how a decision moved the way people see the
+ * reader. Steps are plain integers with no bounds in the schema, because a
+ * model that answers 12 should have it clamped to 10 (`clampStep`), not have
+ * the whole decision's consequences refused by the parser. The cap on how many
+ * people is applied in code for the same reason.
+ */
+const standingUpdateSchema = z.object({
+  characterId: z.string().describe('A character id from "How they see the reader".'),
+  closeness: z
+    .number()
+    .int()
+    .nullable()
+    .describe('How much closer (+) or further apart (-), from -10 to 10. Null if unchanged.'),
+  trust: z
+    .number()
+    .int()
+    .nullable()
+    .describe('How much more (+) or less (-) they trust the reader, -10 to 10. Null if unchanged.'),
+  tension: z
+    .number()
+    .int()
+    .nullable()
+    .describe('How much more (+) or less (-) friction there is, -10 to 10. Null if unchanged.'),
+  line: z
+    .string()
+    .nullable()
+    .describe(
+      'Where they stand with the reader now, in their terms and under 12 words, lowercase: "still a bit hurt about the party". Null if it reads the same.'
+    ),
+  memory: z
+    .string()
+    .nullable()
+    .describe(
+      'The one thing they will remember the reader for after this, under 15 words: "you covered for her with her mom". Null unless this choice gave them one.'
+    ),
+  facts: z
+    .array(z.string())
+    .describe(
+      'What they now know about the reader that they did not before, one short sentence each, at most two: "knows you read the texts". Empty if nothing.'
+    ),
+});
+
+export const lifeConsequenceOutputSchema = consequenceOutputSchema.extend({
+  standing: z
+    .array(standingUpdateSchema)
+    .describe(
+      'How this choice moved the way people see the reader: only people it really affected, at most three. Empty if nobody.'
+    ),
+});
+
+export type LifeConsequenceOutput = z.infer<typeof lifeConsequenceOutputSchema>;
+
 /**
  * The duet version: each beat also says whether the other player's character
  * would know it happened. Only those cross into their side.
@@ -121,6 +191,41 @@ export const duetConsequenceOutputSchema = consequenceOutputSchema.extend({
 
 export type DuetConsequenceOutput = z.infer<typeof duetConsequenceOutputSchema>;
 
+/** The rules the life version adds: how people see the reader, across stories. */
+const LIFE_RULES = [
+  '',
+  "The people in this story are part of the reader's ongoing life, and remember",
+  'them from one story to the next. "How they see the reader" says where each one',
+  'stands now. Also record how this choice moved that (standing):',
+  '- Only people the choice really reached: they saw it, heard it, were part of it,',
+  '  or were talked about in a way they will find out. Nobody else moves.',
+  '- Small steps. A nudge is 1-3; something they will not forget is 5-8; 10 is',
+  '  reserved for a betrayal or a rescue. Most choices move one or two people a',
+  '  little, and that is right.',
+  '- Closeness, trust and tension move separately: covering for a friend can bring',
+  '  you closer and still cost trust if they find out you lied to do it.',
+  '- A fact is something they now know about the reader, not something that',
+  '  happened to them. Only what the choice or the narration established.',
+  "- Write the line and the memory in the story's own plain words, never numbers.",
+  '- Only reference character ids that appear under "How they see the reader".',
+];
+
+/** People as the life version is shown them: in words, never the hidden numbers. */
+function renderStandings(standings: PromptStanding[]): string[] {
+  return [
+    '## How they see the reader',
+    ...standings.map((person) =>
+      [
+        `- ${shortId(person.characterId)} — ${person.name}: ${describeStanding(person.standing)}`,
+        ...(person.line ? [`  now: ${person.line}`] : []),
+        ...(person.memory ? [`  remembers: ${person.memory}`] : []),
+        ...(person.facts.length ? [`  knows: ${person.facts.join('; ')}`] : []),
+      ].join('\n')
+    ),
+    '',
+  ];
+}
+
 /** The rules a story for two adds: who the other player is, and what they'd know. */
 const PARTNER_RULES = [
   '',
@@ -136,7 +241,7 @@ export const consequencePrompt: PromptSpec<ConsequenceVars, ConsequenceOutput> =
   stage: 'consequence',
   schema: consequenceOutputSchema,
 
-  render: ({ storyline, decision, playheadOrder, partnerCharacterId }) => ({
+  render: ({ storyline, decision, playheadOrder, partnerCharacterId, standings }) => ({
     system: [
       "You decide what a reader's choice changed about a story, and record it.",
       '',
@@ -171,6 +276,7 @@ export const consequencePrompt: PromptSpec<ConsequenceVars, ConsequenceOutput> =
       '  person is the one who moved the scene, the beat is theirs.',
       '- Only reference character and relationship ids that appear below.',
       ...(partnerCharacterId ? PARTNER_RULES : []),
+      ...(standings?.length ? LIFE_RULES : []),
     ].join('\n'),
 
     ...joinLines([
@@ -202,6 +308,9 @@ export const consequencePrompt: PromptSpec<ConsequenceVars, ConsequenceOutput> =
         steppedBreaks(stableBeats(storyline, playheadOrder))
       ),
       '',
+      // After the timeline: standings change with every decision, so ahead of
+      // it they would break the prompt cache the timeline's prefix relies on.
+      ...(standings?.length ? renderStandings(standings) : []),
       '## The decision',
       decision.headline,
       ...decision.surfaceLines,
@@ -239,6 +348,26 @@ export const duetConsequencePrompt: PromptSpec<ConsequenceVars, DuetConsequenceO
   ...(consequencePrompt as unknown as PromptSpec<ConsequenceVars, DuetConsequenceOutput>),
   name: 'consequence.duet',
   schema: duetConsequenceOutputSchema,
+};
+
+/** The consequence step with life state: everything the usual one does, plus `standing`. */
+export const lifeConsequencePrompt: PromptSpec<ConsequenceVars, LifeConsequenceOutput> = {
+  ...(consequencePrompt as unknown as PromptSpec<ConsequenceVars, LifeConsequenceOutput>),
+  name: 'consequence.life',
+  schema: lifeConsequenceOutputSchema,
+};
+
+export const lifeDuetConsequenceOutputSchema = duetConsequenceOutputSchema.extend({
+  standing: lifeConsequenceOutputSchema.shape.standing,
+});
+
+export type LifeDuetConsequenceOutput = z.infer<typeof lifeDuetConsequenceOutputSchema>;
+
+/** A story for two with life state: `partnerKnows` per beat and `standing`. */
+export const lifeDuetConsequencePrompt: PromptSpec<ConsequenceVars, LifeDuetConsequenceOutput> = {
+  ...(consequencePrompt as unknown as PromptSpec<ConsequenceVars, LifeDuetConsequenceOutput>),
+  name: 'consequence.duet.life',
+  schema: lifeDuetConsequenceOutputSchema,
 };
 
 function nameOf(storyline: StorylineContext, characterId: string): string {
