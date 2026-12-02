@@ -1,0 +1,161 @@
+/**
+ * How a person sees the player: three hidden scales and a few words.
+ *
+ * Pure: no database, no clock, so the arithmetic every write goes through is
+ * tested on its own. Players never see these numbers. Later units show one
+ * closeness bar and the `line`; the writer reads all three, so it can tell a
+ * friend who loves you but doesn't trust you from one who is simply distant.
+ */
+
+export const STANDING_MIN = 0;
+export const STANDING_MAX = 100;
+
+/**
+ * The most one decision can move any scale, either way. A model asked to score
+ * a feeling overreacts; one beat should nudge a relationship, and a run of
+ * beats should be what breaks or mends it.
+ */
+export const MAX_STEP = 10;
+
+/** People the consequence step may move per decision, as with relationship states. */
+export const MAX_STANDING_UPDATES = 3;
+/** New facts one decision may record about one person. */
+export const MAX_NEW_FACTS = 2;
+/** Facts kept per person, newest first; older ones are dropped. */
+export const MAX_FACTS_PER_PERSON = 30;
+/** Longest `line`, `memory` or fact kept. The model is asked for far less. */
+export const MAX_TEXT_CHARS = 200;
+
+export type Standing = { closeness: number; trust: number; tension: number };
+export type StandingDelta = Standing;
+
+/**
+ * Where someone starts, from what they are to the player.
+ *
+ * The keys are the relationship types iPhone onboarding stores (`premises.ts`)
+ * plus the words templates use most; anything else starts neutral. A crush is
+ * not yet close but not distrusted; an ex is history and friction.
+ */
+const BASELINES: Record<string, Standing> = {
+  crush: { closeness: 35, trust: 50, tension: 30 },
+  ex: { closeness: 30, trust: 30, tension: 55 },
+  old_friend: { closeness: 55, trust: 60, tension: 25 },
+  best_friend: { closeness: 75, trust: 70, tension: 20 },
+  friend: { closeness: 60, trust: 60, tension: 20 },
+  sibling: { closeness: 65, trust: 60, tension: 30 },
+  parent: { closeness: 60, trust: 55, tension: 35 },
+  boss: { closeness: 30, trust: 45, tension: 35 },
+  teacher: { closeness: 35, trust: 55, tension: 20 },
+  roommate: { closeness: 50, trust: 50, tension: 30 },
+  stranger: { closeness: 10, trust: 40, tension: 15 },
+};
+
+export const NEUTRAL: Standing = { closeness: 40, trust: 50, tension: 25 };
+
+/** The standing someone starts from, read loosely from a free-text relationship type. */
+export function baselineFor(relationshipType: string | null | undefined): Standing {
+  if (!relationshipType) return NEUTRAL;
+  const key = relationshipType
+    .toLowerCase()
+    .replace(/^(your|my|an?|the)\s+/, '')
+    .trim()
+    .replace(/[\s-]+/g, '_');
+  if (BASELINES[key]) return BASELINES[key];
+  // "ex-boyfriend" before the loop, which would read it as a friend.
+  if (key.startsWith('ex_')) return BASELINES.ex;
+  // "your older sister", "college best friend": the last word or two decides.
+  for (const [type, standing] of Object.entries(BASELINES)) {
+    if (key.endsWith(type)) return standing;
+  }
+  if (/(sister|brother)$/.test(key)) return BASELINES.sibling;
+  if (/(mom|mum|dad|mother|father)$/.test(key)) return BASELINES.parent;
+  return NEUTRAL;
+}
+
+/** A model's step, made safe: whole, finite, and no bigger than `MAX_STEP`. */
+export function clampStep(step: number | null | undefined): number {
+  if (typeof step !== 'number' || !Number.isFinite(step)) return 0;
+  return Math.max(-MAX_STEP, Math.min(MAX_STEP, Math.round(step)));
+}
+
+export function clampScale(value: number): number {
+  return Math.max(STANDING_MIN, Math.min(STANDING_MAX, Math.round(value)));
+}
+
+/**
+ * A standing after a change, and what actually moved once the scale's ends are
+ * reached (a +10 at 95 moves 5). The recorded delta is the real movement, so
+ * the change log always adds up to the standing.
+ */
+export function applyDelta(
+  current: Standing,
+  step: StandingDelta
+): { after: Standing; moved: StandingDelta } {
+  const after = {
+    closeness: clampScale(current.closeness + clampStep(step.closeness)),
+    trust: clampScale(current.trust + clampStep(step.trust)),
+    tension: clampScale(current.tension + clampStep(step.tension)),
+  };
+  return {
+    after,
+    moved: {
+      closeness: after.closeness - current.closeness,
+      trust: after.trust - current.trust,
+      tension: after.tension - current.tension,
+    },
+  };
+}
+
+/** True when a change would record nothing: no movement and no new words. */
+export function isEmptyChange(
+  moved: StandingDelta,
+  words: { line: string | null; memory: string | null; facts: string[] }
+): boolean {
+  return (
+    moved.closeness === 0 &&
+    moved.trust === 0 &&
+    moved.tension === 0 &&
+    words.line === null &&
+    words.memory === null &&
+    words.facts.length === 0
+  );
+}
+
+/** A model's words, trimmed and capped; empty becomes null. */
+export function cleanText(text: string | null | undefined): string | null {
+  if (typeof text !== 'string') return null;
+  const trimmed = text.replace(/\s+/g, ' ').trim();
+  if (!trimmed) return null;
+  return trimmed.length > MAX_TEXT_CHARS ? `${trimmed.slice(0, MAX_TEXT_CHARS - 1)}…` : trimmed;
+}
+
+/** New facts: cleaned, de-duplicated against each other and what is known, capped. */
+export function newFacts(proposed: readonly (string | null)[], known: readonly string[]): string[] {
+  const seen = new Set(known.map((fact) => fact.toLowerCase()));
+  const kept: string[] = [];
+  for (const raw of proposed) {
+    const fact = cleanText(raw);
+    if (!fact || seen.has(fact.toLowerCase())) continue;
+    seen.add(fact.toLowerCase());
+    kept.push(fact);
+    if (kept.length === MAX_NEW_FACTS) break;
+  }
+  return kept;
+}
+
+/** How a standing reads to the model: words, not numbers it would anchor on. */
+export function describeStanding(standing: Standing): string {
+  return [
+    `closeness ${band(standing.closeness)}`,
+    `trust ${band(standing.trust)}`,
+    `tension ${band(standing.tension)}`,
+  ].join(', ');
+}
+
+function band(value: number): string {
+  if (value < 20) return 'very low';
+  if (value < 40) return 'low';
+  if (value < 60) return 'middling';
+  if (value < 80) return 'high';
+  return 'very high';
+}

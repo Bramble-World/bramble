@@ -193,6 +193,13 @@ export const env = createEnv({
      */
     PAUSES_ROLLOUT: z.enum(['admins', 'test', 'off']).default('admins'),
     /**
+     * Who gets life state recorded (src/lib/services/life): how each person in
+     * a player's life sees them, kept across stories. `admins` (the default),
+     * `on` (everyone) or `off`, the kill switch: off, the consequence step is
+     * exactly what it was before life state existed.
+     */
+    LIFE_STATE: z.enum(['admins', 'on', 'off']).default('admins'),
+    /**
      * PostHog's private API, for deleting a person and their events when their
      * account is deleted. A personal API key with `person:write` on this one
      * project, and the project's numeric id. The private API lives on the app
@@ -252,6 +259,7 @@ export const env = createEnv({
     APNS_PRIVATE_KEY: process.env.APNS_PRIVATE_KEY,
     PUSH_ENABLED: process.env.PUSH_ENABLED,
     PAUSES_ROLLOUT: process.env.PAUSES_ROLLOUT,
+    LIFE_STATE: process.env.LIFE_STATE,
     POSTHOG_PERSONAL_API_KEY: process.env.POSTHOG_PERSONAL_API_KEY,
     POSTHOG_PROJECT_ID: process.env.POSTHOG_PROJECT_ID,
     POSTHOG_API_HOST: process.env.POSTHOG_API_HOST,
