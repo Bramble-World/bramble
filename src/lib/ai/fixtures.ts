@@ -15,6 +15,7 @@ import { arcPrompt } from './prompts/arc.prompt';
 import { checkPrompt, rewritePrompt } from './prompts/pool.prompt';
 import { personalCheckPrompt, personalRewritePrompt } from './prompts/personal.prompt';
 import { endingPrompt } from './prompts/ending.prompt';
+import { castPrompt } from './prompts/cast.prompt';
 import { MAX_LINK_SITUATIONS, situationsPrompt } from './prompts/situations.prompt';
 import { SEED_STORIES } from '@/lib/pool/seeds';
 
@@ -284,6 +285,15 @@ export function registerFixtures(fake: FakeGenerator): void {
       story: { ...base, title: `${base.title} (${vars.answer.question})` },
     };
   });
+
+  // The first person is main, the rest supporting, and the last of three or
+  // more an extra: every tier is written, by the handles the prompt showed.
+  fake.register(castPrompt, ({ vars }) => ({
+    cast: vars.cast.map((person, i, all) => ({
+      characterId: shortId(person.characterId),
+      tier: i === 0 ? 'main' : all.length >= 3 && i === all.length - 1 ? 'extra' : 'supporting',
+    })),
+  }));
 
   // Names the beats the reader actually chose on, so the server's check that a
   // key choice is a real answered turn is exercised; plus one beat that isn't.

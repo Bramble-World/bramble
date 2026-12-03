@@ -1,6 +1,6 @@
 export { users, userRoleEnum } from './users';
 export { storylines } from './storylines';
-export { persons } from './persons';
+export { persons, castTierEnum } from './persons';
 export { characters, characterRoleEnum } from './characters';
 export { characterRelationships } from './characters/characterRelationships';
 export { relationshipStates } from './relationshipStates';
