@@ -120,7 +120,7 @@ export const personStandingChanges = pgTable(
 );
 
 /**
- * What a person knows about the player ("knows you read the texts").
+ * What a person knows about the player ("you read the texts"; shown after "knows:").
  *
  * Never shown as a list: later units surface facts in the story, when someone
  * brings them up. Kept to the newest `MAX_FACTS_PER_PERSON` per person.
