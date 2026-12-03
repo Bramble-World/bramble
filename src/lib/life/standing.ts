@@ -52,24 +52,35 @@ const BASELINES: Record<string, Standing> = {
 
 export const NEUTRAL: Standing = { closeness: 40, trust: 50, tension: 25 };
 
-/** The standing someone starts from, read loosely from a free-text relationship type. */
-export function baselineFor(relationshipType: string | null | undefined): Standing {
-  if (!relationshipType) return NEUTRAL;
+/**
+ * What kind of relationship a free-text type names, as one of the `BASELINES`
+ * keys ("your older sister" → `sibling`, "ex-boyfriend" → `ex`), or null when
+ * it reads as none of them. The one reading both the baseline and recasting
+ * (`src/lib/life/recast.ts`) use, so they never disagree about who's who.
+ */
+export function relationshipKind(relationshipType: string | null | undefined): string | null {
+  if (!relationshipType) return null;
   const key = relationshipType
     .toLowerCase()
     .replace(/^(your|my|an?|the)\s+/, '')
     .trim()
     .replace(/[\s-]+/g, '_');
-  if (BASELINES[key]) return BASELINES[key];
+  if (BASELINES[key]) return key;
   // "ex-boyfriend" before the loop, which would read it as a friend.
-  if (key.startsWith('ex_')) return BASELINES.ex;
+  if (key.startsWith('ex_')) return 'ex';
   // "your older sister", "college best friend": the last word or two decides.
-  for (const [type, standing] of Object.entries(BASELINES)) {
-    if (key.endsWith(type)) return standing;
+  for (const type of Object.keys(BASELINES)) {
+    if (key.endsWith(type)) return type;
   }
-  if (/(sister|brother)$/.test(key)) return BASELINES.sibling;
-  if (/(mom|mum|dad|mother|father)$/.test(key)) return BASELINES.parent;
-  return NEUTRAL;
+  if (/(sister|brother)$/.test(key)) return 'sibling';
+  if (/(mom|mum|dad|mother|father)$/.test(key)) return 'parent';
+  return null;
+}
+
+/** The standing someone starts from, read loosely from a free-text relationship type. */
+export function baselineFor(relationshipType: string | null | undefined): Standing {
+  const kind = relationshipKind(relationshipType);
+  return kind ? BASELINES[kind] : NEUTRAL;
 }
 
 /** A model's step, made safe: whole, finite, and no bigger than `MAX_STEP`. */
