@@ -1,0 +1,2 @@
+DROP INDEX "idx_storyline_sessions_cast_owed";--> statement-breakpoint
+CREATE INDEX "idx_storyline_sessions_cast_owed" ON "storyline_sessions" ("ended_at") WHERE "ended_at" IS NOT NULL AND "ending" IS NOT NULL AND ("cast_judged_at" IS NULL OR "cast_judged_at" < "ended_at");

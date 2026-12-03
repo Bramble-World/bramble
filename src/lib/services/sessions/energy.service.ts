@@ -162,17 +162,21 @@ export const GUEST_BEAT_LIMIT = 3;
  * Returns which guest beat the next turn will be, or null for an account, so the
  * caller can report `guest_beat_played` without counting again.
  */
-export async function assertMayPlay(userId: string): Promise<{ guestBeat: number | null }> {
+export async function assertMayPlay(
+  userId: string
+): Promise<{ guestBeat: number | null; isAdmin: boolean }> {
   const user = await userReader.getUserById(userId);
+  // Said here because the row is already read: the caller needn't read it again.
+  const isAdmin = user?.role === 'admin';
 
   if (user?.isGuest) {
     const { used } = await reader.turnsCreatedSince(userId, new Date(0));
     if (used >= GUEST_BEAT_LIMIT) throw new SignupRequiredError();
-    return { guestBeat: used + 1 };
+    return { guestBeat: used + 1, isAdmin };
   }
 
   // The role from the row just read, so an admin costs no second query. A row
   // that isn't there is no admin: `assertEnergy` then counts as for anyone.
   await assertEnergy(userId, user?.role ?? 'player');
-  return { guestBeat: null };
+  return { guestBeat: null, isAdmin };
 }

@@ -7,10 +7,20 @@ import {
   text,
   boolean,
   check,
+  pgEnum,
+  timestamp,
 } from 'drizzle-orm/pg-core';
 import { timestamps } from '../../../util/timestamps';
 import { users } from '../users';
 import { sql } from 'drizzle-orm/sql/sql';
+
+/**
+ * How central someone is to the player's life, as a TV show's cast is: the main
+ * cast the player comes back for, supporting cast who recur now and then, and
+ * extras who were there for a scene. Judged when a story ends
+ * (`src/lib/services/life/cast.service.ts`), behind `LIFE_STATE`.
+ */
+export const castTierEnum = pgEnum('cast_tier', ['main', 'supporting', 'extra']);
 
 export const persons = pgTable(
   'persons',
@@ -44,6 +54,15 @@ export const persons = pgTable(
       quirks?: string[];
       sampleTurns?: string[];
     }>(),
+
+    /**
+     * Their place in the player's cast (`castTierEnum`). Null until a story
+     * they are in has been judged. Only ever raised by a judgment; the one way
+     * down is the main cast's cap (`MAIN_CAST_MAX`), which moves the
+     * least-involved to supporting. Never set on the player's own person.
+     */
+    castTier: castTierEnum('cast_tier'),
+    castTierAt: timestamp('cast_tier_at', { withTimezone: true }),
 
     ...timestamps,
   },
