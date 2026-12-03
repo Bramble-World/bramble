@@ -98,7 +98,7 @@ The PostHog event `next_story_started` carries `origin` (`seed`, `reborn`) and
 `how` (`countdown`, `begin_now`, or `later` from the notebook). The share of
 `story_ended` followed by a `next_story_started` is how often players go on; the
 share with `how = countdown` is the autoplay rate. The app sends
-`next_story_stayed` and `countdown_paused` itself.
+`next_story_stayed` and `countdown_paused` itself. It also carries `recast` (a boolean: the story was recast with the player's own people), never who.
 
 ## Bramble in ChatGPT
 

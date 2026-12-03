@@ -289,6 +289,18 @@ columns, never the ending, the timeline or a turn. A failure is logged as
 and dropped. A tier is never lowered by a judgment; only the main cast's cap
 (`MAIN_CAST_MAX`) moves someone down, to supporting.
 
+**A recast never costs a player their next story.** Recasting the next story
+with the player's own people (`story_recasts`, `src/lib/services/life/recast.service.ts`)
+runs on the worker, never on a request. A read waits on it (`nextStatus:
+preparing`) for at most `RECAST_WAIT_MS` (90 s) from when it was asked for;
+after that, or when every attempt has failed, the switch is off or the breaker
+is open, the plain story is offered, and a recast that finishes late is never
+used (the worker only writes `ready` over its own `running` row; an expired row
+stays expired). Starting a story never waits on one. A recast only ever gives a
+role to the player's own persons, never `is_self` (`copyTemplate` re-reads them
+under the player's id), and the recast story is only ever copied for that
+player (§3). Logs carry ids, codes and counts only.
+
 ---
 
 ## 6. Conventions with no enforcement

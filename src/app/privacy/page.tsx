@@ -66,6 +66,12 @@ export default function Privacy() {
           account. It is only used to write your own stories, and deleting your account deletes it.
         </li>
         <li>
+          The people who matter most in your stories can come back in your later ones: when your
+          next story is chosen, an AI model rewrites it so they play the parts that fit them, using
+          how they feel about you and what they know about you. That rewritten story is kept with
+          your account, only ever played by you, and deleted with your account.
+        </li>
+        <li>
           On iPhone you can play before signing up. What you enter and play then is kept for 7 days
           and deleted automatically unless you save it by signing up.
         </li>

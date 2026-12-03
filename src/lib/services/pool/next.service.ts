@@ -20,6 +20,19 @@ import * as sessions from '../sessions/sessions.service';
 import * as sessionWriter from '../sessions/sessions.writer';
 import { Executor } from '../executor';
 import { linkDuetSide, partnerNameFor } from '../duets/duets.service';
+import { fitScore, matchByName, RECAST_WAIT_MS } from '@/lib/life/recast';
+import {
+  anotherReadyRecast,
+  castPeople,
+  enqueueRecast,
+  everyone,
+  expireRecast,
+  markRecastUsed,
+  readyRecast,
+  recastFor,
+  recastsFor,
+  worthWaitingFor,
+} from '../life/recast.service';
 
 /**
  * The next story, Netflix-style: chosen when one ends, started when the reader
@@ -104,8 +117,14 @@ async function choose(tx: Executor, userId: string, lastAuthor: string | null) {
   const own = await ownFromChatGPT(tx, userId);
   if (own) return own;
 
-  const [row] = await tx
-    .select({ id: storyTemplates.id })
+  // With a main cast to bring back, the stories whose roles fit them come
+  // first (`fitScore`): a handful of candidates in the usual order, the best
+  // fit of them, ties kept in that order. Without one, the usual pick.
+  const mainCast = (await recastsFor(userId))
+    ? (await castPeople(tx, userId)).filter((p) => p.tier === 'main')
+    : [];
+  const rows = await tx
+    .select({ id: storyTemplates.id, content: storyTemplates.content })
     .from(storyTemplates)
     .where(
       sql`"story_templates"."status" = 'ready'
@@ -119,9 +138,20 @@ async function choose(tx: Executor, userId: string, lastAuthor: string | null) {
         )`
     )
     .orderBy(sql`("story_templates"."origin" = 'reborn') desc, random()`)
-    .limit(1);
-  return row?.id ?? null;
+    .limit(mainCast.length ? FIT_CANDIDATES : 1);
+  if (!mainCast.length) return rows[0]?.id ?? null;
+
+  let best: { id: string; score: number } | null = null;
+  for (const row of rows) {
+    const parsed = storyTemplateSchema.safeParse(row.content);
+    const score = parsed.success ? fitScore(parsed.data, mainCast) : -1;
+    if (!best || score > best.score) best = { id: row.id, score };
+  }
+  return best?.id ?? null;
 }
+
+/** Pool stories weighed for fit with a main cast, per pick. */
+const FIT_CANDIDATES = 30;
 
 /**
  * How long after a reader asks ChatGPT for a story the next story waits for it
@@ -166,10 +196,30 @@ async function ownFromChatGPTWorthWaitingFor(userId: string): Promise<boolean> {
   return row !== undefined;
 }
 
-/** The status beside `nextStoryFor`'s answer for an ended session. */
-export async function nextStatusFor(userId: string, next: NextStory | null): Promise<NextStatus> {
+/**
+ * The status beside `nextStoryFor`'s answer for an ended session. `preparing`
+ * also while the next story is being recast with the reader's own people, for
+ * up to `RECAST_WAIT_MS` (`worthWaitingFor`).
+ */
+export async function nextStatusFor(
+  userId: string,
+  next: NextStory | null,
+  sessionId?: string
+): Promise<NextStatus> {
   if (next) return 'ready';
+  if (sessionId && (await recastBeingWritten(sessionId))) return 'preparing';
   return (await ownFromChatGPTInProgress(userId)) ? 'preparing' : 'none';
+}
+
+/** Whether this session's next story is being recast, and still worth waiting for. */
+async function recastBeingWritten(sessionId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ next: storylineSessions.nextTemplateId })
+    .from(storylineSessions)
+    .where(eq(storylineSessions.id, sessionId));
+  if (!row?.next) return false;
+  const recast = await recastFor(sessionId, row.next);
+  return recast !== null && worthWaitingFor(recast);
 }
 
 async function templateIfReady(tx: Executor, templateId: string) {
@@ -252,12 +302,51 @@ async function offeredAfter(
     if (!template) return null;
   }
 
+  // Recast with the reader's own people: asked for once, waited for on reads
+  // (`preparing`) up to `RECAST_WAIT_MS`, then given up for the plain story,
+  // or another story already recast for them. Never on a start: the card the
+  // reader saw is the one they get. A ChatGPT story is never recast: its
+  // people are matched by name when it's copied.
+  let content = template.content;
+  if (template.origin !== 'chatgpt') {
+    const recast = waitForOwn
+      ? await enqueueRecast(userId, sessionId, template.id)
+      : await recastFor(sessionId, template.id);
+    // Whether this read is the first to show a card for it: the wait just ran
+    // out, or the recast gave up while it was still being waited for. Only
+    // then may another recast story take its place; after that the card the
+    // reader has seen stays put.
+    let firstCard = false;
+    if (recast?.status === 'ready' && recast.content) {
+      content = recast.content;
+    } else if (recast && worthWaitingFor(recast) && waitForOwn) {
+      return null;
+    } else if (recast && (recast.status === 'pending' || recast.status === 'running')) {
+      await expireRecast(recast.id);
+      firstCard = true;
+    } else if (recast && recast.createdAt.getTime() > Date.now() - RECAST_WAIT_MS) {
+      firstCard = recast.status === 'failed' || recast.status === 'skipped';
+    }
+    if (firstCard && waitForOwn && template.origin !== 'duet') {
+      const other = await anotherReadyRecast(userId, template.id);
+      const swapped = other ? await templateIfReady(db, other.templateId) : null;
+      if (other?.content && swapped) {
+        await db
+          .update(storylineSessions)
+          .set({ nextTemplateId: swapped.id })
+          .where(eq(storylineSessions.id, sessionId));
+        template = swapped;
+        content = other.content;
+      }
+    }
+  }
+
   return {
     templateId: template.id,
     origin: template.origin,
-    title: template.content.title,
-    hook: template.content.hook,
-    openingLines: template.content.openingLines,
+    title: content.title,
+    hook: content.hook,
+    openingLines: content.openingLines,
     fromPool: template.origin === 'reborn' || template.origin === 'reddit',
     fromChatGPT: template.origin === 'chatgpt',
     withPartner: template.origin === 'duet' ? await partnerNameFor(template.id) : null,
@@ -288,13 +377,34 @@ export async function startNextStory(
       .from(storylineSessions)
       .where(eq(storylineSessions.id, sessionId))
       .for('update');
-    if (locked?.nextSessionId) return { sessionId: locked.nextSessionId, origin: null };
+    if (locked?.nextSessionId) {
+      return { sessionId: locked.nextSessionId, origin: null, recast: false };
+    }
 
     if (!offered) throw new NotFoundError('Next story', sessionId);
     const template = await templateIfReady(tx, offered.templateId);
     if (!template) throw new NotFoundError('Next story', sessionId);
 
-    const copied = await copyTemplate(tx, userId, template.id, template.content);
+    // The recast the card showed, if it's ready; otherwise the plain story
+    // (any recast still being written was given up when the card went plain).
+    // A ChatGPT story's people are matched to the reader's own by name.
+    const recast =
+      template.origin === 'chatgpt' ? null : await readyRecast(tx, userId, sessionId, template.id);
+    const reuse =
+      recast?.assignments ??
+      (template.origin === 'chatgpt' && (await recastsFor(userId))
+        ? matchByName(template.content.cast, await everyone(tx, userId))
+        : undefined);
+    const copied = await copyTemplate(
+      tx,
+      userId,
+      template.id,
+      recast?.content ?? template.content,
+      {
+        reuse,
+      }
+    );
+    if (recast) await markRecastUsed(tx, recast.id);
     // Their side of a story for two: say which storyline and character is whose.
     if (template.origin === 'duet') {
       await linkDuetSide(tx, userId, template.id, copied.storylineId, copied.castCharacterIds);
@@ -304,14 +414,14 @@ export async function startNextStory(
       .update(storylineSessions)
       .set({ nextSessionId: next })
       .where(eq(storylineSessions.id, sessionId));
-    return { sessionId: next, origin: template.origin };
+    return { sessionId: next, origin: template.origin, recast: recast !== null };
   });
 
   // Only when this call started it: a retry returning the same story is not a second start.
   if (started.origin) {
     await track(userId, {
       name: 'next_story_started',
-      properties: { origin: started.origin, how },
+      properties: { origin: started.origin, how, recast: started.recast },
     });
   }
   return { sessionId: started.sessionId };
@@ -340,7 +450,8 @@ async function copyTemplate(
   tx: Executor,
   userId: string,
   templateId: string,
-  template: StoryTemplate
+  template: StoryTemplate,
+  { reuse }: { reuse?: (string | null)[] } = {}
 ): Promise<{ sessionId: string; storylineId: string; castCharacterIds: string[] }> {
   const self =
     (
@@ -375,19 +486,55 @@ async function copyTemplate(
     .returning({ id: characters.id });
 
   const castIds: string[] = [];
-  for (const member of template.cast) {
-    const [person] = await tx
-      .insert(persons)
-      .values({ userId, name: member.name, pronouns: member.pronouns })
-      .returning({ id: persons.id });
+  // Someone the reader already knows (a recast role, a ChatGPT story's Maya
+  // who is their Maya) is the same person, so how they feel, what they know
+  // and their place in the cast carry over. Only the reader's own persons, and
+  // never the reader: tenancy (invariants.md §3) holds whatever `reuse` says.
+  const reusable = new Set(
+    (reuse ?? []).length
+      ? (
+          await tx
+            .select({ id: persons.id })
+            .from(persons)
+            .where(
+              and(
+                eq(persons.userId, userId),
+                eq(persons.isSelf, false),
+                inArray(
+                  persons.id,
+                  (reuse ?? []).filter((id): id is string => !!id)
+                )
+              )
+            )
+        ).map((p) => p.id)
+      : []
+  );
+  const used = new Set<string>();
 
+  for (const [i, member] of template.cast.entries()) {
+    const known = reuse?.[i];
+    const person =
+      known && reusable.has(known) && !used.has(known)
+        ? { id: known }
+        : (
+            await tx
+              .insert(persons)
+              .values({ userId, name: member.name, pronouns: member.pronouns })
+              .returning({ id: persons.id })
+          )[0];
+    used.add(person.id);
+
+    // A known person keeps what they already are to the reader.
     const [pa, pb] = [self.id, person.id].sort();
-    await tx.insert(personRelationships).values({
-      userId,
-      personAId: pa,
-      personBId: pb,
-      relationshipType: member.relationshipType,
-    });
+    await tx
+      .insert(personRelationships)
+      .values({
+        userId,
+        personAId: pa,
+        personBId: pb,
+        relationshipType: member.relationshipType,
+      })
+      .onConflictDoNothing();
 
     const [character] = await tx
       .insert(characters)

@@ -38,7 +38,7 @@ export async function sessionResponse(userId: string, sessionId: string): Promis
     history: snapshot.history,
     endedAt: snapshot.session.endedAt,
     next,
-    nextStatus: ended ? await nextStatusFor(userId, next) : null,
+    nextStatus: ended ? await nextStatusFor(userId, next, sessionId) : null,
     ending: record?.ending ?? null,
     endingStatus: record ? endingStatus(record) : null,
     replyDueAt: snapshot.session.replyDueAt,
@@ -53,4 +53,19 @@ export async function sessionResponse(userId: string, sessionId: string): Promis
  */
 export function scheduleEnding(userId: string, sessionId: string, trigger: EndingTrigger): void {
   after(() => writeEnding(userId, sessionId, { trigger }).catch(() => {}));
+}
+
+/**
+ * Chooses the next story as soon as a story ends, after the response, so a
+ * recast with the reader's own people (`enqueueRecast`) starts on the worker
+ * while they read their ending rather than on their first read of it. A no-op
+ * when it has been chosen already; a failure only means the first read chooses.
+ */
+export function scheduleNextStory(userId: string, sessionId: string): void {
+  after(() =>
+    nextStoryFor(userId, sessionId).then(
+      () => undefined,
+      () => undefined
+    )
+  );
 }
