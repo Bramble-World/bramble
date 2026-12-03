@@ -69,39 +69,40 @@ export function fitScore(template: Pick<StoryTemplate, 'cast'>, mainCast: CastPe
   return score;
 }
 
-/** Kinds close enough that one story's "friend" can be another's "best friend". */
-const FRIENDS = new Set(['friend', 'best_friend', 'old_friend']);
-
-/** Whether two relationship kinds could be the same person; unknown fits anything. */
-function compatible(a: string | null, b: string | null): boolean {
-  return !a || !b || a === b || (FRIENDS.has(a) && FRIENDS.has(b));
-}
-
-/** The first word of a name, for matching people by first name. */
-function firstName(name: string): string {
-  return name.trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+/** A name's words, lowercased: first name first, surname last. */
+function nameWords(name: string): string[] {
+  return name.trim().toLowerCase().split(/\s+/).filter(Boolean);
 }
 
 /**
  * For a ChatGPT story, which of the player's people each cast member already
- * is: the same first name, and not plainly a different relationship (both
- * known and different kinds: "Maya, your sister" is not Maya your best friend;
- * the kinds of friend count as one).
- * Several candidates: the highest tier, then the order given (most recent
- * first). Each person once. Null where nobody matches: they're someone new.
+ * is. Only a sure match counts, because merging two real people is worse than
+ * meeting one twice: the same first name, no different surname, the same
+ * pronouns, and the same kind of relationship, known on both sides ("Maya, your
+ * sister" is not Maya your best friend; "Maya, someone" is nobody yet).
+ * `people` is who may be matched at all (the caller's choice: the main and
+ * supporting cast, and people from the player's own ChatGPT stories). Several
+ * candidates: the highest tier, then the order given. Each person once.
  */
 export function matchByName(
-  cast: Pick<StoryTemplate['cast'][number], 'name' | 'relationshipType'>[],
+  cast: Pick<StoryTemplate['cast'][number], 'name' | 'relationshipType' | 'pronouns'>[],
   people: CastPerson[]
 ): (string | null)[] {
   const taken = new Set<string>();
   return cast.map((member) => {
-    const name = firstName(member.name);
+    const [first, ...rest] = nameWords(member.name);
+    const surname = rest.at(-1);
     const kind = relationshipKind(member.relationshipType);
+    if (!first || !kind) return null;
     const candidates = people
-      .map((person, order) => ({ person, order }))
-      .filter(({ person }) => !taken.has(person.personId) && firstName(person.name) === name)
-      .filter(({ person }) => compatible(kind, relationshipKind(person.relationshipType)))
+      .map((person, order) => ({ person, order, words: nameWords(person.name) }))
+      .filter(({ person, words }) => {
+        if (taken.has(person.personId) || words[0] !== first) return false;
+        const theirSurname = words.length > 1 ? words.at(-1) : undefined;
+        if (surname && theirSurname && surname !== theirSurname) return false;
+        if (person.pronouns !== member.pronouns) return false;
+        return relationshipKind(person.relationshipType) === kind;
+      })
       .sort(
         (a, b) =>
           (b.person.tier ? TIER_ORDER[b.person.tier] : -1) -
@@ -136,6 +137,30 @@ export function mentions(text: string, name: string): boolean {
   return new RegExp(`(?<![\\p{L}\\p{N}])${escape(word)}(?![\\p{L}\\p{N}])`, 'iu').test(text);
 }
 
+/**
+ * Whether a name appears in `text`. A capitalised name ("Will", "Rose") only
+ * as itself, capitalised, so the ordinary word it also is never counts; a
+ * lowercase one (the opening lines are written lowercase) in any case.
+ */
+export function mentionsName(text: string, name: string): boolean {
+  const word = name.trim();
+  if (!word) return false;
+  const capitalised = word[0] !== word[0].toLowerCase();
+  return new RegExp(
+    `(?<![\\p{L}\\p{N}])${escape(word)}(?![\\p{L}\\p{N}])`,
+    capitalised ? 'u' : 'iu'
+  ).test(text);
+}
+
+/** A name and, for a name of several words, each of its words: what a remnant could be. */
+function nameParts(name: string): string[] {
+  const words = name
+    .trim()
+    .split(/\s+/)
+    .filter((w) => w.length >= 2);
+  return words.length > 1 ? [name.trim(), ...words] : [name.trim()];
+}
+
 /** Everything in a template a player reads, but the cast's own name fields. */
 function storyText(template: StoryTemplate): string {
   return templateText({
@@ -152,8 +177,11 @@ function storyText(template: StoryTemplate): string {
  *
  * Checked: the same roles in the same order; nobody fixed replaced or renamed;
  * everyone not recast keeps their name; each recast role carries the person's
- * own name and pronouns; each person once; a recast person is named in the
- * story wherever the original was; and no replaced name is left anywhere.
+ * own name and pronouns; each person once; nobody recast shares a first name
+ * with a role that stays; a recast person is named in the story wherever the
+ * original was; no replaced name, nor any word of one, is left anywhere; and
+ * nobody from the player's people who wasn't given a role appears at all.
+ * Capitalised names are matched as names only (`mentionsName`).
  */
 export function problemsWith(
   source: StoryTemplate,
@@ -213,23 +241,44 @@ export function problemsWith(
     if (person.pronouns && member.pronouns !== person.pronouns) {
       problems.push(`${person.name}'s pronouns are ${person.pronouns}.`);
     }
-    // Wherever the story named the original, it names the person now.
-    if (mentions(storyText(source), original.name) && !mentions(text, person.name)) {
-      problems.push(`${person.name} must be named in the story where ${original.name} was.`);
-    }
-    // The replaced name is gone, unless someone in the story is really called
-    // it, or it's a word the story needs anyway ("Mom" recast as Linda leaves
-    // "your mom" standing).
-    const stillSomeone = finalNames.some(
-      (name) => name.trim().toLowerCase() === original.name.trim().toLowerCase()
+    // Nobody recast may share a first name with a role that stays: two Mayas.
+    const first = nameWords(person.name)[0];
+    const clash = recast.cast.find(
+      (other, j) => j !== i && !assignments[j] && nameWords(other.name)[0] === first
     );
-    const roleWord = ROLE_WORDS.has(original.name.trim().toLowerCase());
-    if (!stillSomeone && !roleWord && mentions(templateText(recast), original.name)) {
+    if (clash) {
       problems.push(
-        `${original.name} was replaced by ${person.name}: remove every "${original.name}".`
+        `${person.name} shares a first name with ${clash.name}, who stays: cast someone else.`
       );
     }
+    // Wherever the story named the original, it names the person now.
+    if (mentionsName(storyText(source), original.name) && !mentionsName(text, person.name)) {
+      problems.push(`${person.name} must be named in the story where ${original.name} was.`);
+    }
+    // The replaced name is gone, and every word of it, unless someone in the
+    // story is really called that, or it's a word the story needs anyway
+    // ("Mom" recast as Linda leaves "your mom" standing).
+    for (const part of nameParts(original.name)) {
+      const stillSomeone = finalNames.some((name) =>
+        nameParts(name).some((p) => p.toLowerCase() === part.toLowerCase())
+      );
+      if (stillSomeone || ROLE_WORDS.has(part.toLowerCase())) continue;
+      if (mentionsName(templateText(recast), part)) {
+        problems.push(`${original.name} was replaced by ${person.name}: remove every "${part}".`);
+      }
+    }
   });
+
+  // Nobody from the player's people who wasn't given a role appears anywhere:
+  // only the people cast may cross into the story.
+  const cast = new Set(assignments.filter(Boolean));
+  for (const person of people) {
+    if (cast.has(person.personId)) continue;
+    const namesARole = finalNames.some((name) => nameWords(name)[0] === nameWords(person.name)[0]);
+    if (!namesARole && mentionsName(templateText(recast), person.name)) {
+      problems.push(`${person.name} has no role in this story: remove every "${person.name}".`);
+    }
+  }
 
   return problems;
 }

@@ -5,6 +5,7 @@ import {
   fitScore,
   matchByName,
   mentions,
+  mentionsName,
   problemsWith,
   recastRetryDelayMs,
   withExactNames,
@@ -96,24 +97,51 @@ describe('fitScore', () => {
 });
 
 describe('matchByName', () => {
-  it('reuses someone with the same first name and no clash of relationship', () => {
+  it('reuses someone only on a sure match: first name, relationship, pronouns', () => {
     expect(
       matchByName([member('Nessa', 'your best friend'), member('Jo', 'a coworker')], [nessa])
     ).toEqual(['p-nessa', null]);
-    expect(matchByName([member('nessa', 'someone from work')], [nessa])).toEqual(['p-nessa']);
-  });
-
-  it('never matches a plainly different relationship, or one person twice', () => {
-    expect(matchByName([member('Nessa', 'your sister')], [nessa])).toEqual([null]);
-    expect(matchByName([member('Nessa', 'friend'), member('Nessa', 'friend')], [nessa])).toEqual([
+    expect(matchByName([member('nessa', 'best friend since school')], [nessa])).toEqual([
       'p-nessa',
-      null,
     ]);
   });
 
-  it('prefers the main cast among namesakes', () => {
+  it('never merges on a different or unknown relationship', () => {
+    expect(matchByName([member('Nessa', 'your sister')], [nessa])).toEqual([null]);
+    expect(matchByName([member('Nessa', 'your friend')], [nessa])).toEqual([null]);
+    expect(matchByName([member('Nessa', 'someone from work')], [nessa])).toEqual([null]);
+  });
+
+  it('never merges on different pronouns or a different surname', () => {
+    expect(matchByName([member('Nessa', 'your best friend', 'he')], [nessa])).toEqual([null]);
+    const surnamed: CastPerson = { ...nessa, name: 'Nessa Okafor' };
+    expect(matchByName([member('Nessa Adeyemi', 'your best friend')], [surnamed])).toEqual([null]);
+    expect(matchByName([member('Nessa Okafor', 'your best friend')], [surnamed])).toEqual([
+      'p-nessa',
+    ]);
+    expect(matchByName([member('Nessa', 'your best friend')], [surnamed])).toEqual(['p-nessa']);
+  });
+
+  it('matches one person once, and prefers the main cast among namesakes', () => {
+    expect(
+      matchByName([member('Nessa', 'best friend'), member('Nessa', 'best friend')], [nessa])
+    ).toEqual(['p-nessa', null]);
     const extraNessa: CastPerson = { ...nessa, personId: 'p-other', tier: 'extra' };
-    expect(matchByName([member('Nessa', 'friend')], [extraNessa, nessa])).toEqual(['p-nessa']);
+    expect(matchByName([member('Nessa', 'best friend')], [extraNessa, nessa])).toEqual(['p-nessa']);
+  });
+
+  it("reads a boyfriend as a partner, not a friend, and a friend's brother as nobody", () => {
+    const sam: CastPerson = {
+      ...nessa,
+      personId: 'p-sam',
+      name: 'Sam',
+      pronouns: 'he',
+      relationshipType: 'your boyfriend',
+    };
+    expect(matchByName([member('Sam', 'your friend', 'he')], [sam])).toEqual([null]);
+    expect(matchByName([member('Sam', 'your partner', 'he')], [sam])).toEqual(['p-sam']);
+    const brother: CastPerson = { ...sam, relationshipType: "your best friend's brother" };
+    expect(matchByName([member('Sam', 'your brother', 'he')], [brother])).toEqual([null]);
   });
 });
 
@@ -122,6 +150,14 @@ describe('mentions', () => {
     expect(mentions('nessa let herself in', 'Nessa')).toBe(true);
     expect(mentions('Vanessa called', 'Nessa')).toBe(false);
     expect(mentions('Zoë said so', 'Zoë')).toBe(true);
+  });
+});
+
+describe('mentionsName', () => {
+  it('matches a capitalised name only as a name', () => {
+    expect(mentionsName('Will said so.', 'Will')).toBe(true);
+    expect(mentionsName('You will see.', 'Will')).toBe(false);
+    expect(mentionsName('will is here', 'will')).toBe(true);
   });
 });
 
@@ -179,6 +215,46 @@ describe('problemsWith', () => {
     recast.cast[1] = { ...recast.cast[1], name: 'Linda' };
     recast.background = ['Linda (your mom) calls every Sunday.'];
     expect(problemsWith(withMom, recast, [null, 'p-linda'], [linda])).toEqual([]);
+  });
+
+  it('lets a name that is an ordinary word stay ordinary', () => {
+    const withWill = structuredClone(source);
+    withWill.cast[1] = { ...member('Will', 'your landlord', 'he') };
+    withWill.background = ['Will has been asking about noise. You will have to answer.'];
+    const recast = structuredClone(withWill);
+    recast.cast[1] = { ...member('Ivo', 'your landlord', 'he') };
+    recast.background = ['Ivo has been asking about noise. You will have to answer.'];
+    const landlordIvo: CastPerson = { ...ivo, relationshipType: 'your landlord' };
+    expect(problemsWith(withWill, recast, [null, 'p-ivo'], [landlordIvo])).toEqual([]);
+  });
+
+  it('catches a word of a replaced full name left behind', () => {
+    const full = structuredClone(source);
+    full.cast[0] = { ...full.cast[0], name: 'Priya Shah' };
+    full.background = ['The Shah family owns the flat.'];
+    const recast = structuredClone(recastAsNessa);
+    recast.background = ['The Shah family owns the flat.'];
+    expect(problemsWith(full, recast, ['p-nessa', null], [nessa]).join(' ')).toMatch(
+      /remove every "Shah"/
+    );
+  });
+
+  it('turns down a recast person who shares a first name with a role that stays', () => {
+    const tomSource = structuredClone(source);
+    const recast = structuredClone(source);
+    recast.cast[0] = { ...recast.cast[0], name: 'Tom' };
+    const tom: CastPerson = { ...nessa, personId: 'p-tom', name: 'Tom', pronouns: 'she' };
+    expect(problemsWith(tomSource, recast, ['p-tom', null], [tom]).join(' ')).toMatch(
+      /shares a first name with Tom/
+    );
+  });
+
+  it("keeps out the player's people who weren't given a role", () => {
+    const leak = structuredClone(recastAsNessa);
+    leak.background = ['Ivo would have hated this.'];
+    expect(problemsWith(source, leak, ['p-nessa', null], [nessa, ivo]).join(' ')).toMatch(
+      /Ivo has no role/
+    );
   });
 
   it('lets a namesake keep the name', () => {
