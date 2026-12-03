@@ -11,6 +11,7 @@ import {
   MAX_TEXT_CHARS,
   NEUTRAL,
   newFacts,
+  tidyFact,
 } from './standing';
 
 describe('baselineFor', () => {
@@ -103,17 +104,33 @@ describe('newFacts', () => {
   it('drops what is already known, repeats and blanks, case-insensitively', () => {
     expect(
       newFacts(
-        ['Knows you read the texts', 'knows you read the texts', ' ', null],
+        ['Knows you read the texts.', 'you read the texts', ' ', null],
         ['knows you read the texts']
       )
     ).toEqual([]);
     expect(newFacts(['knows about the party', 'Knows about the party'], [])).toEqual([
-      'knows about the party',
+      'about the party',
     ]);
   });
 
   it('keeps at most a few per decision', () => {
     expect(newFacts(['a', 'b', 'c', 'd'], [])).toHaveLength(MAX_NEW_FACTS);
+  });
+});
+
+describe('tidyFact', () => {
+  it('drops the "knows" the prompt already shows, the capital and the full stop', () => {
+    expect(tidyFact('Knows you still want to pursue buying the house.')).toBe(
+      'you still want to pursue buying the house'
+    );
+    expect(tidyFact('She knows that you lied to her mom')).toBe('you lied to her mom');
+    expect(tidyFact('You promised to call')).toBe('you promised to call');
+  });
+
+  it("keeps a name's capital, and turns nothing into null", () => {
+    expect(tidyFact("Knows Jordan's secret is out")).toBe("Jordan's secret is out");
+    expect(tidyFact('knows')).toBeNull();
+    expect(tidyFact('  ')).toBeNull();
   });
 });
 

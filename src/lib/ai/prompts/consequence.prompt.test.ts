@@ -85,7 +85,7 @@ const maya: PromptStanding = {
   standing: { closeness: 72, trust: 31, tension: 58 },
   line: 'still a bit hurt about the party',
   memory: 'you covered for her with her mom',
-  facts: ['knows you read the texts'],
+  facts: ['you read the texts'],
 };
 
 describe('the consequence prompt with life state', () => {
@@ -109,9 +109,17 @@ describe('the consequence prompt with life state', () => {
     );
     expect(prompt).toContain('now: still a bit hurt about the party');
     expect(prompt).toContain('remembers: you covered for her with her mom');
-    expect(prompt).toContain('knows: knows you read the texts');
+    expect(prompt).toContain('knows: you read the texts');
     // The hidden numbers never reach the model.
     expect(prompt).not.toMatch(/\b(72|31|58)\b/);
+  });
+
+  it('asks for steps big enough to notice, feelings as the line and facts that matter', () => {
+    const { system } = lifeConsequencePrompt.render({ ...vars, standings: [maya] });
+    expect(system).toContain('An ordinary choice');
+    expect(system).toContain('3-5');
+    expect(system).toContain('The line is how they feel about the reader');
+    expect(system).toContain('Never errands or logistics');
   });
 
   it('keeps every cache break the usual prompt has', () => {

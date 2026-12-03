@@ -145,7 +145,7 @@ const standingUpdateSchema = z.object({
     .string()
     .nullable()
     .describe(
-      'Where they stand with the reader now, in their terms and under 12 words, lowercase: "still a bit hurt about the party". Null if it reads the same.'
+      'How they feel about the reader now, under 10 words, lowercase, as a friend would describe them: "warming to you again", "still a bit hurt about the party". A feeling, not what they know, and never in their own voice. Null if it reads the same.'
     ),
   memory: z
     .string()
@@ -156,7 +156,7 @@ const standingUpdateSchema = z.object({
   facts: z
     .array(z.string())
     .describe(
-      'What they now know about the reader that they did not before, one short sentence each, at most two: "knows you read the texts". Empty if nothing.'
+      'What they now know about the reader that would matter if it came up later, lowercase, starting with "you": "you read her texts while she slept". Empty if nothing like that.'
     ),
 });
 
@@ -199,13 +199,18 @@ const LIFE_RULES = [
   'stands now. Also record how this choice moved that (standing):',
   '- Only people the choice really reached: they saw it, heard it, were part of it,',
   '  or were talked about in a way they will find out. Nobody else moves.',
-  '- Small steps. A nudge is 1-3; something they will not forget is 5-8; 10 is',
-  '  reserved for a betrayal or a rescue. Most choices move one or two people a',
-  '  little, and that is right.',
+  '- A choice that reaches someone moves them enough to notice. An ordinary choice',
+  '  aimed at them (warm, cold, honest, evasive) is 3-5; something they will',
+  '  remember is 6-8; 10 is a betrayal, a rescue or a confession. A run of warm',
+  '  choices should feel like getting closer, not standing still.',
   '- Closeness, trust and tension move separately: covering for a friend can bring',
   '  you closer and still cost trust if they find out you lied to do it.',
-  '- A fact is something they now know about the reader, not something that',
-  '  happened to them. Only what the choice or the narration established.',
+  '- The line is how they feel about the reader, as a friend would put it:',
+  '  "warming to you again", "relieved you finally said it", "quietly keeping',
+  '  score". Not what they know, not their own words to the reader.',
+  '- A fact is something they now know about the reader that would carry weight if',
+  '  it came up later: a secret, a promise, an admission, a lie they caught, what',
+  '  the reader wants from them. Never errands or logistics; most choices add none.',
   "- Write the line and the memory in the story's own plain words, never numbers.",
   '- Only reference character ids that appear under "How they see the reader".',
 ];

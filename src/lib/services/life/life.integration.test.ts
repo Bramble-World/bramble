@@ -215,7 +215,7 @@ describe('recording a decision', () => {
       .select()
       .from(personFacts)
       .where(eq(personFacts.personId, admin.mayaPersonId));
-    expect(facts.map((f) => f.content)).toEqual(['knows you read the texts']);
+    expect(facts.map((f) => f.content)).toEqual(['you read the texts']);
     expect(facts[0].turnId).toBe(turn.id);
   });
 
@@ -347,7 +347,7 @@ describe('recording a decision', () => {
       .from(personFacts)
       .where(eq(personFacts.personId, admin.mayaPersonId));
     expect(facts).toHaveLength(MAX_FACTS_PER_PERSON);
-    expect(facts.map((f) => f.content)).toContain('knows about the party');
+    expect(facts.map((f) => f.content)).toContain('about the party');
     expect(facts.map((f) => f.content)).not.toContain('old fact 0');
   });
 
