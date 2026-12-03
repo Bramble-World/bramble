@@ -271,8 +271,23 @@ dropped. Only people shown to the model move, never the player's own person, a
 step is clamped to `MAX_STEP`, and every change to a standing is logged with the
 beat that caused it, its deltas being what really moved. `LIFE_STATE=off` gives
 every player exactly the consequence prompt from before life state existed.
+The beat writer reads it too, and the same holds there: a failure reading it
+is logged and the beat is written with the usual prompt, so life state never
+costs a player a beat either. It never shows the writer words naming someone the
+reader hasn't met (`withoutUnmet`): standings are written by a step that sees
+the whole timeline, and the beat writer must not get ahead of the playhead.
 Like every story row, life state is the player's alone (§3): it is never read
 into another player's story and never reaches analytics.
+
+**A cast judgment never costs a story anything.** Cast tiers
+(`persons.cast_tier`) are judged after a story has ended and its ending is
+written, by the cast sweep, or once for a current story by
+`judge-current-casts`; never on a request a player waits on. The judgment
+writes only `persons.cast_tier`/`cast_tier_at` and the session's `cast_*`
+columns, never the ending, the timeline or a turn. A failure is logged as
+`cast_judge_failed` (ids and codes only), counted against `CAST_MAX_ATTEMPTS`
+and dropped. A tier is never lowered by a judgment; only the main cast's cap
+(`MAIN_CAST_MAX`) moves someone down, to supporting.
 
 ---
 

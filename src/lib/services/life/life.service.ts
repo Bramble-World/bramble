@@ -1,7 +1,12 @@
 import { and, desc, eq, inArray, notInArray, sql } from 'drizzle-orm';
 import { db } from '@/index';
 import { env } from '@/env';
-import { personFacts, personStandingChanges, personStandings } from '@/db/schema/tables';
+import {
+  characters,
+  personFacts,
+  personStandingChanges,
+  personStandings,
+} from '@/db/schema/tables';
 import type { Executor } from '../executor';
 import * as userReader from '../users/users.reader';
 import type { StorylineContext } from '../generation/generation.types';
@@ -15,14 +20,17 @@ import {
   newFacts,
   type Standing,
 } from '@/lib/life/standing';
+import { failureCode, unmetNames, withoutUnmet } from '@/lib/life/shown';
 
 /**
  * Life state: how each person in a player's life sees them, kept per person.
  *
- * Unit 1 of the life build only records it. The consequence step is shown each
- * person's standing and returns small changes, which land here after the
- * story's own consequences have committed, in a transaction of their own: a
- * failure here is logged and dropped, and never costs the story anything.
+ * The consequence step is shown each person's standing and returns small
+ * changes, which land here after the story's own consequences have committed,
+ * in a transaction of their own: a failure here is logged and dropped, and
+ * never costs the story anything. The beat writer is shown the standings already
+ * recorded for the people on the page (`standingsForBeat`), so people act on
+ * them; reading them never costs a beat either.
  */
 
 export type LifeStateRollout = 'admins' | 'on' | 'off';
@@ -35,6 +43,16 @@ export async function recordsLifeState(
   if (rollout === 'off') return false;
   if (rollout === 'on') return true;
   return userReader.isAdmin(userId);
+}
+
+/** `recordsLifeState` for a caller that already knows whether the player is an admin. */
+export function lifeStateCovers(
+  isAdmin: boolean,
+  rollout: LifeStateRollout = env.LIFE_STATE
+): boolean {
+  if (rollout === 'off') return false;
+  if (rollout === 'on') return true;
+  return isAdmin;
 }
 
 /** One person, as the consequence step is shown them. */
@@ -93,6 +111,72 @@ export async function standingsFor(
         .slice(0, FACTS_IN_PROMPT)
         .map((f) => f.content),
     };
+  });
+}
+
+/** A recorded standing, by person: what the beat writer is built from. */
+export type RecordedStanding = Omit<StandingView, 'characterId' | 'name'>;
+
+/**
+ * The standings recorded for anyone cast in a storyline, by person, with
+ * their newest few facts. Only the ids it needs, so it can be read alongside
+ * the story's context rather than after it.
+ */
+export async function recordedStandingsIn(
+  userId: string,
+  storylineId: string,
+  executor: Executor = db
+): Promise<Map<string, RecordedStanding>> {
+  const cast = executor
+    .select({ personId: characters.personId })
+    .from(characters)
+    .where(eq(characters.storylineId, storylineId));
+  const [rows, facts] = await Promise.all([
+    executor
+      .select()
+      .from(personStandings)
+      .where(and(eq(personStandings.userId, userId), inArray(personStandings.personId, cast))),
+    executor
+      .select({ personId: personFacts.personId, content: personFacts.content })
+      .from(personFacts)
+      .where(and(eq(personFacts.userId, userId), inArray(personFacts.personId, cast)))
+      .orderBy(desc(personFacts.createdAt), desc(personFacts.id)),
+  ]);
+  return new Map(
+    rows.map((row) => [
+      row.personId,
+      {
+        personId: row.personId,
+        standing: { closeness: row.closeness, trust: row.trust, tension: row.tension },
+        line: row.line,
+        memory: row.memory,
+        facts: facts
+          .filter((f) => f.personId === row.personId)
+          .slice(0, FACTS_IN_PROMPT)
+          .map((f) => f.content),
+      },
+    ])
+  );
+}
+
+/**
+ * What the beat writer is shown: everyone on the page (`met`) whom the player
+ * has already affected, as they stand. People still at their baseline are left
+ * out, since the cast already says what they are to the player. The consequence
+ * step sees the whole story, so any line, memory or fact naming someone in it
+ * the reader hasn't met is dropped (`withoutUnmet`); the rest is kept.
+ */
+export function standingsForBeat(
+  recorded: Map<string, RecordedStanding>,
+  met: StorylineContext['characters'],
+  everyone: StorylineContext['characters']
+): StandingView[] {
+  const unmet = unmetNames(everyone, met);
+  return met.flatMap((character) => {
+    if (character.isSelf) return [];
+    const row = recorded.get(character.personId);
+    if (!row) return [];
+    return [withoutUnmet({ ...row, characterId: character.id, name: character.name }, unmet)];
   });
 }
 
@@ -256,7 +340,22 @@ export function logLifeStateFailure(turnId: string, error: unknown): void {
     JSON.stringify({
       event: 'life_state_failed',
       turnId,
-      as: (error as { code?: string })?.code ?? 'unknown',
+      as: failureCode(error),
+    })
+  );
+}
+
+/**
+ * Reading life state for a beat failed, and the beat was written without it.
+ * The session's id and the error's code only, as above.
+ */
+export function logLifeStateReadFailure(sessionId: string, error: unknown): void {
+  console.warn(
+    JSON.stringify({
+      event: 'life_state_failed',
+      stage: 'turn',
+      sessionId,
+      as: failureCode(error),
     })
   );
 }

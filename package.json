@@ -16,6 +16,7 @@
     "sweep:guests": "doppler run -- tsx src/sweeps/guest-sweep.ts",
     "sweep:push": "doppler run -- tsx src/sweeps/push-sweep.ts",
     "sweep:endings": "doppler run -- tsx src/sweeps/ending-sweep.ts",
+    "sweep:casts": "doppler run -- tsx src/sweeps/cast-sweep.ts",
     "build": "next build",
     "build:server": "node scripts/build-server.mjs",
     "promote": "node scripts/promote.mjs",

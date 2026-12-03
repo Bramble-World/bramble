@@ -141,8 +141,12 @@ export async function generateTurn(
   // The first beat of a story begun from an ending is free — autoplay never
   // spends battery the reader didn't choose to spend — but it still waits for
   // battery like any other: the check above stands, only the count skips it.
-  const { guestBeat } = await assertMayPlay(userId);
+  const { guestBeat, isAdmin } = await assertMayPlay(userId);
 
+  // Life state read alongside the story's context, not after it: whose
+  // standings are recorded in this story, when life state covers this player.
+  // A failure is logged and read as none (`turnStandings`).
+  const recorded = readRecordedStandings(userId, sessionId, session.storylineId, isAdmin);
   const [storyline, sessionContext, isNextStory] = await Promise.all([
     assembleStorylineContext(userId, session.storylineId),
     assembleSessionContext(userId, sessionId),
@@ -183,9 +187,13 @@ export async function generateTurn(
     crossing && !visible.characters.some((c) => c.id === crossing.partner.id)
       ? { ...visible, characters: [...visible.characters, crossing.partner] }
       : visible;
+  // Where the people already on the page stand with the reader, when life
+  // state covers them; otherwise, or if it can't be read, the usual prompt.
+  const standings = turnStandings(await recorded, sessionId, cast, storyline);
   const vars = {
     storyline: cast,
     session: sessionContext,
+    ...(standings ? { standings } : {}),
     beyondScript,
     phase,
     beatsToEnding: deps.endings === false ? null : beatsToEnding(beat, bounds),
@@ -628,6 +636,49 @@ async function workOutConsequences(
   }
 
   return settled;
+}
+
+/**
+ * The standings recorded in this story, read when life state covers the
+ * player; null when it doesn't or the read failed (logged). Never throws, so
+ * it can run alongside the story's context and be awaited later.
+ */
+async function readRecordedStandings(
+  userId: string,
+  sessionId: string,
+  storylineId: string,
+  isAdmin: boolean
+): Promise<Map<string, life.RecordedStanding> | null> {
+  try {
+    if (!life.lifeStateCovers(isAdmin)) return null;
+    return await life.recordedStandingsIn(userId, storylineId);
+  } catch (error) {
+    life.logLifeStateReadFailure(sessionId, error);
+    return null;
+  }
+}
+
+/**
+ * The standings shown to the beat writer: people on the page (`cast`) whom
+ * the reader has already affected, without anything naming someone they
+ * haven't met (`standingsForBeat`). Undefined when there are none, life state
+ * is off for this player, or it couldn't be read: never a reason not to write
+ * the beat.
+ */
+function turnStandings(
+  recorded: Map<string, life.RecordedStanding> | null,
+  sessionId: string,
+  cast: StorylineContext,
+  storyline: StorylineContext
+): life.StandingView[] | undefined {
+  if (!recorded || recorded.size === 0) return undefined;
+  try {
+    const shown = life.standingsForBeat(recorded, cast.characters, storyline.characters);
+    return shown.length > 0 ? shown : undefined;
+  } catch (error) {
+    life.logLifeStateReadFailure(sessionId, error);
+    return undefined;
+  }
 }
 
 /** The standings shown to the consequence step, or undefined when life state is off for this player or can't be read. */

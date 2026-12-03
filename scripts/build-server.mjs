@@ -25,6 +25,7 @@ const ENTRIES = {
   'src/sweeps/guest-sweep.ts': `${OUT}/sweeps/guest-sweep.js`,
   'src/sweeps/push-sweep.ts': `${OUT}/sweeps/push-sweep.js`,
   'src/sweeps/ending-sweep.ts': `${OUT}/sweeps/ending-sweep.js`,
+  'src/sweeps/cast-sweep.ts': `${OUT}/sweeps/cast-sweep.js`,
   'src/sweeps/reply-sweep.ts': `${OUT}/sweeps/reply-sweep.js`,
   'src/sweeps/duet-premise-sweep.ts': `${OUT}/sweeps/duet-premise-sweep.js`,
   'src/db/migrate.ts': `${OUT}/db/migrate.js`,
@@ -32,6 +33,7 @@ const ENTRIES = {
   'src/scripts/send-test-push.ts': `${OUT}/scripts/send-test-push.js`,
   'src/scripts/review-reports.ts': `${OUT}/scripts/review-reports.js`,
   'src/scripts/show-life.ts': `${OUT}/scripts/show-life.js`,
+  'src/scripts/judge-current-casts.ts': `${OUT}/scripts/judge-current-casts.js`,
   'src/scripts/play-through.ts': `${OUT}/scripts/play-through.js`,
 };
 
