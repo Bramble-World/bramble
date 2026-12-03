@@ -1,4 +1,4 @@
-import { claimNextRecast, RECAST_LEASE_MS, runRecast } from '@/lib/services/life/recast.service';
+import { claimNextRecast, RECAST_RUN_MS, runRecast } from '@/lib/services/life/recast.service';
 
 /**
  * A worker lane that recasts next stories with players' own people, beside the
@@ -37,8 +37,9 @@ export async function recastLane(id: number, control: Control, log: Log): Promis
     }
 
     const startedAt = Date.now();
-    // Inside the lease, so a stopped run is recorded before another worker may take the row.
-    const signal = AbortSignal.timeout(RECAST_LEASE_MS - 30_000);
+    // Past the worst case, and inside the lease, so a stopped run is recorded
+    // (as a timeout) before another worker may take the row.
+    const signal = AbortSignal.timeout(RECAST_RUN_MS);
     try {
       const outcome = await runRecast(claim, { signal });
       log('recast_finished', {

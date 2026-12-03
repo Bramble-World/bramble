@@ -11,8 +11,7 @@ import {
   storyTemplates,
   users,
 } from '@/db/schema/tables';
-import { mentionsName } from '@/lib/life/recast';
-import { templateText } from '@/lib/pool/template';
+import { namedIn } from '@/lib/life/recast';
 import type { Executor } from '../executor';
 import { track } from '@/lib/analytics/analytics';
 import { withIosClient } from '@/lib/analytics/client-context';
@@ -593,8 +592,7 @@ async function deleteRecastsInvolving(
     .filter(
       (row) =>
         (row.assignments ?? []).some((id) => id !== null && ids.has(id)) ||
-        (row.content !== null &&
-          people.some((p) => mentionsName(templateText(row.content!), p.name)))
+        (row.content !== null && people.some((p) => namedIn(row.content!, p.name)))
     )
     .map((row) => row.id);
   if (involved.length) await tx.delete(storyRecasts).where(inArray(storyRecasts.id, involved));

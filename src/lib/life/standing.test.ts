@@ -161,7 +161,10 @@ describe('relationshipKind', () => {
     expect(relationshipKind('my girlfriend')).toBe('partner');
     expect(relationshipKind('your wife')).toBe('partner');
     expect(relationshipKind('your partner')).toBe('partner');
-    expect(relationshipKind('your lab partner, and your crush')).toBeNull();
+    expect(relationshipKind('your lab partner, and your crush')).toBe('crush');
+    expect(relationshipKind('your lab partner')).toBeNull();
+    expect(relationshipKind('your best friend/roommate')).toBe('best_friend');
+    expect(relationshipKind('your friend, your ex')).toBe('ex');
     expect(relationshipKind('your best friend since fourth grade')).toBe('best_friend');
     expect(relationshipKind('your friend in the group chat')).toBe('friend');
     expect(relationshipKind('your new coworker')).toBeNull();

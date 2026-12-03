@@ -57,8 +57,14 @@ import { judgeCast } from './cast.service';
  * every attempt failing, with the switch off, or while the breaker is open.
  */
 
-/** A claim older than this belongs to a worker that died. Past every call's deadline. */
-export const RECAST_LEASE_MS = 5 * 60_000;
+/**
+ * How long one run may take, at worst: the first attempt's cast judgment (20 s)
+ * and two model calls, each tried twice when transient (4 × 75 s). The lane
+ * stops a run past it, and records it as a `timeout`.
+ */
+export const RECAST_RUN_MS = 330_000;
+/** A claim older than this belongs to a worker that died: past any run, with room for bookkeeping. */
+export const RECAST_LEASE_MS = 6 * 60_000;
 /** Each model call's deadline. */
 const RECAST_DEADLINE_MS = 75_000;
 /** People the model is shown, at most: the main cast and the supporting cast worth a role. */
@@ -641,10 +647,12 @@ export async function runRecast(
     });
     return written ? 'ready' : 'gone';
   } catch (error) {
+    // Our own lane stopping a run past `RECAST_RUN_MS` is a timeout, as the
+    // provider taking too long is.
     const reason: Reason =
       error instanceof RecastProblem
         ? error.reason
-        : error instanceof GenerationTimeoutError
+        : error instanceof GenerationTimeoutError || deps.signal?.aborted
           ? 'timeout'
           : 'provider';
     // Only the provider failing counts against the breaker, once per attempt:

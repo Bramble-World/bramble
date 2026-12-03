@@ -405,7 +405,8 @@ The worker runs two recast lanes beside the import and pool lanes
 the player's own people (`src/lib/services/life/recast.service.ts`) for the
 players `RECAST` and `LIFE_STATE` both cover. Each `story_recasts` row is the
 job: a lane polls every 2 s, claims the oldest due row (`for update skip
-locked`), and takes back one whose worker died once its 5-minute lease lapses,
+locked`), and takes back one whose worker died once its 6-minute lease lapses
+(a run is stopped at 330 s and recorded as a `timeout`),
 so there is no separate sweep. Failures back off 15 s, 1 min, then 5 min, up to
 5 attempts. Players wait on "finding your next story…" for at most 90 s, then
 get the plain story.

@@ -257,6 +257,22 @@ describe('problemsWith', () => {
     );
   });
 
+  it('finds a lowercase name left in the hook or the opening lines', () => {
+    const full = structuredClone(source);
+    full.cast[0] = { ...full.cast[0], name: 'Priya Shah' };
+    const remnant = structuredClone(recastAsNessa);
+    remnant.openingLines = ['nessa still has your key.', 'shah never gave it back.', 'tonight.'];
+    expect(problemsWith(full, remnant, ['p-nessa', null], [nessa]).join(' ')).toMatch(
+      /remove every "Shah"/
+    );
+
+    const uncast = structuredClone(recastAsNessa);
+    uncast.hook = 'a spare key, and ivo asking why.';
+    expect(problemsWith(source, uncast, ['p-nessa', null], [nessa, ivo]).join(' ')).toMatch(
+      /Ivo has no role/
+    );
+  });
+
   it('lets a namesake keep the name', () => {
     const maya: CastPerson = { ...nessa, personId: 'p-priya', name: 'Priya' };
     expect(problemsWith(source, source, ['p-priya', null], [maya])).toEqual([]);

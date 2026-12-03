@@ -152,6 +152,17 @@ export function mentionsName(text: string, name: string): boolean {
   ).test(text);
 }
 
+/**
+ * Whether a name appears anywhere a player reads in a template: as a name in
+ * the story's text (`mentionsName`), and in any case in the hook and opening
+ * lines, which are written all lowercase.
+ */
+export function namedIn(template: StoryTemplate, name: string): boolean {
+  const lowercase = [template.hook, ...template.openingLines].join('\n');
+  const rest = templateText({ ...template, hook: '', openingLines: [] });
+  return mentionsName(rest, name) || mentions(lowercase, name);
+}
+
 /** A name and, for a name of several words, each of its words: what a remnant could be. */
 function nameParts(name: string): string[] {
   const words = name
@@ -263,7 +274,7 @@ export function problemsWith(
         nameParts(name).some((p) => p.toLowerCase() === part.toLowerCase())
       );
       if (stillSomeone || ROLE_WORDS.has(part.toLowerCase())) continue;
-      if (mentionsName(templateText(recast), part)) {
+      if (namedIn(recast, part)) {
         problems.push(`${original.name} was replaced by ${person.name}: remove every "${part}".`);
       }
     }
@@ -275,7 +286,7 @@ export function problemsWith(
   for (const person of people) {
     if (cast.has(person.personId)) continue;
     const namesARole = finalNames.some((name) => nameWords(name)[0] === nameWords(person.name)[0]);
-    if (!namesARole && mentionsName(templateText(recast), person.name)) {
+    if (!namesARole && namedIn(recast, person.name)) {
       problems.push(`${person.name} has no role in this story: remove every "${person.name}".`);
     }
   }

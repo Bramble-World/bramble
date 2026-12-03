@@ -296,6 +296,16 @@ describe('recasting the next story', () => {
     expect(next?.title).toBe(STORY.title);
   });
 
+  it('records a run the lane stopped as a timeout', async () => {
+    const me = await player('stopped');
+    await nextStoryFor(me.userId, me.sessionId);
+    const claim = (await claimNextRecast())!;
+    expect(
+      await runRecast(claim, { generator: fake, safety: pass, signal: AbortSignal.abort() })
+    ).toBe('retrying');
+    expect((await recastFor(me.sessionId, templateId))!.reason).toBe('timeout');
+  });
+
   it('offers the plain story once the wait is over, and never the late recast', async () => {
     const me = await player('budget');
     await nextStoryFor(me.userId, me.sessionId);

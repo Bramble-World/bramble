@@ -106,7 +106,22 @@ export const NEUTRAL: Standing = { closeness: 40, trust: 50, tension: 25 };
  */
 export function relationshipKind(relationshipType: string | null | undefined): string | null {
   if (!relationshipType) return null;
-  const phrase = relationshipType.toLowerCase().replace(/’/g, "'").trim();
+  // "your lab partner, and your crush", "your best friend/roommate": each
+  // clause read on its own. History wins wherever it is ("your friend, your
+  // ex" is an ex); otherwise the first clause that names a kind.
+  const kinds = relationshipType
+    .toLowerCase()
+    .replace(/’/g, "'")
+    .split(/,|\/|\s+and\s+/)
+    .map(clauseKind);
+  if (kinds.includes('ex')) return 'ex';
+  return kinds.find((kind) => kind !== null) ?? null;
+}
+
+/** One clause of a relationship phrase, read from its head noun. */
+function clauseKind(clause: string): string | null {
+  const phrase = clause.trim();
+  if (!phrase) return null;
   // "ex-boyfriend", "your ex-friend": history first, whatever follows.
   if (/^((your|my|an?|the)\s+)?ex(\s|-|$)/.test(phrase)) return 'ex';
   // "your best friend since fourth grade": the head, before what qualifies it.

@@ -294,9 +294,11 @@ with the player's own people (`story_recasts`, `src/lib/services/life/recast.ser
 runs on the worker, never on a request. A read waits on it (`nextStatus:
 preparing`) for at most `RECAST_WAIT_MS` (90 s) from when it was asked for;
 after that, or when every attempt has failed, the switch is off or the breaker
-is open, the plain story is offered, and a recast that finishes late is never
-used (the worker only writes `ready` over its own `running` row; an expired row
-stays expired). Starting a story never waits on one. A recast only ever gives a
+is open, the plain story is offered. Once a read has shown the plain story (it
+expired the recast), that recast is never used: the worker only writes `ready`
+over its own `running` claim, and an expired row stays expired. A recast that
+nobody read during the 90 s (the player wasn't looking) is still used when it's
+ready: no card showed anything else. Starting a story never waits on one. A recast only ever gives a
 role to the player's own persons, never `is_self` (`copyTemplate` re-reads them
 under the player's id), and the recast story is only ever copied for that
 player (§3). In a story for two, only roles unique to this player's side are

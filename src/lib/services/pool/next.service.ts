@@ -146,10 +146,13 @@ async function choose(tx: Executor, userId: string, lastAuthor: string | null) {
     .limit(mainCast.length ? FIT_CANDIDATES : 1);
   if (!mainCast.length) return rows[0]?.id ?? null;
 
-  // Fit only reorders within the origin that comes first (players' stories
-  // before the team's seeds): a fitting seed never jumps a player's story.
+  // Fit only reorders within the group the usual order puts first: players'
+  // stories from answers (`reborn`) before everything else (seeds, reddit),
+  // so a fitting seed never jumps a player's story, and seeds and reddit
+  // stories are weighed together, as the usual order treats them.
+  const leadIsReborn = rows[0]?.origin === 'reborn';
   let best: { id: string; score: number } | null = null;
-  for (const row of rows.filter((r) => r.origin === rows[0]?.origin)) {
+  for (const row of rows.filter((r) => (r.origin === 'reborn') === leadIsReborn)) {
     const parsed = storyTemplateSchema.safeParse(row.content);
     const score = parsed.success ? fitScore(parsed.data, mainCast) : -1;
     if (!best || score > best.score) best = { id: row.id, score };
@@ -336,14 +339,18 @@ async function offer(
       let recast = waitForOwn
         ? await enqueueRecast(userId, sessionId, template.id)
         : await recastFor(sessionId, template.id);
-      if (recast && worthWaitingFor(recast) && waitForOwn) return holding;
+      // Ready between the two reads above: it's the card.
+      if (recast?.status === 'ready') shown = recast;
+      else if (recast && worthWaitingFor(recast) && waitForOwn) return holding;
 
       // Whether this read is the first to show a card for it: the wait just ran
       // out, or the recast gave up while it was still being waited for. Only
       // then may another recast story take its place; after that the card the
       // reader has seen stays put.
       let firstCard = false;
-      if (recast && (recast.status === 'pending' || recast.status === 'running')) {
+      if (shown) {
+        // Nothing to give up: the recast is the card.
+      } else if (recast && (recast.status === 'pending' || recast.status === 'running')) {
         if (await expireRecast(recast.id)) {
           firstCard = true;
         } else {
@@ -374,6 +381,18 @@ async function offer(
           if (moved) {
             template = swapped;
             shown = other;
+          } else {
+            // Another read moved the card first: offer what it chose, not the
+            // story this read started from.
+            const [current] = await db
+              .select({ next: storylineSessions.nextTemplateId })
+              .from(storylineSessions)
+              .where(eq(storylineSessions.id, sessionId));
+            const theirs = current?.next ? await templateIfReady(db, current.next) : null;
+            if (theirs) {
+              template = theirs;
+              shown = await readyRecast(db, userId, sessionId, theirs.id);
+            }
           }
         }
       }
