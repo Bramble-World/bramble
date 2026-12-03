@@ -1,9 +1,19 @@
 import { linkKey, linkStore, once, type LinkStore } from './link-once';
 import { fitSituation, type FitNote } from '@/lib/chatgpt/fit';
-import { and, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, eq, gt, gte, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { env } from '@/env';
 import { db } from '@/index';
-import { characters, persons, storylines, storyTemplates, users } from '@/db/schema/tables';
+import {
+  characters,
+  persons,
+  storyRecasts,
+  storylines,
+  storyTemplates,
+  users,
+} from '@/db/schema/tables';
+import { mentionsName } from '@/lib/life/recast';
+import { templateText } from '@/lib/pool/template';
+import type { Executor } from '../executor';
 import { track } from '@/lib/analytics/analytics';
 import { withIosClient } from '@/lib/analytics/client-context';
 import { getGenerator, type Generator } from '@/lib/ai';
@@ -511,6 +521,24 @@ export async function deleteStory(userId: string, storyId: string): Promise<bool
         .from(characters)
         .innerJoin(persons, eq(persons.id, characters.personId))
         .where(and(inArray(characters.storylineId, copyIds), eq(persons.isSelf, false)));
+
+      // Next stories recast with the people this story brought in (made when
+      // it was copied, not someone the player already had) go with it, before
+      // or after they were started: a recast is a copy of their real names.
+      const added = await tx
+        .select({ personId: persons.id, name: persons.name })
+        .from(characters)
+        .innerJoin(persons, eq(persons.id, characters.personId))
+        .innerJoin(storylines, eq(storylines.id, characters.storylineId))
+        .where(
+          and(
+            inArray(characters.storylineId, copyIds),
+            eq(persons.isSelf, false),
+            gte(persons.createdAt, storylines.createdAt)
+          )
+        );
+      await deleteRecastsInvolving(tx, userId, added);
+
       // Cascades to sessions, turns, characters, events and context.
       await tx.delete(storylines).where(inArray(storylines.id, copyIds));
       const castIds = [...new Set(cast.map((c) => c.personId))];
@@ -540,6 +568,36 @@ export async function deleteStory(userId: string, storyId: string): Promise<bool
     }
     return true;
   });
+}
+
+/**
+ * Deletes the player's recasts whose roles went to any of `people`, or whose
+ * story names any of them. Ids and names never leave this function.
+ */
+async function deleteRecastsInvolving(
+  tx: Executor,
+  userId: string,
+  people: { personId: string; name: string }[]
+): Promise<void> {
+  if (!people.length) return;
+  const ids = new Set(people.map((p) => p.personId));
+  const rows = await tx
+    .select({
+      id: storyRecasts.id,
+      assignments: storyRecasts.assignments,
+      content: storyRecasts.content,
+    })
+    .from(storyRecasts)
+    .where(eq(storyRecasts.userId, userId));
+  const involved = rows
+    .filter(
+      (row) =>
+        (row.assignments ?? []).some((id) => id !== null && ids.has(id)) ||
+        (row.content !== null &&
+          people.some((p) => mentionsName(templateText(row.content!), p.name)))
+    )
+    .map((row) => row.id);
+  if (involved.length) await tx.delete(storyRecasts).where(inArray(storyRecasts.id, involved));
 }
 
 /**

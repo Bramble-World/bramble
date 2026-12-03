@@ -45,8 +45,15 @@ describe('the recast prompt', () => {
 
   it('lists the problems only on the second try', () => {
     expect(recastPrompt.render(vars).prompt).not.toContain('Fix these');
-    const { prompt } = recastPrompt.render({ ...vars, problems: ['remove every "Priya"'] });
+    const { prompt } = recastPrompt.render({
+      ...vars,
+      problems: ['remove every "Priya"'],
+      previous: '{"story":{"background":["Priya still has a key."]}}',
+    });
     expect(prompt).toContain('## Fix these in your last version\n- remove every "Priya"');
+    expect(prompt).toContain(
+      '## Your last version\n{"story":{"background":["Priya still has a key."]}}'
+    );
   });
 
   it('parses a recast with a person or nobody per role', () => {

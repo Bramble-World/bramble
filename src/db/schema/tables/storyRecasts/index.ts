@@ -89,6 +89,7 @@ export const storyRecasts = pgTable(
   (table) => [
     uniqueIndex('idx_story_recasts_session_template').on(table.sessionId, table.templateId),
     index('idx_story_recasts_user').on(table.userId),
+    index('idx_story_recasts_template').on(table.templateId),
     index('idx_story_recasts_claimable')
       .on(table.createdAt)
       .where(sql`${table.status} in ('pending', 'running')`),

@@ -25,9 +25,9 @@ import {
   anotherReadyRecast,
   castPeople,
   enqueueRecast,
-  everyone,
   expireRecast,
   markRecastUsed,
+  matchablePeople,
   readyRecast,
   recastFor,
   recastsFor,
@@ -119,12 +119,17 @@ async function choose(tx: Executor, userId: string, lastAuthor: string | null) {
 
   // With a main cast to bring back, the stories whose roles fit them come
   // first (`fitScore`): a handful of candidates in the usual order, the best
-  // fit of them, ties kept in that order. Without one, the usual pick.
+  // fit of those of the leading origin, ties kept in that order. Without one,
+  // the usual pick.
   const mainCast = (await recastsFor(userId))
     ? (await castPeople(tx, userId)).filter((p) => p.tier === 'main')
     : [];
   const rows = await tx
-    .select({ id: storyTemplates.id, content: storyTemplates.content })
+    .select({
+      id: storyTemplates.id,
+      origin: storyTemplates.origin,
+      content: storyTemplates.content,
+    })
     .from(storyTemplates)
     .where(
       sql`"story_templates"."status" = 'ready'
@@ -141,8 +146,10 @@ async function choose(tx: Executor, userId: string, lastAuthor: string | null) {
     .limit(mainCast.length ? FIT_CANDIDATES : 1);
   if (!mainCast.length) return rows[0]?.id ?? null;
 
+  // Fit only reorders within the origin that comes first (players' stories
+  // before the team's seeds): a fitting seed never jumps a player's story.
   let best: { id: string; score: number } | null = null;
-  for (const row of rows) {
+  for (const row of rows.filter((r) => r.origin === rows[0]?.origin)) {
     const parsed = storyTemplateSchema.safeParse(row.content);
     const score = parsed.success ? fitScore(parsed.data, mainCast) : -1;
     if (!best || score > best.score) best = { id: row.id, score };
@@ -196,30 +203,10 @@ async function ownFromChatGPTWorthWaitingFor(userId: string): Promise<boolean> {
   return row !== undefined;
 }
 
-/**
- * The status beside `nextStoryFor`'s answer for an ended session. `preparing`
- * also while the next story is being recast with the reader's own people, for
- * up to `RECAST_WAIT_MS` (`worthWaitingFor`).
- */
-export async function nextStatusFor(
-  userId: string,
-  next: NextStory | null,
-  sessionId?: string
-): Promise<NextStatus> {
+/** The status beside `nextStoryFor`'s answer for an ended session. */
+export async function nextStatusFor(userId: string, next: NextStory | null): Promise<NextStatus> {
   if (next) return 'ready';
-  if (sessionId && (await recastBeingWritten(sessionId))) return 'preparing';
   return (await ownFromChatGPTInProgress(userId)) ? 'preparing' : 'none';
-}
-
-/** Whether this session's next story is being recast, and still worth waiting for. */
-async function recastBeingWritten(sessionId: string): Promise<boolean> {
-  const [row] = await db
-    .select({ next: storylineSessions.nextTemplateId })
-    .from(storylineSessions)
-    .where(eq(storylineSessions.id, sessionId));
-  if (!row?.next) return false;
-  const recast = await recastFor(sessionId, row.next);
-  return recast !== null && worthWaitingFor(recast);
 }
 
 async function templateIfReady(tx: Executor, templateId: string) {
@@ -274,8 +261,25 @@ async function offeredAfter(
   sessionId: string,
   { waitForOwn }: { waitForOwn: boolean }
 ): Promise<NextStory | null> {
+  return (await offer(userId, sessionId, { waitForOwn })).next;
+}
+
+/**
+ * The next story and its status from one decision, so the two never disagree
+ * (at the edge of a wait, `next` null and `nextStatus` `ready`, say).
+ * `holding`: nothing is offered because something is being written that's
+ * worth waiting for (their ChatGPT story, or this story recast with their
+ * people), which is `preparing`.
+ */
+async function offer(
+  userId: string,
+  sessionId: string,
+  { waitForOwn }: { waitForOwn: boolean }
+): Promise<{ next: NextStory | null; holding: boolean }> {
+  const nothing = { next: null, holding: false };
+  const holding = { next: null, holding: true };
   const session = await sessions.getSession(userId, sessionId);
-  if (!session.endedAt) return null;
+  if (!session.endedAt) return nothing;
 
   const [row] = await db
     .select({ next: storylineSessions.nextTemplateId })
@@ -289,17 +293,33 @@ async function offeredAfter(
     // A story they asked ChatGPT for, written since the card was chosen, takes
     // its place: it's the one they're waiting for.
     if (template && ownReady) template = null;
-    if (waitForOwn && !ownReady && (await ownFromChatGPTWorthWaitingFor(userId))) return null;
+    if (waitForOwn && !ownReady && (await ownFromChatGPTWorthWaitingFor(userId))) return holding;
   }
   if (!template) {
     const chosen = await choose(db, userId, await authorOf(db, session.storylineId));
-    if (!chosen) return null;
-    await db
+    if (!chosen) return nothing;
+    // Only over what this read saw: two reads choosing at once keep the first
+    // one's pick, and ask for one recast, not two.
+    const [set] = await db
       .update(storylineSessions)
       .set({ nextTemplateId: chosen })
-      .where(eq(storylineSessions.id, sessionId));
-    template = await templateIfReady(db, chosen);
-    if (!template) return null;
+      .where(
+        and(
+          eq(storylineSessions.id, sessionId),
+          sql`${storylineSessions.nextTemplateId} is not distinct from ${row?.next ?? null}`
+        )
+      )
+      .returning({ next: storylineSessions.nextTemplateId });
+    const settled =
+      set?.next ??
+      (
+        await db
+          .select({ next: storylineSessions.nextTemplateId })
+          .from(storylineSessions)
+          .where(eq(storylineSessions.id, sessionId))
+      )[0]?.next;
+    template = settled ? await templateIfReady(db, settled) : null;
+    if (!template) return nothing;
   }
 
   // Recast with the reader's own people: asked for once, waited for on reads
@@ -309,48 +329,85 @@ async function offeredAfter(
   // people are matched by name when it's copied.
   let content = template.content;
   if (template.origin !== 'chatgpt') {
-    const recast = waitForOwn
-      ? await enqueueRecast(userId, sessionId, template.id)
-      : await recastFor(sessionId, template.id);
-    // Whether this read is the first to show a card for it: the wait just ran
-    // out, or the recast gave up while it was still being waited for. Only
-    // then may another recast story take its place; after that the card the
-    // reader has seen stays put.
-    let firstCard = false;
-    if (recast?.status === 'ready' && recast.content) {
-      content = recast.content;
-    } else if (recast && worthWaitingFor(recast) && waitForOwn) {
-      return null;
-    } else if (recast && (recast.status === 'pending' || recast.status === 'running')) {
-      await expireRecast(recast.id);
-      firstCard = true;
-    } else if (recast && recast.createdAt.getTime() > Date.now() - RECAST_WAIT_MS) {
-      firstCard = recast.status === 'failed' || recast.status === 'skipped';
-    }
-    if (firstCard && waitForOwn && template.origin !== 'duet') {
-      const other = await anotherReadyRecast(userId, template.id);
-      const swapped = other ? await templateIfReady(db, other.templateId) : null;
-      if (other?.content && swapped) {
-        await db
-          .update(storylineSessions)
-          .set({ nextTemplateId: swapped.id })
-          .where(eq(storylineSessions.id, sessionId));
-        template = swapped;
-        content = other.content;
+    // A recast of this story for them that's ready, from any ending (another
+    // story's swap brought it here): what the card shows, and what starts.
+    let shown = await readyRecast(db, userId, sessionId, template.id);
+    if (!shown) {
+      let recast = waitForOwn
+        ? await enqueueRecast(userId, sessionId, template.id)
+        : await recastFor(sessionId, template.id);
+      if (recast && worthWaitingFor(recast) && waitForOwn) return holding;
+
+      // Whether this read is the first to show a card for it: the wait just ran
+      // out, or the recast gave up while it was still being waited for. Only
+      // then may another recast story take its place; after that the card the
+      // reader has seen stays put.
+      let firstCard = false;
+      if (recast && (recast.status === 'pending' || recast.status === 'running')) {
+        if (await expireRecast(recast.id)) {
+          firstCard = true;
+        } else {
+          // It changed under us: ready just now (show it: no card showed the
+          // plain story yet), or given up (the plain story).
+          recast = await recastFor(sessionId, template.id);
+          if (recast?.status === 'ready') shown = recast;
+          else firstCard = true;
+        }
+      } else if (recast && recast.createdAt.getTime() > Date.now() - RECAST_WAIT_MS) {
+        firstCard = recast.status === 'failed' || recast.status === 'skipped';
+      }
+
+      if (!shown && firstCard && waitForOwn && template.origin !== 'duet') {
+        const other = await anotherReadyRecast(userId, template.id);
+        const swapped = other ? await templateIfReady(db, other.templateId) : null;
+        if (other && swapped) {
+          const [moved] = await db
+            .update(storylineSessions)
+            .set({ nextTemplateId: swapped.id })
+            .where(
+              and(
+                eq(storylineSessions.id, sessionId),
+                eq(storylineSessions.nextTemplateId, template.id)
+              )
+            )
+            .returning({ id: storylineSessions.id });
+          if (moved) {
+            template = swapped;
+            shown = other;
+          }
+        }
       }
     }
+    if (shown?.content) content = shown.content;
   }
 
   return {
-    templateId: template.id,
-    origin: template.origin,
-    title: content.title,
-    hook: content.hook,
-    openingLines: content.openingLines,
-    fromPool: template.origin === 'reborn' || template.origin === 'reddit',
-    fromChatGPT: template.origin === 'chatgpt',
-    withPartner: template.origin === 'duet' ? await partnerNameFor(template.id) : null,
+    holding: false,
+    next: {
+      templateId: template.id,
+      origin: template.origin,
+      title: content.title,
+      hook: content.hook,
+      openingLines: content.openingLines,
+      fromPool: template.origin === 'reborn' || template.origin === 'reddit',
+      fromChatGPT: template.origin === 'chatgpt',
+      withPartner: template.origin === 'duet' ? await partnerNameFor(template.id) : null,
+    },
   };
+}
+
+/**
+ * The next story after an ended session and its status, from one decision:
+ * what every session response carries. Null and null while it's going.
+ */
+export async function nextStoryAndStatus(
+  userId: string,
+  sessionId: string
+): Promise<{ next: NextStory | null; nextStatus: NextStatus }> {
+  const { next, holding } = await offer(userId, sessionId, { waitForOwn: true });
+  if (next) return { next, nextStatus: 'ready' };
+  if (holding) return { next: null, nextStatus: 'preparing' };
+  return { next: null, nextStatus: await nextStatusFor(userId, null) };
 }
 
 /**
@@ -393,7 +450,7 @@ export async function startNextStory(
     const reuse =
       recast?.assignments ??
       (template.origin === 'chatgpt' && (await recastsFor(userId))
-        ? matchByName(template.content.cast, await everyone(tx, userId))
+        ? matchByName(template.content.cast, await matchablePeople(tx, userId))
         : undefined);
     const copied = await copyTemplate(
       tx,

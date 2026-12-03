@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "addbaeb4-bb40-42c8-bd1e-917be57ef168",
+  "id": "b2a56867-954e-42b2-8730-1d682bcc85d5",
   "prevIds": [
     "8be23470-656f-4aa2-9cd9-fc5dd01256c8"
   ],
@@ -5795,6 +5795,27 @@
       "method": "btree",
       "concurrently": false,
       "name": "idx_story_recasts_user",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "story_recasts"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "template_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "idx_story_recasts_template",
       "entityType": "indexes",
       "schema": "public",
       "table": "story_recasts"

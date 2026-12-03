@@ -414,8 +414,11 @@ Logs: `recast_finished` per run (lane, recast id, attempt, outcome, duration),
 `recast_ready`, `recast_repairing`, `recast_failed` (`reason`: `provider`,
 `invalid`, `moderation`, `timeout`), `recast_skipped` (`off`, `breaker`,
 `no_cast`, `no_fit`), `recast_expired` (a player went on with the plain story)
-and `recast_breaker_opened` (more than half of at least 10 attempts failed in 15
-minutes: recasting stops for 10 minutes). Watch the share of `recast_expired`
+(`attempts: 0` means no worker ever claimed it: check the worker) and
+`recast_breaker_opened` (more than half of at least 10 attempts failed at the
+provider in 15 minutes: recasting stops for 10 minutes). In a story for two,
+`crossing_kept_back` counts beats that named someone the player was recast with
+and so stayed on their side. Watch the share of `recast_expired`
 and `recast_failed` against `recast_ready`. `RECAST=off` turns it off without a
 deploy (after the env sync).
 

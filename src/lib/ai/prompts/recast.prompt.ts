@@ -34,6 +34,8 @@ export type RecastVars = {
   fixed: number[];
   /** What was wrong with the last version, when this is the second try. */
   problems?: string[];
+  /** The last version itself, as written (JSON), when this is the second try. */
+  previous?: string;
 };
 
 export const recastOutputSchema = z.object({
@@ -90,7 +92,7 @@ export const recastPrompt: PromptSpec<RecastVars, RecastOutput> = {
   stage: 'pool',
   schema: recastOutputSchema,
 
-  render: ({ story, people, fixed, problems }) => ({
+  render: ({ story, people, fixed, problems, previous }) => ({
     system: [
       "The reader's stories are episodes of one ongoing life, cast like a TV show:",
       'the people they care about come back. Recast this next story with them.',
@@ -135,7 +137,13 @@ export const recastPrompt: PromptSpec<RecastVars, RecastOutput> = {
         ].join('\n')
       ),
       ...(problems?.length
-        ? ['', '## Fix these in your last version', ...problems.map((problem) => `- ${problem}`)]
+        ? [
+            '',
+            ...(previous ? ['## Your last version', previous, ''] : []),
+            '## Fix these in your last version',
+            ...problems.map((problem) => `- ${problem}`),
+            'Write the whole recast again with these fixed, changing nothing else that was right.',
+          ]
         : []),
     ].join('\n'),
   }),

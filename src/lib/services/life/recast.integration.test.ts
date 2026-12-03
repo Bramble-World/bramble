@@ -3,6 +3,8 @@ import { and, eq, inArray, like } from 'drizzle-orm';
 import { db } from '@/index';
 import {
   characters,
+  duetCrossings,
+  storylines as storylinesTable,
   events,
   personRelationships,
   persons,
@@ -23,11 +25,12 @@ import { GenerationTimeoutError } from '@/lib/utils/errors';
 import * as storylinesService from '../storylines/storylines.service';
 import * as sessions from '../sessions/sessions.service';
 import * as timeline from '../timeline/timeline.service';
-import { premiseSlugs } from '../duets/premises.store';
 import { createDuet } from '../duets/duets.service';
+import { deleteStory } from '../chatgpt/chatgpt.service';
+import { duetSideOf, queueCrossings } from '../duets/crossings.service';
 import { createGuest } from '../guests/guests.service';
 import { claimGuest } from '../guests/guests.claim';
-import { nextStatusFor, nextStoryFor, startNextStory } from '../pool/next.service';
+import { nextStoryAndStatus, nextStoryFor, startNextStory } from '../pool/next.service';
 import {
   breakerOpen,
   claimNextRecast,
@@ -52,7 +55,7 @@ const STORY = SEED_STORIES['soft-launch'] as StoryTemplate; // Jayden (ex), Priy
 let fake: FakeGenerator;
 let templateId: string;
 
-type Player = { userId: string; nessa: string; ivo: string; sessionId: string };
+type Player = { userId: string; self: string; nessa: string; ivo: string; sessionId: string };
 
 /** An admin with Nessa (best friend) and Ivo (ex) in their main cast, and a story just ended. */
 async function player(name: string, role: 'admin' | 'player' = 'admin'): Promise<Player> {
@@ -91,6 +94,12 @@ async function player(name: string, role: 'admin' | 'player' = 'admin'): Promise
     memory: 'you signed the lease to stay',
   });
 
+  const sessionId = await endedSession(userId);
+  return { userId, self: self.id, nessa: nessa.id, ivo: ivo.id, sessionId };
+}
+
+/** A story of the player's, just ended, with `next` (by default the test's story) chosen. */
+async function endedSession(userId: string, next: string | null = templateId): Promise<string> {
   const storyline = await storylinesService.createStoryline(userId, {
     title: 'the lease',
     sourceSurface: 'imessage',
@@ -105,9 +114,42 @@ async function player(name: string, role: 'admin' | 'player' = 'admin'): Promise
   const session = await sessions.startSession(userId, storyline.id);
   await db
     .update(storylineSessions)
-    .set({ endedAt: new Date(), nextTemplateId: templateId })
+    .set({ endedAt: new Date(), nextTemplateId: next })
     .where(eq(storylineSessions.id, session.id));
-  return { userId, nessa: nessa.id, ivo: ivo.id, sessionId: session.id };
+  return session.id;
+}
+
+/** Someone else in the player's life, in their main cast unless said otherwise. */
+async function addPerson(
+  me: Player,
+  values: { name: string; pronouns: 'he' | 'she' | 'they'; relationshipType: string },
+  tier: 'main' | 'supporting' | 'extra' | null = 'main'
+): Promise<string> {
+  const [person] = await db
+    .insert(persons)
+    .values({
+      userId: me.userId,
+      name: values.name,
+      pronouns: values.pronouns,
+      castTier: tier,
+      castTierAt: tier ? new Date() : null,
+    })
+    .returning({ id: persons.id });
+  const [a, b] = [me.self, person.id].sort();
+  await db.insert(personRelationships).values({
+    userId: me.userId,
+    personAId: a,
+    personBId: b,
+    relationshipType: values.relationshipType,
+  });
+  return person.id;
+}
+
+/** The test's story with Priya recast as Nessa, everywhere. */
+function recastAsNessaStory(): StoryTemplate {
+  return JSON.parse(
+    JSON.stringify(STORY).replaceAll('Priya', 'Nessa').replaceAll('priya', 'nessa')
+  );
 }
 
 async function runNext(): Promise<string> {
@@ -157,8 +199,10 @@ describe('recasting the next story', () => {
     const me = await player('cast');
 
     // Asked for on the first read, and waited for meanwhile.
-    expect(await nextStoryFor(me.userId, me.sessionId)).toBeNull();
-    expect(await nextStatusFor(me.userId, null, me.sessionId)).toBe('preparing');
+    expect(await nextStoryAndStatus(me.userId, me.sessionId)).toEqual({
+      next: null,
+      nextStatus: 'preparing',
+    });
 
     expect(await runNext()).toBe('ready');
     const next = await nextStoryFor(me.userId, me.sessionId);
@@ -192,6 +236,8 @@ describe('recasting the next story', () => {
       const good = fakeRecast(vars);
       if (vars.problems?.length) {
         expect(vars.problems.join(' ')).toMatch(/Priya/);
+        // The last version itself, so there is something to fix.
+        expect(vars.previous).toContain('Priya still has a key.');
         return good;
       }
       // First try: Nessa cast, but Priya left in the background.
@@ -258,9 +304,9 @@ describe('recasting the next story', () => {
       .set({ createdAt: new Date(Date.now() - 2 * 60_000) })
       .where(eq(storyRecasts.sessionId, me.sessionId));
 
-    const next = await nextStoryFor(me.userId, me.sessionId);
+    const { next, nextStatus } = await nextStoryAndStatus(me.userId, me.sessionId);
     expect(next).toMatchObject({ templateId, title: STORY.title, hook: STORY.hook });
-    expect(await nextStatusFor(me.userId, next, me.sessionId)).toBe('ready');
+    expect(nextStatus).toBe('ready');
     expect((await recastFor(me.sessionId, templateId))!.status).toBe('expired');
     expect(await claimNextRecast()).toBeNull();
 
@@ -268,16 +314,18 @@ describe('recasting the next story', () => {
     expect(cast.map((c) => c.name).sort()).toEqual(['Jayden', 'Priya']);
   });
 
-  it('offers another story already recast for them when the wait runs out, once', async () => {
+  it('offers another story already recast for them when the wait runs out, and keeps it', async () => {
     const me = await player('another');
     const recastStory = { ...STORY, title: 'the other lease' };
     const [other] = await db
       .insert(storyTemplates)
       .values({ origin: 'seed', slug: `${SLUG}-other`, status: 'ready', content: STORY })
       .returning({ id: storyTemplates.id });
+    // Ready from an earlier ending, never started.
+    const earlier = await endedSession(me.userId, other.id);
     await db.insert(storyRecasts).values({
       userId: me.userId,
-      sessionId: me.sessionId,
+      sessionId: earlier,
       templateId: other.id,
       status: 'ready',
       content: recastStory,
@@ -291,12 +339,38 @@ describe('recasting the next story', () => {
 
     const next = await nextStoryFor(me.userId, me.sessionId);
     expect(next).toMatchObject({ templateId: other.id, title: 'the other lease' });
-    // The card stays put on later reads.
-    expect(await nextStoryFor(me.userId, me.sessionId)).toMatchObject({ templateId: other.id });
+    // Later reads keep the same card: nothing new asked for, nothing waited on.
+    for (let read = 0; read < 3; read++) {
+      expect(await nextStoryAndStatus(me.userId, me.sessionId)).toMatchObject({
+        next: { templateId: other.id, title: 'the other lease' },
+        nextStatus: 'ready',
+      });
+    }
+    expect(await recastFor(me.sessionId, other.id)).toBeNull();
+    expect(await claimNextRecast()).toBeNull();
+
+    // Starting copies exactly that version.
     const { session } = await storyCopiedFor(me.userId, me.sessionId);
+    const [copied] = await db
+      .select({ title: storylinesTable.title })
+      .from(storylinesTable)
+      .where(eq(storylinesTable.id, session.storylineId));
+    expect(copied.title).toBe('the other lease');
     const [row] = await db.select().from(storyRecasts).where(eq(storyRecasts.templateId, other.id));
     expect(row.status).toBe('used');
-    expect(session.storylineId).toBeTruthy();
+  });
+
+  it('shows a recast that became ready at the very end of the wait, never the plain story', async () => {
+    const me = await player('edge');
+    await nextStoryFor(me.userId, me.sessionId);
+    expect(await runNext()).toBe('ready');
+    await db
+      .update(storyRecasts)
+      .set({ createdAt: new Date(Date.now() - 2 * 60_000) })
+      .where(eq(storyRecasts.sessionId, me.sessionId));
+    const { next, nextStatus } = await nextStoryAndStatus(me.userId, me.sessionId);
+    expect(nextStatus).toBe('ready');
+    expect(next!.hook).not.toMatch(/priya/i);
   });
 
   it('starts the plain story when started before the recast is ready', async () => {
@@ -354,14 +428,19 @@ describe('recasting the next story', () => {
     expect(await nextStoryFor(me.userId, me.sessionId)).toMatchObject({ title: STORY.title });
   });
 
-  it("in a story for two, never recasts the other player's character", async () => {
+  it('in a story for two, recasts only roles the other side has no part in', async () => {
     const me = await player('duet-a');
     const friend = await player('duet-b');
-    const [slug] = await premiseSlugs(db);
+    const linda = await addPerson(me, {
+      name: 'Linda',
+      pronouns: 'she',
+      relationshipType: 'your mom',
+    });
+    // spring-break: side A has {partner} and Mom; side B has {partner} and Theo.
     const duetId = await db.transaction((tx) =>
       createDuet(
         tx,
-        slug,
+        'spring-break',
         { userId: me.userId, name: 'Sam' },
         { userId: friend.userId, name: 'Jo' }
       )
@@ -370,16 +449,6 @@ describe('recasting the next story', () => {
       .select()
       .from(storyTemplates)
       .where(and(eq(storyTemplates.duetId, duetId), eq(storyTemplates.userId, me.userId)));
-    // The partner and another role both read as a best friend: only the rule
-    // keeps Nessa out of the partner's, so she must take the other.
-    const content = mine.content as StoryTemplate;
-    const partner = content.cast.findIndex((m) => m.name === 'Jo');
-    const other = content.cast.findIndex((_, i) => i !== partner);
-    expect(partner).toBeGreaterThanOrEqual(0);
-    expect(other).toBeGreaterThanOrEqual(0);
-    content.cast[partner] = { ...content.cast[partner], relationshipType: 'your best friend' };
-    content.cast[other] = { ...content.cast[other], relationshipType: 'your best friend' };
-    await db.update(storyTemplates).set({ content }).where(eq(storyTemplates.id, mine.id));
     await db
       .update(storylineSessions)
       .set({ nextTemplateId: mine.id })
@@ -388,14 +457,57 @@ describe('recasting the next story', () => {
     await nextStoryFor(me.userId, me.sessionId);
     expect(await runNext()).toBe('ready');
     const row = (await recastFor(me.sessionId, mine.id))!;
+    const content = mine.content as StoryTemplate;
+    const partner = content.cast.findIndex((m) => m.name === 'Jo');
+    const mom = content.cast.findIndex((m) => m.name === 'Mom');
     expect(row.assignments![partner]).toBeNull();
-    expect(row.assignments![other]).toBe(me.nessa);
+    expect(row.assignments![mom]).toBe(linda);
     expect(row.content!.cast[partner].name).toBe('Jo');
-    expect(row.content!.cast[other].name).toBe('Nessa');
 
-    // Started, it's still linked as their side, with Jo as the partner.
-    const { cast } = await storyCopiedFor(me.userId, me.sessionId);
-    expect(cast.map((c) => c.name)).toEqual(expect.arrayContaining(['Jo', 'Nessa']));
+    // A beat naming Linda never crosses to Jo's side; one without her does.
+    const { session } = await storyCopiedFor(me.userId, me.sessionId);
+    const side = (await duetSideOf(db, session.storylineId))!;
+    await queueCrossings(db, side, [
+      { title: 'A call home', description: 'You told Linda everything about the trip.' },
+      { title: 'The plan', description: 'You booked the cabin without asking.' },
+    ]);
+    const crossed = await db
+      .select({ title: duetCrossings.title, description: duetCrossings.description })
+      .from(duetCrossings)
+      .where(eq(duetCrossings.duetId, duetId));
+    expect(crossed.map((c) => c.title)).toEqual(['The plan']);
+    expect(crossed.map((c) => `${c.title} ${c.description}`).join(' ')).not.toMatch(/Linda/);
+  });
+
+  it('never recasts a story for two whose every role is shared', async () => {
+    const me = await player('duet-shared');
+    const friend = await player('duet-shared-b');
+    let calls = 0;
+    fake.register(recastPrompt, ({ vars }) => {
+      calls += 1;
+      return fakeRecast(vars);
+    });
+    // the-surprise: both sides have {partner} and Jada.
+    const duetId = await db.transaction((tx) =>
+      createDuet(
+        tx,
+        'the-surprise',
+        { userId: me.userId, name: 'Sam' },
+        { userId: friend.userId, name: 'Jo' }
+      )
+    );
+    const [mine] = await db
+      .select()
+      .from(storyTemplates)
+      .where(and(eq(storyTemplates.duetId, duetId), eq(storyTemplates.userId, me.userId)));
+    await db
+      .update(storylineSessions)
+      .set({ nextTemplateId: mine.id })
+      .where(eq(storylineSessions.id, me.sessionId));
+    await nextStoryFor(me.userId, me.sessionId);
+    expect(await runNext()).toBe('skipped');
+    expect((await recastFor(me.sessionId, mine.id))!.reason).toBe('no_fit');
+    expect(calls).toBe(0);
   });
 
   it("matches a ChatGPT story's people to the player's own by name", async () => {
@@ -405,8 +517,14 @@ describe('recasting the next story', () => {
       cast: [
         { ...STORY.cast[1], name: 'Nessa', relationshipType: 'your best friend' },
         { ...STORY.cast[0], name: 'Rafe', relationshipType: 'your coworker' },
+        { ...STORY.cast[0], name: 'Kai', relationshipType: 'your boyfriend', pronouns: 'he' },
       ],
     };
+    const kai = await addPerson(
+      me,
+      { name: 'Kai', pronouns: 'he', relationshipType: 'your boyfriend' },
+      'extra'
+    );
     const [own] = await db
       .insert(storyTemplates)
       .values({ origin: 'chatgpt', userId: me.userId, status: 'ready', content: story })
@@ -421,6 +539,8 @@ describe('recasting the next story', () => {
     const { cast } = await storyCopiedFor(me.userId, me.sessionId);
     expect(cast.find((c) => c.name === 'Nessa')?.personId).toBe(me.nessa);
     expect(cast.find((c) => c.name === 'Rafe')?.personId).not.toBe(me.ivo);
+    // An invented extra from a pool story is never who a ChatGPT story means.
+    expect(cast.find((c) => c.name === 'Kai')?.personId).not.toBe(kai);
   });
 
   it('prefers a pool story whose roles fit the main cast', async () => {
@@ -503,6 +623,97 @@ describe('what a recast keeps', () => {
     } finally {
       await db.delete(users).where(eq(users.id, guestId));
     }
+  });
+
+  it("goes when the ChatGPT story that brought its people in is deleted; the people's other stories stay", async () => {
+    const me = await player('delete');
+    // A ChatGPT story brings in Rafe, a real person, and is played.
+    const chatgptStory: StoryTemplate = {
+      ...STORY,
+      cast: [
+        { ...STORY.cast[1], name: 'Rafe', pronouns: 'he', relationshipType: 'your roommate' },
+        { ...STORY.cast[0], name: 'Dev', relationshipType: 'your coworker' },
+      ],
+    };
+    const [own] = await db
+      .insert(storyTemplates)
+      .values({ origin: 'chatgpt', userId: me.userId, status: 'ready', content: chatgptStory })
+      .returning({ id: storyTemplates.id });
+    const first = await endedSession(me.userId, own.id);
+    const { session: played } = await storyCopiedFor(me.userId, first);
+    const [rafe] = await db
+      .select({ id: persons.id })
+      .from(persons)
+      .innerJoin(characters, eq(characters.personId, persons.id))
+      .where(and(eq(characters.storylineId, played.storylineId), eq(persons.name, 'Rafe')));
+
+    // Rafe is then recast into a pool story that's started, and into another that's ready.
+    const roommate = SEED_STORIES['new-roommate'] as StoryTemplate; // Brooke (roommate), Mom
+    const withRafe: StoryTemplate = JSON.parse(
+      JSON.stringify(roommate).replaceAll('Brooke', 'Rafe').replaceAll('brooke', 'rafe')
+    );
+    withRafe.cast[0] = { ...withRafe.cast[0], pronouns: 'he' };
+    const [pool, later] = await db
+      .insert(storyTemplates)
+      .values([
+        { origin: 'seed', slug: `${SLUG}-roommate`, status: 'ready', content: roommate },
+        { origin: 'seed', slug: `${SLUG}-later`, status: 'ready', content: roommate },
+      ])
+      .returning({ id: storyTemplates.id });
+    const second = await endedSession(me.userId, pool.id);
+    await db.insert(storyRecasts).values({
+      userId: me.userId,
+      sessionId: second,
+      templateId: pool.id,
+      status: 'ready',
+      content: withRafe,
+      assignments: [rafe.id, null],
+    });
+    const { session: recastStory } = await storyCopiedFor(me.userId, second);
+    const third = await endedSession(me.userId, later.id);
+    await db.insert(storyRecasts).values({
+      userId: me.userId,
+      sessionId: third,
+      templateId: later.id,
+      status: 'ready',
+      content: withRafe,
+      assignments: [rafe.id, null],
+    });
+    // And an unrelated one stays.
+    await db.insert(storyRecasts).values({
+      userId: me.userId,
+      sessionId: third,
+      templateId,
+      status: 'ready',
+      content: recastAsNessaStory(),
+      assignments: [null, me.nessa],
+    });
+
+    expect(await deleteStory(me.userId, own.id)).toBe(true);
+
+    // Every recast with Rafe in it is gone, started or not; the unrelated one stays.
+    const left = await db.select().from(storyRecasts).where(eq(storyRecasts.userId, me.userId));
+    expect(left.map((r) => r.templateId)).toEqual([templateId]);
+
+    // What happens today to Rafe himself: the ChatGPT story's own copy is gone,
+    // but he is still in the pool story he was recast into, so he is kept (only
+    // people no other story has are deleted), and that story is untouched,
+    // his character and his name in its beats included.
+    const [stillThere] = await db.select().from(persons).where(eq(persons.id, rafe.id));
+    expect(stillThere?.name).toBe('Rafe');
+    const kept = await db
+      .select({ personId: characters.personId })
+      .from(characters)
+      .where(eq(characters.storylineId, recastStory.storylineId));
+    expect(kept.map((c) => c.personId)).toContain(rafe.id);
+    const beats = await db
+      .select()
+      .from(events)
+      .where(eq(events.storylineId, recastStory.storylineId));
+    expect(beats.map((b) => b.description).join(' ')).toMatch(/Rafe/);
+    expect(
+      await db.select().from(characters).where(eq(characters.storylineId, played.storylineId))
+    ).toHaveLength(0);
   });
 
   it('is deleted with the session it was for', async () => {

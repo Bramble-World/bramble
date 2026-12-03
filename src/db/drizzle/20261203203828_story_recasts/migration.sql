@@ -18,6 +18,7 @@ CREATE TABLE "story_recasts" (
 --> statement-breakpoint
 CREATE UNIQUE INDEX "idx_story_recasts_session_template" ON "story_recasts" ("session_id","template_id");--> statement-breakpoint
 CREATE INDEX "idx_story_recasts_user" ON "story_recasts" ("user_id");--> statement-breakpoint
+CREATE INDEX "idx_story_recasts_template" ON "story_recasts" ("template_id");--> statement-breakpoint
 CREATE INDEX "idx_story_recasts_claimable" ON "story_recasts" ("created_at") WHERE "status" in ('pending', 'running');--> statement-breakpoint
 ALTER TABLE "story_recasts" ADD CONSTRAINT "story_recasts_user_id_users_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE;--> statement-breakpoint
 ALTER TABLE "story_recasts" ADD CONSTRAINT "story_recasts_session_id_storyline_sessions_id_fkey" FOREIGN KEY ("session_id") REFERENCES "storyline_sessions"("id") ON DELETE CASCADE;--> statement-breakpoint

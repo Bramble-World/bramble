@@ -299,7 +299,11 @@ used (the worker only writes `ready` over its own `running` row; an expired row
 stays expired). Starting a story never waits on one. A recast only ever gives a
 role to the player's own persons, never `is_self` (`copyTemplate` re-reads them
 under the player's id), and the recast story is only ever copied for that
-player (§3). Logs carry ids, codes and counts only.
+player (§3). In a story for two, only roles unique to this player's side are
+recast (every shared role and the other player's character are fixed), and a
+beat naming a person this side was recast with never crosses to the other side:
+one player's real people never reach the other's story. Logs carry ids, codes
+and counts only.
 
 ---
 

@@ -20,7 +20,7 @@ import {
 } from '@/lib/ai/prompts/recast.prompt';
 import { idResolver } from '@/lib/ai/prompts/short-ids';
 import { getSafetyCheck, type SafetyCheck } from '@/lib/onboarding/safety';
-import { storyTemplateSchema, templateText } from '@/lib/pool/template';
+import { storyTemplateSchema, templateText, type StoryTemplate } from '@/lib/pool/template';
 import type { CastTier } from '@/lib/life/cast';
 import {
   BREAKER_OPEN_MS,
@@ -178,17 +178,19 @@ export function worthWaitingFor(row: RecastRow, now = Date.now()): boolean {
 /**
  * Gives up waiting for a recast: the plain story goes ahead and this one is
  * never used, even if a worker finishes it later (it only writes `ready` over
- * `running`). A no-op unless it is still pending or running.
+ * `running`). True when it expired it; false when it was no longer pending or
+ * running (it may have just become ready: read it again).
  */
-export async function expireRecast(id: string): Promise<void> {
+export async function expireRecast(id: string): Promise<boolean> {
   const [row] = await db
     .update(storyRecasts)
     .set({ status: 'expired' })
     .where(and(eq(storyRecasts.id, id), inArray(storyRecasts.status, ['pending', 'running'])))
     .returning({ sessionId: storyRecasts.sessionId, attempts: storyRecasts.attempts });
-  if (row) {
-    console.log(JSON.stringify({ event: 'recast_expired', recastId: id, attempts: row.attempts }));
-  }
+  if (!row) return false;
+  // Attempts 0: no worker ever claimed it (a worker down, or the lanes behind).
+  console.log(JSON.stringify({ event: 'recast_expired', recastId: id, attempts: row.attempts }));
+  return true;
 }
 
 /**
@@ -276,8 +278,13 @@ export async function castPeople(tx: Executor, userId: string): Promise<CastPers
   return withRelationships(tx, userId, rows);
 }
 
-/** Every person of the player but themselves, for matching a ChatGPT story's names. */
-export async function everyone(tx: Executor, userId: string): Promise<CastPerson[]> {
+/**
+ * Who a ChatGPT story's people may turn out to be (`matchByName`): the player's
+ * main and supporting cast, and the people their own ChatGPT stories brought
+ * in (real people, by real names). Never someone invented for a pool story who
+ * never mattered: a stranger sharing a first name is a stranger. Never the player.
+ */
+export async function matchablePeople(tx: Executor, userId: string): Promise<CastPerson[]> {
   const rows = await tx
     .select({
       personId: persons.id,
@@ -286,7 +293,21 @@ export async function everyone(tx: Executor, userId: string): Promise<CastPerson
       tier: persons.castTier,
     })
     .from(persons)
-    .where(and(eq(persons.userId, userId), eq(persons.isSelf, false)))
+    .where(
+      and(
+        eq(persons.userId, userId),
+        eq(persons.isSelf, false),
+        or(
+          inArray(persons.castTier, ['main', 'supporting']),
+          sql`exists (
+            select 1 from "characters" "c"
+            join "storylines" "s" on "s"."id" = "c"."storyline_id"
+            join "story_templates" "t" on "t"."id" = "s"."template_id"
+            where "c"."person_id" = ${persons.id} and "t"."origin" = 'chatgpt'
+          )`
+        )
+      )
+    )
     .orderBy(desc(persons.createdAt), asc(persons.id));
   if (!rows.length) return [];
   return withRelationships(tx, userId, rows);
@@ -370,12 +391,20 @@ async function asPromptPeople(userId: string, people: CastPerson[]): Promise<Rec
 }
 
 /**
- * The cast members of a template nobody may recast: in a story for two, the
- * other player's character, which is them.
+ * The cast members of a template nobody may recast. In a story for two: the
+ * other player's character, which is them, and every role the other side has
+ * too (by name), because what happens to a shared person crosses between the
+ * sides, and a recast one would carry this player's real people into the
+ * other player's story. Only roles unique to this side may be recast.
  */
-async function fixedRoles(templateId: string, userId: string): Promise<number[]> {
+export async function fixedRoles(
+  templateId: string,
+  userId: string,
+  story: StoryTemplate
+): Promise<number[]> {
   const [row] = await db
     .select({
+      duetId: duets.id,
       sideA: duets.sideAUserId,
       sideAIndex: duets.sideAPartnerIndex,
       sideBIndex: duets.sideBPartnerIndex,
@@ -384,8 +413,20 @@ async function fixedRoles(templateId: string, userId: string): Promise<number[]>
     .innerJoin(duets, eq(duets.id, storyTemplates.duetId))
     .where(eq(storyTemplates.id, templateId));
   if (!row) return [];
-  const index = row.sideA === userId ? row.sideAIndex : row.sideBIndex;
-  return index >= 0 ? [index] : [];
+  const partner = row.sideA === userId ? row.sideAIndex : row.sideBIndex;
+
+  const [otherSide] = await db
+    .select({ content: storyTemplates.content })
+    .from(storyTemplates)
+    .where(and(eq(storyTemplates.duetId, row.duetId), ne(storyTemplates.id, templateId)));
+  const shared = new Set(
+    ((otherSide?.content as StoryTemplate | null)?.cast ?? []).map((m) =>
+      m.name.trim().toLowerCase()
+    )
+  );
+  return story.cast
+    .map((member, i) => (i === partner || shared.has(member.name.trim().toLowerCase()) ? i : -1))
+    .filter((i) => i >= 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -448,18 +489,31 @@ class RecastProblem extends Error {
   }
 }
 
-/** Writes the result over a running row only: an expired one (the player went on plain) stays so. */
+/**
+ * Writes the result over this claim only: still `running`, and still on this
+ * attempt (a worker whose lease lapsed and was taken over writes nothing). An
+ * expired row (the player went on with the plain story) stays expired.
+ */
 async function finish(
-  id: string,
+  claim: Pick<ClaimedRecast, 'id' | 'attempts'>,
   set: Partial<typeof storyRecasts.$inferInsert>
 ): Promise<boolean> {
   const updated = await db
     .update(storyRecasts)
     .set(set)
-    .where(and(eq(storyRecasts.id, id), eq(storyRecasts.status, 'running')))
+    .where(
+      and(
+        eq(storyRecasts.id, claim.id),
+        eq(storyRecasts.status, 'running'),
+        eq(storyRecasts.attempts, claim.attempts)
+      )
+    )
     .returning({ id: storyRecasts.id });
   return updated.length > 0;
 }
+
+/** How long a first attempt waits on judging the ended story's cast before going on with the tiers held. */
+const JUDGE_WAIT_MS = 20_000;
 
 /**
  * One attempt at a claimed recast. The cast of the story that just ended is
@@ -486,7 +540,7 @@ export async function runRecast(
       })
     );
   const skip = async (reason: Reason): Promise<RecastOutcome> => {
-    await finish(claim.id, { status: 'skipped', reason });
+    await finish(claim, { status: 'skipped', reason });
     log('recast_skipped', { reason });
     return 'skipped';
   };
@@ -502,24 +556,41 @@ export async function runRecast(
     if (!template?.content || template.status !== 'ready') return skip('no_fit');
     const story = storyTemplateSchema.parse(template.content);
 
-    // Fresh tiers for the story that just ended. Its own failure is logged by
-    // `judgeCast` and doesn't stop the recast: the tiers already held still count.
-    await judgeCast(claim.userId, claim.sessionId, { generator: deps.generator }).catch(() => null);
+    // Fresh tiers for the story that just ended, on the first attempt only, and
+    // waited for at most `JUDGE_WAIT_MS`: past that (or on its failure, logged
+    // by `judgeCast`) the recast goes on with the tiers already held, and the
+    // judgment lands for the next story. The player's wait pays for it once.
+    if (claim.attempts === 1) {
+      const judged = judgeCast(claim.userId, claim.sessionId, { generator: deps.generator }).catch(
+        () => null
+      );
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        judged,
+        new Promise((resolve) => (timer = setTimeout(resolve, JUDGE_WAIT_MS))),
+      ]);
+      clearTimeout(timer);
+    }
 
     const people = (await castPeople(db, claim.userId)).slice(0, MAX_PEOPLE);
     if (!people.length) return skip('no_cast');
 
-    const fixed = await fixedRoles(claim.templateId, claim.userId);
+    const fixed = await fixedRoles(claim.templateId, claim.userId, story);
+    if (fixed.length >= story.cast.length) return skip('no_fit');
     const vars: RecastVars = { story, people: await asPromptPeople(claim.userId, people), fixed };
     const generator = deps.generator ?? getGenerator();
 
-    const attempt = async (problems?: string[]) => {
+    const attempt = async (repair?: { problems: string[]; previous: unknown }) => {
       const value = await onceMoreIfTransient(async () => {
         const { value } = await withDeadline(
           (signal) =>
-            generator.run(recastPrompt, problems ? { ...vars, problems } : vars, {
-              signal: deps.signal ? AbortSignal.any([signal, deps.signal]) : signal,
-            }),
+            generator.run(
+              recastPrompt,
+              repair
+                ? { ...vars, problems: repair.problems, previous: JSON.stringify(repair.previous) }
+                : vars,
+              { signal: deps.signal ? AbortSignal.any([signal, deps.signal]) : signal }
+            ),
           RECAST_DEADLINE_MS
         );
         return value;
@@ -527,9 +598,14 @@ export async function runRecast(
       const assignments = resolve(value, story.cast.length, people);
       const recast = storyTemplateSchema.safeParse(value.story);
       if (!recast.success) {
-        return { assignments, recast: null, problems: ['The story must keep every length limit.'] };
+        // Where and what, so the second try knows what to fix.
+        const problems = recast.error.issues
+          .slice(0, 8)
+          .map((issue) => `${issue.path.join('.') || 'story'}: ${issue.message}`);
+        return { value, assignments, recast: null, problems };
       }
       return {
+        value,
         assignments,
         recast: recast.data,
         problems: problemsWith(story, recast.data, assignments, people, fixed),
@@ -540,27 +616,25 @@ export async function runRecast(
     let repaired = false;
     if (result.problems.length) {
       log('recast_repairing', { problems: result.problems.length });
-      result = await attempt(result.problems);
+      result = await attempt({ problems: result.problems, previous: result.value });
       repaired = true;
     }
     if (result.problems.length || !result.recast) throw new RecastProblem('invalid');
 
-    if (result.assignments.every((personId) => personId === null)) {
-      await recordOutcome(true);
-      return skip('no_fit');
-    }
+    // The provider answered: that's what the breaker watches.
+    await recordOutcome(true);
+    if (result.assignments.every((personId) => personId === null)) return skip('no_fit');
 
     const content = withExactNames(result.recast, result.assignments, people);
     const { flagged } = await (deps.safety ?? getSafetyCheck())(templateText(content));
     if (flagged) throw new RecastProblem('moderation');
 
-    const written = await finish(claim.id, {
+    const written = await finish(claim, {
       status: 'ready',
       reason: null,
       content,
       assignments: result.assignments,
     });
-    await recordOutcome(true);
     log(written ? 'recast_ready' : 'recast_too_late', {
       recast: result.assignments.filter(Boolean).length,
       repaired,
@@ -573,10 +647,13 @@ export async function runRecast(
         : error instanceof GenerationTimeoutError
           ? 'timeout'
           : 'provider';
-    await recordOutcome(false);
+    // Only the provider failing counts against the breaker, once per attempt:
+    // a version that didn't pass the checks or moderation is the story's
+    // problem, not a reason to stop recasting for everyone.
+    if (reason === 'provider' || reason === 'timeout') await recordOutcome(false);
     const final = claim.attempts >= RECAST_MAX_ATTEMPTS;
     await finish(
-      claim.id,
+      claim,
       final
         ? { status: 'failed', reason }
         : {
