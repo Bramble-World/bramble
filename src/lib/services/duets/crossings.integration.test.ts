@@ -13,8 +13,10 @@ vi.mock('@/env', async (importOriginal) => {
 
 const { db } = await import('@/index');
 const {
+  characters,
   duetCrossings,
   duets,
+  personStandings,
   persons,
   storylines,
   storyTemplates,
@@ -26,6 +28,7 @@ const { createFakeGenerator } = await import('@/lib/ai');
 const { registerFixtures } = await import('@/lib/ai/fixtures');
 const { duetConsequencePrompt } = await import('@/lib/ai/prompts/consequence.prompt');
 const { SEED_STORIES } = await import('@/lib/pool/seeds');
+const { shortId } = await import('@/lib/ai/prompts/short-ids');
 const { advanceSession, commitChoice, generateConsequences } =
   await import('../generation/turns.service');
 const sessions = await import('../sessions/sessions.service');
@@ -163,6 +166,41 @@ describe('a crossing', () => {
 
     const [delivered] = await crossingsTo(sam);
     expect(delivered).toMatchObject({ status: 'delivered', deliveredTurnId: next.id });
+  });
+
+  it('comes with how the partner stands with the reader, when life state covers them', async () => {
+    const { maya, sam, duetId, mayaSession, samSession } = await pair();
+    // Life state covers admins by default.
+    await db.update(users).set({ role: 'admin' }).where(eq(users.id, sam));
+    const samFirst = await advanceSession(sam, samSession!, { generator: fake });
+    await commitChoice(sam, samFirst.id, samFirst.choices[0].id);
+
+    const [duet] = await db.select().from(duets).where(eq(duets.id, duetId));
+    const mayaOnSams = duet.sideBPartnerCharacterId!;
+    const [partner] = await db
+      .select({ personId: characters.personId })
+      .from(characters)
+      .where(eq(characters.id, mayaOnSams));
+    await db.insert(personStandings).values({
+      userId: sam,
+      personId: partner.personId,
+      closeness: 70,
+      trust: 40,
+      tension: 50,
+      line: 'not sure where you stand',
+      memory: null,
+    });
+
+    await choose(maya, mayaSession!, crosses);
+    await advanceSession(sam, samSession!, { generator: fake });
+    const asked = fake.calls.filter((c) => c.promptName === 'turn.generate').at(-1)!;
+    // The crossing and the standing both reach the writer, and what the other
+    // player did wins over how their character feels.
+    expect(asked.prompt).toContain('## What Maya just did');
+    expect(asked.prompt).toContain('## How they see the reader');
+    expect(asked.prompt).toContain(`- ${shortId(mayaOnSams)} — `);
+    expect(asked.prompt).toContain('now: not sure where you stand');
+    expect(asked.prompt).toContain('what that player\n  actually did wins over the standing.');
   });
 
   it('is never made from what the reader keeps to themselves', async () => {

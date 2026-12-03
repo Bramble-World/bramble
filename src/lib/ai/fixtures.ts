@@ -1,7 +1,7 @@
 import { duetCheckPrompt, duetWritePrompt } from './prompts/duet.prompt';
 import { DUET_PREMISES } from '@/lib/duets/seeds';
 import { FakeGenerator } from './generator.fake';
-import { turnPrompt } from './prompts/turn.prompt';
+import { turnPrompt, type TurnVars } from './prompts/turn.prompt';
 import {
   consequencePrompt,
   duetConsequencePrompt,
@@ -33,7 +33,9 @@ import { SEED_STORIES } from '@/lib/pool/seeds';
  * the same input always gives the same output: reproducible, not random.
  */
 export function registerFixtures(fake: FakeGenerator): void {
-  fake.register(turnPrompt, ({ vars, seed }) => {
+  fake.register(turnPrompt, turnFixture);
+
+  function turnFixture({ vars, seed }: { vars: TurnVars; seed: number }) {
     const others = vars.storyline.characters.filter((c) => !c.isSelf);
     const other = others[seed % Math.max(others.length, 1)]?.name ?? 'they';
     const beat = vars.storyline.timeline.at(-1);
@@ -91,7 +93,7 @@ export function registerFixtures(fake: FakeGenerator): void {
         { label: 'Say nothing yet', description: 'Let the silence do the work.', reply: null },
       ].slice(0, isEnding ? 0 : 2 + (seed % 2)),
     };
-  });
+  }
 
   fake.register(consequencePrompt, (args) => consequenceFixture(args));
   // A story for two: everything crosses except keeping quiet.

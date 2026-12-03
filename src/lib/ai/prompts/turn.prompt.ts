@@ -8,6 +8,7 @@ import { relationshipToReader } from './relationship';
 import { SURFACE_KINDS } from '@/lib/surfaces';
 import { MAX_NOTIFICATION_CHARS, MAX_NOTIFICATIONS } from '@/lib/surfaces/imessage.surface';
 import type { StoryPhase } from '@/lib/services/generation/story-phase';
+import { renderStandings, type PromptStanding } from './standings';
 
 export type TurnVars = {
   storyline: StorylineContext;
@@ -43,6 +44,13 @@ export type TurnVars = {
    * then exactly the usual one.
    */
   crossing?: { partnerCharacterId: string; title: string; description: string };
+  /**
+   * Where the people the reader has already affected stand with them, in
+   * words (life state). Absent or empty, and the prompt is exactly the usual
+   * one; present, it changes only the user section, after the playthrough, so
+   * the system prompt and every cache break stay the same.
+   */
+  standings?: PromptStanding[];
 };
 
 /**
@@ -154,7 +162,16 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
   stage: 'turn',
   schema: turnOutputSchema,
 
-  render: ({ storyline, session, beyondScript, phase, beatsToEnding, pausesAllowed, crossing }) => {
+  render: ({
+    storyline,
+    session,
+    beyondScript,
+    phase,
+    beatsToEnding,
+    pausesAllowed,
+    crossing,
+    standings,
+  }) => {
     const stage = onStage(storyline);
 
     return {
@@ -344,6 +361,9 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
               '',
             ]
           : []),
+        // After the playthrough: standings change with every decision, so ahead
+        // of anything that repeats from beat to beat they would break its cache.
+        ...(standings?.length ? [...LIFE_RULES, ...renderStandings(standings)] : []),
         '## Where the story is',
         ...PHASE_RULES[phase],
         ...(phase === 'open' && beatsToEnding !== null ? buildUpRules(beatsToEnding) : []),
@@ -367,6 +387,30 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
     };
   },
 };
+
+/**
+ * What life state adds to a beat, in the user section just before "How they
+ * see the reader": the people in this story carry how they feel about the
+ * reader, and what they know, from everything the reader has done. Here rather
+ * than in the system prompt, so the system prompt never changes with it.
+ */
+const LIFE_RULES = [
+  'The people below are part of the reader\'s ongoing life. "How they see the',
+  'reader" says where each one stands with them now, what they remember and what',
+  'they know.',
+  '- Let it shape how they talk to the reader and what they do.',
+  '- Show it, never announce it: warmth, coolness, guardedness or an edge in how',
+  '  they act and what they say, not a character explaining how they feel.',
+  '- These are notes on how they feel, not lines: never quote them.',
+  '- Something they know or remember can come up when it fits the moment. It',
+  '  does not have to, and never all at once.',
+  "- What happens on the page is what's true now; the standing is how they feel",
+  '  underneath. Never contradict it: someone who has lost trust in the reader',
+  '  does not act as if nothing happened.',
+  '- For a character another player plays (a story for two), what that player',
+  '  actually did wins over the standing.',
+  '',
+];
 
 /**
  * What the model may do about ending the story, by phase.
