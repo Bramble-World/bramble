@@ -313,7 +313,7 @@ function spread<T>(items: T[], n: number): T[] {
  * connection. Not a 4xx, nor output that didn't match the schema, which would
  * fail the same way again.
  */
-async function onceMoreIfTransient<T>(run: () => Promise<T>): Promise<T> {
+export async function onceMoreIfTransient<T>(run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (error) {
@@ -331,7 +331,7 @@ function isTransient(error: unknown): boolean {
 }
 
 /** An error as fixed fields: our code (or the class), and the provider's status if any. */
-function failureKind(error: unknown): { error: string; status?: number } {
+export function failureKind(error: unknown): { error: string; status?: number } {
   const kind =
     error instanceof AppError ? error.code : error instanceof Error ? error.name : 'unknown';
   const { status } = error instanceof AppError ? failureFields(error.cause) : {};

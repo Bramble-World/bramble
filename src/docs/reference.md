@@ -117,6 +117,17 @@ How each person in a player's life sees them, kept **across stories** (unit 1 of
 
 Written by the consequence step for players `LIFE_STATE` covers (`admins` by default, `on`, `off`): it uses `consequence.life` (or `consequence.duet.life`), which adds "How they see the reader" (each person in words, never the numbers) after the timeline, where it can't break the prompt cache, and returns `standing` changes, clamped to `MAX_STEP` (10) per scale. They land after the story's own consequences commit, in their own transaction; a failure is logged as `life_state_failed` and dropped (invariants.md §5). Nothing reads life state into a turn prompt or an API response yet. Note that stories copied from templates still mint new `persons` per story, so a standing follows a person only as far as they are reused.
 
+#### Cast tiers: `persons.castTier`
+
+Who a player's life is about, in a TV show's tiers (unit 2 of the life build, step 1; `src/lib/services/life/cast.service.ts`, rules in `src/lib/life/cast.ts`): `main` (the people they come back for, at most `MAIN_CAST_MAX`, 5), `supporting` (recurring, secondary) and `extra` (there for a scene). Null until a story the person is in has been judged; never set on the `isSelf` person.
+
+- **Judged** by `cast.tiers`, shown one playthrough up to its playhead: its cast (what each is to the reader, and their standing's `line` and `memory` when there is one) and its beats. Unknown ids and the reader are dropped.
+- **Combined** in code: a person's tier is the highest of what they held, the judgment and their record (`floorTier`: at least `supporting` with a `memory` or `SUPPORTING_MOVEMENT` (10) of standing movement; `main` for the other player's character in a story for two). A later story never demotes anyone. The one way down is the cap: past 5 main, the least involved (duet partner first, then most recently cast, then most movement) step down to `supporting`. One transaction, every person of the player locked in id order.
+- **When:** the ending sweep (`src/sweeps/ending-sweep.ts`) runs `sweepCastTiers` after the endings: ended sessions with an ending, within `CAST_SWEEP_WINDOW_MS` (7 days), for players `LIFE_STATE` covers (filtered in SQL). Each player's current story is judged once by `src/scripts/judge-current-casts.ts` (`--dry-run`, `--limit N`).
+- **Attempts:** `storylineSessions.castAttempts`/`castAttemptedAt` are a lease like the ending's (`CAST_LEASE_MS`, `CAST_MAX_ATTEMPTS` 3), and `castJudgedAt` marks a session done. A failure is logged as `cast_judge_failed` (ids and code only) and never touches the story or its ending (invariants.md §5).
+
+Silent for now: nothing reads a tier into a prompt or a response. `show-life` prints them.
+
 ### `storylineLinks`
 
 Explicit connections between two storylines — `sequel`, `parallel`, `crossover`, `spinoff` — so relationships between stories are queryable rather than inferred from shared characters. A low-risk, standalone table; not yet used by any built feature (cross-storyline continuity is deferred), but no dependencies elsewhere in the schema, so it costs nothing to have in place early.

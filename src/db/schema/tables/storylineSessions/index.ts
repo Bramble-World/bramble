@@ -3,6 +3,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  smallint,
   text,
   timestamp,
   uuid,
@@ -102,6 +103,16 @@ export const storylineSessions = pgTable(
     endingAttemptedAt: timestamp('ending_attempted_at', { withTimezone: true }),
 
     /**
+     * When this playthrough's cast was judged into tiers (`persons.cast_tier`),
+     * and the attempts at it: the same lease as the ending's, so the sweep and
+     * the backfill never pay for one judgment twice. Null until judged; a
+     * failure never touches the ending or the story. See `cast.service.ts`.
+     */
+    castJudgedAt: timestamp('cast_judged_at', { withTimezone: true }),
+    castAttempts: smallint('cast_attempts').notNull().default(0),
+    castAttemptedAt: timestamp('cast_attempted_at', { withTimezone: true }),
+
+    /**
      * The pool story offered after this one ended, chosen once so the card the
      * reader saw and the story they get are the same. `set null` if it leaves
      * the pool before they start it; a new one is chosen then.
@@ -138,6 +149,12 @@ export const storylineSessions = pgTable(
     index('idx_storyline_sessions_reply_due')
       .on(table.replyDueAt)
       .where(sql`${table.replyDueAt} IS NOT NULL`),
+    // The cast sweep: ended stories with an ending and no cast judgment yet.
+    index('idx_storyline_sessions_cast_owed')
+      .on(table.endedAt)
+      .where(
+        sql`${table.endedAt} IS NOT NULL AND ${table.ending} IS NOT NULL AND ${table.castJudgedAt} IS NULL`
+      ),
     index('idx_storyline_sessions_ending_owed')
       .on(table.endedAt)
       .where(sql`${table.endedAt} IS NOT NULL AND ${table.ending} IS NULL`),
