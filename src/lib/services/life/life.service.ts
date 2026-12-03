@@ -19,10 +19,12 @@ import {
 /**
  * Life state: how each person in a player's life sees them, kept per person.
  *
- * Unit 1 of the life build only records it. The consequence step is shown each
- * person's standing and returns small changes, which land here after the
- * story's own consequences have committed, in a transaction of their own: a
- * failure here is logged and dropped, and never costs the story anything.
+ * The consequence step is shown each person's standing and returns small
+ * changes, which land here after the story's own consequences have committed,
+ * in a transaction of their own: a failure here is logged and dropped, and
+ * never costs the story anything. The beat writer is shown the standings the
+ * reader has already recorded (`recorded`), so people act on them; reading
+ * them never costs a beat either.
  */
 
 export type LifeStateRollout = 'admins' | 'on' | 'off';
@@ -47,6 +49,11 @@ export type StandingView = {
   memory: string | null;
   /** The newest few things they know, newest first. */
   facts: string[];
+  /**
+   * Whether the reader has affected them yet: a standing is recorded. False for
+   * someone shown at the baseline their relationship starts them from.
+   */
+  recorded: boolean;
 };
 
 /** Facts shown to the model per person: enough to stay consistent, not the whole list. */
@@ -92,6 +99,7 @@ export async function standingsFor(
         .filter((f) => f.personId === character.personId)
         .slice(0, FACTS_IN_PROMPT)
         .map((f) => f.content),
+      recorded: row !== undefined,
     };
   });
 }
@@ -256,6 +264,21 @@ export function logLifeStateFailure(turnId: string, error: unknown): void {
     JSON.stringify({
       event: 'life_state_failed',
       turnId,
+      as: (error as { code?: string })?.code ?? 'unknown',
+    })
+  );
+}
+
+/**
+ * Reading life state for a beat failed, and the beat was written without it.
+ * The session's id and the error's code only, as above.
+ */
+export function logLifeStateReadFailure(sessionId: string, error: unknown): void {
+  console.warn(
+    JSON.stringify({
+      event: 'life_state_failed',
+      stage: 'turn',
+      sessionId,
       as: (error as { code?: string })?.code ?? 'unknown',
     })
   );

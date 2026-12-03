@@ -120,6 +120,8 @@ describe('the consequence prompt with life state', () => {
     expect(system).toContain('3-5');
     expect(system).toContain('The line is how they feel about the reader');
     expect(system).toContain('Never errands or logistics');
+    expect(system).toContain('A fact must be new.');
+    expect(system).toContain('Never restate something they already know');
   });
 
   it('keeps every cache break the usual prompt has', () => {

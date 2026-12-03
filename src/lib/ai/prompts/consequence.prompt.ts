@@ -6,7 +6,9 @@ import { shortId } from './short-ids';
 import { CACHE_BREAK, joinLines, PromptLine, steppedBreaks, withBreaks } from './cache';
 import { PRONOUN_LABELS } from './turn.prompt';
 import { relationshipToReader } from './relationship';
-import { describeStanding, type Standing } from '@/lib/life/standing';
+import { renderStandings, type PromptStanding } from './standings';
+
+export type { PromptStanding } from './standings';
 
 export type ConsequenceVars = {
   storyline: StorylineContext;
@@ -107,16 +109,6 @@ export const consequenceOutputSchema = z.object({
 
 export type ConsequenceOutput = z.infer<typeof consequenceOutputSchema>;
 
-/** One person as the life version is shown them. */
-export type PromptStanding = {
-  characterId: string;
-  name: string;
-  standing: Standing;
-  line: string | null;
-  memory: string | null;
-  facts: string[];
-};
-
 /**
  * What the life version adds: how a decision moved the way people see the
  * reader. Steps are plain integers with no bounds in the schema, because a
@@ -156,7 +148,7 @@ const standingUpdateSchema = z.object({
   facts: z
     .array(z.string())
     .describe(
-      'What they now know about the reader that would matter if it came up later, lowercase, starting with "you": "you read her texts while she slept". Empty if nothing like that.'
+      'What they now know about the reader that they did not before and that would matter if it came up later, lowercase, starting with "you": "you read her texts while she slept". Never something under "knows" said another way. Empty if nothing like that.'
     ),
 });
 
@@ -211,25 +203,11 @@ const LIFE_RULES = [
   '- A fact is something they now know about the reader that would carry weight if',
   '  it came up later: a secret, a promise, an admission, a lie they caught, what',
   '  the reader wants from them. Never errands or logistics; most choices add none.',
+  '- A fact must be new. Never restate something they already know (under "knows")',
+  '  in other words, and never record the same thing twice in one answer.',
   "- Write the line and the memory in the story's own plain words, never numbers.",
   '- Only reference character ids that appear under "How they see the reader".',
 ];
-
-/** People as the life version is shown them: in words, never the hidden numbers. */
-function renderStandings(standings: PromptStanding[]): string[] {
-  return [
-    '## How they see the reader',
-    ...standings.map((person) =>
-      [
-        `- ${shortId(person.characterId)} — ${person.name}: ${describeStanding(person.standing)}`,
-        ...(person.line ? [`  now: ${person.line}`] : []),
-        ...(person.memory ? [`  remembers: ${person.memory}`] : []),
-        ...(person.facts.length ? [`  knows: ${person.facts.join('; ')}`] : []),
-      ].join('\n')
-    ),
-    '',
-  ];
-}
 
 /** The rules a story for two adds: who the other player is, and what they'd know. */
 const PARTNER_RULES = [

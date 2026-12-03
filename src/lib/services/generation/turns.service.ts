@@ -1,7 +1,12 @@
 import { db } from '@/index';
 import { NotFoundError, ReplyPendingError, ValidationError } from '@/lib/utils/errors';
 import { Generator, getGenerator } from '@/lib/ai';
-import { turnIsUsable, turnPrompt, type TurnOutput } from '@/lib/ai/prompts/turn.prompt';
+import {
+  lifeTurnPrompt,
+  turnIsUsable,
+  turnPrompt,
+  type TurnOutput,
+} from '@/lib/ai/prompts/turn.prompt';
 import { beatsToEnding, endingBounds, storyPhase } from './story-phase';
 import {
   consequencePrompt,
@@ -183,9 +188,14 @@ export async function generateTurn(
     crossing && !visible.characters.some((c) => c.id === crossing.partner.id)
       ? { ...visible, characters: [...visible.characters, crossing.partner] }
       : visible;
+  // Where the people already on the page stand with the reader, when life
+  // state covers them; otherwise, or if it can't be read, the usual prompt.
+  const standings = await turnStandings(userId, sessionId, cast);
+  const prompt = standings ? lifeTurnPrompt : turnPrompt;
   const vars = {
     storyline: cast,
     session: sessionContext,
+    ...(standings ? { standings } : {}),
     beyondScript,
     phase,
     beatsToEnding: deps.endings === false ? null : beatsToEnding(beat, bounds),
@@ -215,8 +225,8 @@ export async function generateTurn(
       deps.onRestart?.();
     }
     const onDraft = deps.onDraft;
-    if (!onDraft) return generator.run(turnPrompt, vars, options);
-    return generator.stream(turnPrompt, vars, {
+    if (!onDraft) return generator.run(prompt, vars, options);
+    return generator.stream(prompt, vars, {
       ...options,
       onPartial: (partial) => {
         const draft = beatDraft(withSenders(partial, sender), cast.characters);
@@ -628,6 +638,27 @@ async function workOutConsequences(
   }
 
   return settled;
+}
+
+/**
+ * The standings shown to the beat writer: only people the reader has already
+ * affected (a recorded standing), so a story's strangers don't fill the prompt
+ * with baselines. Undefined when life state is off for this player, nobody is
+ * recorded yet, or it can't be read: never a reason not to write the beat.
+ */
+async function turnStandings(
+  userId: string,
+  sessionId: string,
+  storyline: StorylineContext
+): Promise<life.StandingView[] | undefined> {
+  try {
+    if (!(await life.recordsLifeState(userId))) return undefined;
+    const recorded = (await life.standingsFor(userId, storyline)).filter((s) => s.recorded);
+    return recorded.length > 0 ? recorded : undefined;
+  } catch (error) {
+    life.logLifeStateReadFailure(sessionId, error);
+    return undefined;
+  }
 }
 
 /** The standings shown to the consequence step, or undefined when life state is off for this player or can't be read. */

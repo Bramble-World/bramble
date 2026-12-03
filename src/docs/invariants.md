@@ -271,6 +271,9 @@ dropped. Only people shown to the model move, never the player's own person, a
 step is clamped to `MAX_STEP`, and every change to a standing is logged with the
 beat that caused it, its deltas being what really moved. `LIFE_STATE=off` gives
 every player exactly the consequence prompt from before life state existed.
+The beat writer reads it too (`turn.life`), and the same holds there: a failure
+reading it is logged and the beat is written with the usual prompt, so life
+state never costs a player a beat either.
 Like every story row, life state is the player's alone (§3): it is never read
 into another player's story and never reaches analytics.
 

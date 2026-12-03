@@ -8,6 +8,7 @@ import { relationshipToReader } from './relationship';
 import { SURFACE_KINDS } from '@/lib/surfaces';
 import { MAX_NOTIFICATION_CHARS, MAX_NOTIFICATIONS } from '@/lib/surfaces/imessage.surface';
 import type { StoryPhase } from '@/lib/services/generation/story-phase';
+import { renderStandings, type PromptStanding } from './standings';
 
 export type TurnVars = {
   storyline: StorylineContext;
@@ -43,6 +44,12 @@ export type TurnVars = {
    * then exactly the usual one.
    */
   crossing?: { partnerCharacterId: string; title: string; description: string };
+  /**
+   * Where the people the reader has already affected stand with them, in
+   * words (life state; `lifeTurnPrompt`). Absent or empty, and the prompt is
+   * exactly the usual one.
+   */
+  standings?: PromptStanding[];
 };
 
 /**
@@ -154,7 +161,16 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
   stage: 'turn',
   schema: turnOutputSchema,
 
-  render: ({ storyline, session, beyondScript, phase, beatsToEnding, pausesAllowed, crossing }) => {
+  render: ({
+    storyline,
+    session,
+    beyondScript,
+    phase,
+    beatsToEnding,
+    pausesAllowed,
+    crossing,
+    standings,
+  }) => {
     const stage = onStage(storyline);
 
     return {
@@ -218,6 +234,7 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
         '- Otherwise set surfaceKind to none, clockTime and dateLabel to null, and leave',
         '  notifications empty. Most beats are not texts — do not reach for a phone to',
         '  make a scene feel modern.',
+        ...(standings?.length ? LIFE_RULES : []),
       ].join('\n'),
 
       ...joinLines([
@@ -344,6 +361,9 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
               '',
             ]
           : []),
+        // After the playthrough: standings change with every decision, so ahead
+        // of anything that repeats from beat to beat they would break its cache.
+        ...(standings?.length ? renderStandings(standings) : []),
         '## Where the story is',
         ...PHASE_RULES[phase],
         ...(phase === 'open' && beatsToEnding !== null ? buildUpRules(beatsToEnding) : []),
@@ -367,6 +387,34 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
     };
   },
 };
+
+/**
+ * The beat writer in a life: the same prompt, with where people stand with the
+ * reader (`standings`). Its own name so its calls can be told apart in the
+ * logs; with no standings it renders exactly as `turnPrompt`.
+ */
+export const lifeTurnPrompt: PromptSpec<TurnVars, TurnOutput> = {
+  ...turnPrompt,
+  name: 'turn.life',
+};
+
+/**
+ * What the life version adds: the people in this story carry how they feel
+ * about the reader, and what they know, from everything the reader has done.
+ */
+const LIFE_RULES = [
+  '',
+  'How they see the reader:',
+  '- The people below are part of the reader\'s ongoing life. "How they see the',
+  '  reader" says where each one stands with them now, what they remember and what',
+  '  they know. Let it shape how they talk to the reader and what they do.',
+  '- Show it, never announce it: warmth, coolness, guardedness or an edge in how',
+  '  they act and what they say, not a character explaining how they feel.',
+  '- Something they know or remember can come up when it fits the moment. It',
+  '  does not have to, and never all at once.',
+  '- Never contradict it. Someone who has lost trust in the reader does not act as',
+  '  if nothing happened.',
+];
 
 /**
  * What the model may do about ending the story, by phase.
