@@ -78,9 +78,9 @@ describe('capMainCast', () => {
     expect(capMainCast(cast)).toEqual(['c']);
   });
 
-  it('keeps a duet partner over anyone, then breaks ties by movement and id', () => {
+  it('breaks a tie in recency by duet partner, then movement, then id', () => {
     const cast = [
-      member('partner', { isDuetPartner: true, lastAppearedAt: null }),
+      member('partner', { isDuetPartner: true }),
       member('b', { movement: 3 }),
       member('c', { movement: 9 }),
       member('d', { movement: 9 }),
@@ -89,5 +89,13 @@ describe('capMainCast', () => {
       member('g', { movement: 1 }),
     ];
     expect(capMainCast(cast)).toEqual(['f', 'g']);
+  });
+
+  it('lets a newer solo main in over older duet partners, so stories for two never freeze the cast', () => {
+    const partners = Array.from({ length: 6 }, (_, i) =>
+      member(`partner${i}`, { isDuetPartner: true, lastAppearedAt: day(i + 1) })
+    );
+    const solo = member('solo', { lastAppearedAt: day(10) });
+    expect(capMainCast([...partners, solo]).sort()).toEqual(['partner0', 'partner1']);
   });
 });

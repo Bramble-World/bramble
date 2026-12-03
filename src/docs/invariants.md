@@ -276,7 +276,7 @@ into another player's story and never reaches analytics.
 
 **A cast judgment never costs a story anything.** Cast tiers
 (`persons.cast_tier`) are judged after a story has ended and its ending is
-written, by the ending sweep, or once for a current story by
+written, by the cast sweep, or once for a current story by
 `judge-current-casts`; never on a request a player waits on. The judgment
 writes only `persons.cast_tier`/`cast_tier_at` and the session's `cast_*`
 columns, never the ending, the timeline or a turn. A failure is logged as

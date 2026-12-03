@@ -4,7 +4,13 @@ import { env } from '@/env';
 import { storylineSessions, users } from '@/db/schema/tables';
 import type { Generator } from '@/lib/ai';
 import type { LifeStateRollout } from './life.service';
-import { CAST_LEASE_MS, CAST_MAX_ATTEMPTS, coveredUsers, judgeCast } from './cast.service';
+import {
+  CAST_LEASE_MS,
+  CAST_MAX_ATTEMPTS,
+  castOwed,
+  coveredUsers,
+  judgeCast,
+} from './cast.service';
 
 /**
  * How far back the sweep looks for ended stories to judge. Only recent ones:
@@ -20,8 +26,9 @@ export const CAST_SWEEP_BATCH = 20;
 const LANES = 4;
 
 /**
- * The ended sessions whose cast is still owed a judgment: their ending
- * written, ended within the window, under the attempt cap and not attempted
+ * The ended sessions whose cast is still owed a judgment (never judged, or
+ * judged by the backfill while still going): their ending written, ended
+ * within the window, under the attempt cap and not attempted
  * within the lease, for players `LIFE_STATE` covers. Oldest first.
  */
 export async function castsOwed(
@@ -41,7 +48,7 @@ export async function castsOwed(
         covered,
         isNotNull(storylineSessions.endedAt),
         isNotNull(storylineSessions.ending),
-        isNull(storylineSessions.castJudgedAt),
+        castOwed(),
         gt(storylineSessions.endedAt, windowStart),
         lt(storylineSessions.castAttempts, CAST_MAX_ATTEMPTS),
         or(
@@ -55,8 +62,9 @@ export async function castsOwed(
 }
 
 /**
- * Judges the casts of stories that have ended. Every five minutes, with the
- * ending sweep, so a story's cast is judged once its ending page is written.
+ * Judges the casts of stories that have ended. Every five minutes, as its own
+ * job (`cast-sweep`), so a story's cast is judged once its ending page is
+ * written, and a slow run never holds up the endings.
  */
 export async function sweepCastTiers(
   deps: { generator?: Generator; limit?: number; rollout?: LifeStateRollout } = {}

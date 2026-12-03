@@ -25,6 +25,7 @@ const ENTRIES = {
   'src/sweeps/guest-sweep.ts': `${OUT}/sweeps/guest-sweep.js`,
   'src/sweeps/push-sweep.ts': `${OUT}/sweeps/push-sweep.js`,
   'src/sweeps/ending-sweep.ts': `${OUT}/sweeps/ending-sweep.js`,
+  'src/sweeps/cast-sweep.ts': `${OUT}/sweeps/cast-sweep.js`,
   'src/sweeps/reply-sweep.ts': `${OUT}/sweeps/reply-sweep.js`,
   'src/sweeps/duet-premise-sweep.ts': `${OUT}/sweeps/duet-premise-sweep.js`,
   'src/db/migrate.ts': `${OUT}/db/migrate.js`,

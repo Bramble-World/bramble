@@ -421,3 +421,127 @@ describe('the backfill', () => {
     expect(await ours('admins')).toEqual([]);
   });
 });
+
+describe('people the model leaves out', () => {
+  it('still get the floor their record allows', async () => {
+    const s = await story(adminId, ['Maya', 'Jordan']);
+    await db.insert(personStandings).values({
+      userId: adminId,
+      personId: s.people.Jordan.personId,
+      closeness: 40,
+      trust: 50,
+      tension: 25,
+      memory: 'you lied to him about the party',
+    });
+    judges({ [s.people.Maya.characterId]: 'main' });
+
+    await judgeCast(adminId, s.sessionId, { generator: fake, rollout: 'admins' });
+
+    expect(await tierOf(s.people.Maya.personId)).toBe('main');
+    expect(await tierOf(s.people.Jordan.personId)).toBe('supporting');
+  });
+
+  it('and stay unjudged when their record allows nothing', async () => {
+    const s = await story(adminId, ['Maya', 'Sam']);
+    judges({ [s.people.Maya.characterId]: 'main' });
+    await judgeCast(adminId, s.sessionId, { generator: fake, rollout: 'admins' });
+    expect(await tierOf(s.people.Sam.personId)).toBeNull();
+  });
+});
+
+describe('the main cast with several stories for two', () => {
+  it('follows the newest stories: a newer solo main stays main over older duet partners', async () => {
+    const names = ['P0', 'P1', 'P2', 'P3', 'P4', 'P5'];
+    const first = await story(adminId, names);
+    // Each a story for two's other player, P0 cast longest ago.
+    for (const [i, name] of names.entries()) {
+      await db.insert(duets).values({
+        premise: `cast-test-${i}`,
+        sideAUserId: adminId,
+        sideAStorylineId: first.storylineId,
+        sideAPartnerCharacterId: first.people[name].characterId,
+        sideAPartnerIndex: 0,
+        sideBPartnerIndex: 0,
+        sideAName: 'Blossom',
+        sideBName: name,
+      });
+      await db.execute(
+        sql`UPDATE characters SET created_at = now() - make_interval(days => ${10 - i}) WHERE id = ${first.people[name].characterId}`
+      );
+    }
+    try {
+      await judgeCast(adminId, first.sessionId, { generator: fake, rollout: 'admins' });
+      const second = await story(adminId, ['Solo']);
+      judges({ [second.people.Solo.characterId]: 'main' });
+      await judgeCast(adminId, second.sessionId, { generator: fake, rollout: 'admins' });
+
+      expect(await tierOf(second.people.Solo.personId)).toBe('main');
+      expect(await tierOf(first.people.P0.personId)).toBe('supporting');
+      expect(await tierOf(first.people.P1.personId)).toBe('supporting');
+      for (const name of ['P2', 'P3', 'P4', 'P5']) {
+        expect(await tierOf(first.people[name].personId)).toBe('main');
+      }
+    } finally {
+      await db.delete(duets).where(sql`${duets.premise} LIKE 'cast-test-%'`);
+    }
+  });
+});
+
+describe('a story backfilled while it was going', () => {
+  const expireLease = (sessionId: string) =>
+    db
+      .update(storylineSessions)
+      .set({ castAttemptedAt: sql`now() - interval '1 hour'` })
+      .where(eq(storylineSessions.id, sessionId));
+
+  it('is judged again by the sweep once it ends, seeing the whole story', async () => {
+    const s = await story(adminId, ['Maya', 'Jordan']);
+    judges({ [s.people.Maya.characterId]: 'supporting' });
+    await judgeCast(adminId, s.sessionId, {
+      generator: fake,
+      trigger: 'backfill',
+      rollout: 'admins',
+    });
+    const backfilled = await sessionRow(s.sessionId);
+    expect(backfilled.castJudgedAt).not.toBeNull();
+    expect(backfilled.castAttempts).toBe(0);
+
+    await end(s.sessionId);
+    await expireLease(s.sessionId);
+    expect((await castsOwed(1000, 'admins')).map((o) => o.sessionId)).toContain(s.sessionId);
+
+    judges({
+      [s.people.Maya.characterId]: 'main',
+      [s.people.Jordan.characterId]: 'supporting',
+    });
+    await sweepCastTiers({ generator: fake, limit: 1000, rollout: 'admins' });
+
+    const ended = await sessionRow(s.sessionId);
+    expect(ended.castJudgedAt!.getTime()).toBeGreaterThanOrEqual(ended.endedAt!.getTime());
+    expect(ended.castAttempts).toBe(1);
+    expect(await tierOf(s.people.Maya.personId)).toBe('main');
+    expect(await tierOf(s.people.Jordan.personId)).toBe('supporting');
+    expect((await castsOwed(1000, 'admins')).map((o) => o.sessionId)).not.toContain(s.sessionId);
+  });
+
+  it("doesn't use up the end-of-story attempts when it fails", async () => {
+    const s = await story(adminId, ['Maya']);
+    fake.register(castPrompt, () => {
+      throw new GenerationFailedError('the cast call failed');
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    for (let i = 0; i < CAST_MAX_ATTEMPTS + 1; i += 1) {
+      await expect(
+        judgeCast(adminId, s.sessionId, { generator: fake, trigger: 'backfill', rollout: 'admins' })
+      ).rejects.toThrow();
+      await expireLease(s.sessionId);
+    }
+    warn.mockRestore();
+    expect((await sessionRow(s.sessionId)).castAttempts).toBe(0);
+
+    await end(s.sessionId);
+    judges({ [s.people.Maya.characterId]: 'main' });
+    await sweepCastTiers({ generator: fake, limit: 1000, rollout: 'admins' });
+    expect(await tierOf(s.people.Maya.personId)).toBe('main');
+  });
+});

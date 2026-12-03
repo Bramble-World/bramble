@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import { db } from '@/index';
 import { env } from '@/env';
 import {
@@ -57,23 +57,33 @@ const CAST_DEADLINE_MS = 60_000;
 export type CastTrigger = 'sweep' | 'backfill';
 
 /**
- * Claims the next attempt at this session's cast, or null when it isn't this
- * caller's to make: judged already, at the cap, or attempted within the lease.
- * One conditional UPDATE by the database's clock, as the ending's claim.
+ * Claims an attempt at this session's cast, or null when it isn't this
+ * caller's to make: judged already (since it ended, for an ended story),
+ * attempted within the lease, or, for a counted attempt, at the cap. One
+ * conditional UPDATE by the database's clock, as the ending's claim.
+ *
+ * A story judged while it was going (the backfill) is owed a judgment again
+ * once it ends: that is the one that sees the whole story. The backfill's
+ * attempts aren't counted (`counts: false`), so a failed backfill never uses
+ * up the attempts the end-of-story judgment has; it is run by hand, so it
+ * needs no cap of its own. Its claims still take the lease.
  */
-export async function claimCastAttempt(sessionId: string): Promise<number | null> {
+export async function claimCastAttempt(
+  sessionId: string,
+  { counts = true }: { counts?: boolean } = {}
+): Promise<number | null> {
   const leaseStart = sql`now() - make_interval(secs => ${CAST_LEASE_MS / 1000})`;
   const [claimed] = await db
     .update(storylineSessions)
     .set({
-      castAttempts: sql`${storylineSessions.castAttempts} + 1`,
+      ...(counts ? { castAttempts: sql`${storylineSessions.castAttempts} + 1` } : {}),
       castAttemptedAt: sql`now()`,
     })
     .where(
       and(
         eq(storylineSessions.id, sessionId),
-        isNull(storylineSessions.castJudgedAt),
-        lt(storylineSessions.castAttempts, CAST_MAX_ATTEMPTS),
+        castOwed(),
+        counts ? lt(storylineSessions.castAttempts, CAST_MAX_ATTEMPTS) : undefined,
         or(
           isNull(storylineSessions.castAttemptedAt),
           lt(storylineSessions.castAttemptedAt, leaseStart)
@@ -82,6 +92,20 @@ export async function claimCastAttempt(sessionId: string): Promise<number | null
     )
     .returning({ attempts: storylineSessions.castAttempts });
   return claimed?.attempts ?? null;
+}
+
+/**
+ * A session whose cast is owed a judgment: never judged, or judged before it
+ * ended. Judging again is safe: a judgment never lowers a tier.
+ */
+export function castOwed() {
+  return or(
+    isNull(storylineSessions.castJudgedAt),
+    and(
+      isNotNull(storylineSessions.endedAt),
+      lt(storylineSessions.castJudgedAt, storylineSessions.endedAt)
+    )
+  )!;
 }
 
 /** What one judgment did, in counts. */
@@ -103,7 +127,7 @@ export async function judgeCast(
   if (!(await recordsLifeState(userId, deps.rollout))) return null;
   const session = await sessions.getSession(userId, sessionId);
 
-  const attempt = await claimCastAttempt(sessionId);
+  const attempt = await claimCastAttempt(sessionId, { counts: deps.trigger !== 'backfill' });
   if (attempt === null) return null;
 
   try {
@@ -204,7 +228,12 @@ async function composeJudgment(
     if (person && !judged.has(person.personId)) judged.set(person.personId, entry.tier);
   }
 
-  return recordTiers(userId, sessionId, judged);
+  return recordTiers(
+    userId,
+    sessionId,
+    others.map((c) => c.personId),
+    judged
+  );
 }
 
 /** What someone is to the reader, in the words the other prompts use. */
@@ -223,14 +252,17 @@ function toReader(storyline: StorylineContext, characterId: string): string | nu
 
 /**
  * Applies a judgment in one transaction: every person of the player locked in
- * id order (so two judgments for one player queue rather than deadlock, and
+ * id order (`FOR NO KEY UPDATE`, which doesn't block rows that only reference
+ * them, as standings, facts and characters do) (so two judgments for one player queue rather than deadlock, and
  * the cap is counted over a cast nobody else is changing), each judged person
- * raised to the highest of their tier, the judgment and their record, then the
+ * in the story raised to the highest of their tier, the judgment (if the model
+ * gave one) and their record, then the
  * main cast cut back to `MAIN_CAST_MAX`, and the session marked judged.
  */
 export async function recordTiers(
   userId: string,
   sessionId: string,
+  storyPersonIds: string[],
   judged: Map<string, CastTier>,
   executor: typeof db = db
 ): Promise<CastJudgment> {
@@ -240,18 +272,21 @@ export async function recordTiers(
       .from(persons)
       .where(eq(persons.userId, userId))
       .orderBy(asc(persons.id))
-      .for('update');
+      .for('no key update');
 
     const signals = await castSignals(tx, userId);
     const quiet: CastSignals = { hasMemory: false, movement: 0, isDuetPartner: false };
 
     const tierOf = new Map(everyone.map((p) => [p.id, p.castTier]));
     let people = 0;
+    // Everyone in the story, judged or not: someone the model left out still
+    // gets the floor their record allows.
+    const inStory = new Set(storyPersonIds);
     for (const person of everyone) {
-      if (person.isSelf || !judged.has(person.id)) continue;
+      if (person.isSelf || !inStory.has(person.id)) continue;
       const next = combineTier(
         person.castTier,
-        judged.get(person.id)!,
+        judged.get(person.id) ?? null,
         signals.get(person.id) ?? quiet
       );
       people += 1;
@@ -350,7 +385,7 @@ async function markJudged(executor: Executor, sessionId: string): Promise<void> 
   await executor
     .update(storylineSessions)
     .set({ castJudgedAt: sql`now()` })
-    .where(and(eq(storylineSessions.id, sessionId), isNull(storylineSessions.castJudgedAt)));
+    .where(eq(storylineSessions.id, sessionId));
 }
 
 /** The players `LIFE_STATE` covers, as a condition on `users`; null when it covers nobody. */

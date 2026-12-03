@@ -75,16 +75,18 @@ export type MainCastMember = {
 
 /**
  * Who steps down to supporting when the main cast is over `MAIN_CAST_MAX`: the
- * least involved. Involvement is, in order: being the other player of a story
- * for two, having appeared most recently, then how much their standing has
- * moved, then the id, so the same cast always gives the same answer.
+ * least involved. Involvement is, in order: having appeared most recently, then
+ * being the other player of a story for two, then how much their standing has
+ * moved, then the id, so the same cast always gives the same answer. Recency
+ * comes first so the main cast follows the stories being played: ranked first,
+ * a few stories for two would hold the main cast for good.
  */
 export function capMainCast(members: readonly MainCastMember[], max = MAIN_CAST_MAX): string[] {
   if (members.length <= max) return [];
   const ordered = [...members].sort(
     (a, b) =>
-      Number(b.isDuetPartner) - Number(a.isDuetPartner) ||
       (b.lastAppearedAt?.getTime() ?? -Infinity) - (a.lastAppearedAt?.getTime() ?? -Infinity) ||
+      Number(b.isDuetPartner) - Number(a.isDuetPartner) ||
       b.movement - a.movement ||
       (a.personId < b.personId ? -1 : a.personId > b.personId ? 1 : 0)
   );

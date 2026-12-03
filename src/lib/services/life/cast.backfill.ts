@@ -4,13 +4,15 @@ import { env } from '@/env';
 import { storylineSessions, users } from '@/db/schema/tables';
 import type { Generator } from '@/lib/ai';
 import type { LifeStateRollout } from './life.service';
-import { CAST_MAX_ATTEMPTS, coveredUsers, judgeCast } from './cast.service';
+import { coveredUsers, judgeCast } from './cast.service';
 
 /**
  * Every covered player's current story, once: the session they played last,
- * ended or not, when its cast hasn't been judged and still may be. A player
+ * ended or not, when its cast is owed a judgment (`castOwed`'s rule). A player
  * whose latest story is judged already is skipped; an older story is never
- * judged in its place.
+ * judged in its place. Its attempts aren't counted against the cap
+ * (`claimCastAttempt`), so a story judged here mid-way is judged again, in
+ * full, by the cast sweep once it ends.
  */
 export async function currentCastsOwed(rollout: LifeStateRollout = env.LIFE_STATE) {
   const covered = coveredUsers(rollout);
@@ -20,14 +22,14 @@ export async function currentCastsOwed(rollout: LifeStateRollout = env.LIFE_STAT
       sessionId: storylineSessions.id,
       userId: storylineSessions.userId,
       castJudgedAt: storylineSessions.castJudgedAt,
-      castAttempts: storylineSessions.castAttempts,
+      endedAt: storylineSessions.endedAt,
     })
     .from(storylineSessions)
     .innerJoin(users, eq(users.id, storylineSessions.userId))
     .where(covered)
     .orderBy(storylineSessions.userId, desc(storylineSessions.lastActiveAt));
   return latest
-    .filter((s) => s.castJudgedAt === null && s.castAttempts < CAST_MAX_ATTEMPTS)
+    .filter((s) => s.castJudgedAt === null || (s.endedAt !== null && s.castJudgedAt < s.endedAt))
     .map(({ sessionId, userId }) => ({ sessionId, userId }));
 }
 
