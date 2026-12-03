@@ -121,6 +121,9 @@ describe('the consequence prompt with life state', () => {
     expect(system).toContain('The line is how they feel about the reader');
     expect(system).toContain('Never errands or logistics');
     expect(system).toContain('A fact must be new.');
+    expect(system).toContain(
+      'Never anything from later in the timeline, and never anyone not met yet.'
+    );
     expect(system).toContain('Never restate something they already know');
   });
 
@@ -136,6 +139,14 @@ describe('the consequence prompt with life state', () => {
 });
 
 describe('the life output schemas', () => {
+  it('ask for words that hold only what the reader has reached', () => {
+    const standing = lifeConsequenceOutputSchema.shape.standing.element.shape;
+    for (const field of [standing.line, standing.memory, standing.facts]) {
+      expect(field.description).toContain('never anything from later in the timeline');
+      expect(field.description).toContain('only people the reader has met');
+    }
+  });
+
   const base = { events: [], contextEntries: [], relationshipStates: [] };
 
   it('accept a step past the cap, and more people than asked: code clamps them', () => {

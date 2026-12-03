@@ -137,18 +137,18 @@ const standingUpdateSchema = z.object({
     .string()
     .nullable()
     .describe(
-      'How they feel about the reader now, under 10 words, lowercase, as a friend would describe them: "warming to you again", "still a bit hurt about the party". A feeling, not what they know, and never in their own voice. Null if it reads the same.'
+      'How they feel about the reader now, under 10 words, lowercase, as a friend would describe them: "warming to you again", "still a bit hurt about the party". A feeling, not what they know, and never in their own voice. Null if it reads the same. Only what has happened up to and including this decision, and only people the reader has met: never anything from later in the timeline.'
     ),
   memory: z
     .string()
     .nullable()
     .describe(
-      'The one thing they will remember the reader for after this, under 15 words: "you covered for her with her mom". Null unless this choice gave them one.'
+      'The one thing they will remember the reader for after this, under 15 words: "you covered for her with her mom". Null unless this choice gave them one. Only what has happened up to and including this decision, and only people the reader has met: never anything from later in the timeline.'
     ),
   facts: z
     .array(z.string())
     .describe(
-      'What they now know about the reader that they did not before and that would matter if it came up later, lowercase, starting with "you": "you read her texts while she slept". Never something under "knows" said another way. Empty if nothing like that.'
+      'What they now know about the reader that they did not before and that would matter if it came up later, lowercase, starting with "you": "you read her texts while she slept". Never something under "knows" said another way. Empty if nothing like that. Only what has happened up to and including this decision, and only people the reader has met: never anything from later in the timeline.'
     ),
 });
 
@@ -206,6 +206,10 @@ const LIFE_RULES = [
   '- A fact must be new. Never restate something they already know (under "knows")',
   '  in other words, and never record the same thing twice in one answer.',
   "- Write the line and the memory in the story's own plain words, never numbers.",
+  '- The line, memory and facts are read back to the writer of every later beat, who',
+  '  only knows what the reader has reached. So they hold only what has happened up',
+  '  to and including this decision, and name only people the reader has already',
+  '  met. Never anything from later in the timeline, and never anyone not met yet.',
   '- Only reference character ids that appear under "How they see the reader".',
 ];
 

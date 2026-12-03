@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SessionContext, StorylineContext } from '@/lib/services/generation/generation.types';
-import { lifeTurnPrompt, turnPrompt, type TurnVars } from './turn.prompt';
+import { turnPrompt, type TurnVars } from './turn.prompt';
 import type { PromptStanding } from './standings';
 import { shortId } from './short-ids';
 
@@ -95,20 +95,19 @@ const maya: PromptStanding = {
 describe('the beat writer with life state', () => {
   it('is exactly the usual prompt when no standings are given', () => {
     const usual = turnPrompt.render(vars);
-    expect(lifeTurnPrompt.render(vars)).toEqual(usual);
-    expect(lifeTurnPrompt.render({ ...vars, standings: [] })).toEqual(usual);
+    expect(turnPrompt.render({ ...vars, standings: [] })).toEqual(usual);
     expect(usual.prompt).not.toContain('How they see the reader');
     expect(usual.system).not.toContain('How they see the reader');
   });
 
-  it('has its own name, and otherwise the same spec', () => {
-    expect(lifeTurnPrompt.name).toBe('turn.life');
-    expect(lifeTurnPrompt.schema).toBe(turnPrompt.schema);
-    expect(lifeTurnPrompt.stage).toBe(turnPrompt.stage);
+  it('never changes the system prompt: the rules travel with the standings', () => {
+    const usual = turnPrompt.render(vars);
+    const life = turnPrompt.render({ ...vars, standings: [maya] });
+    expect(life.system).toBe(usual.system);
   });
 
   it('shows each person in words after the playthrough, before where the story is', () => {
-    const { system, prompt } = lifeTurnPrompt.render({ ...vars, standings: [maya] });
+    const { prompt } = turnPrompt.render({ ...vars, standings: [maya] });
 
     const section = prompt.indexOf('## How they see the reader');
     expect(section).toBeGreaterThan(prompt.indexOf('## This playthrough so far'));
@@ -121,23 +120,36 @@ describe('the beat writer with life state', () => {
     expect(prompt).toContain('knows: you read the texts');
     // The hidden numbers never reach the model.
     expect(prompt).not.toMatch(/\b(72|31|58)\b/);
+  });
 
-    // The rules come only with standings: shape, show, don't contradict.
-    expect(system).toContain('Let it shape how they talk to the reader');
-    expect(system).toContain('Show it, never announce it');
-    expect(system).toContain('Never contradict it.');
+  it('puts its rules just before the standings, and only with them', () => {
+    const { prompt } = turnPrompt.render({ ...vars, standings: [maya] });
+    const rules = prompt.indexOf("The people below are part of the reader's ongoing life.");
+    expect(rules).toBeGreaterThan(prompt.indexOf('## This playthrough so far'));
+    expect(rules).toBeLessThan(prompt.indexOf('## How they see the reader'));
+    for (const rule of [
+      'Let it shape how they talk to the reader',
+      'Show it, never announce it',
+      'These are notes on how they feel, not lines: never quote them.',
+      "What happens on the page is what's true now; the standing is how they feel",
+      'For a character another player plays (a story for two), what that player',
+      'actually did wins over the standing.',
+    ]) {
+      expect(prompt).toContain(rule);
+    }
+    expect(turnPrompt.render(vars).prompt).not.toContain('never quote them');
   });
 
   it('keeps every cache break the usual prompt has', () => {
     const usual = turnPrompt.render(vars);
-    const life = lifeTurnPrompt.render({ ...vars, standings: [maya] });
+    const life = turnPrompt.render({ ...vars, standings: [maya] });
     expect(usual.cacheBreaks?.length).toBeGreaterThan(0);
     expect(life.cacheBreaks).toEqual(usual.cacheBreaks);
     for (const at of usual.cacheBreaks ?? []) {
       expect(life.prompt.slice(0, at)).toBe(usual.prompt.slice(0, at));
     }
-    // Everything up to the standings is the usual prompt, word for word.
-    const at = life.prompt.indexOf('## How they see the reader');
+    // Everything up to the rules is the usual prompt, word for word.
+    const at = life.prompt.indexOf("The people below are part of the reader's ongoing life.");
     expect(usual.prompt.startsWith(life.prompt.slice(0, at))).toBe(true);
   });
 });

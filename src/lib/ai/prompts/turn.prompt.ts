@@ -46,8 +46,9 @@ export type TurnVars = {
   crossing?: { partnerCharacterId: string; title: string; description: string };
   /**
    * Where the people the reader has already affected stand with them, in
-   * words (life state; `lifeTurnPrompt`). Absent or empty, and the prompt is
-   * exactly the usual one.
+   * words (life state). Absent or empty, and the prompt is exactly the usual
+   * one; present, it changes only the user section, after the playthrough, so
+   * the system prompt and every cache break stay the same.
    */
   standings?: PromptStanding[];
 };
@@ -234,7 +235,6 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
         '- Otherwise set surfaceKind to none, clockTime and dateLabel to null, and leave',
         '  notifications empty. Most beats are not texts — do not reach for a phone to',
         '  make a scene feel modern.',
-        ...(standings?.length ? LIFE_RULES : []),
       ].join('\n'),
 
       ...joinLines([
@@ -363,7 +363,7 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
           : []),
         // After the playthrough: standings change with every decision, so ahead
         // of anything that repeats from beat to beat they would break its cache.
-        ...(standings?.length ? renderStandings(standings) : []),
+        ...(standings?.length ? [...LIFE_RULES, ...renderStandings(standings)] : []),
         '## Where the story is',
         ...PHASE_RULES[phase],
         ...(phase === 'open' && beatsToEnding !== null ? buildUpRules(beatsToEnding) : []),
@@ -389,31 +389,27 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
 };
 
 /**
- * The beat writer in a life: the same prompt, with where people stand with the
- * reader (`standings`). Its own name so its calls can be told apart in the
- * logs; with no standings it renders exactly as `turnPrompt`.
- */
-export const lifeTurnPrompt: PromptSpec<TurnVars, TurnOutput> = {
-  ...turnPrompt,
-  name: 'turn.life',
-};
-
-/**
- * What the life version adds: the people in this story carry how they feel
- * about the reader, and what they know, from everything the reader has done.
+ * What life state adds to a beat, in the user section just before "How they
+ * see the reader": the people in this story carry how they feel about the
+ * reader, and what they know, from everything the reader has done. Here rather
+ * than in the system prompt, so the system prompt never changes with it.
  */
 const LIFE_RULES = [
-  '',
-  'How they see the reader:',
-  '- The people below are part of the reader\'s ongoing life. "How they see the',
-  '  reader" says where each one stands with them now, what they remember and what',
-  '  they know. Let it shape how they talk to the reader and what they do.',
+  'The people below are part of the reader\'s ongoing life. "How they see the',
+  'reader" says where each one stands with them now, what they remember and what',
+  'they know.',
+  '- Let it shape how they talk to the reader and what they do.',
   '- Show it, never announce it: warmth, coolness, guardedness or an edge in how',
   '  they act and what they say, not a character explaining how they feel.',
+  '- These are notes on how they feel, not lines: never quote them.',
   '- Something they know or remember can come up when it fits the moment. It',
   '  does not have to, and never all at once.',
-  '- Never contradict it. Someone who has lost trust in the reader does not act as',
-  '  if nothing happened.',
+  "- What happens on the page is what's true now; the standing is how they feel",
+  '  underneath. Never contradict it: someone who has lost trust in the reader',
+  '  does not act as if nothing happened.',
+  '- For a character another player plays (a story for two), what that player',
+  '  actually did wins over the standing.',
+  '',
 ];
 
 /**

@@ -20,7 +20,7 @@ import * as life from './life.service';
  */
 vi.mock('./life.service', async (original) => {
   const actual = await original<typeof import('./life.service')>();
-  return { ...actual, standingsFor: vi.fn(actual.standingsFor) };
+  return { ...actual, recordedStandingsIn: vi.fn(actual.recordedStandingsIn) };
 });
 
 const ADMIN = 'user_writer_admin';
@@ -31,6 +31,9 @@ type Account = {
   storylineId: string;
   mayaPersonId: string;
   mayaCharacterId: string;
+  /** Cast in the story, but in no beat the reader has reached: not met yet. */
+  jordanPersonId: string;
+  jordanCharacterId: string;
 };
 let admin: Account;
 let player: Account;
@@ -56,17 +59,26 @@ async function makeAccount(clerkId: string, role: 'admin' | 'player'): Promise<A
   const a = await storylines.castCharacter(userId, storyline.id, self.id, { role: 'protagonist' });
   const b = await storylines.castCharacter(userId, storyline.id, maya.id);
   await storylines.relateCharacters(userId, storyline.id, a.id, b.id, { closeness: 'was close' });
+  const jordan = await persons.createPerson(userId, { name: 'Jordan' });
+  const c = await storylines.castCharacter(userId, storyline.id, jordan.id);
   await timeline.appendEvent(userId, storyline.id, {
     origin: 'extracted',
     title: 'Where things stood',
     description: 'They had not spoken in three weeks.',
     participantCharacterIds: [a.id, b.id],
   });
-  return { userId, storylineId: storyline.id, mayaPersonId: maya.id, mayaCharacterId: b.id };
+  return {
+    userId,
+    storylineId: storyline.id,
+    mayaPersonId: maya.id,
+    mayaCharacterId: b.id,
+    jordanPersonId: jordan.id,
+    jordanCharacterId: c.id,
+  };
 }
 
 /** Maya, as a player who has already hurt her would have left her. */
-async function recordMaya(account: Account) {
+async function recordMaya(account: Account, memory = 'you covered for her with her mom') {
   await db.insert(personStandings).values({
     userId: account.userId,
     personId: account.mayaPersonId,
@@ -74,7 +86,7 @@ async function recordMaya(account: Account) {
     trust: 31,
     tension: 58,
     line: 'still a bit hurt about the party',
-    memory: 'you covered for her with her mom',
+    memory,
   });
   await db.insert(personFacts).values({
     userId: account.userId,
@@ -110,13 +122,17 @@ beforeEach(async () => {
   }
 });
 
+const SECTION = '## How they see the reader';
+
 describe('the beat writer with life state', () => {
   it('plays someone the player has affected as they stand, in words', async () => {
     await recordMaya(admin);
     const { turn, call } = await firstBeat(admin);
 
     expect(turn.id).toBeTruthy();
-    expect(call.promptName).toBe('turn.life');
+    // The one turn prompt: its name and system prompt never change with life state.
+    expect(call.promptName).toBe('turn.generate');
+    expect(call.prompt).toContain(SECTION);
     expect(call.prompt).toContain(
       `- ${shortId(admin.mayaCharacterId)} — Maya: closeness high, trust low, tension middling`
     );
@@ -128,36 +144,68 @@ describe('the beat writer with life state', () => {
 
   it('writes the usual beat while the player has affected nobody yet', async () => {
     const { call } = await firstBeat(admin);
-    expect(call.promptName).toBe('turn.generate');
-    expect(call.prompt).not.toContain('How they see the reader');
+    expect(call.prompt).not.toContain(SECTION);
   });
 
-  it('writes the usual beat for a player life state does not cover', async () => {
+  it('writes the usual beat for a player life state does not cover, without reading it', async () => {
     await recordMaya(player);
+    vi.mocked(life.recordedStandingsIn).mockClear();
     const { call } = await firstBeat(player);
-    expect(call.promptName).toBe('turn.generate');
-    expect(call.prompt).not.toContain('How they see the reader');
+    expect(call.prompt).not.toContain(SECTION);
+    expect(life.recordedStandingsIn).not.toHaveBeenCalled();
   });
 
   it('streams a beat written with standings like any other', async () => {
     await recordMaya(admin);
     const drafts: unknown[] = [];
     const { turn, call } = await firstBeat(admin, { onDraft: (draft) => drafts.push(draft) });
-    expect(call.promptName).toBe('turn.life');
+    expect(call.prompt).toContain(SECTION);
     expect(drafts.length).toBeGreaterThan(0);
     expect(turn.choices.length).toBeGreaterThanOrEqual(2);
   });
 
-  it('still writes the beat when life state cannot be read, and says so without the story', async () => {
+  it('never shows someone the reader has not met, even with a standing recorded', async () => {
+    await db.insert(personStandings).values({
+      userId: admin.userId,
+      personId: admin.jordanPersonId,
+      closeness: 20,
+      trust: 20,
+      tension: 80,
+      line: 'furious with you',
+      memory: 'you told everyone',
+    });
+    const { call } = await firstBeat(admin);
+    expect(call.prompt).not.toContain(SECTION);
+    expect(call.prompt).not.toContain(shortId(admin.jordanCharacterId));
+    expect(call.prompt).not.toContain('furious with you');
+  });
+
+  it("drops a met person's words that name someone not met yet, and keeps the rest", async () => {
+    await recordMaya(admin, 'you lied to jordan about the party');
+    await db.insert(personFacts).values({
+      userId: admin.userId,
+      personId: admin.mayaPersonId,
+      source: 'consequence',
+      content: "you know Jordan's secret",
+    });
+    const { call } = await firstBeat(admin);
+    expect(call.prompt).toContain(SECTION);
+    expect(call.prompt).toContain('now: still a bit hurt about the party');
+    expect(call.prompt).toContain('knows: you read her texts');
+    expect(call.prompt).not.toMatch(/jordan/i);
+  });
+
+  it('still writes the beat when life state cannot be read, and logs only the code', async () => {
     await recordMaya(admin);
-    vi.mocked(life.standingsFor).mockRejectedValueOnce(
-      Object.assign(new Error('Maya could not be read'), { code: 'TEST_FAILURE' })
+    // Drizzle wraps a Postgres error: its code is on the cause.
+    vi.mocked(life.recordedStandingsIn).mockRejectedValueOnce(
+      new Error('Failed query: Maya', { cause: { code: '40P01' } })
     );
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       const { session, turn, call } = await firstBeat(admin);
       expect(turn.id).toBeTruthy();
-      expect(call.promptName).toBe('turn.generate');
+      expect(call.prompt).not.toContain(SECTION);
 
       const logged = warn.mock.calls.map((args) => String(args[0]));
       const line = logged.find((l) => l.includes('"event":"life_state_failed"'));
@@ -166,7 +214,7 @@ describe('the beat writer with life state', () => {
         event: 'life_state_failed',
         stage: 'turn',
         sessionId: session.id,
-        as: 'TEST_FAILURE',
+        as: '40P01',
       });
       expect(logged.join('\n')).not.toContain('Maya');
     } finally {
