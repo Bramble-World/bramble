@@ -129,12 +129,33 @@ export function cleanText(text: string | null | undefined): string | null {
   return trimmed.length > MAX_TEXT_CHARS ? `${trimmed.slice(0, MAX_TEXT_CHARS - 1)}…` : trimmed;
 }
 
-/** New facts: cleaned, de-duplicated against each other and what is known, capped. */
+/**
+ * A fact as it's kept: what they know, without the "knows" the prompt already
+ * puts in front of it, lowercase at the start and without a closing full stop.
+ * "Knows you still want the house." becomes "you still want the house".
+ */
+export function tidyFact(text: string | null | undefined): string | null {
+  const cleaned = cleanText(text);
+  if (!cleaned) return null;
+  const bare = cleaned
+    .replace(/^(?:(?:she|he|they)\s+)?knows(?:\s+(?:that\s+)?|$)/i, '')
+    .replace(/\.$/, '')
+    .trim();
+  if (!bare) return null;
+  // Only the plain opening words: a name at the start keeps its capital.
+  return /^(you|your|you're|you've|you'd|you'll|the|a|an|about|that|how|what|why|where|when)\b/i.test(
+    bare
+  )
+    ? bare[0].toLowerCase() + bare.slice(1)
+    : bare;
+}
+
+/** New facts: tidied, de-duplicated against each other and what is known, capped. */
 export function newFacts(proposed: readonly (string | null)[], known: readonly string[]): string[] {
-  const seen = new Set(known.map((fact) => fact.toLowerCase()));
+  const seen = new Set(known.map((fact) => (tidyFact(fact) ?? fact).toLowerCase()));
   const kept: string[] = [];
   for (const raw of proposed) {
-    const fact = cleanText(raw);
+    const fact = tidyFact(raw);
     if (!fact || seen.has(fact.toLowerCase())) continue;
     seen.add(fact.toLowerCase());
     kept.push(fact);
