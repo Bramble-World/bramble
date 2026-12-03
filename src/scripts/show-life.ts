@@ -1,6 +1,6 @@
 /**
- * Prints an admin account's life state: how each person in their stories sees
- * them, what changed and what they know. For checking that life state reads
+ * Prints an admin account's life state: their cast by tier, how each person in
+ * their stories sees them, what changed and what they know. For checking that life state reads
  * true on the team's own accounts before players ever see it.
  *
  * It prints story text (names, lines, memories, facts), so it refuses any
@@ -11,7 +11,7 @@
  *
  * Locally: doppler run -- pnpm tsx src/scripts/show-life.ts someone@example.com
  */
-import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { db } from '@/index';
 import {
   personFacts,
@@ -45,6 +45,7 @@ async function main() {
     .select({
       personId: personStandings.personId,
       name: persons.name,
+      castTier: persons.castTier,
       closeness: personStandings.closeness,
       trust: personStandings.trust,
       tension: personStandings.tension,
@@ -56,6 +57,16 @@ async function main() {
     .innerJoin(persons, eq(persons.id, personStandings.personId))
     .where(eq(personStandings.userId, user.id))
     .orderBy(desc(personStandings.updatedAt));
+
+  const cast = await db
+    .select({ name: persons.name, castTier: persons.castTier })
+    .from(persons)
+    .where(and(eq(persons.userId, user.id), isNotNull(persons.castTier)))
+    .orderBy(persons.castTier, persons.name);
+  for (const tier of ['main', 'supporting', 'extra'] as const) {
+    const names = cast.filter((p) => p.castTier === tier).map((p) => p.name);
+    if (names.length) console.log(`${tier}: ${names.join(', ')}`);
+  }
 
   if (standings.length === 0) {
     console.log('No life state yet.');
@@ -78,7 +89,9 @@ async function main() {
 
   const signed = (n: number) => (n > 0 ? `+${n}` : `${n}`);
   for (const s of standings) {
-    console.log(`\n${s.name}  closeness ${s.closeness} · trust ${s.trust} · tension ${s.tension}`);
+    console.log(
+      `\n${s.name}${s.castTier ? ` (${s.castTier})` : ''}  closeness ${s.closeness} · trust ${s.trust} · tension ${s.tension}`
+    );
     if (s.line) console.log(`  now: ${s.line}`);
     if (s.memory) console.log(`  remembers: ${s.memory}`);
     for (const f of facts.filter((f) => f.personId === s.personId)) {
