@@ -313,6 +313,7 @@ export function sessionView(input: {
           fromPool: input.next.fromPool,
           fromChatGPT: input.next.fromChatGPT,
           withPartner: input.next.withPartner,
+          teaser: input.next.teaser,
         }
       : null,
     nextStatus: input.nextStatus ?? null,

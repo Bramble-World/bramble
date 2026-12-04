@@ -37,6 +37,13 @@ describe('the recast prompt', () => {
     expect(prompt).not.toContain(vars.people[0].personId);
   });
 
+  it('marks the person a story was picked for, and only them', () => {
+    expect(recastPrompt.render(vars).prompt).not.toContain('THIS STORY IS FOR THEM');
+    const { system, prompt } = recastPrompt.render({ ...vars, focus: vars.people[0].personId });
+    expect(prompt).toMatch(/Nessa .*main cast — THIS STORY IS FOR THEM/);
+    expect(system).toContain('Teaser:');
+  });
+
   it('marks a role nobody may recast', () => {
     const { prompt } = recastPrompt.render({ ...vars, fixed: [1] });
     expect(prompt).toMatch(/2\. .*FIXED: never recast/);
@@ -63,6 +70,7 @@ describe('the recast prompt', () => {
         { role: 2, person: 'abc123' },
       ],
       story,
+      teaser: null,
     });
     expect(parsed.assignments[1].person).toBe('abc123');
   });

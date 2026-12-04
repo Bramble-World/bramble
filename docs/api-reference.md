@@ -1073,7 +1073,8 @@ story is going):
   ],
   "fromPool": false,
   "fromChatGPT": false,
-  "withPartner": null
+  "withPartner": null,
+  "teaser": "something you said is about to come back."
 }
 ```
 
@@ -1090,6 +1091,22 @@ story is going):
   two" below): the other player's first name, as they gave it. Null for every
   other story. A story for two is offered before anything else, like one from
   ChatGPT.
+- **`teaser`** — the storyteller's one line of what's coming ("ivo hasn't
+  forgotten the wedding."): lowercase, one short line (at most 90 characters,
+  usually far less), naming only people the reader has already met. **Its
+  presence picks the hand-off.** Non-null for readers the storyteller covers: the
+  next story begins like the next episode, with an 8 s card showing "next" and
+  this line, in place of the next-story card, the title page and the 12 s
+  transition. Null for everyone else: show those as before. Never null for a
+  covered reader when `next` is there.
+
+For readers the storyteller covers, the server picks the next story for where
+their life is: someone in the people they keep meeting who is hurt or drifting
+gets a story where they matter (and is cast in it), a heavy story is followed by
+a lighter one and a light one by a twist, and nobody goes through two crises in
+a row. Their own stories from ChatGPT and for two still come first, and the
+wait for one being written is unchanged. The reader gets no choice; nothing else
+in this section changes.
 
 Pool stories are already written, so `next` is ready as soon as the story ends
 whenever the pool has one for the reader, unless it is being recast with the

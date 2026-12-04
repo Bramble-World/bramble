@@ -18,6 +18,7 @@
  * narrative, no email, no contact ref. If a property could carry a sentence
  * someone wrote, it does not belong here.
  */
+import type { PickReason } from '@/lib/life/storyteller';
 
 export type AnalyticsEvent =
   | {
@@ -153,6 +154,12 @@ export type AnalyticsEvent =
         how: 'countdown' | 'begin_now' | 'later';
         /** Started recast with the reader's own people (src/lib/services/life/recast.service.ts). Never who. */
         recast: boolean;
+        /**
+         * Why the storyteller picked it (src/lib/life/storyteller.ts): `chatgpt`,
+         * `duet`, `repair`, `relief`, `twist`, `fit` or `deck`. Only for players
+         * `STORYTELLER` covers. Never who a repair arc was for.
+         */
+        storyteller?: PickReason;
       };
     }
   | {
@@ -287,4 +294,6 @@ export const ALLOWED_PROPERTY_KEYS = [
   'turns',
   'reason',
   'outcome',
+  'recast',
+  'storyteller',
 ] as const;

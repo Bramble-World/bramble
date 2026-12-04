@@ -17,6 +17,7 @@ import { personalCheckPrompt, personalRewritePrompt } from './prompts/personal.p
 import { endingPrompt } from './prompts/ending.prompt';
 import { castPrompt } from './prompts/cast.prompt';
 import { recastPrompt, type RecastVars } from './prompts/recast.prompt';
+import { cardPrompt } from './prompts/card.prompt';
 import { relationshipKind } from '@/lib/life/standing';
 import { MAX_LINK_SITUATIONS, situationsPrompt } from './prompts/situations.prompt';
 import { SEED_STORIES } from '@/lib/pool/seeds';
@@ -406,6 +407,12 @@ export function registerFixtures(fake: FakeGenerator): void {
   // keeping lowercase where the story is lowercase: what a good recast does,
   // so everything downstream of it (checks, copy, carried standings) runs.
   fake.register(recastPrompt, ({ vars }) => fakeRecast(vars));
+
+  // Every story reads as a twist, with a line naming nobody.
+  fake.register(cardPrompt, () => ({
+    weight: 'twist' as const,
+    teaser: 'something you said is about to come back.',
+  }));
 }
 
 /** The fixture's recast; see `registerFixtures`. Exported for tests that build on it. */
@@ -434,11 +441,15 @@ export function fakeRecast(vars: RecastVars) {
   story.cast = story.cast.map((member, i) =>
     assignments[i]?.pronouns ? { ...member, pronouns: assignments[i]!.pronouns! } : member
   );
+  // About the person the story is for, or the first cast, by name; nobody cast, no line.
+  const about =
+    assignments.find((p) => p && p.personId === vars.focus) ?? assignments.find(Boolean);
   return {
     assignments: assignments.map((person, i) => ({
       role: i + 1,
       person: person ? shortId(person.personId) : null,
     })),
     story,
+    teaser: about ? `${about.name.toLowerCase()} hasn't forgotten.` : null,
   };
 }

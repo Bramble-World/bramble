@@ -21,6 +21,8 @@ import * as sessionWriter from '../sessions/sessions.writer';
 import { Executor } from '../executor';
 import { linkDuetSide, partnerNameFor } from '../duets/duets.service';
 import { fitScore, matchByName, RECAST_WAIT_MS } from '@/lib/life/recast';
+import { chooseTeaser, reasonCode, type PickReason, type StoryPick } from '@/lib/life/storyteller';
+import { storytellerFor, storytellerPick } from '../life/storyteller.service';
 import {
   anotherReadyRecast,
   castPeople,
@@ -30,6 +32,7 @@ import {
   matchablePeople,
   readyRecast,
   recastFor,
+  type RecastRow,
   recastsFor,
   worthWaitingFor,
 } from '../life/recast.service';
@@ -60,6 +63,14 @@ export type NextStory = {
    * they gave it. Null for every other story.
    */
   withPartner: string | null;
+  /**
+   * The storyteller's one line of what's coming, for the card that replaces
+   * the next-story card, title page and transition ("ivo hasn't forgotten the
+   * wedding."): lowercase, naming only people the player has met. Always set
+   * for players `STORYTELLER` covers, and null for everyone else, so the app
+   * knows which hand-off to show.
+   */
+  teaser: string | null;
 };
 
 /**
@@ -83,9 +94,12 @@ export type NextStoryHow = (typeof NEXT_STORY_HOW)[number];
  * from ChatGPT, or their side of a story for two. It goes before anything from
  * the pool: they asked for it, or a friend is waiting on it.
  */
-async function ownFromChatGPT(tx: Executor, userId: string) {
+async function ownFromChatGPT(
+  tx: Executor,
+  userId: string
+): Promise<{ id: string; origin: 'chatgpt' | 'duet' } | null> {
   const [row] = await tx
-    .select({ id: storyTemplates.id })
+    .select({ id: storyTemplates.id, origin: storyTemplates.origin })
     .from(storyTemplates)
     .where(
       sql`"story_templates"."status" = 'ready'
@@ -98,8 +112,11 @@ async function ownFromChatGPT(tx: Executor, userId: string) {
     )
     .orderBy(storyTemplates.createdAt)
     .limit(1);
-  return row?.id ?? null;
+  return row ? { id: row.id, origin: row.origin === 'duet' ? 'duet' : 'chatgpt' } : null;
 }
+
+/** What `choose` chose: the story, and the storyteller's pick when it picked it. */
+type Chosen = { templateId: string; pick: StoryPick | null };
 
 /**
  * Picks the next story for this reader. Their own stories from ChatGPT first.
@@ -113,9 +130,23 @@ async function ownFromChatGPT(tx: Executor, userId: string) {
  * Literal identifiers throughout, for the subquery reason given on
  * `playthroughsForEvents`.
  */
-async function choose(tx: Executor, userId: string, lastAuthor: string | null) {
+async function choose(
+  tx: Executor,
+  userId: string,
+  ended: { sessionId: string; storylineId: string },
+  { storyteller }: { storyteller: boolean }
+): Promise<Chosen | null> {
   const own = await ownFromChatGPT(tx, userId);
-  if (own) return own;
+  if (own) {
+    const reason: PickReason = own.origin === 'duet' ? 'duet' : 'chatgpt';
+    return {
+      templateId: own.id,
+      pick: storyteller
+        ? { templateId: own.id, reason, focusPersonId: null, avoidPersonIds: [] }
+        : null,
+    };
+  }
+  const lastAuthor = await authorOf(tx, ended.storylineId);
 
   // With a main cast to bring back, the stories whose roles fit them come
   // first (`fitScore`): a handful of candidates in the usual order, the best
@@ -129,6 +160,7 @@ async function choose(tx: Executor, userId: string, lastAuthor: string | null) {
       id: storyTemplates.id,
       origin: storyTemplates.origin,
       content: storyTemplates.content,
+      weight: storyTemplates.weight,
     })
     .from(storyTemplates)
     .where(
@@ -143,8 +175,20 @@ async function choose(tx: Executor, userId: string, lastAuthor: string | null) {
         )`
     )
     .orderBy(sql`("story_templates"."origin" = 'reborn') desc, random()`)
-    .limit(mainCast.length ? FIT_CANDIDATES : 1);
-  if (!mainCast.length) return rows[0]?.id ?? null;
+    .limit(storyteller ? STORYTELLER_CANDIDATES : mainCast.length ? FIT_CANDIDATES : 1);
+
+  // The storyteller weighs the same deck in the same order: see
+  // `src/lib/life/storyteller.ts`.
+  if (storyteller) {
+    const pick = await storytellerPick(tx, userId, ended, rows, {
+      recasts: mainCast.length > 0,
+      mainCast,
+    });
+    return pick ? { templateId: pick.templateId, pick } : null;
+  }
+
+  const plain = (id: string | null | undefined) => (id ? { templateId: id, pick: null } : null);
+  if (!mainCast.length) return plain(rows[0]?.id);
 
   // Fit only reorders within the group the usual order puts first: players'
   // stories from answers (`reborn`) before everything else (seeds, reddit),
@@ -157,11 +201,17 @@ async function choose(tx: Executor, userId: string, lastAuthor: string | null) {
     const score = parsed.success ? fitScore(parsed.data, mainCast) : -1;
     if (!best || score > best.score) best = { id: row.id, score };
   }
-  return best?.id ?? null;
+  return plain(best?.id);
 }
 
 /** Pool stories weighed for fit with a main cast, per pick. */
 const FIT_CANDIDATES = 30;
+/**
+ * Pool stories the storyteller weighs, per pick: more than for fit alone, so
+ * a repair arc finds a role of the right kind and a light story is there after
+ * a heavy one.
+ */
+const STORYTELLER_CANDIDATES = 60;
 
 /**
  * How long after a reader asks ChatGPT for a story the next story waits for it
@@ -218,12 +268,18 @@ async function templateIfReady(tx: Executor, templateId: string) {
       id: storyTemplates.id,
       origin: storyTemplates.origin,
       content: storyTemplates.content,
+      teaser: storyTemplates.teaser,
     })
     .from(storyTemplates)
     .where(and(eq(storyTemplates.id, templateId), eq(storyTemplates.status, 'ready')))
     .limit(1);
   if (!row?.content) return null;
-  return { id: row.id, origin: row.origin, content: storyTemplateSchema.parse(row.content) };
+  return {
+    id: row.id,
+    origin: row.origin,
+    content: storyTemplateSchema.parse(row.content),
+    teaser: row.teaser,
+  };
 }
 
 /** Who wrote the template a storyline was copied from, if anyone. */
@@ -298,14 +354,26 @@ async function offer(
     if (template && ownReady) template = null;
     if (waitForOwn && !ownReady && (await ownFromChatGPTWorthWaitingFor(userId))) return holding;
   }
+  const storyteller = await storytellerFor(userId);
   if (!template) {
-    const chosen = await choose(db, userId, await authorOf(db, session.storylineId));
+    const chosen = await choose(
+      db,
+      userId,
+      { sessionId, storylineId: session.storylineId },
+      { storyteller }
+    );
     if (!chosen) return nothing;
     // Only over what this read saw: two reads choosing at once keep the first
-    // one's pick, and ask for one recast, not two.
+    // one's pick, and ask for one recast, not two. Why it was picked goes with
+    // it, in the same write.
     const [set] = await db
       .update(storylineSessions)
-      .set({ nextTemplateId: chosen })
+      .set({
+        nextTemplateId: chosen.templateId,
+        nextPickReason: chosen.pick?.reason ?? null,
+        nextFocusPersonId: chosen.pick?.focusPersonId ?? null,
+        nextAvoidPersonIds: chosen.pick?.avoidPersonIds.length ? chosen.pick.avoidPersonIds : null,
+      })
       .where(
         and(
           eq(storylineSessions.id, sessionId),
@@ -313,6 +381,18 @@ async function offer(
         )
       )
       .returning({ next: storylineSessions.nextTemplateId });
+    // Ids and reason codes only (`reasonCode`): never a name or a word of the story.
+    if (set && chosen.pick) {
+      console.log(
+        JSON.stringify({
+          event: 'storyteller_picked',
+          sessionId,
+          templateId: chosen.templateId,
+          reason: reasonCode(chosen.pick),
+          avoided: chosen.pick.avoidPersonIds.length,
+        })
+      );
+    }
     const settled =
       set?.next ??
       (
@@ -331,6 +411,7 @@ async function offer(
   // reader saw is the one they get. A ChatGPT story is never recast: its
   // people are matched by name when it's copied.
   let content = template.content;
+  let card: RecastRow | null = null;
   if (template.origin !== 'chatgpt') {
     // A recast of this story for them that's ready, from any ending (another
     // story's swap brought it here): what the card shows, and what starts.
@@ -364,7 +445,9 @@ async function offer(
         firstCard = recast.status === 'failed' || recast.status === 'skipped';
       }
 
-      if (!shown && firstCard && waitForOwn && template.origin !== 'duet') {
+      // Not for the storyteller's players: their story was picked for where
+      // their life is, and another one recast for an earlier ending wasn't.
+      if (!shown && firstCard && waitForOwn && template.origin !== 'duet' && !storyteller) {
         const other = await anotherReadyRecast(userId, template.id);
         const swapped = other ? await templateIfReady(db, other.templateId) : null;
         if (other && swapped) {
@@ -397,9 +480,13 @@ async function offer(
         }
       }
     }
-    if (shown?.content) content = shown.content;
+    if (shown?.content) {
+      content = shown.content;
+      card = shown;
+    }
   }
 
+  const withPartner = template.origin === 'duet' ? await partnerNameFor(template.id) : null;
   return {
     holding: false,
     next: {
@@ -410,7 +497,19 @@ async function offer(
       openingLines: content.openingLines,
       fromPool: template.origin === 'reborn' || template.origin === 'reddit',
       fromChatGPT: template.origin === 'chatgpt',
-      withPartner: template.origin === 'duet' ? await partnerNameFor(template.id) : null,
+      withPartner,
+      teaser: storyteller
+        ? chooseTeaser({
+            recastTeaser: card?.teaser ?? null,
+            templateTeaser: template.teaser,
+            content,
+            // Met: whoever it was recast with, and the other player of a story for two.
+            metNames: [
+              ...content.cast.filter((_, i) => card?.assignments?.[i]).map((m) => m.name),
+              ...(withPartner ? [withPartner] : []),
+            ],
+          })
+        : null,
     },
   };
 }
@@ -449,12 +548,15 @@ export async function startNextStory(
   const started = await db.transaction(async (tx) => {
     // Locks the ended session, so two requests cannot both find no next session.
     const [locked] = await tx
-      .select({ nextSessionId: storylineSessions.nextSessionId })
+      .select({
+        nextSessionId: storylineSessions.nextSessionId,
+        pick: storylineSessions.nextPickReason,
+      })
       .from(storylineSessions)
       .where(eq(storylineSessions.id, sessionId))
       .for('update');
     if (locked?.nextSessionId) {
-      return { sessionId: locked.nextSessionId, origin: null, recast: false };
+      return { sessionId: locked.nextSessionId, origin: null, recast: false, pick: null };
     }
 
     if (!offered) throw new NotFoundError('Next story', sessionId);
@@ -490,14 +592,22 @@ export async function startNextStory(
       .update(storylineSessions)
       .set({ nextSessionId: next })
       .where(eq(storylineSessions.id, sessionId));
-    return { sessionId: next, origin: template.origin, recast: recast !== null };
+    // Why the storyteller picked it, when it did and the card is still its
+    // pick (a ChatGPT story written since takes its place, picked as such).
+    const pick = locked?.pick ?? null;
+    return { sessionId: next, origin: template.origin, recast: recast !== null, pick };
   });
 
   // Only when this call started it: a retry returning the same story is not a second start.
   if (started.origin) {
     await track(userId, {
       name: 'next_story_started',
-      properties: { origin: started.origin, how, recast: started.recast },
+      properties: {
+        origin: started.origin,
+        how,
+        recast: started.recast,
+        ...(started.pick ? { storyteller: started.pick } : {}),
+      },
     });
   }
   return { sessionId: started.sessionId };

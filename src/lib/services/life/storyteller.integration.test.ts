@@ -1,0 +1,514 @@
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { and, eq, inArray, isNull, like, ne, notInArray, or } from 'drizzle-orm';
+
+// The switches, per test: the storyteller and life state follow these.
+const flags = vi.hoisted(() => ({
+  STORYTELLER: 'admins' as 'admins' | 'on' | 'off',
+  LIFE_STATE: 'admins' as 'admins' | 'on' | 'off',
+}));
+vi.mock('@/env', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/env')>();
+  return {
+    env: new Proxy(actual.env, {
+      get: (target, key) =>
+        key === 'STORYTELLER' || key === 'LIFE_STATE' ? flags[key] : Reflect.get(target, key),
+    }),
+  };
+});
+
+import { db } from '@/index';
+import {
+  characters,
+  personRelationships,
+  persons,
+  personStandingChanges,
+  personStandings,
+  storylines,
+  storylineSessions,
+  storyRecasts,
+  storyTemplates,
+  users,
+} from '@/db/schema/tables';
+import { createFakeGenerator, type FakeGenerator } from '@/lib/ai';
+import { fakeRecast, registerFixtures } from '@/lib/ai/fixtures';
+import { recastPrompt, type RecastVars } from '@/lib/ai/prompts/recast.prompt';
+import { SEED_CARDS, SEED_STORIES } from '@/lib/pool/seeds';
+import { GENERIC_TEASER } from '@/lib/life/storyteller';
+import { redis } from '@/lib/redis/client';
+import * as sessions from '../sessions/sessions.service';
+import { createDuet } from '../duets/duets.service';
+import { createGuest } from '../guests/guests.service';
+import { nextStoryAndStatus, nextStoryFor, startNextStory } from '../pool/next.service';
+import { claimNextRecast, runRecast } from './recast.service';
+import { storytellerFor } from './storyteller.service';
+
+/**
+ * The storyteller end to end against a real database, Redis and the fake model:
+ * what it picks when a story ends, why, what recasting does with that, and the
+ * teaser on `next`. The deck is the team's seeds (written with their cards by
+ * the seed script), narrowed per test by marking the rest played.
+ */
+
+const CLERK = 'user_storyteller_';
+const pass = async () => ({ flagged: false });
+
+let fake: FakeGenerator;
+let seeds: Record<string, string>;
+
+type Player = {
+  userId: string;
+  self: string;
+  nessa: string;
+  ivo: string;
+  sessionId: string;
+  storylineId: string;
+};
+
+/**
+ * A player with Nessa (best friend) and Ivo (ex) in their main cast, and a
+ * story just ended: from the seed `lastSlug` if given (its weight is the last
+ * story's), with `inLast` of them in it. Ivo is hurt when `hurtIvo`: further
+ * apart over that story, and tense.
+ */
+async function player(
+  name: string,
+  {
+    role = 'admin',
+    lastSlug = null,
+    inLast = [],
+    hurtIvo = false,
+  }: {
+    role?: 'admin' | 'player';
+    lastSlug?: string | null;
+    inLast?: ('nessa' | 'ivo')[];
+    hurtIvo?: boolean;
+  } = {}
+): Promise<Player> {
+  const [user] = await db
+    .insert(users)
+    .values({ clerkId: `${CLERK}${name}`, email: `${name}@storyteller.local`, role })
+    .returning({ id: users.id });
+  const userId = user.id;
+  const [self] = await db
+    .insert(persons)
+    .values({ userId, name: 'Blossom', isSelf: true })
+    .returning({ id: persons.id });
+  const [nessa, ivo] = await db
+    .insert(persons)
+    .values([
+      { userId, name: 'Nessa', pronouns: 'she', castTier: 'main', castTierAt: new Date() },
+      { userId, name: 'Ivo', pronouns: 'he', castTier: 'main', castTierAt: new Date() },
+    ])
+    .returning({ id: persons.id });
+  for (const [personId, type] of [
+    [nessa.id, 'your best friend'],
+    [ivo.id, 'your ex'],
+  ] as const) {
+    const [a, b] = [self.id, personId].sort();
+    await db
+      .insert(personRelationships)
+      .values({ userId, personAId: a, personBId: b, relationshipType: type });
+  }
+
+  const sessionId = await endedStory(userId, lastSlug ? seeds[lastSlug] : null);
+  const [{ storylineId }] = await db
+    .select({ storylineId: storylineSessions.storylineId })
+    .from(storylineSessions)
+    .where(eq(storylineSessions.id, sessionId));
+  const ids = { nessa: nessa.id, ivo: ivo.id };
+  for (const who of inLast) {
+    await db.insert(characters).values({ storylineId, personId: ids[who], role: 'supporting' });
+  }
+
+  if (hurtIvo) {
+    await db.insert(personStandings).values({
+      userId,
+      personId: ivo.id,
+      closeness: 14,
+      trust: 25,
+      tension: 70,
+      line: 'still stung about the wedding',
+    });
+    await db.insert(personStandingChanges).values([
+      {
+        userId,
+        personId: ivo.id,
+        storylineId,
+        source: 'consequence' as const,
+        closenessDelta: -4,
+        trustDelta: -2,
+        tensionDelta: 7,
+        closenessAfter: 20,
+        trustAfter: 27,
+        tensionAfter: 62,
+        createdAt: new Date(Date.now() - 60_000),
+      },
+      {
+        userId,
+        personId: ivo.id,
+        storylineId,
+        source: 'consequence' as const,
+        closenessDelta: -6,
+        trustDelta: -2,
+        tensionDelta: 8,
+        closenessAfter: 14,
+        trustAfter: 25,
+        tensionAfter: 70,
+      },
+    ]);
+  }
+  return { userId, self: self.id, nessa: nessa.id, ivo: ivo.id, sessionId, storylineId };
+}
+
+/** A story of the player's, just ended, copied from `templateId` if given. */
+async function endedStory(userId: string, templateId: string | null): Promise<string> {
+  const [storyline] = await db
+    .insert(storylines)
+    .values({ userId, title: 'the lease', sourceSurface: 'imessage', status: 'ready', templateId })
+    .returning({ id: storylines.id });
+  const session = await sessions.startSession(userId, storyline.id);
+  await db
+    .update(storylineSessions)
+    .set({ endedAt: new Date() })
+    .where(eq(storylineSessions.id, session.id));
+  return session.id;
+}
+
+/** Narrows the deck to these seeds: every other ready story is marked played. */
+async function deckOf(userId: string, slugs: string[]) {
+  const keep = slugs.map((slug) => seeds[slug]);
+  const rest = await db
+    .select({ id: storyTemplates.id })
+    .from(storyTemplates)
+    .where(
+      and(
+        eq(storyTemplates.status, 'ready'),
+        keep.length ? notInArray(storyTemplates.id, keep) : undefined,
+        or(isNull(storyTemplates.userId), ne(storyTemplates.userId, userId))
+      )
+    );
+  if (rest.length) {
+    await db.insert(storylines).values(
+      rest.map((t) => ({
+        userId,
+        title: 'played',
+        sourceSurface: 'imessage',
+        status: 'ready' as const,
+        templateId: t.id,
+      }))
+    );
+  }
+}
+
+async function pickOf(sessionId: string) {
+  const [row] = await db
+    .select({
+      next: storylineSessions.nextTemplateId,
+      reason: storylineSessions.nextPickReason,
+      focus: storylineSessions.nextFocusPersonId,
+      avoid: storylineSessions.nextAvoidPersonIds,
+    })
+    .from(storylineSessions)
+    .where(eq(storylineSessions.id, sessionId));
+  return row;
+}
+
+/** Runs the recast lane once, and returns what the model was shown. */
+async function recastOnce(): Promise<{ outcome: string; vars: RecastVars | null }> {
+  let seen: RecastVars | null = null;
+  fake.register(recastPrompt, ({ vars }) => {
+    seen = vars;
+    return fakeRecast(vars);
+  });
+  const claim = await claimNextRecast();
+  if (!claim) throw new Error('nothing to claim');
+  const outcome = await runRecast(claim, { generator: fake, safety: pass });
+  return { outcome, vars: seen };
+}
+
+async function clearRecasts() {
+  const keys = await redis('tests').keys('recast:*');
+  if (keys.length) await redis('tests').del(...keys);
+}
+
+beforeEach(async () => {
+  await db.delete(users).where(like(users.clerkId, `${CLERK}%`));
+  await clearRecasts();
+  flags.STORYTELLER = 'admins';
+  flags.LIFE_STATE = 'admins';
+  fake = createFakeGenerator();
+  registerFixtures(fake);
+  const rows = await db
+    .select({ id: storyTemplates.id, slug: storyTemplates.slug })
+    .from(storyTemplates)
+    .where(inArray(storyTemplates.slug, Object.keys(SEED_STORIES)));
+  seeds = Object.fromEntries(rows.map((r) => [r.slug!, r.id]));
+  expect(Object.keys(seeds)).toHaveLength(Object.keys(SEED_STORIES).length);
+});
+
+afterAll(async () => {
+  await db.delete(users).where(like(users.clerkId, `${CLERK}%`));
+  await clearRecasts();
+});
+
+describe('the switch', () => {
+  it('covers admins by default, everyone when on, nobody when off or without life state', async () => {
+    const admin = await player('switch-admin');
+    const regular = await player('switch-player', { role: 'player' });
+    expect(await storytellerFor(admin.userId, 'admins', 'admins')).toBe(true);
+    expect(await storytellerFor(regular.userId, 'admins', 'admins')).toBe(false);
+    expect(await storytellerFor(regular.userId, 'on', 'on')).toBe(true);
+    expect(await storytellerFor(regular.userId, 'on', 'admins')).toBe(false);
+    expect(await storytellerFor(admin.userId, 'off', 'on')).toBe(false);
+    expect(await storytellerFor(admin.userId, 'on', 'off')).toBe(false);
+  });
+
+  it("off: today's selection exactly, no reason, no steer, no teaser", async () => {
+    flags.STORYTELLER = 'off';
+    const me = await player('off', { hurtIvo: true, inLast: ['ivo'] });
+    await deckOf(me.userId, ['soft-launch']);
+
+    expect(await nextStoryFor(me.userId, me.sessionId)).toBeNull(); // recast being written
+    expect(await pickOf(me.sessionId)).toEqual({
+      next: seeds['soft-launch'],
+      reason: null,
+      focus: null,
+      avoid: null,
+    });
+    const { outcome, vars } = await recastOnce();
+    expect(outcome).toBe('ready');
+    expect(vars!.focus).toBeNull();
+    const next = await nextStoryFor(me.userId, me.sessionId);
+    expect(next).toMatchObject({ templateId: seeds['soft-launch'], teaser: null });
+  });
+});
+
+describe('what it picks', () => {
+  it('gives someone hurt a story where they matter, and recasting casts them', async () => {
+    const me = await player('repair', { hurtIvo: true, inLast: ['ivo', 'nessa'] });
+    // two-tickets fits Nessa (two best friends) and would come first by fit;
+    // soft-launch has an ex.
+    await deckOf(me.userId, ['two-tickets', 'soft-launch']);
+    const logged = vi.spyOn(console, 'log');
+
+    const { next, nextStatus } = await nextStoryAndStatus(me.userId, me.sessionId);
+    expect(next).toBeNull();
+    expect(nextStatus).toBe('preparing');
+    expect(await pickOf(me.sessionId)).toEqual({
+      next: seeds['soft-launch'],
+      reason: 'repair',
+      focus: me.ivo,
+      avoid: null,
+    });
+    // Ids and the reason code only, never a name.
+    const line = logged.mock.calls
+      .map((c) => String(c[0]))
+      .find((l) => l.includes('storyteller_picked'))!;
+    expect(JSON.parse(line)).toMatchObject({
+      sessionId: me.sessionId,
+      templateId: seeds['soft-launch'],
+      reason: `repair:${me.ivo}`,
+    });
+    expect(line).not.toMatch(/Ivo|Nessa|Jayden/i);
+    logged.mockRestore();
+
+    const { outcome, vars } = await recastOnce();
+    expect(outcome).toBe('ready');
+    expect(vars!.focus).toBe(me.ivo);
+    const [recast] = await db
+      .select()
+      .from(storyRecasts)
+      .where(eq(storyRecasts.sessionId, me.sessionId));
+    expect(recast.assignments).toContain(me.ivo);
+
+    const offered = await nextStoryFor(me.userId, me.sessionId);
+    expect(offered).toMatchObject({
+      templateId: seeds['soft-launch'],
+      teaser: "ivo hasn't forgotten.",
+    });
+
+    const { sessionId } = await startNextStory(me.userId, me.sessionId, { how: 'countdown' });
+    const started = await sessions.getSession(me.userId, sessionId);
+    const cast = await db
+      .select({ personId: characters.personId })
+      .from(characters)
+      .where(eq(characters.storylineId, started.storylineId));
+    expect(cast.map((c) => c.personId)).toContain(me.ivo);
+  });
+
+  it('never repairs the person the last story was picked to repair', async () => {
+    const me = await player('repaired', { hurtIvo: true, inLast: ['ivo'] });
+    await deckOf(me.userId, ['two-tickets', 'soft-launch']);
+    // The story that just ended was the storyteller's repair arc for Ivo.
+    const before = await endedStory(me.userId, null);
+    await db
+      .update(storylineSessions)
+      .set({ nextSessionId: me.sessionId, nextPickReason: 'repair', nextFocusPersonId: me.ivo })
+      .where(eq(storylineSessions.id, before));
+
+    await nextStoryFor(me.userId, me.sessionId);
+    const pick = await pickOf(me.sessionId);
+    expect(pick.reason).not.toBe('repair');
+    expect(pick.focus).toBeNull();
+  });
+
+  it('follows a heavy story with a lighter one', async () => {
+    const me = await player('relief', { lastSlug: 'close-friends', inLast: ['nessa'] });
+    await deckOf(me.userId, ['decision-day', 'the-account', 'summer-shift']);
+    await nextStoryFor(me.userId, me.sessionId);
+    expect(await pickOf(me.sessionId)).toEqual({
+      next: seeds['summer-shift'],
+      reason: 'relief',
+      focus: null,
+      avoid: null,
+    });
+    expect(SEED_CARDS['summer-shift'].weight).toBe('light');
+  });
+
+  it('never puts the same person through two crises in a row', async () => {
+    // A heavy story with Nessa in it, and only heavy stories left.
+    const me = await player('crises', { lastSlug: 'close-friends', inLast: ['nessa'] });
+    await deckOf(me.userId, ['decision-day']);
+    await nextStoryFor(me.userId, me.sessionId);
+    expect(await pickOf(me.sessionId)).toMatchObject({
+      next: seeds['decision-day'],
+      focus: null,
+      avoid: [me.nessa],
+    });
+
+    // decision-day has a best friend's role, but Nessa is never offered for it.
+    const { outcome, vars } = await recastOnce();
+    expect(vars!.people.map((p) => p.name)).not.toContain('Nessa');
+    expect(outcome).toBe('skipped');
+    const offered = await nextStoryFor(me.userId, me.sessionId);
+    expect(offered).toMatchObject({
+      templateId: seeds['decision-day'],
+      teaser: SEED_CARDS['decision-day'].teaser,
+    });
+  });
+
+  it('says nothing is left when the deck is empty', async () => {
+    const me = await player('thin');
+    await deckOf(me.userId, []);
+    expect(await nextStoryAndStatus(me.userId, me.sessionId)).toEqual({
+      next: null,
+      nextStatus: 'none',
+    });
+    expect(await pickOf(me.sessionId)).toMatchObject({ next: null, reason: null });
+  });
+});
+
+describe("the player's own stories", () => {
+  it('puts a ChatGPT story first, as before, with its own teaser', async () => {
+    const me = await player('chatgpt', { hurtIvo: true, inLast: ['ivo'] });
+    await deckOf(me.userId, ['soft-launch']);
+    const story = { ...SEED_STORIES['two-tickets'], title: 'my own' };
+    const [own] = await db
+      .insert(storyTemplates)
+      .values({
+        origin: 'chatgpt',
+        userId: me.userId,
+        status: 'ready',
+        content: story,
+        weight: 'light',
+        teaser: 'your best friends, one ticket short.',
+      })
+      .returning({ id: storyTemplates.id });
+
+    const next = await nextStoryFor(me.userId, me.sessionId);
+    expect(next).toMatchObject({
+      templateId: own.id,
+      fromChatGPT: true,
+      teaser: 'your best friends, one ticket short.',
+    });
+    expect(await pickOf(me.sessionId)).toMatchObject({ next: own.id, reason: 'chatgpt' });
+  });
+
+  it("keeps the 90 s hold for one that's being written", async () => {
+    const me = await player('hold');
+    await deckOf(me.userId, ['soft-launch']);
+    await db
+      .insert(storyTemplates)
+      .values({ origin: 'chatgpt', userId: me.userId, status: 'generating' });
+
+    expect(await nextStoryAndStatus(me.userId, me.sessionId)).toEqual({
+      next: null,
+      nextStatus: 'preparing',
+    });
+    // Nothing picked while it waits.
+    expect(await pickOf(me.sessionId)).toMatchObject({ next: null, reason: null });
+  });
+
+  it('keeps a story for two first, with the other player met in its teaser', async () => {
+    const me = await player('duet');
+    const friend = await player('duet-friend');
+    await deckOf(me.userId, ['soft-launch']);
+    await db.transaction((tx) =>
+      createDuet(
+        tx,
+        'the-surprise',
+        { userId: me.userId, name: 'Sam' },
+        { userId: friend.userId, name: 'Jo' }
+      )
+    );
+
+    // Its every role is shared, so the recast is skipped and the story plays as written.
+    expect(await nextStoryFor(me.userId, me.sessionId)).toBeNull();
+    expect(await pickOf(me.sessionId)).toMatchObject({ reason: 'duet', focus: null });
+    expect((await recastOnce()).outcome).toBe('skipped');
+
+    const next = (await nextStoryFor(me.userId, me.sessionId))!;
+    expect(next).toMatchObject({ origin: 'duet', withPartner: 'Jo' });
+    expect(typeof next.teaser).toBe('string');
+    // Jada is in it, and the player hasn't met her: never named.
+    expect(next.teaser).not.toMatch(/jada/i);
+  });
+});
+
+describe('guests', () => {
+  it("aren't covered by default, and are picked for when the switches are on", async () => {
+    const guest = await createGuest(null);
+    const guestId = guest.user.id;
+    const ended = await endedStory(guestId, null);
+    await nextStoryFor(guestId, ended);
+    expect(await pickOf(ended)).toMatchObject({ reason: null });
+    const plain = await nextStoryFor(guestId, ended);
+    expect(plain?.teaser).toBeNull();
+
+    flags.STORYTELLER = 'on';
+    flags.LIFE_STATE = 'on';
+    const again = await endedStory(guestId, null);
+    await deckOf(guestId, ['summer-shift']);
+    // Not an admin: nobody of theirs is recast, so it's ready at once.
+    const next = await nextStoryFor(guestId, again);
+    expect(next).toMatchObject({
+      templateId: seeds['summer-shift'],
+      teaser: SEED_CARDS['summer-shift'].teaser,
+    });
+    expect(await pickOf(again)).toMatchObject({ reason: 'deck' });
+    await db.delete(users).where(eq(users.id, guestId));
+  });
+});
+
+describe('the teaser', () => {
+  it('never says nothing: a story without a card gets its hook, or a line naming nobody', async () => {
+    flags.STORYTELLER = 'on';
+    flags.LIFE_STATE = 'on';
+    const me = await player('no-card', { role: 'player' });
+    await deckOf(me.userId, []);
+    const [bare] = await db
+      .insert(storyTemplates)
+      .values({
+        origin: 'reborn',
+        status: 'ready',
+        content: { ...SEED_STORIES['soft-launch'], hook: 'jayden soft-launched someone new.' },
+      })
+      .returning({ id: storyTemplates.id });
+    try {
+      const next = await nextStoryFor(me.userId, me.sessionId);
+      expect(next).toMatchObject({ templateId: bare.id, teaser: GENERIC_TEASER });
+    } finally {
+      await db.delete(storyTemplates).where(eq(storyTemplates.id, bare.id));
+    }
+  });
+});
