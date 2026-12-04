@@ -13,11 +13,12 @@ export async function insertSession(
   tx: Executor,
   userId: string,
   storylineId: string,
-  startedFromEventId?: string
+  startedFromEventId?: string,
+  { episodic = false }: { episodic?: boolean } = {}
 ): Promise<PublicSession> {
   const [session] = await tx
     .insert(storylineSessions)
-    .values({ userId, storylineId, startedFromEventId })
+    .values({ userId, storylineId, startedFromEventId, episodic })
     .returning({
       id: storylineSessions.id,
       storylineId: storylineSessions.storylineId,
@@ -27,6 +28,7 @@ export async function insertSession(
       endedAt: storylineSessions.endedAt,
       replyDueAt: storylineSessions.replyDueAt,
       replyDueKind: storylineSessions.replyDueKind,
+      episodic: storylineSessions.episodic,
     });
   return session;
 }
@@ -63,6 +65,9 @@ export async function insertTurn(
       isEnding: turn.isEnding ?? false,
       free: turn.free ?? false,
       replyLater: turn.replyLater ?? null,
+      episode: turn.episode ?? null,
+      endsEpisode: turn.endsEpisode ?? false,
+      episodeHook: turn.endsEpisode ? (turn.episodeHook ?? null) : null,
     })
     .returning({ id: storyTurns.id });
 

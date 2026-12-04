@@ -7,7 +7,7 @@ import { joinLines, PromptLine, steppedBreaks, withBreaks } from './cache';
 import { relationshipToReader } from './relationship';
 import { SURFACE_KINDS } from '@/lib/surfaces';
 import { MAX_NOTIFICATION_CHARS, MAX_NOTIFICATIONS } from '@/lib/surfaces/imessage.surface';
-import type { StoryPhase } from '@/lib/services/generation/story-phase';
+import type { EpisodePlan, StoryPhase } from '@/lib/services/generation/story-phase';
 import { renderStandings, type PromptStanding } from './standings';
 
 export type TurnVars = {
@@ -51,6 +51,14 @@ export type TurnVars = {
    * the system prompt and every cache break stay the same.
    */
   standings?: PromptStanding[];
+  /**
+   * In a story told in episodes (story-phase.ts), where this beat is: which
+   * episode, which beat of it, and whether it may or must end it. Absent in
+   * every other story, and the prompt is then exactly the usual one. Rendered
+   * only with `episodeTurnPrompt`, whose output says whether the beat ends its
+   * episode and on what hook.
+   */
+  episode?: EpisodePlan;
 };
 
 /**
@@ -146,6 +154,38 @@ export const turnOutputSchema = z.object({
 export type TurnOutput = z.infer<typeof turnOutputSchema>;
 
 /**
+ * The output of a beat in a story told in episodes: the usual beat, plus
+ * whether it ends its episode and the hook it ends on. Its own schema, so a
+ * story without episodes sends the model exactly what it did before.
+ * `endsEpisode` comes early, like `isEnding`, as the beat is shaped by it;
+ * the hook comes after the narrative, once the beat it teases is written.
+ */
+export const episodeTurnOutputSchema = z.object({
+  isEnding: turnOutputSchema.shape.isEnding,
+  endsEpisode: z
+    .boolean()
+    .describe(
+      'True only when this beat ends the episode, as the prompt allows. Never with isEnding.'
+    ),
+  headline: turnOutputSchema.shape.headline,
+  surfaceKind: turnOutputSchema.shape.surfaceKind,
+  clockTime: turnOutputSchema.shape.clockTime,
+  dateLabel: turnOutputSchema.shape.dateLabel,
+  notifications: turnOutputSchema.shape.notifications,
+  narrative: turnOutputSchema.shape.narrative,
+  episodeHook: z
+    .string()
+    .nullable()
+    .describe(
+      'With endsEpisode, the hook: one short lowercase line, under 60 characters, on what is left hanging. Null otherwise.'
+    ),
+  replyLater: turnOutputSchema.shape.replyLater,
+  choices: turnOutputSchema.shape.choices,
+});
+
+export type EpisodeTurnOutput = z.infer<typeof episodeTurnOutputSchema>;
+
+/**
  * Whether a generated turn obeys the rules the schema cannot express.
  *
  * An ending has no choices and any other beat has two to four. An ending is
@@ -171,6 +211,7 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
     pausesAllowed,
     crossing,
     standings,
+    episode,
   }) => {
     const stage = onStage(storyline);
 
@@ -356,6 +397,14 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
                   ...(turn.selectedChoiceReply
                     ? [`  You texted: ${turn.selectedChoiceReply}`]
                     : []),
+                  // Only in a story told in episodes, so every other prompt is unchanged.
+                  ...(turn.endsEpisode
+                    ? [
+                        turn.episodeHook
+                          ? `  — End of an episode. It ended on: ${turn.episodeHook}`
+                          : '  — End of an episode.',
+                      ]
+                    : []),
                 ].join('\n')
               ),
               '',
@@ -365,6 +414,7 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
         // of anything that repeats from beat to beat they would break its cache.
         ...(standings?.length ? [...LIFE_RULES, ...renderStandings(standings)] : []),
         '## Where the story is',
+        ...(episode ? episodeRules(episode) : []),
         ...PHASE_RULES[phase],
         ...(phase === 'open' && beatsToEnding !== null ? buildUpRules(beatsToEnding) : []),
         ...(beyondScript
@@ -386,6 +436,18 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
       ] satisfies PromptLine[]),
     };
   },
+};
+
+/**
+ * A beat in a story told in episodes (story-phase.ts): the same prompt, with
+ * `episode` set, and an output that says whether the beat ends its episode.
+ * Kept apart from `turnPrompt` so a story without episodes is untouched.
+ */
+export const episodeTurnPrompt: PromptSpec<TurnVars, EpisodeTurnOutput> = {
+  name: 'turn.episode',
+  stage: 'turn',
+  schema: episodeTurnOutputSchema,
+  render: turnPrompt.render,
 };
 
 /**
@@ -461,6 +523,65 @@ const PHASE_RULES: Record<StoryPhase, string[]> = {
   ],
   must_end: ['- This beat is the ending of the story. It must end now.', ...ENDING_SHAPE],
 };
+
+/**
+ * Where an episodic story is, by episode (story-phase.ts). The model decides
+ * when an episode ends, inside its window, as it does an ending; the server
+ * ends it on the window's last beat whatever it says. An episode's last beat
+ * is an ordinary beat, with choices: the moment lands and it ends on a hook,
+ * and the app shows a break before the next episode. The fourth episode's end
+ * is the story's ending, so it gets the story's own rules (PHASE_RULES).
+ */
+export function episodeRules(plan: EpisodePlan): string[] {
+  const where = [
+    `- This story is told in ${plan.of} episodes of about five beats. This is beat ${plan.beat} of`,
+    `  episode ${plan.number}.`,
+  ];
+  const opens =
+    plan.number > 1 && plan.beat === 1
+      ? [
+          `- This beat opens episode ${plan.number}, after a break. Pick up where the last episode`,
+          '  left off and answer what it left hanging, from the choice just made.',
+          ...(plan.previousHook ? [`  It ended on: ${plan.previousHook}`] : []),
+        ]
+      : [];
+  if (plan.last) {
+    return [
+      ...where,
+      ...opens,
+      '- This is the last episode: the story ends in it. endsEpisode is false and',
+      "  episodeHook is null; its end is the story's ending.",
+    ];
+  }
+  const rules: Record<StoryPhase, string[]> = {
+    open: [
+      `- Episode ${plan.number} is not over. Each episode is about one moment: build toward`,
+      '  it. endsEpisode is false and episodeHook is null.',
+    ],
+    closing: [
+      `- Episode ${plan.number} is near its end. When this beat is the moment it has been`,
+      '  building to, end the episode here: endsEpisode true, with episodeHook. Until',
+      '  then, endsEpisode is false and episodeHook is null. Do not end it just because',
+      '  you may.',
+      ...EPISODE_END_SHAPE,
+    ],
+    must_end: [
+      `- This beat ends episode ${plan.number}: endsEpisode true, with episodeHook.`,
+      ...EPISODE_END_SHAPE,
+    ],
+  };
+  return [...where, ...opens, ...rules[plan.phase]];
+}
+
+const EPISODE_END_SHAPE = [
+  "- An episode's last beat is an ordinary beat with 2-4 choices, and isEnding is",
+  '  false. The moment lands, and the beat ends on a hook: something new and',
+  '  unresolved the reader will want answered — a text that changes things, someone',
+  '  at the door, a secret half out. It never resolves the story.',
+  '- episodeHook is that hook as one short lowercase line, under 60 characters, the',
+  '  way a "previously" or "next time" line reads: what is left hanging, never what',
+  '  happens next. Only names the reader has already met.',
+];
 
 /**
  * The countdown to a fixed ending, so it lands as an ending rather than the

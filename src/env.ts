@@ -233,6 +233,13 @@ export const env = createEnv({
      */
     STANDING_ON_SCREEN: z.enum(['admins', 'on', 'off']).default('admins'),
     /**
+     * Who gets stories told in episodes (story-phase.ts): four of about five
+     * beats, with a break between them. `admins` (the default), `on`
+     * (everyone) or `off`, the kill switch. Read when a pool or ChatGPT story
+     * starts, and kept on its playthrough, so a story never changes mid-way.
+     */
+    EPISODES: z.enum(['admins', 'on', 'off']).default('admins'),
+    /**
      * PostHog's private API, for deleting a person and their events when their
      * account is deleted. A personal API key with `person:write` on this one
      * project, and the project's numeric id. The private API lives on the app
@@ -297,6 +304,7 @@ export const env = createEnv({
     RECAST: process.env.RECAST,
     SETTLE_ALONGSIDE: process.env.SETTLE_ALONGSIDE,
     STANDING_ON_SCREEN: process.env.STANDING_ON_SCREEN,
+    EPISODES: process.env.EPISODES,
     POSTHOG_PERSONAL_API_KEY: process.env.POSTHOG_PERSONAL_API_KEY,
     POSTHOG_PROJECT_ID: process.env.POSTHOG_PROJECT_ID,
     POSTHOG_API_HOST: process.env.POSTHOG_API_HOST,

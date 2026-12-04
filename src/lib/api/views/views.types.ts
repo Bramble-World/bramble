@@ -215,6 +215,44 @@ export type TurnView = {
    * for readers `STANDING_ON_SCREEN` covers; absent otherwise and in `history`.
    */
   remembered?: RememberedView[];
+  /**
+   * In a story told in episodes, where this beat is. Null in every other
+   * story, and on every beat written before episodes. See `EpisodeView`.
+   */
+  episode: EpisodeView | null;
+};
+
+/**
+ * A beat's place in a story told in episodes: four episodes of about five
+ * beats, each ending on a hook, with a break before the next. Only pool and
+ * ChatGPT stories started while episodes are on for the reader have them.
+ */
+export type EpisodeView = {
+  /** Which episode this beat is in, 1-based. */
+  number: number;
+  /** How many episodes the story has (4). */
+  of: number;
+  /**
+   * This beat ends its episode. It has choices like any beat; once it's
+   * answered, show the break ("end of episode 2") instead of asking for the
+   * next beat. Never true on the last episode, whose end is `isEnding`.
+   */
+  endsHere: boolean;
+  /** With `endsHere`, the hook it ends on: one short lowercase line, or null when none was written. */
+  hook: string | null;
+};
+
+/**
+ * A story told in episodes is between two: its last answered beat ended an
+ * episode and the next one's first beat isn't written yet. Show the break,
+ * then `POST .../turn` (with `{ "how": "countdown" | "tap" }`) to go on.
+ */
+export type EpisodeBreakView = {
+  /** The episode that just ended, 1-based. The next is `number + 1`. */
+  number: number;
+  of: number;
+  /** The hook it ended on, or null. */
+  hook: string | null;
 };
 
 /**
@@ -323,6 +361,8 @@ export type CurrentPlaythroughView = {
   lastActiveAt: string;
   /** Someone in it replies later, in real time; see `SessionView.waiting`. */
   waiting: WaitingView | null;
+  /** Between two episodes; see `SessionView.episodeBreak`. */
+  episodeBreak: EpisodeBreakView | null;
 };
 
 /**
@@ -391,6 +431,12 @@ export type SessionView = {
   turnsAnswered: number;
   /** Someone replies later: no next beat until then. Null otherwise. See `WaitingView`. */
   waiting: WaitingView | null;
+  /**
+   * Between two episodes (`awaiting_turn`, the last answered beat ended an
+   * episode): show the break, then ask for the next episode's first beat.
+   * Null otherwise, including in every story without episodes.
+   */
+  episodeBreak: EpisodeBreakView | null;
   /** The open turn, or with `ended` the story's ending. */
   turn: TurnView | null;
   /** When the story ended. Null while it is still going. */
