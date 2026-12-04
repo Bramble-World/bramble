@@ -457,21 +457,23 @@ its schedule in Porter.
 ## The standings backfill
 
 When `LIFE_STATE` is switched on for players (from `admins` to `on`), run the
-standings backfill once, so the people in each player's current story start
-from what has already happened in it rather than a blank baseline (life state,
-`src/lib/services/life/standings.backfill.ts`). `--before` is when the switch
-took effect: only choices settled before it are read, so nothing the
-consequence step records live is counted twice. One model call per player,
-three at a time; counts only in the output. A player is backfilled once, so
-running it again is safe:
+standings backfill once, so the people in players' ChatGPT stories (their real
+people) start from what has already happened in them rather than a blank
+baseline (life state, `src/lib/services/life/standings.backfill.ts`). Only
+ChatGPT stories are read. `--before` is when the switch took effect: only
+choices settled before it are read, so nothing the consequence step records
+live is counted twice. One model call per story; a player's stories run oldest
+first, one after another, three players at a time; counts only in the output.
+Each story is read once, so running it again is safe:
 
 ```bash
 porter app run bramble -- node dist/scripts/backfill-standings.js --before <ISO time of the switch> --dry-run
 porter app run bramble -- node dist/scripts/backfill-standings.js --before <ISO time of the switch> --limit 50
 ```
 
-Each failure is logged as `standings_backfill_failed` (session id and error
-code); nothing is written and the story is owed again at once.
+`--limit` counts stories. Each failure is logged as `standings_backfill_failed`
+(session id and error code); nothing is written, and that story and the
+player's later ones are owed again at once.
 
 ## The reply sweep
 

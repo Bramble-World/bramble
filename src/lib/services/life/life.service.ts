@@ -325,7 +325,7 @@ function changedText(proposed: string | null, current: string | null): string | 
 }
 
 /** Keeps a person's newest `MAX_FACTS_PER_PERSON` facts. */
-async function trimFacts(tx: Executor, personId: string): Promise<void> {
+export async function trimFacts(tx: Executor, personId: string): Promise<void> {
   const keep = tx
     .select({ id: personFacts.id })
     .from(personFacts)

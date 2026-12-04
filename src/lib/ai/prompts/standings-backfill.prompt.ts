@@ -25,8 +25,15 @@ export type BackfillCastMember = {
 };
 
 export type BackfillPerson = BackfillCastMember & {
-  /** Where they start: their baseline, shown in words (`describeStanding`), never numbers. */
+  /**
+   * Where they start, shown in words (`describeStanding`), never numbers: their
+   * baseline, or where an earlier story of the player's left them.
+   */
   standing: Standing;
+  /** What an earlier story left: how they feel, what they remember, what they know. */
+  line: string | null;
+  memory: string | null;
+  facts: string[];
 };
 
 export type StandingsBackfillVars = {
@@ -109,8 +116,9 @@ export const standingsBackfillPrompt: PromptSpec<StandingsBackfillVars, Standing
       'the people under "## Record" see the reader. Read the playthrough so far and',
       'record where each of them stands with the reader now, after everything the',
       'reader has chosen in it:',
-      '- Each starts where "## Record" says, from what they are to the reader. Give',
-      '  how far the story so far has moved them from there, on each scale.',
+      '- Each starts where "## Record" says: from what they are to the reader, or from',
+      '  where an earlier story left them (now, remembers, knows). Give how far this',
+      '  story so far has moved them from there, on each scale.',
       '- Only choices that really reached someone move them: they saw it, heard it,',
       '  were part of it, or were talked about in a way they will find out.',
       '- Count each choice that reached them as it happened: an ordinary choice aimed',
@@ -125,6 +133,8 @@ export const standingsBackfillPrompt: PromptSpec<StandingsBackfillVars, Standing
       '- A fact is something they know about the reader that would carry weight if it',
       '  came up later: a secret, a promise, an admission, a lie they caught, what the',
       '  reader wants from them. Never errands or logistics. At most two each.',
+      '- Never restate what they already know (under "knows") in other words. Give a',
+      '  line or memory only if this story changed it.',
       "- Write the line and the memory in the story's own plain words, never numbers.",
       '- They are read back to the writer of every later beat. So they hold only what',
       '  the playthrough below shows, and name only people under "## Cast". Never',
@@ -153,9 +163,13 @@ export const standingsBackfillPrompt: PromptSpec<StandingsBackfillVars, Standing
       ),
       '',
       '## Record',
-      ...people.map(
-        (person) =>
-          `- ${shortId(person.characterId)} — ${person.name}: starts at ${describeStanding(person.standing)}`
+      ...people.map((person) =>
+        [
+          `- ${shortId(person.characterId)} — ${person.name}: starts at ${describeStanding(person.standing)}`,
+          ...(person.line ? [`  now: ${person.line}`] : []),
+          ...(person.memory ? [`  remembers: ${person.memory}`] : []),
+          ...(person.facts.length ? [`  knows: ${person.facts.join('; ')}`] : []),
+        ].join('\n')
       ),
       '',
       'Record where they stand now.',

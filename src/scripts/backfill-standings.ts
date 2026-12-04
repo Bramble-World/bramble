@@ -1,7 +1,8 @@
 /**
- * Starts the people in each player's current story from what has already
- * happened in it: life state for the choices made before it was recorded (unit
- * 1 of the life build, PR 2), for the players `LIFE_STATE` covers. One model
+ * Starts the people in players' ChatGPT stories (their real people) from what
+ * has already happened in them: life state for the choices made before it was
+ * recorded (unit 1 of the life build, PR 2), for the players `LIFE_STATE`
+ * covers. Only ChatGPT stories are read, oldest first per player, one model
  * call per story. Run once, right after `LIFE_STATE` is switched on for them:
  * from then on the consequence step records every decision.
  *
@@ -16,7 +17,7 @@
  * will be, recorded by the consequence step.
  *
  * Safe to run again: a story is read once, one being read elsewhere is skipped,
- * and a standing already recorded is never touched.
+ * and a standing the consequence step has changed is never touched.
  */
 import { backfillCurrentStandings } from '@/lib/services/life/standings.backfill';
 

@@ -3,7 +3,6 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import { db } from '@/index';
 import {
   characters,
-  duets,
   events,
   personFacts,
   personStandingChanges,
@@ -11,6 +10,8 @@ import {
   persons as personsTable,
   storylineSessions,
   storyTurns,
+  storyTemplates,
+  storylines as storylinesTable,
   users,
 } from '@/db/schema/tables';
 import { createFakeGenerator, FakeGenerator, type Generator } from '@/lib/ai';
@@ -66,7 +67,17 @@ async function story(
     answered = 2,
     unmet = [],
     relationships = {},
-  }: { answered?: number; unmet?: string[]; relationships?: Record<string, string> } = {}
+    origin = 'chatgpt',
+    reuse = {},
+  }: {
+    answered?: number;
+    unmet?: string[];
+    relationships?: Record<string, string>;
+    /** Where the story came from: a ChatGPT story by default, null for none (the first story, an import). */
+    origin?: 'chatgpt' | 'seed' | 'reddit' | 'duet' | null;
+    /** People from an earlier story, by name, cast again with the same person. */
+    reuse?: Record<string, string>;
+  } = {}
 ): Promise<Story> {
   const storyline = await storylines.createStoryline(userId, {
     title: 'The spare key',
@@ -74,14 +85,24 @@ async function story(
     tone: 'wry',
   });
   await storylines.markStatus(userId, storyline.id, 'ready');
+  if (origin) {
+    const [template] = await db
+      .insert(storyTemplates)
+      .values({ origin, userId, status: 'ready' })
+      .returning({ id: storyTemplates.id });
+    await db
+      .update(storylinesTable)
+      .set({ templateId: template.id })
+      .where(eq(storylinesTable.id, storyline.id));
+  }
   const self = await persons.getOrCreateSelfPerson(userId, 'Blossom');
   const me = await storylines.castCharacter(userId, storyline.id, self.id, {
     role: 'protagonist',
   });
   const people: Story['people'] = { self: { personId: self.id, characterId: me.id } };
   for (const name of [...met, ...unmet]) {
-    const person = await persons.createPerson(userId, { name });
-    if (relationships[name])
+    const person = reuse[name] ? { id: reuse[name] } : await persons.createPerson(userId, { name });
+    if (relationships[name] && !reuse[name])
       await persons.linkPersons(userId, self.id, person.id, relationships[name]);
     const character = await storylines.castCharacter(userId, storyline.id, person.id);
     await storylines.relateCharacters(userId, storyline.id, me.id, character.id, {});
@@ -370,19 +391,20 @@ describe('backfilling a story', () => {
     ]);
   });
 
-  it('records nothing, and asks nothing, before the first choice', async () => {
+  it('reads nothing, and asks nothing, before the first choice', async () => {
     const s = await story(adminId, ['Maya'], { answered: 0 });
 
+    expect(await owedHere('admins')).toEqual([]);
     expect(
       await backfillStandings(adminId, s.sessionId, {
         before: cut(),
         generator: fake,
         rollout: 'admins',
       })
-    ).toEqual({ people: 0, recorded: 0 });
+    ).toBeNull();
     expect(backfillCalls()).toHaveLength(0);
     expect((await lifeRows(adminId)).standings).toEqual([]);
-    expect((await sessionRow(s.sessionId)).standingsBackfilledAt).not.toBeNull();
+    expect((await sessionRow(s.sessionId)).standingsBackfilledAt).toBeNull();
   });
 
   it('never changes the story: its beats, turns and playhead stay as they were', async () => {
@@ -629,40 +651,158 @@ describe('the choices it reads', () => {
       .update(storyTurns)
       .set({ consequencesGeneratedAt: sql`now()` })
       .where(eq(storyTurns.sessionId, s.sessionId));
+    const before = new Date(Date.now() - 60 * 60_000);
 
-    const result = await backfillStandings(adminId, s.sessionId, {
-      before: new Date(Date.now() - 60 * 60_000),
-      generator: fake,
-      rollout: 'admins',
-    });
-
-    expect(result).toEqual({ people: 0, recorded: 0 });
+    expect(await standingsBackfillOwed(before, 'admins', adminId)).toEqual([]);
+    expect(
+      await backfillStandings(adminId, s.sessionId, {
+        before,
+        generator: fake,
+        rollout: 'admins',
+      })
+    ).toBeNull();
     expect(backfillCalls()).toHaveLength(0);
   });
 });
 
-describe('once per player', () => {
-  it('never backfills a player again, from a story they start later', async () => {
-    const first = await story(adminId, ['Maya']);
-    await backfillStandings(adminId, first.sessionId, {
-      before: cut(),
-      generator: fake,
-      rollout: 'admins',
+describe("a player's several ChatGPT stories", () => {
+  it('reads each, oldest first, each building on what the earlier recorded', async () => {
+    const first = await story(adminId, ['Maya'], { relationships: { Maya: 'ex' } });
+    const second = await story(adminId, ['Maya', 'Jordan'], {
+      reuse: { Maya: first.people.Maya.personId },
     });
-    const calls = backfillCalls().length;
+    await db
+      .update(storylineSessions)
+      .set({ createdAt: sql`now() - interval '2 days'` })
+      .where(eq(storylineSessions.id, first.sessionId));
+    expect(await owedHere('admins')).toEqual([
+      { sessionId: first.sessionId, userId: adminId },
+      { sessionId: second.sessionId, userId: adminId },
+    ]);
 
-    const next = await story(adminId, ['Jordan']);
-    expect(await owedHere('admins')).toEqual([]);
+    // The later one waits for the earlier.
     expect(
-      await backfillStandings(adminId, next.sessionId, {
+      await backfillStandings(adminId, second.sessionId, {
         before: cut(),
         generator: fake,
         rollout: 'admins',
       })
     ).toBeNull();
-    expect(backfillCalls().length).toBe(calls + 1);
-    expect(await standingOf(next.people.Jordan.personId)).toBeUndefined();
-    expect((await sessionRow(next.sessionId)).standingsBackfilledAt).toBeNull();
+
+    fake.register(standingsBackfillPrompt, ({ vars }) => ({
+      people: vars.people
+        .filter((p) => p.name === 'Maya')
+        .map((p) => ({
+          characterId: shortId(p.characterId),
+          closeness: 5,
+          trust: null,
+          tension: null,
+          line: vars.people.length === 1 ? 'warming to you' : 'closer than ever',
+          memory: null,
+          facts: ['you kept her secret'],
+        })),
+    }));
+    const run = await backfillCurrentStandings({
+      before: cut(),
+      generator: fake,
+      rollout: 'admins',
+    });
+    expect(run.failed).toBe(0);
+
+    const calls = backfillCalls();
+    expect(calls).toHaveLength(2);
+    // The second story is shown where the first left her.
+    expect(calls[0].prompt).not.toContain('now: warming to you');
+    expect(calls[1].prompt).toContain('now: warming to you');
+    expect(calls[1].prompt).toContain('knows: you kept her secret');
+
+    const ex = baselineFor('ex');
+    expect(await standingOf(first.people.Maya.personId)).toMatchObject({
+      closeness: ex.closeness + 10,
+      line: 'closer than ever',
+    });
+    const changes = await changesOf(first.people.Maya.personId);
+    expect(changes.map((c) => [c.storylineId, c.closenessDelta, c.source]).sort()).toEqual(
+      [
+        [first.storylineId, 5, 'backfill'],
+        [second.storylineId, 5, 'backfill'],
+      ].sort()
+    );
+    // The repeat fact isn't recorded twice.
+    expect(await factsOf(first.people.Maya.personId)).toHaveLength(1);
+    for (const s of [first, second]) {
+      expect((await sessionRow(s.sessionId)).standingsBackfilledAt).not.toBeNull();
+    }
+    expect(await owedHere('admins')).toEqual([]);
+  });
+
+  it('never touches someone the live step changed between them', async () => {
+    const first = await story(adminId, ['Maya']);
+    const second = await story(adminId, ['Maya'], {
+      reuse: { Maya: first.people.Maya.personId },
+    });
+    await db
+      .update(storylineSessions)
+      .set({ createdAt: sql`now() - interval '2 days'` })
+      .where(eq(storylineSessions.id, first.sessionId));
+    answers([{ characterId: first.people.Maya.characterId, closeness: 5 }]);
+    await backfillStandings(adminId, first.sessionId, {
+      before: cut(),
+      generator: fake,
+      rollout: 'admins',
+    });
+    await db.insert(personStandingChanges).values({
+      userId: adminId,
+      personId: first.people.Maya.personId,
+      source: 'consequence',
+      closenessDelta: -3,
+      trustDelta: 0,
+      tensionDelta: 0,
+      closenessAfter: 42,
+      trustAfter: 50,
+      tensionAfter: 25,
+    });
+    await db
+      .update(personStandings)
+      .set({ closeness: 42 })
+      .where(eq(personStandings.personId, first.people.Maya.personId));
+    answers([{ characterId: second.people.Maya.characterId, closeness: 10 }]);
+
+    expect(
+      await backfillStandings(adminId, second.sessionId, {
+        before: cut(),
+        generator: fake,
+        rollout: 'admins',
+      })
+    ).toEqual({ people: 0, recorded: 0 });
+    expect(backfillCalls()).toHaveLength(1);
+    expect(await standingOf(first.people.Maya.personId)).toMatchObject({ closeness: 42 });
+  });
+
+  it("stops a player's run at a failure, and picks up from it next time", async () => {
+    const first = await story(adminId, ['Maya']);
+    const second = await story(adminId, ['Jordan']);
+    await db
+      .update(storylineSessions)
+      .set({ createdAt: sql`now() - interval '2 days'` })
+      .where(eq(storylineSessions.id, first.sessionId));
+    fake.register(standingsBackfillPrompt, () => {
+      throw new GenerationFailedError('nope');
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await backfillCurrentStandings({ before: cut(), generator: fake, rollout: 'admins' });
+    } finally {
+      warn.mockRestore();
+    }
+    // Only the first story was asked about (a transient failure is asked once more).
+    expect(backfillCalls().length).toBeGreaterThan(0);
+    expect(backfillCalls().every((c) => c.prompt.includes('Maya'))).toBe(true);
+    expect(backfillCalls().some((c) => c.prompt.includes('Jordan'))).toBe(false);
+    expect(await owedHere('admins')).toEqual([
+      { sessionId: first.sessionId, userId: adminId },
+      { sessionId: second.sessionId, userId: adminId },
+    ]);
   });
 });
 
@@ -697,28 +837,50 @@ describe('which stories it reads', () => {
     expect((await sessionRow(p.sessionId)).standingsBackfillAttemptedAt).toBeNull();
   });
 
-  it("reads each player's latest story only, never an older one in its place", async () => {
-    const older = await story(adminId, ['Maya']);
-    const current = await story(adminId, ['Jordan']);
-    await db
-      .update(storylineSessions)
-      .set({ lastActiveAt: sql`now() - interval '1 day'` })
-      .where(eq(storylineSessions.id, older.sessionId));
+  it('never reads a story that is not from ChatGPT: the first story, pool stories, stories for two', async () => {
+    const others = [
+      await story(adminId, ['Maya'], { origin: null }),
+      await story(adminId, ['Maya'], { origin: 'seed' }),
+      await story(adminId, ['Maya'], { origin: 'reddit' }),
+      await story(adminId, ['Maya'], { origin: 'duet' }),
+    ];
+    answers([]);
 
-    expect(await owedHere('admins')).toEqual([{ sessionId: current.sessionId, userId: adminId }]);
-    await backfillStandings(adminId, current.sessionId, {
-      before: cut(),
-      generator: fake,
-      rollout: 'admins',
-    });
     expect(await owedHere('admins')).toEqual([]);
+    for (const s of others) {
+      expect(
+        await backfillStandings(adminId, s.sessionId, {
+          before: cut(),
+          generator: fake,
+          rollout: 'admins',
+        })
+      ).toBeNull();
+    }
+    await backfillCurrentStandings({ before: cut(), generator: fake, rollout: 'admins' });
+    expect(backfillCalls()).toHaveLength(0);
+    expect(await lifeRows(adminId)).toEqual({ standings: [], changes: [], facts: [] });
   });
 
-  it('leaves out a story begun after the cutoff: it has no choice to read', async () => {
+  it('skips players with no ChatGPT story, and reads only the ChatGPT ones of those who have one', async () => {
+    await story(playerId, ['Maya'], { origin: 'seed' });
+    const pool = await story(adminId, ['Jordan'], { origin: 'seed' });
+    const mine = await story(adminId, ['Maya']);
+
+    expect(await owedHere('on')).toEqual([{ sessionId: mine.sessionId, userId: adminId }]);
+    await backfillCurrentStandings({ before: cut(), generator: fake, rollout: 'on' });
+    expect(await standingOf(pool.people.Jordan.personId)).toBeUndefined();
+    expect((await sessionRow(pool.sessionId)).standingsBackfilledAt).toBeNull();
+  });
+
+  it('leaves out a story whose first choice settled after the cutoff', async () => {
     const s = await story(adminId, ['Maya']);
+    await db
+      .update(storyTurns)
+      .set({ consequencesGeneratedAt: sql`now()` })
+      .where(eq(storyTurns.sessionId, s.sessionId));
     expect(
-      await standingsBackfillOwed(new Date(Date.now() - 60 * 60_000), 'admins')
-    ).not.toContainEqual({ sessionId: s.sessionId, userId: adminId });
+      await standingsBackfillOwed(new Date(Date.now() - 60 * 60_000), 'admins', adminId)
+    ).toEqual([]);
     expect(await owedHere('admins')).toEqual([{ sessionId: s.sessionId, userId: adminId }]);
   });
 
@@ -743,9 +905,13 @@ describe('which stories it reads', () => {
       .where(eq(storylineSessions.id, earlier.sessionId));
     expect(await owedHere('admins')).toEqual([{ sessionId: earlier.sessionId, userId: adminId }]);
 
-    // Begun after: recorded live from its first choice.
-    await story(adminId, ['Jordan']);
-    expect(await owedHere('admins')).toEqual([]);
+    // Played after: recorded live from its first choice.
+    const later = await story(adminId, ['Jordan']);
+    await db
+      .update(storyTurns)
+      .set({ consequencesGeneratedAt: sql`now()` })
+      .where(eq(storyTurns.sessionId, later.sessionId));
+    expect(await owedHere('admins')).toEqual([{ sessionId: earlier.sessionId, userId: adminId }]);
   });
 
   it('skips guests, whatever LIFE_STATE says', async () => {
@@ -822,59 +988,39 @@ describe('which stories it reads', () => {
   });
 });
 
-describe('a story for two', () => {
+describe("each player's own people", () => {
   it("gives each player only their own people's rows", async () => {
     const a = await story(adminId, ['Riley']);
-    const b = await story(playerId, ['Blossom B']);
-    await db.insert(duets).values({
-      premise: 'backfill-test',
-      sideAUserId: adminId,
-      sideBUserId: playerId,
-      sideAStorylineId: a.storylineId,
-      sideBStorylineId: b.storylineId,
-      sideAPartnerCharacterId: a.people.Riley.characterId,
-      sideBPartnerCharacterId: b.people['Blossom B'].characterId,
-      sideAPartnerIndex: 0,
-      sideBPartnerIndex: 0,
-      sideAName: 'Blossom',
-      sideBName: 'Riley',
+    const b = await story(playerId, ['Riley']);
+    fake.register(standingsBackfillPrompt, ({ vars }) => ({
+      people: vars.people.map((p) => ({
+        characterId: shortId(p.characterId),
+        closeness: 5,
+        trust: null,
+        tension: null,
+        line: null,
+        memory: null,
+        facts: [],
+      })),
+    }));
+
+    await backfillStandings(adminId, a.sessionId, {
+      before: cut(),
+      generator: fake,
+      rollout: 'on',
     });
-    try {
-      fake.register(standingsBackfillPrompt, ({ vars }) => ({
-        people: vars.people.map((p) => ({
-          characterId: shortId(p.characterId),
-          closeness: 5,
-          trust: null,
-          tension: null,
-          line: 'glad you are in this together',
-          memory: null,
-          facts: [],
-        })),
-      }));
+    await backfillStandings(playerId, b.sessionId, {
+      before: cut(),
+      generator: fake,
+      rollout: 'on',
+    });
 
-      await backfillStandings(adminId, a.sessionId, {
-        before: cut(),
-        generator: fake,
-        rollout: 'on',
-      });
-      await backfillStandings(playerId, b.sessionId, {
-        before: cut(),
-        generator: fake,
-        rollout: 'on',
-      });
-
-      const mine = await lifeRows(adminId);
-      const theirs = await lifeRows(playerId);
-      expect(mine.standings.map((r) => r.personId)).toEqual([a.people.Riley.personId]);
-      expect(theirs.standings.map((r) => r.personId)).toEqual([b.people['Blossom B'].personId]);
-      expect(mine.changes.every((c) => c.storylineId === a.storylineId)).toBe(true);
-      expect(theirs.changes.every((c) => c.storylineId === b.storylineId)).toBe(true);
-      // Each call saw only its own side's story.
-      expect(backfillCalls()[0].prompt).not.toContain('Blossom B');
-      expect(backfillCalls()[1].prompt).not.toContain('Riley');
-    } finally {
-      await db.delete(duets).where(eq(duets.premise, 'backfill-test'));
-    }
+    expect((await lifeRows(adminId)).standings.map((r) => r.personId)).toEqual([
+      a.people.Riley.personId,
+    ]);
+    expect((await lifeRows(playerId)).standings.map((r) => r.personId)).toEqual([
+      b.people.Riley.personId,
+    ]);
   });
 
   it("never writes a standing for a person who isn't the player's own", async () => {

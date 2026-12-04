@@ -19,6 +19,9 @@ const vars: StandingsBackfillVars = {
       name: 'Maya',
       toYou: 'your ex',
       standing: { closeness: 30, trust: 30, tension: 55 },
+      line: null,
+      memory: null,
+      facts: [],
     },
   ],
   session: {
@@ -73,6 +76,25 @@ describe('the standings backfill prompt', () => {
     expect(system).toContain('6-8');
     expect(system).toContain('10 is a betrayal');
     expect(system).toContain('only what\n  the playthrough below shows');
+  });
+
+  it('shows where an earlier story left someone, in words', () => {
+    const { prompt: later } = standingsBackfillPrompt.render({
+      ...vars,
+      people: [
+        {
+          ...vars.people[0],
+          line: 'warming to you',
+          memory: 'you kept her secret',
+          facts: ['you still have her key'],
+        },
+      ],
+    });
+    const record = later.slice(later.indexOf('## Record'));
+    expect(record).toContain('  now: warming to you');
+    expect(record).toContain('  remembers: you kept her secret');
+    expect(record).toContain('  knows: you still have her key');
+    expect(prompt).not.toContain('now:');
   });
 
   it('leaves the register out when the story has none', () => {
