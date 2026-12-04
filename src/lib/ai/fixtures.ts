@@ -1,7 +1,7 @@
 import { duetCheckPrompt, duetWritePrompt } from './prompts/duet.prompt';
 import { DUET_PREMISES } from '@/lib/duets/seeds';
 import { FakeGenerator } from './generator.fake';
-import { turnPrompt, type TurnVars } from './prompts/turn.prompt';
+import { episodeTurnPrompt, turnPrompt, type TurnVars } from './prompts/turn.prompt';
 import {
   consequencePrompt,
   duetConsequencePrompt,
@@ -16,6 +16,7 @@ import { checkPrompt, rewritePrompt } from './prompts/pool.prompt';
 import { personalCheckPrompt, personalRewritePrompt } from './prompts/personal.prompt';
 import { endingPrompt } from './prompts/ending.prompt';
 import { castPrompt } from './prompts/cast.prompt';
+import { standingsBackfillPrompt } from './prompts/standings-backfill.prompt';
 import { recastPrompt, type RecastVars } from './prompts/recast.prompt';
 import { cardPrompt } from './prompts/card.prompt';
 import { relationshipKind } from '@/lib/life/standing';
@@ -37,6 +38,17 @@ import { SEED_STORIES } from '@/lib/pool/seeds';
  */
 export function registerFixtures(fake: FakeGenerator): void {
   fake.register(turnPrompt, turnFixture);
+  // A story told in episodes: ends each episode as soon as it may, on a hook,
+  // so a test reaches a break in the fewest beats the window allows.
+  fake.register(episodeTurnPrompt, (args) => {
+    const plan = args.vars.episode;
+    const endsEpisode = plan !== undefined && !plan.last && plan.phase !== 'open';
+    return {
+      ...turnFixture(args),
+      endsEpisode,
+      episodeHook: endsEpisode ? 'Nobody has said who was in the car.' : null,
+    };
+  });
 
   function turnFixture({ vars, seed }: { vars: TurnVars; seed: number }) {
     const others = vars.storyline.characters.filter((c) => !c.isSelf);
@@ -295,6 +307,20 @@ export function registerFixtures(fake: FakeGenerator): void {
     cast: vars.cast.map((person, i, all) => ({
       characterId: shortId(person.characterId),
       tier: i === 0 ? 'main' : all.length >= 3 && i === all.length - 1 ? 'extra' : 'supporting',
+    })),
+  }));
+
+  // The standings backfill: the first person it may record has warmed a
+  // little, by the handle the prompt showed; everyone else is left as they are.
+  fake.register(standingsBackfillPrompt, ({ vars }) => ({
+    people: vars.people.slice(0, 1).map((person) => ({
+      characterId: shortId(person.characterId),
+      closeness: 4,
+      trust: null,
+      tension: null,
+      line: 'warming to you',
+      memory: null,
+      facts: [],
     })),
   }));
 

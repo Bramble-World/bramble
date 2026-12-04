@@ -33,7 +33,10 @@ import type {
   CastMemberView,
   LifePersonView,
   LifeView,
+  EpisodeBreakView,
+  EpisodeView,
 } from './views.types';
+import { EPISODES_PER_STORY } from '@/lib/services/generation/story-phase';
 import type { StoredEnding } from '@/lib/endings/ending';
 import type { Remembered, StandingOnScreen } from '@/lib/life/on-screen';
 import type { LifePerson, PeopleInYourLife } from '@/lib/life/your-people';
@@ -112,6 +115,7 @@ export function turnView(turn: TurnWithChoices, remembered?: Remembered[]): Turn
     isEnding: turn.isEnding,
     choices: turn.choices.map(choiceView),
     surfaces: turn.surfaces.map(surfaceView),
+    episode: episodeView(turn),
   };
   // Only on the beat being shown, and only when the reader is covered: absent
   // is "not shown", `[]` is "nobody this beat".
@@ -144,6 +148,48 @@ export function rememberedView(remembered: Remembered): RememberedView {
     moved: remembered.moved,
   };
   // A direction, never a delta: the note is which way, not by how much.
+}
+
+/** A beat's place in a story told in episodes, or null outside one. */
+export function episodeView(turn: {
+  episode?: number | null;
+  endsEpisode?: boolean;
+  episodeHook?: string | null;
+}): EpisodeView | null {
+  if (turn.episode === null || turn.episode === undefined) return null;
+  const endsHere = turn.endsEpisode === true;
+  return {
+    number: turn.episode,
+    of: EPISODES_PER_STORY,
+    endsHere,
+    hook: endsHere ? (turn.episodeHook ?? null) : null,
+  };
+}
+
+/**
+ * The break between two episodes: the latest beat (answered, not an ending)
+ * ended its episode, and nothing is owed first. A reply owed comes before the
+ * break (it can't happen: a beat that may end an episode never pauses).
+ */
+export function episodeBreakView(
+  latest:
+    | {
+        episode?: number | null;
+        endsEpisode?: boolean;
+        episodeHook?: string | null;
+        isEnding: boolean;
+        selectedChoiceId: string | null;
+      }
+    | undefined,
+  waiting: WaitingView | null
+): EpisodeBreakView | null {
+  if (!latest || waiting || latest.isEnding || latest.selectedChoiceId === null) return null;
+  if (!latest.endsEpisode || latest.episode === null || latest.episode === undefined) return null;
+  return {
+    number: latest.episode,
+    of: EPISODES_PER_STORY,
+    hook: latest.episodeHook ?? null,
+  };
 }
 
 export function arcView(
@@ -288,14 +334,18 @@ export function currentPlaythroughView(current: {
   lastActiveAt: Date;
   replyDueAt: Date | null;
   replyDueKind: string | null;
+  /** The session's latest beat, when it can say the story is at a break. */
+  latestTurn?: Parameters<typeof episodeBreakView>[0];
 }): CurrentPlaythroughView {
+  const waiting = waitingView(current.replyDueAt, current.replyDueKind);
   return {
     sessionId: current.sessionId,
     storylineId: current.storylineId,
     storylineTitle: current.storylineTitle,
     turnsAnswered: current.turnsAnswered,
     lastActiveAt: current.lastActiveAt.toISOString(),
-    waiting: waitingView(current.replyDueAt, current.replyDueKind),
+    waiting,
+    episodeBreak: episodeBreakView(current.latestTurn, waiting),
   };
 }
 
@@ -339,16 +389,22 @@ export function sessionView(input: {
   /** Who will remember an earlier decision, for the turn on screen. Absent: not shown. */
   remembered?: Remembered[];
 }): SessionView {
+  // Only with nothing open: a turn on screen is what to answer, whatever is owed.
+  const waiting =
+    input.turn || input.state === 'ended'
+      ? null
+      : waitingView(input.replyDueAt ?? null, input.replyDueKind ?? null);
   return {
     id: input.id,
     storylineId: input.storylineId,
     state: input.state,
     turnsAnswered: input.turnsAnswered,
-    // Only with nothing open: a turn on screen is what to answer, whatever is owed.
-    waiting:
-      input.turn || input.state === 'ended'
-        ? null
-        : waitingView(input.replyDueAt ?? null, input.replyDueKind ?? null),
+    waiting,
+    // Between episodes only while the next beat is still to be asked for.
+    episodeBreak:
+      input.state === 'awaiting_turn' && !input.turn
+        ? episodeBreakView(input.history.at(-1), waiting)
+        : null,
     turn: input.turn ? turnView(input.turn, input.remembered) : null,
     endedAt: iso(input.endedAt),
     ending: input.ending ? endingView(input.ending, input.history) : null,

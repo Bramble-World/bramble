@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "0ad612dd-43fe-46d4-ac15-f4f9ba4b52eb",
+  "id": "4a1c542f-ea33-4544-b982-c278e41eec7a",
   "prevIds": [
     "b71c1701-e5c2-421b-a364-f8638474ab03"
   ],
@@ -63,20 +63,6 @@
         "failed"
       ],
       "name": "import_status",
-      "entityType": "enums",
-      "schema": "public"
-    },
-    {
-      "values": [
-        "chatgpt",
-        "duet",
-        "repair",
-        "relief",
-        "twist",
-        "fit",
-        "deck"
-      ],
-      "name": "next_pick_reason",
       "entityType": "enums",
       "schema": "public"
     },
@@ -184,16 +170,6 @@
         "failed"
       ],
       "name": "story_template_status",
-      "entityType": "enums",
-      "schema": "public"
-    },
-    {
-      "values": [
-        "light",
-        "twist",
-        "heavy"
-      ],
-      "name": "story_weight",
       "entityType": "enums",
       "schema": "public"
     },
@@ -3118,19 +3094,6 @@
       "table": "story_recasts"
     },
     {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "teaser",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "story_recasts"
-    },
-    {
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
@@ -3412,32 +3375,6 @@
       "generated": null,
       "identity": null,
       "name": "content",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "story_templates"
-    },
-    {
-      "type": "story_weight",
-      "typeSchema": "public",
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "weight",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "story_templates"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "teaser",
       "entityType": "columns",
       "schema": "public",
       "table": "story_templates"
@@ -3989,6 +3926,32 @@
       "table": "storyline_sessions"
     },
     {
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "standings_backfilled_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "storyline_sessions"
+    },
+    {
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "standings_backfill_attempted_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "storyline_sessions"
+    },
+    {
       "type": "uuid",
       "typeSchema": null,
       "notNull": false,
@@ -3997,45 +3960,6 @@
       "generated": null,
       "identity": null,
       "name": "next_template_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "storyline_sessions"
-    },
-    {
-      "type": "next_pick_reason",
-      "typeSchema": "public",
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "next_pick_reason",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "storyline_sessions"
-    },
-    {
-      "type": "uuid",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "next_focus_person_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "storyline_sessions"
-    },
-    {
-      "type": "uuid",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 1,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "next_avoid_person_ids",
       "entityType": "columns",
       "schema": "public",
       "table": "storyline_sessions"
@@ -7969,23 +7893,6 @@
       "onUpdate": "NO ACTION",
       "onDelete": "SET NULL",
       "name": "storyline_sessions_next_template_id_story_templates_id_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "storyline_sessions"
-    },
-    {
-      "nameExplicit": false,
-      "columns": [
-        "next_focus_person_id"
-      ],
-      "schemaTo": "public",
-      "tableTo": "persons",
-      "columnsTo": [
-        "id"
-      ],
-      "onUpdate": "NO ACTION",
-      "onDelete": "SET NULL",
-      "name": "storyline_sessions_next_focus_person_id_persons_id_fkey",
       "entityType": "fks",
       "schema": "public",
       "table": "storyline_sessions"

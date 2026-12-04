@@ -1,4 +1,5 @@
 import {
+  boolean,
   index,
   integer,
   jsonb,
@@ -133,6 +134,19 @@ export const storylineSessions = pgTable(
     castAttemptedAt: timestamp('cast_attempted_at', { withTimezone: true }),
 
     /**
+     * When the standings backfill read this playthrough into life state (the
+     * people in it start from what already happened, `standings.backfill.ts`),
+     * and when it last claimed it: a lease, so two runs never pay for one story
+     * twice. Set in the same transaction as what it writes, so a failed attempt
+     * leaves it null and nothing written. Only ever set on a ChatGPT story's
+     * session, once.
+     */
+    standingsBackfilledAt: timestamp('standings_backfilled_at', { withTimezone: true }),
+    standingsBackfillAttemptedAt: timestamp('standings_backfill_attempted_at', {
+      withTimezone: true,
+    }),
+
+    /**
      * The pool story offered after this one ended, chosen once so the card the
      * reader saw and the story they get are the same. `set null` if it leaves
      * the pool before they start it; a new one is chosen then.
@@ -173,6 +187,15 @@ export const storylineSessions = pgTable(
      */
     replyDueAt: timestamp('reply_due_at', { withTimezone: true }),
     replyDueKind: text('reply_due_kind'),
+
+    /**
+     * This playthrough is told in episodes (story-phase.ts): four of about five
+     * beats, with a break between them. Decided once, when it starts (a pool
+     * or ChatGPT story, while `EPISODES` covers the player), so flipping the
+     * switch never changes a story mid-way. False for every playthrough
+     * started before episodes existed.
+     */
+    episodic: boolean().notNull().default(false),
 
     ...timestamps,
   },

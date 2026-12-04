@@ -278,6 +278,12 @@ reader hasn't met (`withoutUnmet`): standings are written by a step that sees
 the whole timeline, and the beat writer must not get ahead of the playhead.
 Like every story row, life state is the player's alone (§3): it is never read
 into another player's story and never reaches analytics.
+The standings backfill (`backfill-standings`, run by hand) only reads the
+player's ChatGPT stories and writes life state: never a story, its turns or its
+playhead, and never any other story. It never touches a standing the live
+consequence step has changed (checked again under the row's lock), writes only
+the player's own people, and writes everything for a story in one transaction
+with the mark that it ran, so a failure leaves nothing.
 What the player is shown of it (`standing`, `remembered`;
 `src/lib/services/life/on-screen.service.ts`) is closeness as a 10-cell bar, the
 `line` and the `memory`, only for people met in their current story, and only
