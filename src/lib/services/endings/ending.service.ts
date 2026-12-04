@@ -251,7 +251,7 @@ async function composeEnding(
   };
 
   // Written once: a concurrent writer that got there first wins.
-  await db
+  const won = await db
     .update(storylineSessions)
     .set({ ending })
     .where(
@@ -260,12 +260,13 @@ async function composeEnding(
         isNotNull(storylineSessions.endedAt),
         isNull(storylineSessions.ending)
       )
-    );
+    )
+    .returning({ id: storylineSessions.id });
 
   // The life screen's line for this story: after the ending, on its own, so a
-  // failure here never costs the page. Never naming anyone in the story the
-  // reader didn't meet.
-  if ('line' in value) {
+  // failure here never costs the page, and only from the call whose page was
+  // kept. Never naming anyone in the story the reader didn't meet.
+  if ('line' in value && won.length > 0) {
     try {
       await yourLife.recordStoryLine({
         userId,

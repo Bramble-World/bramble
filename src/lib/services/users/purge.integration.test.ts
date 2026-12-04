@@ -167,6 +167,7 @@ async function makeAccount(clerkId: string, email: string) {
   await db.insert(playerLifeChanges).values({
     userId,
     storylineId: storyline.id,
+    sessionId: session.id,
     turnId: turn.id,
     moodDelta: -2,
     socialDelta: 1,

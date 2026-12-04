@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "758e893f-f8f8-4577-b5e2-5dcf31eabaf1",
+  "id": "d3c97cdb-438b-47fc-a9e4-ab906c160c6e",
   "prevIds": [
     "b71c1701-e5c2-421b-a364-f8638474ab03"
   ],
@@ -1798,7 +1798,7 @@
     {
       "type": "text",
       "typeSchema": null,
-      "notNull": true,
+      "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -2857,6 +2857,19 @@
       "generated": null,
       "identity": null,
       "name": "storyline_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "player_life_changes"
+    },
+    {
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "session_id",
       "entityType": "columns",
       "schema": "public",
       "table": "player_life_changes"
@@ -6106,6 +6119,27 @@
       "nameExplicit": true,
       "columns": [
         {
+          "value": "session_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "idx_player_life_changes_session",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "player_life_changes"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
           "value": "turn_id",
           "isExpression": false,
           "asc": true,
@@ -8030,6 +8064,23 @@
       "onUpdate": "NO ACTION",
       "onDelete": "SET NULL",
       "name": "player_life_changes_storyline_id_storylines_id_fkey",
+      "entityType": "fks",
+      "schema": "public",
+      "table": "player_life_changes"
+    },
+    {
+      "nameExplicit": false,
+      "columns": [
+        "session_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "storyline_sessions",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "SET NULL",
+      "name": "player_life_changes_session_id_storyline_sessions_id_fkey",
       "entityType": "fks",
       "schema": "public",
       "table": "player_life_changes"

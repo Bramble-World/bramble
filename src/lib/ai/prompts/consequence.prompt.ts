@@ -189,7 +189,7 @@ const youStepFields = {
     .int()
     .nullable()
     .describe(
-      "How much this choice raised (+) or lowered (-) how well liked the reader is around them, -5 to 5. Null for most choices."
+      'How much this choice raised (+) or lowered (-) how well liked the reader is around them, -5 to 5. Null for most choices.'
     ),
 };
 

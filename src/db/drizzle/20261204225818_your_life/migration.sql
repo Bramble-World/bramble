@@ -3,7 +3,7 @@ CREATE TABLE "life_story_lines" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
 	"user_id" uuid NOT NULL,
 	"session_id" uuid NOT NULL,
-	"line" text NOT NULL,
+	"line" text,
 	"source" "life_source" NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
@@ -26,6 +26,7 @@ CREATE TABLE "player_life_changes" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
 	"user_id" uuid NOT NULL,
 	"storyline_id" uuid,
+	"session_id" uuid,
 	"turn_id" uuid,
 	"mood_delta" smallint NOT NULL,
 	"social_delta" smallint NOT NULL,
@@ -42,10 +43,12 @@ CREATE INDEX "idx_life_story_lines_user" ON "life_story_lines" ("user_id");--> s
 CREATE UNIQUE INDEX "idx_player_life_user" ON "player_life" ("user_id");--> statement-breakpoint
 CREATE INDEX "idx_player_life_changes_user" ON "player_life_changes" ("user_id","created_at");--> statement-breakpoint
 CREATE INDEX "idx_player_life_changes_storyline" ON "player_life_changes" ("storyline_id");--> statement-breakpoint
+CREATE INDEX "idx_player_life_changes_session" ON "player_life_changes" ("session_id");--> statement-breakpoint
 CREATE INDEX "idx_player_life_changes_turn" ON "player_life_changes" ("turn_id");--> statement-breakpoint
 ALTER TABLE "life_story_lines" ADD CONSTRAINT "life_story_lines_user_id_users_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE;--> statement-breakpoint
 ALTER TABLE "life_story_lines" ADD CONSTRAINT "life_story_lines_session_id_storyline_sessions_id_fkey" FOREIGN KEY ("session_id") REFERENCES "storyline_sessions"("id") ON DELETE CASCADE;--> statement-breakpoint
 ALTER TABLE "player_life" ADD CONSTRAINT "player_life_user_id_users_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE;--> statement-breakpoint
 ALTER TABLE "player_life_changes" ADD CONSTRAINT "player_life_changes_user_id_users_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE;--> statement-breakpoint
 ALTER TABLE "player_life_changes" ADD CONSTRAINT "player_life_changes_storyline_id_storylines_id_fkey" FOREIGN KEY ("storyline_id") REFERENCES "storylines"("id") ON DELETE SET NULL;--> statement-breakpoint
+ALTER TABLE "player_life_changes" ADD CONSTRAINT "player_life_changes_session_id_storyline_sessions_id_fkey" FOREIGN KEY ("session_id") REFERENCES "storyline_sessions"("id") ON DELETE SET NULL;--> statement-breakpoint
 ALTER TABLE "player_life_changes" ADD CONSTRAINT "player_life_changes_turn_id_story_turns_id_fkey" FOREIGN KEY ("turn_id") REFERENCES "story_turns"("id") ON DELETE SET NULL;

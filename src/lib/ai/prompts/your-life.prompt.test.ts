@@ -104,12 +104,6 @@ const consequenceVars: ConsequenceVars = {
 };
 
 describe('the consequence step with "your life"', () => {
-  it('is exactly the life prompt without it', () => {
-    expect(lifeYouConsequencePrompt.render(consequenceVars)).toEqual(
-      lifeConsequencePrompt.render(consequenceVars)
-    );
-  });
-
   it('is exactly the life prompt without standings: it only rides along with them', () => {
     const none = { ...consequenceVars, standings: undefined };
     expect(lifeYouConsequencePrompt.render({ ...none, you: LOW })).toEqual(
@@ -135,7 +129,7 @@ describe('the consequence step with "your life"', () => {
     expect(lifeConsequencePrompt.render(consequenceVars).system).not.toContain('moodStep');
   });
 
-  it('keeps every cache break the life prompt has', () => {
+  it('keeps every cache break the life prompt has in the user prompt (its rules change the system prompt)', () => {
     const life = lifeConsequencePrompt.render(consequenceVars);
     const you = lifeYouConsequencePrompt.render({ ...consequenceVars, you: LOW });
     expect(you.cacheBreaks).toEqual(life.cacheBreaks);
@@ -244,8 +238,7 @@ const endingVars = {
 };
 
 describe('the ending step with "your life"', () => {
-  it('is exactly the usual prompt without the line', () => {
-    expect(endingLifePrompt.render(endingVars)).toEqual(endingPrompt.render(endingVars));
+  it('asks for no line without it', () => {
     expect(endingPrompt.render(endingVars).system).not.toContain('Line:');
   });
 

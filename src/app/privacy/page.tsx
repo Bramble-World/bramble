@@ -72,11 +72,11 @@ export default function Privacy() {
         <li>
           We also keep how your own character is doing across your stories (their mood and how well
           liked they are), as the AI model writes it from your choices, and a short line about how
-          each finished story went for you. It is used to write and choose your stories and is shown
-          only to you, in the app; it is never shared with anyone else, including the other player
-          in a story for two. For stories you finished before we added this, we send their ending
-          pages (titles, summaries and the choices that led there) to OpenAI once, to write your
-          starting point and those lines. Deleting your account deletes it.
+          each finished story went for you. It is used to write your stories and is shown only to
+          you, in the app; it is never shared with anyone else, including the other player in a
+          story for two. For stories you finished before we added this, we send their ending pages
+          (titles, summaries and the choices that led there) to OpenAI once, to write your starting
+          point and those lines. Deleting your account deletes it.
         </li>
         <li>
           The people who matter most in your stories can come back in your later ones: when your

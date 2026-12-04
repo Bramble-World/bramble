@@ -11,10 +11,7 @@ import {
 } from '@/db/schema/tables';
 import { getGenerator, type Generator } from '@/lib/ai';
 import { withDeadline } from '@/lib/ai/deadline';
-import {
-  lifeBackfillPrompt,
-  type BackfillStory,
-} from '@/lib/ai/prompts/life-backfill.prompt';
+import { lifeBackfillPrompt, type BackfillStory } from '@/lib/ai/prompts/life-backfill.prompt';
 import { firstName } from '@/lib/life/shown';
 import { MOOD_WORDS, SOCIAL_WORDS, startingValue } from '@/lib/life/your-life';
 import type { StoredEnding } from '@/lib/endings/ending';
@@ -33,8 +30,8 @@ import {
  * line for each story without one. Run by hand (`src/scripts/backfill-life.ts`).
  *
  * - Only players `LIFE_SCREEN` and `LIFE_STATE` both cover; off, nothing.
- * - Idempotent: a player with stats and a line for every story in the window
- *   is skipped without a call, and a second run writes nothing new.
+ * - Idempotent: a player with stats and every story in the window tried (a
+ *   line kept, or none that could be)  *   is skipped without a call, and a second run writes nothing new.
  * - Never overwrites stats: they're inserted only when the player has none,
  *   so anything the consequence step has set stays.
  * - All or nothing per player: the lines and the stats are written in one
@@ -72,18 +69,14 @@ async function candidates(rollout?: LifeScreenRollout, lifeState?: LifeStateRoll
 /** What one player is owed, or null when they're owed nothing. */
 export async function owedFor(userId: string): Promise<Owed | null> {
   const [stats, sessions] = await Promise.all([
-    db
-      .select({ id: playerLife.id })
-      .from(playerLife)
-      .where(eq(playerLife.userId, userId))
-      .limit(1),
+    db.select({ id: playerLife.id }).from(playerLife).where(eq(playerLife.userId, userId)).limit(1),
     db
       .select({
         sessionId: storylineSessions.id,
         storylineId: storylineSessions.storylineId,
         title: storylines.title,
         ending: storylineSessions.ending,
-        line: lifeStoryLines.line,
+        tried: lifeStoryLines.id,
       })
       .from(storylineSessions)
       .innerJoin(storylines, eq(storylines.id, storylineSessions.storylineId))
@@ -100,7 +93,7 @@ export async function owedFor(userId: string): Promise<Owed | null> {
   ]);
   const needsStats = stats.length === 0;
   if (sessions.length === 0) return null;
-  if (!needsStats && sessions.every((s) => s.line !== null)) return null;
+  if (!needsStats && sessions.every((s) => s.tried !== null)) return null;
 
   // Whoever was in each story but never met, by first name: a line naming
   // them is dropped, as the life screen only shows what the player reached.
@@ -136,7 +129,7 @@ export async function owedFor(userId: string): Promise<Owed | null> {
         endingTitle: ending.title,
         summary: ending.summary,
         choices: ending.keyChoices.map((c) => c.label),
-        needsLine: s.line === null,
+        needsLine: s.tried === null,
         unmet,
       };
     }),
@@ -177,26 +170,27 @@ export async function backfillPlayer(
     BACKFILL_DEADLINE_MS
   );
 
-  // Only stories that asked for a line, once each, and never naming anyone
-  // the player didn't meet in it.
-  const byKey = new Map(owed.stories.filter((s) => s.needsLine).map((s) => [s.key, s]));
-  const lines = value.lines.flatMap((answer) => {
-    const story = byKey.get(answer.story.trim());
-    if (!story) return [];
-    byKey.delete(story.key);
-    const line = lineFor(answer.line, story.unmet);
-    return line ? [{ sessionId: story.sessionId, line }] : [];
-  });
+  // Every story that asked for a line gets a row, so it's never asked about
+  // again: its line when one can be kept (once, never naming anyone the
+  // player didn't meet in it), otherwise none.
+  const answers = new Map<string, string>();
+  for (const answer of value.lines) {
+    const key = answer.story.trim();
+    if (!answers.has(key)) answers.set(key, answer.line);
+  }
+  const rows = owed.stories
+    .filter((s) => s.needsLine)
+    .map((s) => ({ sessionId: s.sessionId, line: lineFor(answers.get(s.key) ?? null, s.unmet) }));
 
   return db.transaction(async (tx) => {
     let written = 0;
-    if (lines.length) {
+    if (rows.length) {
       const inserted = await tx
         .insert(lifeStoryLines)
-        .values(lines.map((l) => ({ userId, ...l, source: 'backfill' as const })))
+        .values(rows.map((r) => ({ userId, ...r, source: 'backfill' as const })))
         .onConflictDoNothing({ target: lifeStoryLines.sessionId })
-        .returning({ id: lifeStoryLines.id });
-      written = inserted.length;
+        .returning({ line: lifeStoryLines.line });
+      written = inserted.filter((r) => r.line !== null).length;
     }
     // Never over stats already set (by a decision since, or an earlier run).
     const stats = await tx
@@ -209,7 +203,12 @@ export async function backfillPlayer(
       })
       .onConflictDoNothing({ target: playerLife.userId })
       .returning({ id: playerLife.id });
-    return { outcome: 'written' as const, lines: written, stats: stats.length > 0 };
+    const set = stats.length > 0;
+    return {
+      outcome: written > 0 || set ? ('written' as const) : ('skipped' as const),
+      lines: written,
+      stats: set,
+    };
   });
 }
 
@@ -254,7 +253,7 @@ export async function backfillLife(
           if (done.stats) result.stats += 1;
         } catch (error) {
           // Nothing written for them; a later run tries again.
-          logYourLifeFailure('backfill', error);
+          logYourLifeFailure('backfill', error, { userId: next });
           result.failed += 1;
         }
       }

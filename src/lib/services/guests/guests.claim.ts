@@ -29,6 +29,7 @@ import { track, trackAlias } from '@/lib/analytics/analytics';
 import * as userReader from '../users/users.reader';
 import { ClerkIdentity } from '../users/users.identity';
 import { Executor } from '../executor';
+import { lockPlayerLife } from '../life/your-life.service';
 import { makeRoomForGuestAnswers } from '../onboarding/reborn-answers.service';
 
 /**
@@ -192,8 +193,14 @@ async function becomeAccount(
   });
 }
 
-/** Drops the guest's own scales when the account already has some (one row per player). */
+/**
+ * Drops the guest's own scales when the account already has some (one row per
+ * player). Holds the account's "your life" lock until the claim commits, so a
+ * decision settling for the account meanwhile can't create its row between
+ * this check and the move (`lockPlayerLife`).
+ */
 async function makeRoomForGuestLife(tx: Executor, guestId: string, accountId: string) {
+  await lockPlayerLife(tx, accountId);
   const [account] = await tx
     .select({ id: playerLife.id })
     .from(playerLife)

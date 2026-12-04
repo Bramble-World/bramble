@@ -1,4 +1,4 @@
-import { and, desc, eq, isNotNull, isNull } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { db } from '@/index';
 import { env } from '@/env';
 import {
@@ -179,6 +179,7 @@ export async function recordLifeStats(
   input: {
     userId: string;
     storylineId: string;
+    sessionId: string;
     turnId: string;
     moodStep: number | null;
     socialStep: number | null;
@@ -190,6 +191,8 @@ export async function recordLifeStats(
   // scales never moved is still owed the backfill's starting point.
   if (clampStatStep(input.moodStep) === 0 && clampStatStep(input.socialStep) === 0) return false;
   return executor.transaction(async (tx) => {
+    // The same lock a guest's claim into this account takes (`guests.claim.ts`).
+    await lockPlayerLife(tx, input.userId);
     // Created at the middle, then locked, so two decisions settling at once
     // each apply their step to the other's result.
     await tx
@@ -222,6 +225,7 @@ export async function recordLifeStats(
     await tx.insert(playerLifeChanges).values({
       userId: input.userId,
       storylineId: input.storylineId,
+      sessionId: input.sessionId,
       turnId: input.turnId,
       moodDelta: moved.mood,
       socialDelta: moved.social,
@@ -233,9 +237,20 @@ export async function recordLifeStats(
 }
 
 /**
+ * A transaction-long lock on one player's "your life" row, taken before it is
+ * created or a guest's is moved onto it, so the two never race on the
+ * one-row-per-player index.
+ */
+export async function lockPlayerLife(tx: Executor, userId: string): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`player_life:${userId}`}))`);
+}
+
+/**
  * A finished story's timeline line, kept once: tidied (`cleanLine`), and
  * dropped when it names anyone in `unmet` (people in the story the player
- * never met). The first line written for a playthrough stays.
+ * never met). When none can be kept, the story is still marked as tried
+ * (a row with no line), so the backfill never pays for it again. The first
+ * row written for a playthrough stays. True when a line was kept.
  */
 export async function recordStoryLine(
   input: {
@@ -248,13 +263,12 @@ export async function recordStoryLine(
   executor: Executor = db
 ): Promise<boolean> {
   const line = lineFor(input.line, input.unmet);
-  if (!line) return false;
   const written = await executor
     .insert(lifeStoryLines)
     .values({ userId: input.userId, sessionId: input.sessionId, line, source: input.source })
     .onConflictDoNothing({ target: lifeStoryLines.sessionId })
     .returning({ id: lifeStoryLines.id });
-  return written.length > 0;
+  return line !== null && written.length > 0;
 }
 
 /** A line as kept, or null when it's empty or names someone the player never met. */
@@ -317,8 +331,8 @@ export async function yourLife(user: PublicUser, now = new Date()): Promise<Your
       ? driftedStats(stored, stored.settledAt, now)
       : { mood: STAT_MIDDLE, social: STAT_MIDDLE };
     // Which way each last moved: the latest change in the player's latest
-    // story (going or just ended), so an arrow never outlives its story.
-    const lastChange = latest ? await latestChangeIn(user.id, latest.storylineId) : null;
+    // playthrough (going or just ended), so an arrow never outlives it.
+    const lastChange = latest ? await latestChangeIn(user.id, latest.sessionId) : null;
 
     return {
       stats: statsOnScreen(stats, lastChange),
@@ -359,14 +373,12 @@ async function latestSession(userId: string) {
 
 async function latestChangeIn(
   userId: string,
-  storylineId: string
+  sessionId: string
 ): Promise<{ mood: number; social: number } | null> {
   const [row] = await db
     .select({ mood: playerLifeChanges.moodDelta, social: playerLifeChanges.socialDelta })
     .from(playerLifeChanges)
-    .where(
-      and(eq(playerLifeChanges.userId, userId), eq(playerLifeChanges.storylineId, storylineId))
-    )
+    .where(and(eq(playerLifeChanges.userId, userId), eq(playerLifeChanges.sessionId, sessionId)))
     .orderBy(desc(playerLifeChanges.createdAt), desc(playerLifeChanges.id))
     .limit(1);
   return row ?? null;
@@ -380,7 +392,7 @@ async function latestChangeIn(
 export function logYourLifeFailure(
   stage: 'turn' | 'consequence' | 'ending' | 'read' | 'storyteller' | 'backfill',
   error: unknown,
-  ids: { sessionId?: string; turnId?: string } = {}
+  ids: { sessionId?: string; turnId?: string; userId?: string } = {}
 ): void {
   console.warn(
     JSON.stringify({ event: 'your_life_failed', stage, ...ids, as: failureCode(error) })

@@ -504,10 +504,14 @@ async function workOutConsequences(
   // Life state (life.service.ts): shown to the model and recorded only for
   // players `LIFE_STATE` covers. Reading it can't fail the decision: without
   // it, the decision gets exactly the prompt it had before life state existed.
-  const standings = await lifeStandings(userId, storyline);
   // "Your life": the reader's own scales ride along with the standings, in
-  // the same call, for players `LIFE_SCREEN` covers. Never throws.
-  const you = standings ? await yourLife.youForConsequence(userId) : undefined;
+  // the same call, for players `LIFE_SCREEN` covers. Read alongside them, so
+  // the settle reaches its model call no later; never throws.
+  const [standings, youRead] = await Promise.all([
+    lifeStandings(userId, storyline),
+    yourLife.youForConsequence(userId),
+  ]);
+  const you = standings ? youRead : undefined;
 
   const generator = deps.generator ?? getGenerator();
   const vars: ConsequenceVars = {
@@ -698,6 +702,7 @@ async function workOutConsequences(
       await yourLife.recordLifeStats({
         userId,
         storylineId: session.storylineId,
+        sessionId: session.id,
         turnId,
         moodStep: steps.moodStep,
         socialStep: steps.socialStep,

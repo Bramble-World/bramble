@@ -73,6 +73,8 @@ export const playerLifeChanges = pgTable(
       .references(() => users.id, { onDelete: 'cascade' }),
     /** The story it happened in. Kept when the story goes: the change still happened. */
     storylineId: uuid('storyline_id').references(() => storylines.id, { onDelete: 'set null' }),
+    /** The playthrough it happened in, so a new playthrough of the same story starts without an arrow. */
+    sessionId: uuid('session_id').references(() => storylineSessions.id, { onDelete: 'set null' }),
     /** The answered beat whose consequences moved it. */
     turnId: uuid('turn_id').references(() => storyTurns.id, { onDelete: 'set null' }),
 
@@ -86,6 +88,7 @@ export const playerLifeChanges = pgTable(
   (table) => [
     index('idx_player_life_changes_user').on(table.userId, table.createdAt),
     index('idx_player_life_changes_storyline').on(table.storylineId),
+    index('idx_player_life_changes_session').on(table.sessionId),
     index('idx_player_life_changes_turn').on(table.turnId),
     check('chk_player_life_changes_mood', sql`${table.moodAfter} BETWEEN 0 AND 100`),
     check('chk_player_life_changes_social', sql`${table.socialAfter} BETWEEN 0 AND 100`),
@@ -109,7 +112,12 @@ export const lifeStoryLines = pgTable(
     sessionId: uuid('session_id')
       .notNull()
       .references(() => storylineSessions.id, { onDelete: 'cascade' }),
-    line: text().notNull(),
+    /**
+     * Null when one was asked for and none could be kept (it named someone
+     * the player never met, or came back empty): the story has been tried, so
+     * the backfill doesn't pay for it again.
+     */
+    line: text(),
     /** `ending` when the story ended, `backfill` for one that ended before this existed. */
     source: lifeSourceEnum().notNull(),
 

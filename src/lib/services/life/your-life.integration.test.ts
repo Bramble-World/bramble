@@ -363,7 +363,8 @@ describe('the ending step', () => {
     const session = await endedSession(admin);
     const ending = await writeEnding(admin.userId, session.id, { generator: fake });
     expect(ending?.title).toBe('the long way home');
-    expect(await linesOf(admin.userId)).toEqual([]);
+    // Tried, with no line kept: the backfill won't ask about it again.
+    expect((await linesOf(admin.userId)).map((l) => l.line)).toEqual([null]);
   });
 
   it('is the usual ending for a player it does not cover', async () => {
@@ -425,6 +426,19 @@ describe('GET /api/v1/me/life', () => {
     expect(life.current).toBeNull();
     expect(life.timeline.map((s: { sessionId: string }) => s.sessionId)).toEqual([ended.id]);
     expect(life.timeline[0].line).toBeNull();
+  });
+
+  it('starts a new playthrough of the same story without the last one’s arrows', async () => {
+    youAnswers(3, -2);
+    const { turn } = await answeredTurn(admin);
+    await generateConsequences(admin.userId, turn.id, { generator: fake });
+    signIn(admin.userId);
+    expect((await getLife()).stats.mood.moved).toBe('up');
+
+    await sessions.startSession(admin.userId, admin.storylineId);
+    const life = await getLife();
+    expect(life.stats.mood.moved).toBeNull();
+    expect(life.stats.social.moved).toBeNull();
   });
 
   it('starts a covered player with nothing recorded at the middle', async () => {
@@ -603,6 +617,10 @@ describe('the backfill', () => {
     const done = await backfillPlayer(admin.userId, { generator: fake });
     expect(done.lines).toBe(0);
     expect(await statsOf(admin.userId)).toMatchObject({ social: 70 });
+    // The story is marked as tried, so a second run is owed nothing and makes no call.
+    expect((await linesOf(admin.userId)).map((l) => l.line)).toEqual([null]);
+    expect(await backfillLife({ generator: fake })).toMatchObject({ owed: 0 });
+    expect(backfillCalls()).toBe(1);
   });
 
   it('does nothing with either switch off', async () => {

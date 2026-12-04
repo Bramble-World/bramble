@@ -80,7 +80,10 @@ export function applyStatSteps(
     mood: clampStat(current.mood + clampStatStep(step.mood)),
     social: clampStat(current.social + clampStatStep(step.social)),
   };
-  return { after, moved: { mood: after.mood - current.mood, social: after.social - current.social } };
+  return {
+    after,
+    moved: { mood: after.mood - current.mood, social: after.social - current.social },
+  };
 }
 
 /** A scale as cells: whole, 0 to `STAT_CELLS`. */
@@ -141,7 +144,11 @@ export function statsOnScreen(
   lastDeltas: { mood: number; social: number } | null
 ): LifeStatsOnScreen {
   return {
-    mood: { cells: statCells(stats.mood), word: moodWord(stats.mood), moved: statMoved(lastDeltas?.mood) },
+    mood: {
+      cells: statCells(stats.mood),
+      word: moodWord(stats.mood),
+      moved: statMoved(lastDeltas?.mood),
+    },
     social: {
       cells: statCells(stats.social),
       word: socialWord(stats.social),
