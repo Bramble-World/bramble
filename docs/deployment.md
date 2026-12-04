@@ -149,8 +149,10 @@ confidence rather than left in place forever because nobody is sure.
 | `LIFE_SCREEN`               | all services and jobs (the app-level `bramble-prd` group); read by web, worker and ending-sweep | set by hand                 | Who gets the life screens: "who's in your life?" (`GET /api/v1/people`, `src/lib/services/life/your-people.service.ts`) and "your life" (their own mood and social standing, moved by the consequence step and read by the beat writer; a line per finished story; `GET /api/v1/me/life`; `src/lib/services/life/your-life.service.ts`): `admins` (the default), `on` (everyone) or `off`, the kill switch (`life: null` on both, no prompt carries the stats, the "your life" backfill does nothing). Needs `LIFE_STATE` to cover the player too. Public. |
 | `LIFE_STATE`                | all services and jobs (the app-level `bramble-prd` group); read by web, worker and cast-sweep   | set by hand                 | Who gets life state recorded (how each person in a player's life sees them, across stories, and their cast tier): `admins` (the default), `on` (everyone) or `off`, the kill switch. Public.                                                                                                                                                                                                                                                                                                                                                               |
 | `RECAST`                    | all services and jobs (the app-level `bramble-prd` group); read by web and worker               | set by hand                 | Who gets their main cast recast into their next story (`src/lib/services/life/recast.service.ts`): `admins` (the default), `on` (everyone) or `off`, the kill switch (the next story is copied as before). Needs `LIFE_STATE` to cover the player too. Public.                                                                                                                                                                                                                                                                                             |
+| `STORYTELLER`               | all services and jobs (the app-level `bramble-prd` group); read by web and worker               | set by hand                 | Who gets their next story picked by the storyteller (`src/lib/services/life/storyteller.service.ts`: repair arcs, tension then relief, and a `teaser` on `next`): `admins` (the default), `on` (everyone) or `off`, the kill switch (the next story is chosen exactly as before, with no teaser). Needs `LIFE_STATE` to cover the player too; repair arcs need `RECAST`. Public.                                                                                                                                                                           |
 | `STANDING_ON_SCREEN`        | all services and jobs (the app-level `bramble-prd` group); read by web                          | set by hand                 | Who is shown how people see them (`standing` on People and a person, `remembered` on a beat; `src/lib/services/life/on-screen.service.ts`): `admins` (the default), `on` (everyone) or `off`, the kill switch (no response carries either). Needs `LIFE_STATE` to cover the player too. Public.                                                                                                                                                                                                                                                            |
 | `SETTLE_ALONGSIDE`          | all services and jobs (the app-level `bramble-prd` group); read by web and worker (reply sweep) | set by hand                 | Who gets a choice's consequences worked out alongside the next beat rather than after it (`advanceSession`): `admins` (the default), `on` (everyone) or `off`, the kill switch (after the beat, as before). The beat never waits for them either way. Public.                                                                                                                                                                                                                                                                                              |
+| `EPISODES`                  | all services and jobs (the app-level `bramble-prd` group); read by web                          | set by hand                 | Who gets pool and ChatGPT stories in four episodes with breaks (`story-phase.ts`): `admins` (default), `on` or `off`, the kill switch. Read when a story starts, so stories going keep their shape. Public.                                                                                                                                                                                                                                                                                                                                                |
 | `CLERK_JWT_KEY`             | web                                                                                             | Clerk prod                  | PEM public key. Verifies session JWTs in-process instead of fetching JWKS per request. A latency optimisation, not a requirement.                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `IOS_TESTFLIGHT_URL`        | web                                                                                             | App Store Connect           | The iPhone beta's TestFlight public link (`https://testflight.apple.com/join/…`, from the external testing group). Setting it **publishes the iPhone beta**: "get the iPhone beta" appears on the landing page. Read per request.                                                                                                                                                                                                                                                                                                                          |
 | `IOS_APP_STORE_URL`         | web                                                                                             | App Store Connect           | Bramble's App Store page (`https://apps.apple.com/…`). Shown on an invite link's page (`/invite/<code>`) as "get bramble on the app store"; unset hides the button. Public, read per request.                                                                                                                                                                                                                                                                                                                                                              |
@@ -447,6 +449,29 @@ porter app run bramble -- node dist/scripts/backfill-life.js --dry-run
 A failure is logged as `your_life_failed` with `stage: backfill` and the
 error's code; nothing is written for that player and a later run tries again.
 
+## The storyteller
+
+For the players `STORYTELLER` and `LIFE_STATE` cover, the next story is picked
+when a story ends by the storyteller (`src/lib/life/storyteller.ts`): a repair
+arc for someone hurt, lighter after heavy, a twist after light. It reads each
+story's weight (`story_templates.weight`), judged once by `story.card` when a
+story becomes ready (one small call, after the story is ready and announced;
+logged `story_card_judged` with the weight, or `story_card_failed`). Seeds carry
+theirs by hand (`SEED_CARDS`, written by the seed step). Stories ready before it
+are judged once by hand:
+
+```bash
+porter app run bramble -- node dist/scripts/judge-story-cards.js --dry-run
+porter app run bramble -- node dist/scripts/judge-story-cards.js --limit 50
+```
+
+`--dry-run` counts and calls no model; a judged story is never judged again. A
+story without a card is still offered; it just counts as neither heavy nor
+light. Each pick is logged as `storyteller_picked` (session and template ids,
+`reason`: `chatgpt`, `duet`, `repair:<person id>`, `relief`, `twist`, `fit`,
+`deck`, and how many people were kept out of a recast). `STORYTELLER=off` turns
+it off without a deploy (after the env sync).
+
 ## The cast sweep
 
 `cast-sweep` (`node dist/sweeps/cast-sweep.js`, cron `*/5 * * * *`) judges the
@@ -477,6 +502,32 @@ porter app run bramble -- node dist/sweeps/cast-sweep.js
 
 After the first deploy with it, check that `cast-sweep` is listed as a job with
 its schedule in Porter.
+
+## The standings backfill
+
+When `LIFE_STATE` is switched on for players (from `admins` to `on`), run the
+standings backfill once, so the people in players' ChatGPT stories (their real
+people) start from what has already happened in them rather than a blank
+baseline (life state, `src/lib/services/life/standings.backfill.ts`). Only
+ChatGPT stories are read. `--before` is when the switch took effect: only
+choices settled before it are read, so nothing the consequence step records
+live is counted twice. One model call per story; a player's stories run oldest
+first, one after another, three players at a time; counts only in the output.
+Each story is read once, so running it again is safe:
+
+```bash
+porter app run bramble -- node dist/scripts/backfill-standings.js --before <ISO time of the switch> --dry-run
+porter app run bramble -- node dist/scripts/backfill-standings.js --before <ISO time of the switch> --limit 50
+```
+
+`--limit` counts stories. Each failure is logged as `standings_backfill_failed`
+(session id and error code); nothing is written, and that story and the
+player's later ones are owed again at once.
+
+A story whose call fails every time holds that player's later ChatGPT stories
+back, since they build on it. To let them through, mark it read by hand
+(`storyline_sessions.standings_backfilled_at = now()` for that session id),
+which records nothing for it.
 
 ## The reply sweep
 

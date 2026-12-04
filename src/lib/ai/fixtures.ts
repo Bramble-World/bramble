@@ -1,7 +1,7 @@
 import { duetCheckPrompt, duetWritePrompt } from './prompts/duet.prompt';
 import { DUET_PREMISES } from '@/lib/duets/seeds';
 import { FakeGenerator } from './generator.fake';
-import { turnPrompt, type TurnVars } from './prompts/turn.prompt';
+import { episodeTurnPrompt, turnPrompt, type TurnVars } from './prompts/turn.prompt';
 import {
   consequencePrompt,
   duetConsequencePrompt,
@@ -19,7 +19,9 @@ import { personalCheckPrompt, personalRewritePrompt } from './prompts/personal.p
 import { endingLifePrompt, endingPrompt, type EndingVars } from './prompts/ending.prompt';
 import { lifeBackfillPrompt } from './prompts/life-backfill.prompt';
 import { castPrompt } from './prompts/cast.prompt';
+import { standingsBackfillPrompt } from './prompts/standings-backfill.prompt';
 import { recastPrompt, type RecastVars } from './prompts/recast.prompt';
+import { cardPrompt } from './prompts/card.prompt';
 import { relationshipKind } from '@/lib/life/standing';
 import { MAX_LINK_SITUATIONS, situationsPrompt } from './prompts/situations.prompt';
 import { SEED_STORIES } from '@/lib/pool/seeds';
@@ -39,6 +41,17 @@ import { SEED_STORIES } from '@/lib/pool/seeds';
  */
 export function registerFixtures(fake: FakeGenerator): void {
   fake.register(turnPrompt, turnFixture);
+  // A story told in episodes: ends each episode as soon as it may, on a hook,
+  // so a test reaches a break in the fewest beats the window allows.
+  fake.register(episodeTurnPrompt, (args) => {
+    const plan = args.vars.episode;
+    const endsEpisode = plan !== undefined && !plan.last && plan.phase !== 'open';
+    return {
+      ...turnFixture(args),
+      endsEpisode,
+      episodeHook: endsEpisode ? 'Nobody has said who was in the car.' : null,
+    };
+  });
 
   function turnFixture({ vars, seed }: { vars: TurnVars; seed: number }) {
     const others = vars.storyline.characters.filter((c) => !c.isSelf);
@@ -322,6 +335,20 @@ export function registerFixtures(fake: FakeGenerator): void {
     })),
   }));
 
+  // The standings backfill: the first person it may record has warmed a
+  // little, by the handle the prompt showed; everyone else is left as they are.
+  fake.register(standingsBackfillPrompt, ({ vars }) => ({
+    people: vars.people.slice(0, 1).map((person) => ({
+      characterId: shortId(person.characterId),
+      closeness: 4,
+      trust: null,
+      tension: null,
+      line: 'warming to you',
+      memory: null,
+      facts: [],
+    })),
+  }));
+
   // Names the beats the reader actually chose on, so the server's check that a
   // key choice is a real answered turn is exercised; plus one beat that isn't.
   fake.register(endingPrompt, ({ vars }) => endingFixture(vars));
@@ -447,6 +474,12 @@ export function registerFixtures(fake: FakeGenerator): void {
   // keeping lowercase where the story is lowercase: what a good recast does,
   // so everything downstream of it (checks, copy, carried standings) runs.
   fake.register(recastPrompt, ({ vars }) => fakeRecast(vars));
+
+  // Every story reads as a twist, with a line naming nobody.
+  fake.register(cardPrompt, () => ({
+    weight: 'twist' as const,
+    teaser: 'something you said is about to come back.',
+  }));
 }
 
 /** The fixture's recast; see `registerFixtures`. Exported for tests that build on it. */
@@ -475,11 +508,15 @@ export function fakeRecast(vars: RecastVars) {
   story.cast = story.cast.map((member, i) =>
     assignments[i]?.pronouns ? { ...member, pronouns: assignments[i]!.pronouns! } : member
   );
+  // About the person the story is for, or the first cast, by name; nobody cast, no line.
+  const about =
+    assignments.find((p) => p && p.personId === vars.focus) ?? assignments.find(Boolean);
   return {
     assignments: assignments.map((person, i) => ({
       role: i + 1,
       person: person ? shortId(person.personId) : null,
     })),
     story,
+    teaser: about ? `${about.name.toLowerCase()} hasn't forgotten.` : null,
   };
 }

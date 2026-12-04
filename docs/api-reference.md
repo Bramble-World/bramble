@@ -621,7 +621,8 @@ Query: `?limit=` — optional, clamped to 20.
     "storylineTitle": "the night before",
     "turnsAnswered": 4,
     "lastActiveAt": "2026-10-30T19:58:00.000Z",
-    "waiting": null
+    "waiting": null,
+    "episodeBreak": null
   },
   "energy": { "remaining": 14, "limit": 20, "resetsAt": "…", "fullAt": "…" }
 }
@@ -642,8 +643,9 @@ Query: `?limit=` — optional, clamped to 20.
 - **`truncated`** — more rankable beats exist than were returned.
 - **`current`** — the story the reader is in now: their most recently active
   session, whatever it was opened from, or `null` if they have never played.
-  `{ "sessionId", "storylineId", "storylineTitle", "turnsAnswered", "lastActiveAt", "waiting" }`,
-  `waiting` as on the session (see "Replies later").
+  `{ "sessionId", "storylineId", "storylineTitle", "turnsAnswered", "lastActiveAt", "waiting", "episodeBreak" }`,
+  `waiting` as on the session (see "Replies later"), `episodeBreak` likewise
+  (see "Stories in episodes").
   The iPhone's desk resumes it (`GET /api/v1/sessions/{id}`) to light the phone
   for its waiting beat. Always present; branch on the value.
 
@@ -901,6 +903,8 @@ reconstructing state locally.
     "nextStatus": null,
     "ending": null,
     "endingStatus": null,
+    "waiting": null,
+    "episodeBreak": null,
     "turn": {
       "id": "uuid",
       "headline": "Maya just texted you at 1:47 AM.",
@@ -928,7 +932,8 @@ reconstructing state locally.
             { "sender": { "id": "uuid", "name": "Maya", "isSelf": false }, "text": "are you up" }
           ]
         }
-      ]
+      ],
+      "episode": null
     },
     "history": [
       {
@@ -940,7 +945,8 @@ reconstructing state locally.
           "choices": [
             { "id": "uuid", "label": "Say the true thing", "description": null, "reply": null }
           ],
-          "surfaces": []
+          "surfaces": [],
+          "episode": null
         },
         "chosenChoiceId": "uuid"
       }
@@ -968,7 +974,9 @@ Four states, one remedy each:
 
 With `awaiting_turn`, check **`waiting`** first: when it isn't null, someone in
 the story replies later and `POST .../turn` answers `409 REPLY_PENDING` until
-then. See "Replies later".
+then. See "Replies later". Then **`episodeBreak`**: when it isn't null, the story
+is between two episodes, so show the break before asking for the next beat. See
+"Stories in episodes".
 
 **`ending`** is the notebook's ending page, once the story has ended:
 
@@ -1024,6 +1032,7 @@ Every turn has three parts, whatever it is shown on:
 | `narrative` | What you do or feel now. On a turn with no headline, the whole beat.                       |
 | `isEnding`  | True on the story's last beat. An ending has **no choices** and is never answered.         |
 | `choices`   | 2–4 options, in display order. `[]` on an ending.                                          |
+| `episode`   | In a story told in episodes, where this beat is (below). **Null in every other story.**    |
 
 **A choice** is `{ id, label, description, reply }`:
 
@@ -1091,6 +1100,47 @@ is a budget, not a promise.
   reader hasn't met yet counts as none: it isn't shown, and alone it doesn't
   make a decision worth telling.
 
+#### Stories in episodes
+
+A pool or ChatGPT story **started** while episodes are on for the reader (the
+server's `EPISODES` switch: admins first) is a season of **four episodes of
+about five beats**. Each episode ends when its moment lands, in its beats 4–6,
+on a hook; the fourth ends the story with its real ending, so the story is still
+about 20 beats (16–24). Stories already going keep their length, as do stories
+for two and the first story, which never have episodes. Each beat says where it
+is:
+
+```json
+"episode": { "number": 2, "of": 4, "endsHere": true, "hook": "nobody has said who was in the car." }
+```
+
+- **`number`**, **`of`** — this beat's episode, 1-based, and how many (4).
+- **`endsHere`** — this beat ends its episode. It has choices like any beat and
+  lands like one. **Once it's answered, don't ask for the next beat**: show the
+  break ("end of episode 2", the hook, "next episode" and "not now"). Never true
+  on the last episode, whose end is `isEnding`.
+- **`hook`** — with `endsHere`, what it leaves hanging: one short lowercase line
+  (at most 80 characters), or null when none was written (show the break
+  without it). Null when `endsHere` is false.
+
+While the reader is at a break, the session (and `current` on `GET /world`)
+carries **`episodeBreak`**, so a relaunched app knows:
+
+```json
+"episodeBreak": { "number": 2, "of": 4, "hook": "nobody has said who was in the car." }
+```
+
+`number` is the episode that just ended. It is set only in `awaiting_turn`, when
+the last answered beat ended an episode and nothing is owed first (`waiting` is
+null: a beat that may end an episode never pauses, so the two never come
+together), and null everywhere else. Going on is the usual `POST .../turn`, with
+`{ "how": "countdown" }` when the break's countdown ran out or `{ "how": "tap" }`
+for "next episode" (analytics only; no body is the same as `tap`). The next
+episode's first beat costs a point like any beat (it isn't free, unlike a next
+story's), so at 0 it's a `429 RATE_LIMITED` and the session stays at the break.
+Clients that don't know episodes just ask for the next beat, and play on with
+no break.
+
 **`surfaces`** is what the beat is _shown on_ — texts on a lock screen today, an
 email or a boarding pass later. Always present; `[]` for a text-only beat, which
 is most of them. Each entry is discriminated by `type` and carries only that
@@ -1133,7 +1183,9 @@ reader waits for the beat alone. That work starts after the beat, or alongside
 its model call for readers `SETTLE_ALONGSIDE` covers; either way it is written
 after the beat, and the response never waits for it.
 
-No body. Returns `{ "turn": TurnView }` — the same shape nested in `SessionView`
+Body optional: `{ "how": "countdown" | "tap" }`, only on the first beat of a
+new episode, for analytics (see "Stories in episodes"); ignored on any other
+beat. Returns `{ "turn": TurnView }` — the same shape nested in `SessionView`
 above. Narrative and choices arrive **together**, so you hold the decision screen
 before the reader has finished reading the beat above it.
 
@@ -1250,7 +1302,8 @@ story is going):
   ],
   "fromPool": false,
   "fromChatGPT": false,
-  "withPartner": null
+  "withPartner": null,
+  "teaser": "something you said is about to come back."
 }
 ```
 
@@ -1267,6 +1320,22 @@ story is going):
   two" below): the other player's first name, as they gave it. Null for every
   other story. A story for two is offered before anything else, like one from
   ChatGPT.
+- **`teaser`** — the storyteller's one line of what's coming ("ivo hasn't
+  forgotten the wedding."): lowercase, one short line (at most 90 characters,
+  usually far less), naming only people the reader has already met. **Its
+  presence picks the hand-off.** Non-null for readers the storyteller covers: the
+  next story begins like the next episode, with an 8 s card showing "next" and
+  this line, in place of the next-story card, the title page and the 12 s
+  transition. Null for everyone else: show those as before. Never null for a
+  covered reader when `next` is there.
+
+For readers the storyteller covers, the server picks the next story for where
+their life is: someone in the people they keep meeting who is hurt or drifting
+gets a story where they matter (and is cast in it), a heavy story is followed by
+a lighter one and a light one by a twist, and nobody goes through two crises in
+a row. Their own stories from ChatGPT and for two still come first, and the
+wait for one being written is unchanged. The reader gets no choice; nothing else
+in this section changes.
 
 Pool stories are already written, so `next` is ready as soon as the story ends
 whenever the pool has one for the reader, unless it is being recast with the

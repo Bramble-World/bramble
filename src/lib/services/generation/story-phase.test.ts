@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { beatsToEnding, endingBounds, FIRST_STORY_BEATS, storyPhase } from './story-phase';
+import {
+  beatEndsEpisode,
+  beatsToEnding,
+  cleanEpisodeHook,
+  endingBounds,
+  EPISODE_HOOK_MAX,
+  episodePlan,
+  episodicStoryPhase,
+  FIRST_STORY_BEATS,
+  storyPhase,
+} from './story-phase';
 
 const pooled = endingBounds({ targetBeats: 20, openingId: null });
 const first = endingBounds({ targetBeats: 10, openingId: 'are_you_up' });
@@ -60,5 +70,109 @@ describe('the first story', () => {
 
   it('leaves every other story to find its own moment', () => {
     expect(beatsToEnding(19, pooled)).toBeNull();
+  });
+});
+
+/** Beats already written: `true` where one ended its episode. */
+const beats = (...ends: boolean[]) =>
+  ends.map((endsEpisode, i) => ({
+    endsEpisode,
+    episodeHook: endsEpisode ? `hook ${i + 1}` : null,
+  }));
+const plain = (n: number) => beats(...Array<boolean>(n).fill(false));
+
+describe('episodes', () => {
+  it('starts on beat 1 of episode 1 of 4', () => {
+    expect(episodePlan([])).toEqual({
+      number: 1,
+      of: 4,
+      beat: 1,
+      phase: 'open',
+      last: false,
+      previousHook: null,
+    });
+  });
+
+  it('may end an episode on its beats 4 and 5, and must on beat 6', () => {
+    expect(episodePlan(plain(2)).phase).toBe('open');
+    expect(episodePlan(plain(3)).phase).toBe('closing');
+    expect(episodePlan(plain(4)).phase).toBe('closing');
+    expect(episodePlan(plain(5)).phase).toBe('must_end');
+  });
+
+  it('counts the next episode from the beat after the one that ended the last', () => {
+    const plan = episodePlan(beats(false, false, false, true));
+    expect(plan).toMatchObject({ number: 2, beat: 1, phase: 'open', previousHook: 'hook 4' });
+    expect(episodePlan(beats(false, false, false, true, false)).previousHook).toBeNull();
+    expect(episodePlan([...beats(false, false, false, true), ...plain(3)])).toMatchObject({
+      number: 2,
+      beat: 4,
+      phase: 'closing',
+    });
+  });
+
+  it('makes the fourth episode the last, whose window is the story ending', () => {
+    const three = [
+      ...beats(false, false, false, false, true),
+      ...beats(false, false, false, true),
+      ...beats(false, false, false, false, false, true),
+    ];
+    expect(three).toHaveLength(15);
+    const plan = episodePlan(three);
+    expect(plan).toMatchObject({ number: 4, beat: 1, last: true, previousHook: 'hook 6' });
+    expect(episodicStoryPhase(plan)).toBe('open');
+    expect(episodicStoryPhase(episodePlan([...three, ...plain(3)]))).toBe('closing');
+    expect(episodicStoryPhase(episodePlan([...three, ...plain(5)]))).toBe('must_end');
+  });
+
+  it('keeps a story 16 to 24 beats long, as before', () => {
+    const shortest = Array.from({ length: 3 }, () => beats(false, false, false, true)).flat();
+    expect(episodicStoryPhase(episodePlan([...shortest, ...plain(3)]))).toBe('closing');
+    expect(shortest.length + 4).toBe(16);
+    const longest = Array.from({ length: 3 }, () =>
+      beats(false, false, false, false, false, true)
+    ).flat();
+    expect(episodicStoryPhase(episodePlan([...longest, ...plain(5)]))).toBe('must_end');
+    expect(longest.length + 6).toBe(24);
+  });
+
+  it('keeps the story open in episodes 1 to 3, whatever the beat', () => {
+    for (let n = 0; n < 6; n += 1) expect(episodicStoryPhase(episodePlan(plain(n)))).toBe('open');
+  });
+
+  it('never goes past the fourth episode', () => {
+    const many = Array.from({ length: 5 }, () => beats(false, false, false, true)).flat();
+    expect(episodePlan(many).number).toBe(4);
+  });
+
+  it('ends an episode only inside its window, and always on its last beat', () => {
+    expect(beatEndsEpisode(episodePlan(plain(1)), true)).toBe(false);
+    expect(beatEndsEpisode(episodePlan(plain(3)), true)).toBe(true);
+    expect(beatEndsEpisode(episodePlan(plain(3)), false)).toBe(false);
+    expect(beatEndsEpisode(episodePlan(plain(5)), false)).toBe(true);
+  });
+
+  it('never ends the last episode as an episode: its end is the ending', () => {
+    const three = Array.from({ length: 3 }, () => beats(false, false, false, true)).flat();
+    expect(beatEndsEpisode(episodePlan([...three, ...plain(5)]), true)).toBe(false);
+  });
+});
+
+describe('cleanEpisodeHook', () => {
+  it('keeps one lowercase line', () => {
+    expect(cleanEpisodeHook("  Jordan still hasn't said\nwho was in the car. ")).toBe(
+      "jordan still hasn't said who was in the car."
+    );
+  });
+
+  it('is null when there is nothing', () => {
+    expect(cleanEpisodeHook(null)).toBeNull();
+    expect(cleanEpisodeHook('   ')).toBeNull();
+  });
+
+  it('cuts a long line at a word', () => {
+    const hook = cleanEpisodeHook('word '.repeat(40));
+    expect(hook!.length).toBeLessThanOrEqual(EPISODE_HOOK_MAX);
+    expect(hook).toMatch(/word…$/);
   });
 });

@@ -2,8 +2,24 @@ import { db } from '@/index';
 import { env } from '@/env';
 import { NotFoundError, ReplyPendingError, ValidationError } from '@/lib/utils/errors';
 import { Generator, getGenerator } from '@/lib/ai';
-import { turnIsUsable, turnPrompt, type TurnOutput } from '@/lib/ai/prompts/turn.prompt';
-import { beatsToEnding, endingBounds, storyPhase } from './story-phase';
+import {
+  episodeTurnPrompt,
+  turnIsUsable,
+  turnPrompt,
+  type EpisodeTurnOutput,
+  type TurnOutput,
+  type TurnVars,
+} from '@/lib/ai/prompts/turn.prompt';
+import type { PromptSpec } from '@/lib/ai/prompt';
+import {
+  beatEndsEpisode,
+  beatsToEnding,
+  cleanEpisodeHook,
+  endingBounds,
+  episodePlan,
+  episodicStoryPhase,
+  storyPhase,
+} from './story-phase';
 import {
   consequencePrompt,
   duetConsequencePrompt,
@@ -105,7 +121,15 @@ export type GenerationDeps = {
    * is behind it. `advanceSession` starts a settle alongside here.
    */
   onGenerating?: () => void;
+  /**
+   * How the reader went on from an episode's break (`POST .../turn`'s `how`),
+   * for `episode_started` only: the countdown ran out, or they tapped.
+   */
+  episodeStart?: 'countdown' | 'tap';
 };
+
+/** A beat's output, with the episode fields when it was written in episodes. */
+type BeatOutput = TurnOutput & Partial<Pick<EpisodeTurnOutput, 'endsEpisode' | 'episodeHook'>>;
 
 /**
  * `advanceSession`'s own: where the newest choice's consequences are settled
@@ -202,11 +226,25 @@ export async function generateTurn(
   // story ends on its target (5) and every other between 16 and 24 (`endingBounds`).
   const beat = sessionContext.turns.length + 1;
   const bounds = endingBounds(storyline.storyline);
-  const phase = deps.endings === false ? 'open' : storyPhase(beat, bounds);
+  // A story told in episodes (story-phase.ts), as decided when it started:
+  // where this beat is in its episode. Its story phase is open until the last
+  // episode, whose window is the ending's.
+  const episode =
+    session.episodic && deps.endings !== false ? episodePlan(sessionContext.turns) : null;
+  const phase =
+    deps.endings === false
+      ? 'open'
+      : episode
+        ? episodicStoryPhase(episode)
+        : storyPhase(beat, bounds);
   // Whether this beat may end with someone replying later (pauses.ts). Never
-  // for a guest in practice: their story is the first one.
+  // for a guest in practice: their story is the first one. A beat that may
+  // end its episode never pauses, as one that may end the story doesn't, so a
+  // break and a pause never fall on the same beat.
+  const pausePhase = episode && !episode.last ? episode.phase : phase;
   const mayPause =
-    deps.pauses === true && pausesAllowed(await pauseFactsFor(userId, storyline.storyline, phase));
+    deps.pauses === true &&
+    pausesAllowed(await pauseFactsFor(userId, storyline.storyline, pausePhase));
   // A story for two: something the other player did that this side's reader
   // would hear about opens this beat, as texts from their character. One per
   // beat, oldest first; never on an ending (crossings.service.ts).
@@ -235,8 +273,9 @@ export async function generateTurn(
     ...(you ? { you } : {}),
     beyondScript,
     phase,
-    beatsToEnding: deps.endings === false ? null : beatsToEnding(beat, bounds),
+    beatsToEnding: deps.endings === false || episode ? null : beatsToEnding(beat, bounds),
     pausesAllowed: mayPause,
+    ...(episode ? { episode } : {}),
     ...(crossing
       ? {
           crossing: {
@@ -252,6 +291,8 @@ export async function generateTurn(
   // ending too early, choices on an ending, no ending past the cap). A failed
   // generation costs the reader nothing, so the retry is ours to pay.
   const options = { signal: deps.signal, cacheKey: `turn:${sessionId}` };
+  // Its own prompt in episodes, so a story without them is sent exactly what it was.
+  const prompt: PromptSpec<TurnVars, BeatOutput> = episode ? episodeTurnPrompt : turnPrompt;
   // The model names senders by the short handle it was shown (short-ids.ts).
   const sender = idResolver(cast.characters.map((c) => c.id));
   let sent = '';
@@ -262,8 +303,8 @@ export async function generateTurn(
       deps.onRestart?.();
     }
     const onDraft = deps.onDraft;
-    if (!onDraft) return generator.run(turnPrompt, vars, options);
-    return generator.stream(turnPrompt, vars, {
+    if (!onDraft) return generator.run(prompt, vars, options);
+    return generator.stream(prompt, vars, {
       ...options,
       onPartial: (partial) => {
         const draft = beatDraft(withSenders(partial, sender), cast.characters);
@@ -297,6 +338,10 @@ export async function generateTurn(
       (n) => n.senderCharacterId === crossing.partner.id
     );
 
+  // Whether this beat ends its episode: the model's call inside the window, and
+  // always on its last beat (story-phase.ts).
+  const endsEpisode = episode ? beatEndsEpisode(episode, value.endsEpisode === true) : false;
+
   // Set when this call wrote the turn; acted on once it's saved, since
   // `onCreated` runs inside the transaction that writes it.
   let wrote: { id: string; isEnding: boolean } | null = null;
@@ -308,6 +353,13 @@ export async function generateTurn(
       narrativeContent: value.narrative,
       isEnding: value.isEnding,
       free,
+      ...(episode
+        ? {
+            episode: episode.number,
+            endsEpisode,
+            episodeHook: endsEpisode ? cleanEpisodeHook(value.episodeHook) : null,
+          }
+        : {}),
       // Ignored unless a pause was allowed: the model is told, but the server decides.
       replyLater:
         mayPause && !value.isEnding && value.replyLater !== 'none' ? value.replyLater : undefined,
@@ -349,9 +401,24 @@ export async function generateTurn(
               : {}),
             origin,
             ...firstStory,
+            ...(episode ? { episode: episode.number } : {}),
             ...(await pausesArmProperty(userId)),
           },
         });
+        // Episodes (story-phase.ts): the reader went on from a break, and an
+        // episode ended (the last one with the story).
+        if (episode && episode.number > 1 && episode.beat === 1) {
+          await track(userId, {
+            name: 'episode_started',
+            properties: { episode: episode.number, how: deps.episodeStart ?? 'tap', origin },
+          });
+        }
+        if (episode && (written.endsEpisode || (written.isEnding && episode.last))) {
+          await track(userId, {
+            name: 'episode_ended',
+            properties: { episode: episode.number, of: episode.of, beats: episode.beat, origin },
+          });
+        }
         // The onboarding funnel's own count, beside the general one: which of a
         // guest's three beats this was. Beat 1 is scripted and reported when the
         // story is written.

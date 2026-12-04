@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { PromptSpec } from '../prompt';
 import { personalTemplateSchema, type StoryTemplate } from '@/lib/pool/template';
 import { shortId } from './short-ids';
+import { TEASER_MAX_CHARS } from '@/lib/life/storyteller';
 
 /**
  * Recasts a next story with the reader's own people (unit 2 of the life build).
@@ -32,6 +33,11 @@ export type RecastVars = {
   people: RecastPersonVars[];
   /** Cast members nobody may replace (in a story for two, the other player's character), by index. */
   fixed: number[];
+  /**
+   * The person this story was picked for (the storyteller's repair arc): hurt
+   * or drifting, and the story is their chance to mend it. Cast them.
+   */
+  focus?: string | null;
   /** What was wrong with the last version, when this is the second try. */
   problems?: string[];
   /** The last version itself, as written (JSON), when this is the second try. */
@@ -55,6 +61,12 @@ export const recastOutputSchema = z.object({
   story: personalTemplateSchema.describe(
     'The whole story, rewritten for the people who took roles. The same roles in the same order.'
   ),
+  teaser: z
+    .string()
+    .nullable()
+    .describe(
+      `One short line of what's coming, for the card before it starts: lowercase, at most ${TEASER_MAX_CHARS} characters.`
+    ),
 });
 
 export type RecastOutput = z.infer<typeof recastOutputSchema>;
@@ -92,7 +104,7 @@ export const recastPrompt: PromptSpec<RecastVars, RecastOutput> = {
   stage: 'pool',
   schema: recastOutputSchema,
 
-  render: ({ story, people, fixed, problems, previous }) => ({
+  render: ({ story, people, fixed, focus, problems, previous }) => ({
     system: [
       "The reader's stories are episodes of one ongoing life, cast like a TV show:",
       'the people they care about come back. Recast this next story with them.',
@@ -121,6 +133,15 @@ export const recastPrompt: PromptSpec<RecastVars, RecastOutput> = {
       '- Keep every length limit: the hook one line, three lowercase opening lines',
       '  of at most 40 characters each that give nothing away past the first beat.',
       '- Never put numbers on feelings; never mention this recasting.',
+      '',
+      'If someone in "## Your people" is marked THIS STORY IS FOR THEM, things are',
+      'unresolved between them and the reader: cast them in the role that fits, and',
+      'let the story be their chance to mend it, or to break it for good.',
+      '',
+      `Teaser: one short line for the card before the story starts, lowercase, at most ${TEASER_MAX_CHARS}`,
+      `characters, like "ivo hasn't forgotten the wedding.". About someone you cast and`,
+      'what they remember or feel, when you cast anyone. Name only people you cast;',
+      'say what anyone else is to the reader ("your sister"). Never what happens in the opening.',
     ].join('\n'),
     prompt: [
       '# The story',
@@ -129,7 +150,7 @@ export const recastPrompt: PromptSpec<RecastVars, RecastOutput> = {
       '## Your people',
       ...people.map((person) =>
         [
-          `- ${shortId(person.personId)} — ${person.name}${person.pronouns ? ` (${person.pronouns})` : ''}${person.toYou ? `, ${person.toYou}` : ''}, ${person.tier} cast`,
+          `- ${shortId(person.personId)} — ${person.name}${person.pronouns ? ` (${person.pronouns})` : ''}${person.toYou ? `, ${person.toYou}` : ''}, ${person.tier} cast${person.personId === focus ? ' — THIS STORY IS FOR THEM' : ''}`,
           ...(person.standing ? [`  where you stand: ${person.standing}`] : []),
           ...(person.line ? [`  now: ${person.line}`] : []),
           ...(person.memory ? [`  remembers: ${person.memory}`] : []),

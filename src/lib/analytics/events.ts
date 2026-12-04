@@ -18,6 +18,7 @@
  * narrative, no email, no contact ref. If a property could carry a sentence
  * someone wrote, it does not belong here.
  */
+import type { PickReason } from '@/lib/life/storyteller';
 
 export type AnalyticsEvent =
   | {
@@ -46,6 +47,8 @@ export type AnalyticsEvent =
         origin: 'seed' | 'reborn' | 'reddit' | 'chatgpt' | 'duet' | 'none';
         /** On the first story only: its length in the 5-or-10 test (story-phase.ts). */
         first_story_beats?: number;
+        /** In a story told in episodes only: which episode the beat is in, 1–4 (story-phase.ts). */
+        episode?: number;
         /** While the pauses test runs, which half this player is in (pauses.ts). */
         pauses_arm?: 'pauses' | 'none';
         /** With `pauses_arm`: the pause rule (`required` since 2026-11-29: the server picks the beat). */
@@ -153,6 +156,42 @@ export type AnalyticsEvent =
         how: 'countdown' | 'begin_now' | 'later';
         /** Started recast with the reader's own people (src/lib/services/life/recast.service.ts). Never who. */
         recast: boolean;
+        /**
+         * Why the storyteller picked it (src/lib/life/storyteller.ts): `chatgpt`,
+         * `duet`, `repair`, `relief`, `twist`, `fit` or `deck`. Only for players
+         * `STORYTELLER` covers. Never who a repair arc was for.
+         */
+        storyteller?: PickReason;
+        /** Told in four episodes with breaks (story-phase.ts), as `EPISODES` decided when it started. */
+        episodic: boolean;
+      };
+    }
+  | {
+      /**
+       * An episode's last beat was written (story-phase.ts): 1–3 at a break,
+       * 4 with the story's ending. Only in an episodic story.
+       */
+      name: 'episode_ended';
+      properties: {
+        /** Which episode, 1–4. */
+        episode: number;
+        /** Episodes in the story (4). */
+        of: number;
+        /** How many beats the episode took, its last included. */
+        beats: number;
+        /** Where the story came from: `seed`, `reborn`, `reddit` or `chatgpt`. Never which one. */
+        origin: 'seed' | 'reborn' | 'reddit' | 'chatgpt' | 'duet' | 'none';
+      };
+    }
+  | {
+      /** The first beat of episode 2, 3 or 4 was written: the reader went on from a break. */
+      name: 'episode_started';
+      properties: {
+        /** Which episode, 2–4. */
+        episode: number;
+        /** The break's countdown ran out, or the reader tapped "next episode" (the default). */
+        how: 'countdown' | 'tap';
+        origin: 'seed' | 'reborn' | 'reddit' | 'chatgpt' | 'duet' | 'none';
       };
     }
   | {
@@ -287,4 +326,10 @@ export const ALLOWED_PROPERTY_KEYS = [
   'turns',
   'reason',
   'outcome',
+  'recast',
+  'storyteller',
+  'episode',
+  'of',
+  'beats',
+  'episodic',
 ] as const;

@@ -1,4 +1,5 @@
 import { storyTemplateSchema, type StoryTemplate } from '../template';
+import type { StoryWeight } from '@/lib/life/storyteller';
 import closeFriends from './close-friends.json';
 import decisionDay from './decision-day.json';
 import groupProject from './group-project.json';
@@ -32,3 +33,28 @@ export const SEED_STORIES: Record<string, StoryTemplate> = Object.fromEntries(
     'two-tickets': twoTickets,
   }).map(([slug, story]) => [slug, storyTemplateSchema.parse(story)])
 );
+
+/**
+ * Each seed's weight and teaser (`story_templates.weight`, `.teaser`), written
+ * by hand rather than judged: the team knows its own stories. The teaser names
+ * nobody, since the player hasn't met anyone in a story before it starts. A
+ * seed without one here is judged like any other story by `judge-story-cards`.
+ */
+export const SEED_CARDS: Record<string, { weight: StoryWeight; teaser: string }> = {
+  'close-friends': {
+    weight: 'heavy',
+    teaser: 'your best friend is at a party you never heard about.',
+  },
+  'decision-day': {
+    weight: 'heavy',
+    teaser: 'one acceptance letter, and a promise you can’t keep.',
+  },
+  'group-project': { weight: 'light', teaser: 'due at 8 a.m., with your crush and your enemy.' },
+  'location-shared': { weight: 'twist', teaser: 'his location says he’s at your best friend’s.' },
+  'new-roommate': { weight: 'twist', teaser: 'your new roommate doesn’t remember what she did.' },
+  'soft-launch': { weight: 'light', teaser: 'your ex has someone new. you know that hoodie.' },
+  'summer-shift': { weight: 'light', teaser: 'a summer job, and someone who wants you on camera.' },
+  'the-account': { weight: 'twist', teaser: 'someone is posting a secret only two people knew.' },
+  'the-leak': { weight: 'twist', teaser: 'the group chat leaked. your name is on the worst one.' },
+  'two-tickets': { weight: 'light', teaser: 'two tickets, and three of you.' },
+};

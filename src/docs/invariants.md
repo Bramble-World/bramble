@@ -278,6 +278,12 @@ reader hasn't met (`withoutUnmet`): standings are written by a step that sees
 the whole timeline, and the beat writer must not get ahead of the playhead.
 Like every story row, life state is the player's alone (§3): it is never read
 into another player's story and never reaches analytics.
+The standings backfill (`backfill-standings`, run by hand) only reads the
+player's ChatGPT stories and writes life state: never a story, its turns or its
+playhead, and never any other story. It never touches a standing the live
+consequence step has changed (checked again under the row's lock), writes only
+the player's own people, and writes everything for a story in one transaction
+with the mark that it ran, so a failure leaves nothing.
 What the player is shown of it (`standing`, `remembered`;
 `src/lib/services/life/on-screen.service.ts`) is closeness as a 10-cell bar, the
 `line` and the `memory`, only for people met in their current story, and only
@@ -337,6 +343,21 @@ recast (every shared role and the other player's character are fixed), and a
 beat naming a person this side was recast with never crosses to the other side:
 one player's real people never reach the other's story. Logs carry ids, codes
 and counts only.
+
+**The storyteller never costs a player their next story, and never overrides
+their own.** For players `STORYTELLER` covers, the next story is picked by
+`pickNext` (`src/lib/life/storyteller.ts`, pure) from the same deck, after the
+same exclusions, as before: their own story from ChatGPT or for two still comes
+first, and the 90 s wait for one being written runs before anything is picked.
+A thin deck always yields a story when one exists (weights only reorder;
+nothing is dropped). `storyline_sessions.next_focus_person_id` and
+`next_avoid_person_ids` only ever hold the player's own persons, read under
+their id, and only steer that session's recast of that template (`steerFor`
+checks `next_template_id` still matches). The teaser on `next` names only people
+the player has met: the recast's line is checked against every role that stays
+and every person of theirs left out (`cleanTeaser`), a story's own line names
+nobody, and the hook is used only when it names nobody unmet. Logs carry ids
+and reason codes only (`repair:<person id>`).
 
 ---
 

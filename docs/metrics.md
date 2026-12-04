@@ -81,6 +81,37 @@ group by 1
 order by 1 desc;
 ```
 
+## Episodes
+
+A pool or ChatGPT story started while `EPISODES` covers the player is told in
+four episodes of about five beats, with a break between them
+(`storyline_sessions.episodic`; `next_story_started` carries `episodic`). The
+server sends `episode_ended` when an episode's last beat is written (`episode`
+1–4, `of` 4, `beats` it took, `origin`; the fourth comes with `story_ended`) and
+`episode_started` when the first beat of episode 2, 3 or 4 is written, with `how`:
+`countdown` (the break's 8 s countdown ran out) or `tap` ("next episode", and
+anything that didn't say). `beat_played` carries `episode` in an episodic story.
+The app sends `episode_next_started` and `episode_countdown_paused` itself.
+
+- **Going on from a break:** `episode_started` against `episode_ended` with
+  `episode` 1–3, by `episode`. The share with `how = countdown` is the autoplay
+  rate.
+- **Finishing episodic stories against the rest:** `story_ended` among stories
+  whose `next_story_started` had `episodic` true, against false, over the same
+  weeks (both arms only while `EPISODES` is `admins` or a test).
+
+Where players stop, from the database:
+
+```sql
+select t.episode, count(*) filter (where t.ends_episode) as episodes_ended,
+       count(*) filter (where t.is_ending) as stories_ended
+from story_turns t
+join storyline_sessions s on s.id = t.session_id and s.episodic
+where t.created_at >= now() - interval '30 days'
+group by 1
+order by 1;
+```
+
 ## The story pool
 
 How answers become pool stories. Every row is one answer's story; the outcome
@@ -99,6 +130,13 @@ The PostHog event `next_story_started` carries `origin` (`seed`, `reborn`) and
 `story_ended` followed by a `next_story_started` is how often players go on; the
 share with `how = countdown` is the autoplay rate. The app sends
 `next_story_stayed` and `countdown_paused` itself. It also carries `recast` (a boolean: the story was recast with the player's own people), never who.
+For players the storyteller covers (`STORYTELLER`), it also carries `storyteller`,
+why the story was picked: `chatgpt` or `duet` (their own, first as always),
+`repair` (a story for someone in their main cast who is hurt or drifting; never
+who), `relief` (lighter after a heavy story), `twist` (after a light one), `fit`
+(the best fit for their cast) or `deck` (the usual order). Absent for everyone
+else, so `storyteller is set` splits the two groups when comparing how often
+players go on.
 
 ## Bramble in ChatGPT
 

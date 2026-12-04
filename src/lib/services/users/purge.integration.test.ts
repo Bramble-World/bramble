@@ -17,6 +17,7 @@ import {
   playerLife,
   playerLifeChanges,
   lifeStoryLines,
+  storylineSessions,
 } from '@/db/schema/tables';
 import { SEED_STORIES } from '@/lib/pool/seeds';
 import { instantiateTemplate } from '@/lib/services/pool/next.service';
@@ -154,6 +155,33 @@ async function makeAccount(clerkId: string, email: string) {
     source: 'consequence',
     content: 'knows you read the texts',
   });
+  // The standings backfill: the same, with no beat, and the story marked read.
+  await db.insert(personStandingChanges).values({
+    userId,
+    personId: maya.id,
+    storylineId: storyline.id,
+    turnId: null,
+    source: 'backfill',
+    closenessDelta: 4,
+    trustDelta: 0,
+    tensionDelta: 0,
+    closenessAfter: 44,
+    trustAfter: 50,
+    tensionAfter: 25,
+    line: 'warming to you',
+  });
+  await db.insert(personFacts).values({
+    userId,
+    personId: maya.id,
+    storylineId: storyline.id,
+    turnId: null,
+    source: 'backfill',
+    content: 'you kept her secret',
+  });
+  await db
+    .update(storylineSessions)
+    .set({ standingsBackfilledAt: new Date(), standingsBackfillAttemptedAt: new Date() })
+    .where(eq(storylineSessions.id, session.id));
   // Their next story, recast with Maya.
   await db.insert(storyRecasts).values({
     userId,

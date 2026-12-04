@@ -80,6 +80,14 @@ export const storyTemplateReasonEnum = pgEnum('story_template_reason', [
 ]);
 
 /**
+ * How heavy a story is, for the storyteller's "tension then relief"
+ * (`src/lib/life/storyteller.ts`): `light` (warm, funny, low stakes), `twist`
+ * (a secret, a surprise, something tense but not a crisis) or `heavy` (a
+ * crisis: a betrayal, a breakup, a loss).
+ */
+export const storyWeightEnum = pgEnum('story_weight', ['light', 'twist', 'heavy']);
+
+/**
  * The shared pool of stories, the stories written for one player from ChatGPT,
  * and the queue that fills both.
  *
@@ -143,6 +151,17 @@ export const storyTemplates = pgTable(
      * from an answer and serves nothing.
      */
     content: jsonb().$type<StoryTemplate>(),
+
+    /**
+     * How heavy it is, and one short line of what's coming that names nobody
+     * ("your ex has someone new. you know that hoodie."): judged once when the
+     * story is ready (`story.card`, `src/lib/services/pool/card.service.ts`),
+     * written by hand for seeds, and filled for older stories by
+     * `judge-story-cards`. Null until judged; the storyteller treats that as
+     * not knowing, and the card falls back on the hook.
+     */
+    weight: storyWeightEnum(),
+    teaser: text(),
 
     /** For a `duet` template, the story for two it is one side of. */
     duetId: uuid('duet_id').references((): AnyPgColumn => duets.id, { onDelete: 'set null' }),
