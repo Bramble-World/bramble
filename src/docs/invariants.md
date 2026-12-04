@@ -278,6 +278,12 @@ reader hasn't met (`withoutUnmet`): standings are written by a step that sees
 the whole timeline, and the beat writer must not get ahead of the playhead.
 Like every story row, life state is the player's alone (§3): it is never read
 into another player's story and never reaches analytics.
+What the player is shown of it (`standing`, `remembered`;
+`src/lib/services/life/on-screen.service.ts`) is closeness as a 10-cell bar, the
+`line` and the `memory`, only for people met in their current story, and only
+words that name nobody they haven't met. Trust, tension, the 0–100 numbers and
+facts never reach a response (the views test forbids the keys). A failure
+reading it is logged and the field left off, so it never costs a response.
 
 **A cast judgment never costs a story anything.** Cast tiers
 (`persons.cast_tier`) are judged after a story has ended and its ending is

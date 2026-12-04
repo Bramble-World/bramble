@@ -27,8 +27,9 @@ import { storyTurns } from '../storylineSessions/storyTurns';
  * person (`is_self`) never has a standing.
  *
  * Written by the consequence step (`src/lib/services/life`), behind
- * `LIFE_STATE`. Nothing reads it into a prompt or a response yet: unit 1 of the
- * life build only records it. Like every story row, it is the player's alone
+ * `LIFE_STATE`. Read by the beat writer, and shown to the player only as a
+ * closeness bar, the line and the memory (`on-screen.service.ts`, behind
+ * `STANDING_ON_SCREEN`; never trust, tension or facts). Like every story row, it is the player's alone
  * (invariants.md §3) and never reaches analytics or another player.
  */
 
