@@ -21,6 +21,32 @@ vi.mock('next/server', async (importOriginal) => ({
   },
 }));
 
+/**
+ * Failures injected into reads only standing on screen makes on these routes:
+ * the current playthrough (cast, person) and the met-cut (a beat's note).
+ */
+const broken = vi.hoisted(() => ({ current: false, met: false }));
+vi.mock('@/lib/services/sessions/sessions.reader', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/services/sessions/sessions.reader')>();
+  return {
+    ...actual,
+    currentPlaythrough: (userId: string) => {
+      if (broken.current) throw new Error('boom: Maya said something');
+      return actual.currentPlaythrough(userId);
+    },
+  };
+});
+vi.mock('@/lib/services/timeline/timeline.reader', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/services/timeline/timeline.reader')>();
+  return {
+    ...actual,
+    charactersMetUpTo: (storylineId: string, order: number) => {
+      if (broken.met) throw new Error('boom: Maya said something');
+      return actual.charactersMetUpTo(storylineId, order);
+    },
+  };
+});
+
 const { env } = await import('@/env');
 const { db } = await import('@/index');
 const { personFacts, personStandingChanges, personStandings, storylineSessions, users } =
@@ -100,6 +126,8 @@ async function seedStory(clerkId: string, role: 'admin' | 'player'): Promise<Sto
   const b = await storylines.castCharacter(userId, storyline.id, maya.id);
   const c = await storylines.castCharacter(userId, storyline.id, jordan.id);
   const d = await storylines.castCharacter(userId, storyline.id, michael.id);
+  // Maya is the reader's ex in this story; Jordan is nothing in particular.
+  await storylines.relateCharacters(userId, storyline.id, a.id, b.id, { closeness: 'was close' });
   await timeline.appendEvent(userId, storyline.id, {
     origin: 'extracted',
     title: 'Where things stood',
@@ -167,6 +195,8 @@ beforeEach(async () => {
   vi.clearAllMocks();
   env.STANDING_ON_SCREEN = 'admins';
   env.LIFE_STATE = 'admins';
+  broken.current = false;
+  broken.met = false;
   moves = {};
   story.admin = await seedStory(ADMIN, 'admin');
   story.player = await seedStory(PLAYER, 'player');
@@ -494,17 +524,28 @@ describe('remembered on a beat', () => {
 
     await db.delete(storylineSessions).where(eq(storylineSessions.userId, story.admin.userId));
     await db.delete(personStandings).where(eq(personStandings.userId, story.admin.userId));
+    // A memory naming him is no memory: a small move alone isn't worth telling…
     const naming = await playToThirdBeat(story.admin, {
       maya: { closeness: 2, memory: 'you chose michael over her' },
     });
-    expect(naming.three.turn.remembered).toEqual([
+    expect(naming.three.turn.remembered).toEqual([]);
+    expect(naming.three.raw.toLowerCase()).not.toContain('michael');
+
+    // …and a big one is told without the words.
+    await db.delete(storylineSessions).where(eq(storylineSessions.userId, story.admin.userId));
+    await db.delete(personStandings).where(eq(personStandings.userId, story.admin.userId));
+    const big = await playToThirdBeat(story.admin, {
+      maya: { closeness: -8, memory: 'you chose michael over her' },
+      jordan: { closeness: 5 },
+    });
+    expect(big.three.turn.remembered).toEqual([
       {
         person: { id: story.admin.maya.personId, name: 'Maya', isSelf: false },
         memory: null,
-        turnId: naming.one.turn.id,
+        turnId: big.one.turn.id,
       },
     ]);
-    expect(naming.three.raw.toLowerCase()).not.toContain('michael');
+    expect(big.three.raw.toLowerCase()).not.toContain('michael');
   });
 
   it('is left off for a player the switches don’t cover', async () => {
@@ -535,5 +576,94 @@ describe('remembered on a beat', () => {
     const mine = await playToThirdBeat(story.admin, {});
     expect(mine.three.turn.remembered).toEqual([]);
     expect(mine.three.raw).not.toContain('partner');
+  });
+});
+
+describe('when standing can’t be read', () => {
+  it('leaves it off and answers as usual, logging ids and codes only', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      as(ADMIN);
+      const session = await sessions.startSession(story.admin.userId, story.admin.storylineId);
+      broken.current = true;
+      const { cast } = await castOf(story.admin);
+      expect(named(cast, 'Maya')).toBeDefined();
+      expect(named(cast, 'Maya')).not.toHaveProperty('standing');
+      const maya = await personOf(story.admin.maya.personId);
+      expect(maya.status).toBe(200);
+      expect(JSON.parse(maya.raw).person).not.toHaveProperty('standing');
+      broken.current = false;
+
+      // A beat with something to tell, whose note can't be read.
+      movesFor = story.admin;
+      const one = await playBeat(session.id);
+      moves = { maya: { closeness: 9, memory: 'you told her' } };
+      await answer(session.id, one.turn);
+      const two = await playBeat(session.id);
+      await drainAfterWork();
+      moves = {};
+      await answer(session.id, two.turn);
+      broken.met = true;
+      const three = await playBeat(session.id);
+      expect(three.turn).not.toHaveProperty('remembered');
+      const resumed = await sessionRoute.GET(
+        get(`/api/v1/sessions/${session.id}`),
+        ctx({ sessionId: session.id })
+      );
+      expect(resumed.status).toBe(200);
+      expect((await resumed.json()).session.turn).not.toHaveProperty('remembered');
+
+      const logged = warn.mock.calls.map((call) => String(call[0]));
+      const failures = logged.filter((line) => line.includes('standing_on_screen_failed'));
+      expect(failures.length).toBeGreaterThanOrEqual(3);
+      for (const line of failures) expect(line).not.toContain('Maya');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
+describe('which playthrough', () => {
+  it('shows the cast’s standing only from the playthrough the reader is in now', async () => {
+    as(ADMIN);
+    // An earlier playthrough of this story is the reader's current one; the
+    // cast is shown from the newer one, so it carries no standing.
+    const current = await sessions.startSession(story.admin.userId, story.admin.storylineId);
+    const replay = await sessions.resumeOrStart(story.admin.userId, story.admin.storylineId, 'new');
+    expect(replay.id).not.toBe(current.id);
+    await db
+      .update(storylineSessions)
+      .set({ lastActiveAt: new Date(Date.now() - 60_000) })
+      .where(eq(storylineSessions.id, replay.id));
+    await db
+      .update(storylineSessions)
+      .set({ lastActiveAt: new Date() })
+      .where(eq(storylineSessions.id, current.id));
+
+    const { cast } = await castOf(story.admin);
+    expect(named(cast, 'Maya')).toBeDefined();
+    expect(named(cast, 'Maya')).not.toHaveProperty('standing');
+  });
+});
+
+describe('the baseline', () => {
+  it('starts where the first recorded standing will: from the story’s relationship', async () => {
+    as(ADMIN);
+    // Jordan is linked to the reader as a best friend, but not in this story:
+    // the consequence step would start him neutral, so the bar does too.
+    await persons.linkPersons(
+      story.admin.userId,
+      story.admin.selfPersonId,
+      story.admin.jordan.personId,
+      'best friend'
+    );
+    await sessions.startSession(story.admin.userId, story.admin.storylineId);
+    const { cast } = await castOf(story.admin);
+    expect(named(cast, 'Jordan')!.standing).toMatchObject({
+      cells: cellsFor(baselineFor(null).closeness),
+    });
+    expect(named(cast, 'Maya')!.standing).toMatchObject({
+      cells: cellsFor(baselineFor('your ex').closeness),
+    });
   });
 });

@@ -27,10 +27,13 @@ export const GET = withUser(async (user, _request, { params }: Params) => {
   const personId = uuidParam((await params).personId, 'personId');
 
   // Throws NotFoundError for someone else's person — 404, never 403.
-  const detail = await persons.personDetail(user.id, personId);
-  // Only someone met in the reader's current story, and only for a reader
-  // shown standings (life state). Read after ownership is proved; never throws.
-  const standing = await personStanding(user, personId);
+  // Standing: only someone met in the reader's current story, and only for a
+  // reader shown standings (life state). Read alongside, never by this id (it
+  // only picks from the reader's own), and never throws.
+  const [detail, standing] = await Promise.all([
+    persons.personDetail(user.id, personId),
+    personStanding(user, personId),
+  ]);
 
   return json({ person: personDetailView({ ...detail, standing }) });
 });

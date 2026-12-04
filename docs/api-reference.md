@@ -708,9 +708,9 @@ into the person screen when there is one entry.
 ```
 
 **`cast` contains only people the reader has met** — those appearing in a beat at
-or below their playhead. In the reader's current story (`current` in `GET /world`),
-each of them but the reader may carry **`standing`** (below); in any other
-storyline, none does. Extraction writes character descriptions having read the
+or below their playhead. When the playthrough the cast is cut by is the one the
+reader is in now (`current` in `GET /world`), each of them but the reader may
+carry **`standing`** (below); otherwise none does. Extraction writes character descriptions having read the
 whole conversation, and one really did read _"the investor who offers $300,000"_,
 so an uncut cast puts the ending on the first screen.
 
@@ -725,11 +725,11 @@ How a person sees the reader (life state), on `cast` entries of
 "standing": { "cells": 6, "line": "still a bit hurt about the party", "remembers": "you covered for her with her mom" }
 ```
 
-| Field       | What it is                                                                                                                           |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `cells`     | 0–10: the bar, closeness only. Before any choice has moved them, where the relationship starts (an ex lower than a best friend).     |
-| `line`      | Where they stand, in a few plain words. **Null** until a choice has written one: show the relationship (`relationshipType`) instead. |
-| `remembers` | The one thing they'd bring up about the reader. Null until there is one.                                                             |
+| Field       | What it is                                                                                                                                       |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `cells`     | 0–10: the bar, closeness only. Before any choice has moved them, where their relationship in this story starts (an ex lower than a best friend). |
+| `line`      | Where they stand, in a few plain words. **Null** until a choice has written one: show the relationship (`relationshipType`) instead.             |
+| `remembers` | The one thing they'd bring up about the reader. Null until there is one.                                                                         |
 
 - **Only people met in the reader's current story** (their most recently active
   session, `current` in `GET /world`), never the reader. Absent for anyone
@@ -973,11 +973,14 @@ is a budget, not a promise.
 - **It arrives a beat late.** A decision's consequences are worked out after the
   beat it led to is sent, so it's told with the first beat written after they
   settle: normally the beat after the next one. `turnId` is the answered turn
-  (in `history`) whose choice it was, so the app can say which. Each decision is
-  told once, and re-reading a beat gives the same entry.
+  (in `history`) whose choice it was, so the app can say which. A decision is told
+  at most once: if two settle in the same window (a late settle), only one is
+  told. A re-read usually gives the same entry, but can differ once more people
+  have been met.
 - `person` is always someone met in this story, never the reader. `memory` is
-  null when the decision gave them no new memory, or when it names someone the
-  reader hasn't met yet.
+  null when the decision gave them no new memory. A memory naming someone the
+  reader hasn't met yet counts as none: it isn't shown, and alone it doesn't
+  make a decision worth telling.
 
 **`surfaces`** is what the beat is _shown on_ — texts on a lock screen today, an
 email or a boarding pass later. Always present; `[]` for a text-only beat, which

@@ -34,15 +34,18 @@ export const GET = withUser(async (user, _request, { params }: Params) => {
 
   // listCharactersForUser proves ownership; everything after it is derived from
   // ids that came out of a userId-scoped query, never from the request.
-  const [cast, session, standings] = await Promise.all([
+  const [cast, session] = await Promise.all([
     storylines.listCharactersForUser(user.id, storylineId),
     sessions.currentSession(user.id, storylineId),
-    // How each person met in the reader's current story sees them; empty for
-    // any other storyline, or a reader not shown standings. Never throws.
-    castStandings(user, storylineId),
   ]);
 
-  const met = await timelineReader.charactersMetUpTo(storylineId, session?.playheadOrder ?? 0);
+  const [met, standings] = await Promise.all([
+    timelineReader.charactersMetUpTo(storylineId, session?.playheadOrder ?? 0),
+    // How each person met sees the reader, when this playthrough is the one
+    // they're in now; empty otherwise, or for a reader not shown standings.
+    // Never throws.
+    castStandings(user, session?.id ?? null),
+  ]);
 
   const metPeople = await Promise.all(
     cast

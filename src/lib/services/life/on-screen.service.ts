@@ -2,6 +2,7 @@ import { and, asc, eq, gt, inArray, lte, or } from 'drizzle-orm';
 import { db } from '@/index';
 import { env } from '@/env';
 import {
+  characterRelationships,
   characters,
   personRelationships,
   personStandingChanges,
@@ -13,7 +14,6 @@ import type { PublicUser } from '../users/users.types';
 import * as sessionReader from '../sessions/sessions.reader';
 import * as sessions from '../sessions/sessions.service';
 import * as timelineReader from '../timeline/timeline.reader';
-import { getSelfPerson } from '../persons/persons.reader';
 import { lifeStateCovers, type LifeStateRollout } from './life.service';
 import { failureCode, unmetNames, withoutUnmet } from '@/lib/life/shown';
 import {
@@ -82,18 +82,37 @@ async function castAsOf(
   return { everyone, met: everyone.filter((c) => c.isSelf || metIds.has(c.characterId)) };
 }
 
-/** What each person is to the player, for the baseline before anything is recorded. */
-async function relationshipsToSelf(
+/**
+ * What each person is to the player in this story, for the baseline before
+ * anything is recorded: read as the consequence step reads it
+ * (`life.service.ts`, `relationshipToSelf`), from the story's relationship
+ * between the player's character and theirs, typed from `personRelationships`,
+ * so the bar starts where the first recorded standing will. No such pair: null
+ * (the neutral start), as there.
+ */
+async function relationshipsInStory(
   userId: string,
-  personIds: string[]
+  storylineId: string,
+  everyone: CastMember[]
 ): Promise<Map<string, string | null>> {
-  const self = await getSelfPerson(userId);
-  const others = personIds.filter((id) => id !== self?.id);
-  if (!self || others.length === 0) return new Map();
-  const pairs = others.map((id) => {
-    const [a, b] = [self.id, id].sort();
-    return and(eq(personRelationships.personAId, a), eq(personRelationships.personBId, b));
-  });
+  const self = everyone.find((c) => c.isSelf);
+  if (!self) return new Map();
+  const pairs = await db
+    .select({ a: characterRelationships.characterAId, b: characterRelationships.characterBId })
+    .from(characterRelationships)
+    .where(
+      and(
+        eq(characterRelationships.storylineId, storylineId),
+        or(
+          eq(characterRelationships.characterAId, self.characterId),
+          eq(characterRelationships.characterBId, self.characterId)
+        )
+      )
+    );
+  const related = everyone.filter(
+    (c) => !c.isSelf && pairs.some((p) => (p.a === self.characterId ? p.b : p.a) === c.characterId)
+  );
+  if (related.length === 0) return new Map();
   const rows = await db
     .select({
       a: personRelationships.personAId,
@@ -101,8 +120,18 @@ async function relationshipsToSelf(
       relationshipType: personRelationships.relationshipType,
     })
     .from(personRelationships)
-    .where(and(eq(personRelationships.userId, userId), or(...pairs)));
-  return new Map(rows.map((r) => [r.a === self.id ? r.b : r.a, r.relationshipType]));
+    .where(
+      and(
+        eq(personRelationships.userId, userId),
+        or(
+          ...related.map((c) => {
+            const [a, b] = [self.personId, c.personId].sort();
+            return and(eq(personRelationships.personAId, a), eq(personRelationships.personBId, b));
+          })
+        )
+      )
+    );
+  return new Map(rows.map((r) => [r.a === self.personId ? r.b : r.a, r.relationshipType]));
 }
 
 /**
@@ -111,11 +140,13 @@ async function relationshipsToSelf(
  */
 async function currentStandings(
   user: PublicUser,
-  storylineId?: string
+  shownSessionId?: string
 ): Promise<Map<string, StandingOnScreen>> {
   if (!covers(user)) return new Map();
   const current = await sessionReader.currentPlaythrough(user.id);
-  if (!current || (storylineId !== undefined && current.storylineId !== storylineId)) {
+  // A storyline's cast is shown as one playthrough has met it: only when that
+  // playthrough is the one the reader is in now.
+  if (!current || (shownSessionId !== undefined && current.sessionId !== shownSessionId)) {
     return new Map();
   }
   const session = await sessions.getSession(user.id, current.sessionId);
@@ -136,7 +167,7 @@ async function currentStandings(
       .where(
         and(eq(personStandings.userId, user.id), inArray(personStandings.personId, personIds))
       ),
-    relationshipsToSelf(user.id, personIds),
+    relationshipsInStory(user.id, current.storylineId, everyone),
   ]);
   const unmet = unmetNames(everyone, met);
   return new Map(
@@ -153,14 +184,16 @@ async function currentStandings(
 
 /**
  * `standing` for a storyline's cast (`GET /api/v1/storylines/{id}`), by person
- * id: only when it's the player's current story, only people met in it.
+ * id: only when the playthrough the cast is shown from (`sessionId`) is the
+ * one the player is in now, only people met in it. No playthrough: none.
  */
 export async function castStandings(
   user: PublicUser,
-  storylineId: string
+  sessionId: string | null
 ): Promise<Map<string, StandingOnScreen>> {
+  if (sessionId === null) return new Map();
   try {
-    return await currentStandings(user, storylineId);
+    return await currentStandings(user, sessionId);
   } catch (error) {
     logOnScreenFailure('cast', error);
     return new Map();
@@ -192,10 +225,11 @@ export async function personStanding(
  * (`advanceSession`), so a decision is told with the first beat written after
  * it settled: the changes recorded in this session between the previous beat
  * being written and this one. Normally that's the decision two beats back,
- * arriving with the beat after the one it led to. Each change falls in exactly
- * one beat's window, so nothing is said twice, and re-reading a beat says the
- * same. Only people met by the session's playhead; a memory naming someone
- * not yet met is left out (`withoutUnmet`), the note kept.
+ * arriving with the beat after the one it led to. Each change falls in one
+ * beat's window, so nothing is said twice; with several in one window (a late
+ * settle) only one is told. Met is read as of now, so a re-read can differ
+ * once more people are met. Only people met by the session's playhead; a
+ * memory naming someone not yet met counts as none (`withoutUnmet`).
  */
 export async function rememberedFor(
   user: PublicUser,
@@ -255,17 +289,20 @@ async function readRemembered(
 
   const { everyone, met } = await castAsOf(userId, session.storylineId, session.playheadOrder);
   const metPeople = new Map(met.filter((c) => !c.isSelf).map((c) => [c.personId, c]));
-  const picked = pickRemembered(changes, new Set(metPeople.keys()));
+  // A memory naming someone not yet met is no memory here: it neither shows
+  // nor makes the change worth telling (`pickRemembered` sees it as null).
+  const unmet = unmetNames(everyone, met);
+  const readable = changes.map((c) => ({
+    ...c,
+    memory: withoutUnmet({ line: null, memory: c.memory, facts: [] }, unmet).memory,
+  }));
+  const picked = pickRemembered(readable, new Set(metPeople.keys()));
   if (!picked) return [];
   const person = metPeople.get(picked.personId)!;
-  const { memory } = withoutUnmet(
-    { line: null, memory: picked.memory, facts: [] },
-    unmetNames(everyone, met)
-  );
   return [
     {
       person: { id: person.personId, name: person.name, isSelf: false },
-      memory,
+      memory: picked.memory,
       turnId: picked.turnId,
     },
   ];
