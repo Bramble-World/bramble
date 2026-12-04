@@ -28,5 +28,5 @@ export const POST = withUser(async (user, request, { params }: Params) => {
 
   const started = await startNextStory(user.id, sessionId, { how });
 
-  return json({ session: await sessionResponse(user.id, started.sessionId) }, { status: 201 });
+  return json({ session: await sessionResponse(user, started.sessionId) }, { status: 201 });
 });

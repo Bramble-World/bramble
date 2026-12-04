@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { env } from '@/env';
 import { eq } from 'drizzle-orm';
 import { db } from '@/index';
 import {
@@ -853,6 +854,11 @@ describe('ownership on the unscoped readers', () => {
  * cannot express it.
  */
 describe('advanceSession', () => {
+  // These pin the order with the settle after the beat; `SETTLE_ALONGSIDE`
+  // has its own suite (settle-alongside.integration.test.ts).
+  beforeEach(() => {
+    env.SETTLE_ALONGSIDE = 'off';
+  });
   /** The player waits for the beat alone; what their choice changed comes after. */
   it('writes the beat first, then settles the choice just made', async () => {
     const session = await freshSession();
