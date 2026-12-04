@@ -4,6 +4,7 @@ import { abandonImport, runImport } from '@/lib/services/imports/import-runner';
 import { RUN_RECLAIM_AFTER_MS, claimNextImport } from '@/lib/services/imports/imports.writer';
 import type { ClaimedImport } from '@/lib/services/imports/imports.writer';
 import { poolLane } from './pool-lane';
+import { recastLane } from './recast-lane';
 
 /**
  * The import worker: a long-running process that extracts whatever is queued.
@@ -169,6 +170,13 @@ async function lane(id: number, control: Control): Promise<void> {
  * Resolves to the exit code the process should use, and does not exit itself —
  * the entrypoint owns that, so this stays callable from a test.
  */
+/**
+ * Recast lanes: each recast is two or three model calls, about half a minute,
+ * once per finished story, so two keep up with the evening peak with room for
+ * retries. A constant rather than an env var until that stops being true.
+ */
+const RECAST_LANES = 2;
+
 export async function main(): Promise<number> {
   const control: Control = { draining: false, exitCode: 0 };
   const concurrency = env.IMPORT_WORKER_CONCURRENCY;
@@ -199,6 +207,7 @@ export async function main(): Promise<number> {
     await Promise.all([
       ...Array.from({ length: concurrency }, (_, i) => lane(i, control)),
       ...Array.from({ length: poolConcurrency }, (_, i) => poolLane(i, control, log)),
+      ...Array.from({ length: RECAST_LANES }, (_, i) => recastLane(i, control, log)),
     ]);
   } finally {
     process.off('SIGTERM', onTerm);

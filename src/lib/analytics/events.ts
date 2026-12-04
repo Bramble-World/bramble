@@ -151,6 +151,8 @@ export type AnalyticsEvent =
         origin: 'seed' | 'reborn' | 'reddit' | 'chatgpt' | 'duet';
         /** The countdown ran out, the reader tapped "begin now", or began it later from the notebook. */
         how: 'countdown' | 'begin_now' | 'later';
+        /** Started recast with the reader's own people (src/lib/services/life/recast.service.ts). Never who. */
+        recast: boolean;
       };
     }
   | {

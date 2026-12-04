@@ -16,6 +16,8 @@ import { checkPrompt, rewritePrompt } from './prompts/pool.prompt';
 import { personalCheckPrompt, personalRewritePrompt } from './prompts/personal.prompt';
 import { endingPrompt } from './prompts/ending.prompt';
 import { castPrompt } from './prompts/cast.prompt';
+import { recastPrompt, type RecastVars } from './prompts/recast.prompt';
+import { relationshipKind } from '@/lib/life/standing';
 import { MAX_LINK_SITUATIONS, situationsPrompt } from './prompts/situations.prompt';
 import { SEED_STORIES } from '@/lib/pool/seeds';
 
@@ -398,4 +400,45 @@ export function registerFixtures(fake: FakeGenerator): void {
     rejectCode: null,
     qualityScore: 4,
   }));
+
+  // Casts each role the first unused person of the same kind of relationship
+  // (never a fixed one), and writes them in wherever the original was named,
+  // keeping lowercase where the story is lowercase: what a good recast does,
+  // so everything downstream of it (checks, copy, carried standings) runs.
+  fake.register(recastPrompt, ({ vars }) => fakeRecast(vars));
+}
+
+/** The fixture's recast; see `registerFixtures`. Exported for tests that build on it. */
+export function fakeRecast(vars: RecastVars) {
+  const used = new Set<string>();
+  const assignments = vars.story.cast.map((member, i) => {
+    if (vars.fixed.includes(i)) return null;
+    const kind = relationshipKind(member.relationshipType);
+    const person = vars.people.find(
+      (p) => !used.has(p.personId) && kind !== null && relationshipKind(p.toYou) === kind
+    );
+    if (!person) return null;
+    used.add(person.personId);
+    return person;
+  });
+  let text = JSON.stringify(vars.story);
+  vars.story.cast.forEach((member, i) => {
+    const person = assignments[i];
+    if (!person) return;
+    const escaped = member.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    text = text.replace(new RegExp(`\\b${escaped}\\b`, 'gi'), (found) =>
+      found === found.toLowerCase() ? person.name.toLowerCase() : person.name
+    );
+  });
+  const story = JSON.parse(text) as RecastVars['story'];
+  story.cast = story.cast.map((member, i) =>
+    assignments[i]?.pronouns ? { ...member, pronouns: assignments[i]!.pronouns! } : member
+  );
+  return {
+    assignments: assignments.map((person, i) => ({
+      role: i + 1,
+      person: person ? shortId(person.personId) : null,
+    })),
+    story,
+  };
 }

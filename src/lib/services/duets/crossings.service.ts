@@ -1,6 +1,16 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull, or } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, or } from 'drizzle-orm';
 import { db } from '@/index';
-import { duetCrossings, duets, storylineSessions, storyTurns, users } from '@/db/schema/tables';
+import {
+  characters,
+  duetCrossings,
+  duets,
+  persons,
+  storylines,
+  storylineSessions,
+  storyTurns,
+  users,
+} from '@/db/schema/tables';
+import { mentionsName } from '@/lib/life/recast';
 import { track } from '@/lib/analytics/analytics';
 import type { Executor } from '../executor';
 
@@ -32,6 +42,8 @@ export type Side = 'a' | 'b';
 export type DuetSide = {
   duetId: string;
   side: Side;
+  /** This side's storyline. */
+  storylineId: string;
   /** On this side, the character who is the other player. */
   partnerCharacterId: string | null;
   /** The other player, null once they've left. */
@@ -52,6 +64,7 @@ export async function duetSideOf(tx: Executor, storylineId: string): Promise<Due
   return {
     duetId: row.id,
     side,
+    storylineId,
     partnerCharacterId: side === 'a' ? row.sideAPartnerCharacterId : row.sideBPartnerCharacterId,
     otherUserId: side === 'a' ? row.sideBUserId : row.sideAUserId,
     otherStorylineId: side === 'a' ? row.sideBStorylineId : row.sideAStorylineId,
@@ -144,6 +157,25 @@ export async function queueCrossings(
   beats: ReadonlyArray<{ title: string; description: string }>,
   now = new Date()
 ): Promise<CrossingVerdict> {
+  // Never this player's own people: a beat naming someone this side was
+  // recast with (a person of theirs from before this story) stays on this
+  // side. Only the premise's people may cross (`fixedRoles` keeps every shared
+  // role as written), and a recast one is this player's real person.
+  const theirs = await peopleFromBefore(tx, side.storylineId);
+  const crossing = beats.filter(
+    (beat) => !theirs.some((name) => mentionsName(`${beat.title}\n${beat.description}`, name))
+  );
+  if (crossing.length < beats.length) {
+    console.log(
+      JSON.stringify({
+        event: 'crossing_kept_back',
+        duetId: side.duetId,
+        side: side.side,
+        count: beats.length - crossing.length,
+      })
+    );
+  }
+  beats = crossing;
   if (beats.length === 0) return 'queue';
   const facts = await receiverFacts(tx, side);
   const verdict = crossingVerdict(facts, now);
@@ -166,6 +198,27 @@ export async function queueCrossings(
     properties: { from_side: side.side, held: verdict === 'hold', count: beats.length },
   });
   return verdict;
+}
+
+/**
+ * The names of the people in this storyline the player already had before it
+ * began: those it was recast with. The premise's own people are made when the
+ * story is copied, so they are never older than it. Never the player.
+ */
+async function peopleFromBefore(tx: Executor, storylineId: string): Promise<string[]> {
+  const rows = await tx
+    .select({ name: persons.name })
+    .from(characters)
+    .innerJoin(persons, eq(persons.id, characters.personId))
+    .innerJoin(storylines, eq(storylines.id, characters.storylineId))
+    .where(
+      and(
+        eq(characters.storylineId, storylineId),
+        eq(persons.isSelf, false),
+        lt(persons.createdAt, storylines.createdAt)
+      )
+    );
+  return rows.flatMap((r) => [r.name, ...r.name.trim().split(/\s+/).slice(0, 1)]);
 }
 
 /** Past the cap, the oldest waiting on that side are dropped. */

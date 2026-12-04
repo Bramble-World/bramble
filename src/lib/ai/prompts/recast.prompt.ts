@@ -1,0 +1,150 @@
+import { z } from 'zod';
+import { PromptSpec } from '../prompt';
+import { personalTemplateSchema, type StoryTemplate } from '@/lib/pool/template';
+import { shortId } from './short-ids';
+
+/**
+ * Recasts a next story with the reader's own people (unit 2 of the life build).
+ *
+ * Shown the story as it would be played and the people in the reader's life,
+ * with how each feels about them, it says who takes which role and rewrites the
+ * story so it fits their history with those people. Whatever it writes is
+ * checked in code before anyone plays it (`src/lib/life/recast.ts`); a version
+ * with problems is asked for once more, with the problems listed (`problems`).
+ */
+
+export type RecastPersonVars = {
+  personId: string;
+  name: string;
+  pronouns: 'he' | 'she' | 'they' | null;
+  /** What they are to the reader, as stored ("your best friend"). */
+  toYou: string | null;
+  tier: 'main' | 'supporting';
+  /** How things stand, in words (`describeStanding`), never numbers. */
+  standing: string | null;
+  line: string | null;
+  memory: string | null;
+  facts: string[];
+};
+
+export type RecastVars = {
+  story: StoryTemplate;
+  people: RecastPersonVars[];
+  /** Cast members nobody may replace (in a story for two, the other player's character), by index. */
+  fixed: number[];
+  /** What was wrong with the last version, when this is the second try. */
+  problems?: string[];
+  /** The last version itself, as written (JSON), when this is the second try. */
+  previous?: string;
+};
+
+export const recastOutputSchema = z.object({
+  assignments: z
+    .array(
+      z.object({
+        role: z.number().int().describe('The role\'s number under "## The story\'s cast".'),
+        person: z
+          .string()
+          .nullable()
+          .describe(
+            'The handle of the person from "## Your people" who takes it, or null to keep the role as it is.'
+          ),
+      })
+    )
+    .describe('One entry per role, in order.'),
+  story: personalTemplateSchema.describe(
+    'The whole story, rewritten for the people who took roles. The same roles in the same order.'
+  ),
+});
+
+export type RecastOutput = z.infer<typeof recastOutputSchema>;
+
+function renderStory(story: StoryTemplate, fixed: number[]): string[] {
+  return [
+    `title: ${story.title}`,
+    `hook: ${story.hook}`,
+    `opening lines: ${story.openingLines.join(' / ')}`,
+    `setting: ${story.setting}`,
+    `tone: ${story.tone}`,
+    `you: ${story.self.description} Wants: ${story.self.want} Avoids: ${story.self.avoids}`,
+    '',
+    "## The story's cast",
+    ...story.cast.map((member, i) =>
+      [
+        `${i + 1}. ${member.name} (${member.pronouns}), ${member.relationshipType}, ${member.role}${fixed.includes(i) ? ' — FIXED: never recast, keep exactly' : ''}`,
+        `   ${member.description} Wants: ${member.want} Avoids: ${member.avoids}`,
+        ...(member.voiceTone ? [`   voice: ${member.voiceTone}`] : []),
+        ...(member.closeness ? [`   closeness: ${member.closeness}`] : []),
+        ...(member.tension ? [`   tension: ${member.tension}`] : []),
+      ].join('\n')
+    ),
+    '',
+    '## What has happened when it starts',
+    ...story.opening.map((beat) => `- ${beat.title}: ${beat.description}`),
+    '',
+    '## Background',
+    ...story.background.map((line) => `- ${line}`),
+  ];
+}
+
+export const recastPrompt: PromptSpec<RecastVars, RecastOutput> = {
+  name: 'story.recast',
+  stage: 'pool',
+  schema: recastOutputSchema,
+
+  render: ({ story, people, fixed, problems, previous }) => ({
+    system: [
+      "The reader's stories are episodes of one ongoing life, cast like a TV show:",
+      'the people they care about come back. Recast this next story with them.',
+      '',
+      'Casting:',
+      '- Give a role to someone from "## Your people" only where it makes sense: the',
+      "  same kind of relationship (the story's best friend becomes the reader's",
+      "  best friend), or a role they could truly play in the reader's life. Never cast",
+      '  someone against what they are (a parent as a love interest, a sibling as a',
+      '  stranger).',
+      '- Main cast first. Supporting cast only for roles nobody in the main cast fits.',
+      '- Each person at most once. Never recast a role marked FIXED.',
+      '- If nobody fits a role, keep it as it is: its name and who it is.',
+      '- If nobody fits any role, assign nobody and return the story unchanged.',
+      '',
+      'Rewriting:',
+      '- Rewrite whatever the casting touches, everywhere: the cast entry, the hook,',
+      '  the opening lines, the setting, who you are, what has happened, the',
+      '  background. Write each recast person by their exact name and pronouns.',
+      '  No trace of a replaced name may remain.',
+      "- Fit the story to the reader's history with them: how they feel, what they",
+      '  remember, what they know. Never contradict any of it. A best friend who',
+      '  trusts the reader less lately walks in with that.',
+      '- Keep the premise, the situation and what is at stake. This is the same',
+      "  episode, with the reader's own people in it.",
+      '- Keep every length limit: the hook one line, three lowercase opening lines',
+      '  of at most 40 characters each that give nothing away past the first beat.',
+      '- Never put numbers on feelings; never mention this recasting.',
+    ].join('\n'),
+    prompt: [
+      '# The story',
+      ...renderStory(story, fixed),
+      '',
+      '## Your people',
+      ...people.map((person) =>
+        [
+          `- ${shortId(person.personId)} — ${person.name}${person.pronouns ? ` (${person.pronouns})` : ''}${person.toYou ? `, ${person.toYou}` : ''}, ${person.tier} cast`,
+          ...(person.standing ? [`  where you stand: ${person.standing}`] : []),
+          ...(person.line ? [`  now: ${person.line}`] : []),
+          ...(person.memory ? [`  remembers: ${person.memory}`] : []),
+          ...(person.facts.length ? [`  knows: ${person.facts.join('; ')}`] : []),
+        ].join('\n')
+      ),
+      ...(problems?.length
+        ? [
+            '',
+            ...(previous ? ['## Your last version', previous, ''] : []),
+            '## Fix these in your last version',
+            ...problems.map((problem) => `- ${problem}`),
+            'Write the whole recast again with these fixed, changing nothing else that was right.',
+          ]
+        : []),
+    ].join('\n'),
+  }),
+};

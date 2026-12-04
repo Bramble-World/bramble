@@ -11,6 +11,7 @@ import {
   MAX_TEXT_CHARS,
   NEUTRAL,
   newFacts,
+  relationshipKind,
   tidyFact,
 } from './standing';
 
@@ -151,5 +152,34 @@ describe('describeStanding', () => {
     const words = describeStanding({ closeness: 85, trust: 15, tension: 50 });
     expect(words).toBe('closeness very high, trust very low, tension middling');
     expect(words).not.toMatch(/\d/);
+  });
+});
+
+describe('relationshipKind', () => {
+  it('reads the head noun, never a substring', () => {
+    expect(relationshipKind('your boyfriend')).toBe('partner');
+    expect(relationshipKind('my girlfriend')).toBe('partner');
+    expect(relationshipKind('your wife')).toBe('partner');
+    expect(relationshipKind('your partner')).toBe('partner');
+    expect(relationshipKind('your lab partner, and your crush')).toBe('crush');
+    expect(relationshipKind('your lab partner')).toBeNull();
+    expect(relationshipKind('your best friend/roommate')).toBe('best_friend');
+    expect(relationshipKind('your friend, your ex')).toBe('ex');
+    expect(relationshipKind('your best friend since fourth grade')).toBe('best_friend');
+    expect(relationshipKind('your friend in the group chat')).toBe('friend');
+    expect(relationshipKind('your new coworker')).toBeNull();
+    expect(relationshipKind('your manager')).toBe('boss');
+  });
+
+  it("never reads someone else's relation as the reader's", () => {
+    expect(relationshipKind("your best friend's brother")).toBeNull();
+    expect(relationshipKind("the new girl in kenzie's orbit")).toBeNull();
+    expect(relationshipKind("your mom's boss")).toBeNull();
+  });
+
+  it('reads history first', () => {
+    expect(relationshipKind('your ex-boyfriend')).toBe('ex');
+    expect(relationshipKind('ex')).toBe('ex');
+    expect(relationshipKind('your ex-friend')).toBe('ex');
   });
 });

@@ -147,6 +147,7 @@ confidence rather than left in place forever because nobody is sure.
 | `PUSH_ENABLED`              | worker                                                                                        | set by hand                 | `true` lets the push sweep send notifications. Anything else stops it at the next run, so it's also the off switch. Public.                                                                                                                                                                            |
 | `PAUSES_ROLLOUT`            | web, worker                                                                                   | set by hand                 | Who gets stories that pause for a reply in real time: `admins` (the default), `test` (half of players and every admin) or `off`. Public.                                                                                                                                                               |
 | `LIFE_STATE`                | all services and jobs (the app-level `bramble-prd` group); read by web, worker and cast-sweep | set by hand                 | Who gets life state recorded (how each person in a player's life sees them, across stories, and their cast tier): `admins` (the default), `on` (everyone) or `off`, the kill switch. Public.                                                                                                           |
+| `RECAST`                    | all services and jobs (the app-level `bramble-prd` group); read by web and worker             | set by hand                 | Who gets their main cast recast into their next story (`src/lib/services/life/recast.service.ts`): `admins` (the default), `on` (everyone) or `off`, the kill switch (the next story is copied as before). Needs `LIFE_STATE` to cover the player too. Public.                                         |
 | `CLERK_JWT_KEY`             | web                                                                                           | Clerk prod                  | PEM public key. Verifies session JWTs in-process instead of fetching JWKS per request. A latency optimisation, not a requirement.                                                                                                                                                                      |
 | `IOS_TESTFLIGHT_URL`        | web                                                                                           | App Store Connect           | The iPhone beta's TestFlight public link (`https://testflight.apple.com/join/…`, from the external testing group). Setting it **publishes the iPhone beta**: "get the iPhone beta" appears on the landing page. Read per request.                                                                      |
 | `IOS_APP_STORE_URL`         | web                                                                                           | App Store Connect           | Bramble's App Store page (`https://apps.apple.com/…`). Shown on an invite link's page (`/invite/<code>`) as "get bramble on the app store"; unset hides the button. Public, read per request.                                                                                                          |
@@ -396,6 +397,31 @@ Porter. To run it by hand:
 ```bash
 porter app run bramble -- node dist/sweeps/ending-sweep.js
 ```
+
+## Recasting next stories
+
+The worker runs two recast lanes beside the import and pool lanes
+(`src/worker/recast-lane.ts`): when a story ends, its next story is recast with
+the player's own people (`src/lib/services/life/recast.service.ts`) for the
+players `RECAST` and `LIFE_STATE` both cover. Each `story_recasts` row is the
+job: a lane polls every 2 s, claims the oldest due row (`for update skip
+locked`), and takes back one whose worker died once its 6-minute lease lapses
+(a run is stopped at 330 s and recorded as a `timeout`),
+so there is no separate sweep. Failures back off 15 s, 1 min, then 5 min, up to
+5 attempts. Players wait on "finding your next story…" for at most 90 s, then
+get the plain story.
+
+Logs: `recast_finished` per run (lane, recast id, attempt, outcome, duration),
+`recast_ready`, `recast_repairing`, `recast_failed` (`reason`: `provider`,
+`invalid`, `moderation`, `timeout`), `recast_skipped` (`off`, `breaker`,
+`no_cast`, `no_fit`), `recast_expired` (a player went on with the plain story)
+(`attempts: 0` means no worker ever claimed it: check the worker) and
+`recast_breaker_opened` (more than half of at least 10 attempts failed at the
+provider in 15 minutes: recasting stops for 10 minutes). In a story for two,
+`crossing_kept_back` counts beats that named someone the player was recast with
+and so stayed on their side. Watch the share of `recast_expired`
+and `recast_failed` against `recast_ready`. `RECAST=off` turns it off without a
+deploy (after the env sync).
 
 ## The cast sweep
 
