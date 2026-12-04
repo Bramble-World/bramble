@@ -88,6 +88,21 @@ export function clientShowsPauses(request: Request): boolean {
   return client?.platform === 'ios' && client.build >= MIN_IOS_BUILD_FOR_PAUSES;
 }
 
+/**
+ * The first iPhone build that can show phone apps (DMs first, then the bank
+ * and the calendar): an app built before them would get a surface type it
+ * doesn't know. Below it a reader is never written a DM, whatever `PHONE_APPS`
+ * says, and is sent any DM already written as texts. Raise or lower it to the
+ * build that ships the phone, in the iOS PR that ships it.
+ */
+export const MIN_IOS_BUILD_FOR_PHONE_APPS = 60;
+
+/** Whether the requesting app can show phone apps (`MIN_IOS_BUILD_FOR_PHONE_APPS`). */
+export function clientShowsPhoneApps(request: Request): boolean {
+  const client = parseClientHeader(request.headers.get(CLIENT_HEADER));
+  return client?.platform === 'ios' && client.build >= MIN_IOS_BUILD_FOR_PHONE_APPS;
+}
+
 export function clientShowsEndings(request: Request): boolean {
   return parseClientHeader(request.headers.get(CLIENT_HEADER))?.platform !== 'macos';
 }

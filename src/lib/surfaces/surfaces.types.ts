@@ -45,8 +45,21 @@ export type ResolvedImessageNotifications = {
   notifications: Array<{ sender: SurfacePerson; text: string }>;
 };
 
+/** DMs in the phone's social app: one person's messages (`dm.surface.ts`). */
+export type ResolvedDmMessages = {
+  type: 'dm_messages';
+  /** As on texts: the lock screen's clock, e.g. "1:47", or null. */
+  clockTime: string | null;
+  /** As on texts: e.g. "Saturday, June 14", or null. */
+  dateLabel: string | null;
+  /** Who it's from: someone the reader has met, never the reader. */
+  sender: SurfacePerson;
+  /** Newest first. Never empty. */
+  messages: Array<{ text: string }>;
+};
+
 /** Every surface type the backend can serve. Grows by one member per new type. */
-export type ResolvedSurface = ResolvedImessageNotifications;
+export type ResolvedSurface = ResolvedImessageNotifications | ResolvedDmMessages;
 
 /** A cast member the model may name on a surface. A subset of `CharacterContext`. */
 export type SurfaceCastMember = {

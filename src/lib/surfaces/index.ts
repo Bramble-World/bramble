@@ -9,6 +9,15 @@ import {
   resolveImessage,
   type ImessageModelFields,
 } from './imessage.surface';
+import {
+  DM_TYPE,
+  DM_VERSION,
+  dmFromModel,
+  dmHistoryLine,
+  dmPayloadSchema,
+  dmPersonIds,
+  resolveDm,
+} from './dm.surface';
 import type {
   NewTurnSurface,
   ResolvedSurface,
@@ -56,11 +65,24 @@ const REGISTRY: Record<string, ReturnType<typeof define>> = {
     personIds: imessagePersonIds,
     resolve: resolveImessage,
   }),
+  [DM_TYPE]: define({
+    version: DM_VERSION,
+    schema: dmPayloadSchema,
+    personIds: dmPersonIds,
+    resolve: resolveDm,
+  }),
 };
 
 /** What the turn prompt lets the model choose from. `none` means text only. */
 export const SURFACE_KINDS = ['none', IMESSAGE_TYPE] as const;
-export type SurfaceKind = (typeof SURFACE_KINDS)[number];
+
+/**
+ * With phone apps (`PHONE_APPS`, and an app that can show them:
+ * `clientShowsPhoneApps`): DMs too. A separate list, so the usual turn schema
+ * is exactly what it was for everyone else.
+ */
+export const PHONE_APP_SURFACE_KINDS = [...SURFACE_KINDS, DM_TYPE] as const;
+export type SurfaceKind = (typeof PHONE_APP_SURFACE_KINDS)[number];
 
 /** The flattened surface fields of the turn output. */
 export type SurfaceModelFields = ImessageModelFields & { surfaceKind: SurfaceKind };
@@ -81,6 +103,10 @@ export function surfacesFromModel(
       return [];
     case IMESSAGE_TYPE: {
       const surface = imessageFromModel(fields, cast);
+      return surface ? [surface] : [];
+    }
+    case DM_TYPE: {
+      const surface = dmFromModel(fields, cast);
       return surface ? [surface] : [];
     }
   }
@@ -117,5 +143,26 @@ export function surfaceHistoryLine(surface: ResolvedSurface): string {
   switch (surface.type) {
     case IMESSAGE_TYPE:
       return imessageHistoryLine(surface);
+    case DM_TYPE:
+      return dmHistoryLine(surface);
   }
+}
+
+/**
+ * What an app that can't show phone apps is sent instead: a DM as the same
+ * person's texts, so the beat still reads, and never a type it doesn't know.
+ * Only a reader whose app was gated (`clientShowsPhoneApps`) is written a DM,
+ * so this is for that reader opening the same story on an older app.
+ */
+export function withoutPhoneApps(surfaces: ResolvedSurface[]): ResolvedSurface[] {
+  return surfaces.map((surface) =>
+    surface.type === DM_TYPE
+      ? {
+          type: IMESSAGE_TYPE,
+          clockTime: surface.clockTime,
+          dateLabel: surface.dateLabel,
+          notifications: surface.messages.map((m) => ({ sender: surface.sender, text: m.text })),
+        }
+      : surface
+  );
 }
