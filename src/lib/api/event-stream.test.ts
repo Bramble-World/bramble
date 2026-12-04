@@ -81,4 +81,48 @@ describe('eventStream', () => {
     expect(sent.at(-1)?.event).toBe('error');
     expect(sent.at(-1)?.data).toMatchObject({ status: 429, error: { code: 'RATE_LIMITED' } });
   });
+
+  it('sends done before anything that comes after it, then what comes after, then closes', async () => {
+    let doneSentFirst = false;
+    const response = await eventStream(
+      async () => 'beat',
+      async (result) => ({ turn: result }),
+      async (result, body, stream) => {
+        doneSentFirst = body.turn === 'beat' && result === 'beat';
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        stream.send('remembered', { remembered: [] });
+      }
+    );
+    expect(await events(response)).toStrictEqual([
+      { event: 'done', data: { turn: 'beat' } },
+      { event: 'remembered', data: { remembered: [] } },
+    ]);
+    expect(doneSentFirst).toBe(true);
+  });
+
+  it('closes after done whatever comes after it does: a throw is swallowed', async () => {
+    const response = await eventStream(
+      async () => 'beat',
+      async (result) => ({ turn: result }),
+      async () => {
+        throw new Error('late note failed');
+      }
+    );
+    expect(await events(response)).toStrictEqual([{ event: 'done', data: { turn: 'beat' } }]);
+  });
+
+  it('never runs what comes after done when the beat fails', async () => {
+    const after = vi.fn();
+    const response = await eventStream(
+      async ({ send }) => {
+        send('draft', { n: 1 });
+        throw new NotFoundError('Session', 's1');
+      },
+      async (result) => ({ turn: result }),
+      after
+    );
+    const sent = await events(response);
+    expect(sent.at(-1)!.event).toBe('error');
+    expect(after).not.toHaveBeenCalled();
+  });
 });
