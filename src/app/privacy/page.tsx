@@ -66,6 +66,12 @@ export default function Privacy() {
           account. It is only used to write your own stories, and deleting your account deletes it.
         </li>
         <li>
+          The people who matter most in your stories can come back in your later ones: when your
+          next story is chosen, an AI model rewrites it so they play the parts that fit them, using
+          how they feel about you and what they know about you. That rewritten story is kept with
+          your account, only ever played by you, and deleted with your account.
+        </li>
+        <li>
           On iPhone you can play before signing up. What you enter and play then is kept for 7 days
           and deleted automatically unless you save it by signing up.
         </li>
@@ -207,9 +213,12 @@ export default function Privacy() {
         the story is written, or as soon as we decide we can&rsquo;t write one from it; after that,
         the story is the only copy. We also note when your account first connected. You can delete a
         story in ChatGPT (&ldquo;delete my bramble story&rdquo;), which removes it and the people it
-        added from your account, and disconnect Bramble in ChatGPT&rsquo;s settings; a story made
-        from a link is deleted with your account, or when you email us to delete it. What ChatGPT
-        itself keeps is covered by OpenAI&rsquo;s own privacy policy, not this one.
+        added from your account, except anyone who has since appeared in another of your stories:
+        they stay, with how they feel about you and what they know, until you delete those stories
+        or your account. Any rewritten story waiting for you with them in it is deleted. You can
+        also disconnect Bramble in ChatGPT&rsquo;s settings; a story made from a link is deleted
+        with your account, or when you email us to delete it. What ChatGPT itself keeps is covered
+        by OpenAI&rsquo;s own privacy policy, not this one.
       </p>
 
       <h3>Stories for two (iPhone)</h3>

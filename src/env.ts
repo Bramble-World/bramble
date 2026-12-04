@@ -200,6 +200,14 @@ export const env = createEnv({
      */
     LIFE_STATE: z.enum(['admins', 'on', 'off']).default('admins'),
     /**
+     * Who gets their main cast recast into their next story
+     * (src/lib/services/life/recast.service.ts). `admins` (the default), `on`
+     * (everyone) or `off`, the kill switch: off, the next story is copied as it
+     * was before recasting existed. Needs `LIFE_STATE` to cover the player too,
+     * or there is no cast to recast.
+     */
+    RECAST: z.enum(['admins', 'on', 'off']).default('admins'),
+    /**
      * PostHog's private API, for deleting a person and their events when their
      * account is deleted. A personal API key with `person:write` on this one
      * project, and the project's numeric id. The private API lives on the app
@@ -260,6 +268,7 @@ export const env = createEnv({
     PUSH_ENABLED: process.env.PUSH_ENABLED,
     PAUSES_ROLLOUT: process.env.PAUSES_ROLLOUT,
     LIFE_STATE: process.env.LIFE_STATE,
+    RECAST: process.env.RECAST,
     POSTHOG_PERSONAL_API_KEY: process.env.POSTHOG_PERSONAL_API_KEY,
     POSTHOG_PROJECT_ID: process.env.POSTHOG_PROJECT_ID,
     POSTHOG_API_HOST: process.env.POSTHOG_API_HOST,

@@ -1056,11 +1056,11 @@ team's seed stories, but a reader can play them all).
 **`nextStatus`** tells the two nulls apart, on an ended session (null while the
 story is going):
 
-| `nextStatus` | What to do                                                                                                        |
-| ------------ | ----------------------------------------------------------------------------------------------------------------- |
-| `ready`      | `next` is there: show the card                                                                                    |
-| `preparing`  | Nothing yet, but a story the reader asked ChatGPT for is being written and will be `next`: read the session later |
-| `none`       | Nothing can be offered: the reader has played everything there is for them. Offer making one with ChatGPT         |
+| `nextStatus` | What to do                                                                                                                                                                       |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ready`      | `next` is there: show the card                                                                                                                                                   |
+| `preparing`  | Nothing yet, but a story is being written for the reader (one they asked ChatGPT for, or the next story recast with their own people) and will be `next`: read the session later |
+| `none`       | Nothing can be offered: the reader has played everything there is for them. Offer making one with ChatGPT                                                                        |
 
 ```json
 "next": {
@@ -1092,8 +1092,10 @@ story is going):
   ChatGPT.
 
 Pool stories are already written, so `next` is ready as soon as the story ends
-whenever the pool has one for the reader; `preparing` only ever means a story
-from ChatGPT. While one the reader asked for is still being written, `next`
+whenever the pool has one for the reader, unless it is being recast with the
+reader's own people (the people who matter most in their stories take the roles
+that fit): then `preparing` for up to 90 seconds from when the next story was chosen, and
+the plain story after that. Otherwise `preparing` means a story from ChatGPT. While one the reader asked for is still being written, `next`
 waits for it for up to 90 seconds **from when they asked** (`preparing`), then
 falls back to the pool. That holds even when a pool story was already shown for
 this session: it's held back while theirs is written and comes back if theirs

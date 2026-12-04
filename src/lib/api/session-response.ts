@@ -1,7 +1,7 @@
 import { after } from 'next/server';
 import { sessionView, type SessionView } from '@/lib/api/views';
 import * as sessions from '@/lib/services/sessions/sessions.service';
-import { nextStatusFor, nextStoryFor } from '@/lib/services/pool/next.service';
+import { nextStoryAndStatus, nextStoryFor } from '@/lib/services/pool/next.service';
 import {
   endingRecord,
   endingStatus,
@@ -23,8 +23,8 @@ import {
 export async function sessionResponse(userId: string, sessionId: string): Promise<SessionView> {
   const snapshot = await sessions.sessionSnapshot(userId, sessionId);
   const ended = snapshot.state === 'ended';
-  const [next, record] = ended
-    ? await Promise.all([nextStoryFor(userId, sessionId), endingRecord(sessionId)])
+  const [offered, record] = ended
+    ? await Promise.all([nextStoryAndStatus(userId, sessionId), endingRecord(sessionId)])
     : [null, null];
 
   if (record && mayAttemptEnding(record)) scheduleEnding(userId, sessionId, 'read');
@@ -37,8 +37,8 @@ export async function sessionResponse(userId: string, sessionId: string): Promis
     turn: snapshot.turn,
     history: snapshot.history,
     endedAt: snapshot.session.endedAt,
-    next,
-    nextStatus: ended ? await nextStatusFor(userId, next) : null,
+    next: offered?.next ?? null,
+    nextStatus: offered?.nextStatus ?? null,
     ending: record?.ending ?? null,
     endingStatus: record ? endingStatus(record) : null,
     replyDueAt: snapshot.session.replyDueAt,
@@ -53,4 +53,19 @@ export async function sessionResponse(userId: string, sessionId: string): Promis
  */
 export function scheduleEnding(userId: string, sessionId: string, trigger: EndingTrigger): void {
   after(() => writeEnding(userId, sessionId, { trigger }).catch(() => {}));
+}
+
+/**
+ * Chooses the next story as soon as a story ends, after the response, so a
+ * recast with the reader's own people (`enqueueRecast`) starts on the worker
+ * while they read their ending rather than on their first read of it. A no-op
+ * when it has been chosen already; a failure only means the first read chooses.
+ */
+export function scheduleNextStory(userId: string, sessionId: string): void {
+  after(() =>
+    nextStoryFor(userId, sessionId).then(
+      () => undefined,
+      () => undefined
+    )
+  );
 }
