@@ -224,6 +224,16 @@ export const env = createEnv({
      */
     STANDING_ON_SCREEN: z.enum(['admins', 'on', 'off']).default('admins'),
     /**
+     * Who may be written a beat that arrives as an email on the laptop or a
+     * boarding pass by the passport, under rules that send a beat through the
+     * phone or the desk whenever it plausibly can (src/lib/surfaces/receivable.ts).
+     * `admins` (the default), `on` (everyone) or `off`, the kill switch: off,
+     * the beat writer's rules and kinds are exactly what they were before.
+     * Only an app that can show them is offered them
+     * (`MIN_IOS_BUILD_FOR_MORE_SURFACES`), and never in the first story.
+     */
+    MORE_SURFACES: z.enum(['admins', 'on', 'off']).default('admins'),
+    /**
      * PostHog's private API, for deleting a person and their events when their
      * account is deleted. A personal API key with `person:write` on this one
      * project, and the project's numeric id. The private API lives on the app
@@ -287,6 +297,7 @@ export const env = createEnv({
     RECAST: process.env.RECAST,
     SETTLE_ALONGSIDE: process.env.SETTLE_ALONGSIDE,
     STANDING_ON_SCREEN: process.env.STANDING_ON_SCREEN,
+    MORE_SURFACES: process.env.MORE_SURFACES,
     POSTHOG_PERSONAL_API_KEY: process.env.POSTHOG_PERSONAL_API_KEY,
     POSTHOG_PROJECT_ID: process.env.POSTHOG_PROJECT_ID,
     POSTHOG_API_HOST: process.env.POSTHOG_API_HOST,

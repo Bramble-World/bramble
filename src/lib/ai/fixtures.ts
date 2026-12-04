@@ -1,7 +1,7 @@
 import { duetCheckPrompt, duetWritePrompt } from './prompts/duet.prompt';
 import { DUET_PREMISES } from '@/lib/duets/seeds';
 import { FakeGenerator } from './generator.fake';
-import { turnPrompt, type TurnVars } from './prompts/turn.prompt';
+import { turnMoreSurfacesPrompt, turnPrompt, type TurnVars } from './prompts/turn.prompt';
 import {
   consequencePrompt,
   duetConsequencePrompt,
@@ -96,6 +96,59 @@ export function registerFixtures(fake: FakeGenerator): void {
       ].slice(0, isEnding ? 0 : 2 + (seed % 2)),
     };
   }
+
+  // With an email and a boarding pass on offer (MORE_SURFACES): the beats
+  // that aren't texts arrive on the laptop or by the passport in turn, so both
+  // paths are played end to end.
+  fake.register(turnMoreSurfacesPrompt, (args) => {
+    const usual = turnFixture(args);
+    const none = {
+      emailFromCharacterId: null,
+      emailFrom: null,
+      emailTimeLabel: null,
+      emailSubject: null,
+      emailBody: null,
+      tripFromCode: null,
+      tripFromCity: null,
+      tripToCode: null,
+      tripToCity: null,
+      tripDateLabel: null,
+      tripBoardsLabel: null,
+      tripGate: null,
+      tripSeat: null,
+      tripFlight: null,
+      tripWhenLabel: null,
+    };
+    if (usual.surfaceKind !== 'none') return { ...usual, ...none };
+    if (args.seed % 4 < 2) {
+      return {
+        ...usual,
+        ...none,
+        headline: 'An email just landed.',
+        surfaceKind: 'email' as const,
+        emailFrom: 'housing office',
+        emailTimeLabel: '9:12 am',
+        emailSubject: 'your room for next term',
+        emailBody: 'hi, we need your answer about next term by friday. reply to keep your room.',
+      };
+    }
+    return {
+      ...usual,
+      ...none,
+      headline: 'Your flight is booked.',
+      surfaceKind: 'boarding_pass' as const,
+      tripFromCode: 'JFK',
+      tripFromCity: 'new york',
+      tripToCode: 'LIS',
+      tripToCity: 'lisbon',
+      tripDateLabel: 'FRI 10/03',
+      tripBoardsLabel: '9:40 PM',
+      tripGate: 'B12',
+      tripSeat: '14A',
+      tripFlight: 'BR 214',
+      tripWhenLabel: 'six days from now',
+    };
+  });
 
   fake.register(consequencePrompt, (args) => consequenceFixture(args));
   // A story for two: everything crosses except keeping quiet.

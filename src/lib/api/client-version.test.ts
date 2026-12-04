@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   CLIENT_HEADER,
   clientShowsEndings,
+  clientShowsMoreSurfaces,
   clientShowsPauses,
+  MIN_IOS_BUILD_FOR_MORE_SURFACES,
   parseClientHeader,
 } from './client-version';
 
@@ -133,5 +135,30 @@ describe('clientShowsPauses', () => {
   it('is false with no header or a broken one', () => {
     expect(clientShowsPauses(from())).toBe(false);
     expect(clientShowsPauses(from('not a header'))).toBe(false);
+  });
+});
+
+describe('clientShowsMoreSurfaces', () => {
+  const from = (header?: string) =>
+    new Request('https://api.test/x', header ? { headers: { [CLIENT_HEADER]: header } } : {});
+
+  // Every iPhone build has the desk's email and boarding pass close-ups
+  // (iOS #17, before TestFlight build 1), so the gate is the platform.
+  it('is every iPhone build from the first', () => {
+    expect(MIN_IOS_BUILD_FOR_MORE_SURFACES).toBe(1);
+    expect(clientShowsMoreSurfaces(from('ios/0.1 (1)'))).toBe(true);
+    expect(clientShowsMoreSurfaces(from('ios/1.2 (88)'))).toBe(true);
+  });
+
+  it('is never the Mac, nor a build before the first', () => {
+    expect(clientShowsMoreSurfaces(from('macos/1.0 (11)'))).toBe(false);
+    expect(clientShowsMoreSurfaces(from('macos/9.9 (999)'))).toBe(false);
+    expect(clientShowsMoreSurfaces(from('ios/0.0 (0)'))).toBe(false);
+  });
+
+  // Nothing says the app can show them, so it is never written them.
+  it('is false with no header or a broken one', () => {
+    expect(clientShowsMoreSurfaces(from())).toBe(false);
+    expect(clientShowsMoreSurfaces(from('not a header'))).toBe(false);
   });
 });

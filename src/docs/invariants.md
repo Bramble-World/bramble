@@ -22,7 +22,8 @@ product's central claim, not an implementation detail.
   reasoning_, never quoted source text. The consequence stage stopped writing it
   (2026-11-25); older generated events keep theirs.
 - **Surface text is generated, never imported.** A `turn_surfaces` notification
-  is a line the turn model wrote for the story, in a met character's voice — it
+  or email is a line the turn model wrote for the story, in a met character's
+  voice or a place's — it
   is shown to the reader, so it must never be a message lifted from the
   transcript. The turn model never sees the transcript, which is what keeps this
   true; anything that ever gave it raw messages would make it false silently.
@@ -243,7 +244,16 @@ its surfaces reads as a reaction to nothing, so surfaces go through
 **A surface sender must be a met, non-self character.** The column holds any
 id; `surfacesFromModel` is what checks the model's sender against the cut cast
 the model was shown. Skip it and a text can arrive from someone the reader has
-not met yet — the same leak the playhead exists to stop.
+not met yet — the same leak the playhead exists to stop. An email's sender is
+the same check (`fromCharacterId`), or a place named in `fromName`, never both;
+an email naming a sender the reader can't get one from is dropped, not turned
+into a place.
+
+**An email or a boarding pass only reaches an app that can show it.** The
+writer is offered them only through `receivableSurfaceKinds` (both
+`MORE_SURFACES` and `clientShowsMoreSurfaces`, never the first story), and its
+schema then has the kinds; every other caller gets `turnPrompt`, whose schema
+can't express them. A new gated kind goes through the same function.
 
 **Every user needs exactly one `isSelf` person.** The partial unique index stops
 a _second_ one, but nothing creates the first. Provision it when the user is

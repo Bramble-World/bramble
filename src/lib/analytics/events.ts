@@ -1,3 +1,5 @@
+import type { SurfaceKind } from '@/lib/surfaces';
+
 /**
  * Every product event the server sends, and every property it may carry.
  *
@@ -27,6 +29,18 @@ export type AnalyticsEvent =
         turn_order: number;
         /** Surface *types* only — the enum, never the rendered text. */
         surfaces: string[];
+        /**
+         * What the beat arrived on: the first surface's type, or `none` for a
+         * plain beat (including one whose surface failed its checks). The type
+         * only, never its text. Recorded whatever `MORE_SURFACES` says.
+         */
+        surface: SurfaceKind;
+        /**
+         * Whether an email and a boarding pass were on offer for this beat
+         * (`MORE_SURFACES` covers the player, their app shows them, and it
+         * isn't the first story).
+         */
+        more_surfaces: boolean;
         /** Whether the extracted script has run out and the model is inventing. */
         beyond_script: boolean;
         /** Whether this playthrough began at a moment the reader picked. */
@@ -262,6 +276,8 @@ export type AnalyticsEventName = AnalyticsEvent['name'];
 export const ALLOWED_PROPERTY_KEYS = [
   'turn_order',
   'surfaces',
+  'surface',
+  'more_surfaces',
   'beyond_script',
   'started_from_event',
   'generation_ms',

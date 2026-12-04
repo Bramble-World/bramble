@@ -5,8 +5,9 @@ import { SessionContext, StorylineContext } from '@/lib/services/generation/gene
 import { renderTimeline, STAKES_WINDOW } from './timeline';
 import { joinLines, PromptLine, steppedBreaks, withBreaks } from './cache';
 import { relationshipToReader } from './relationship';
-import { SURFACE_KINDS } from '@/lib/surfaces';
+import { BOARDING_PASS_TYPE, EMAIL_TYPE, SURFACE_KINDS, type SurfaceKind } from '@/lib/surfaces';
 import { MAX_NOTIFICATION_CHARS, MAX_NOTIFICATIONS } from '@/lib/surfaces/imessage.surface';
+import { EMAIL_BODY_CHARS } from '@/lib/surfaces/email.surface';
 import type { StoryPhase } from '@/lib/services/generation/story-phase';
 import { renderStandings, type PromptStanding } from './standings';
 
@@ -51,6 +52,13 @@ export type TurnVars = {
    * the system prompt and every cache break stay the same.
    */
   standings?: PromptStanding[];
+  /**
+   * The surface kinds this reader's app may be written (`receivableSurfaceKinds`).
+   * Absent, or `SURFACE_KINDS`, and the prompt is exactly the usual one. With
+   * an email and a boarding pass it is the writer `turnPromptFor` picks, whose
+   * system prompt has the rules for them; set by that writer, not by callers.
+   */
+  surfaceKinds?: readonly SurfaceKind[];
 };
 
 /**
@@ -143,7 +151,102 @@ export const turnOutputSchema = z.object({
     ),
 });
 
-export type TurnOutput = z.infer<typeof turnOutputSchema>;
+/**
+ * An email on the laptop and a boarding pass by the passport, flattened as the
+ * texts are. Only in the schema of a writer that offers them
+ * (`turnOutputSchemaFor`), so every other reader's schema, and its cache, is
+ * exactly what it was.
+ */
+const emailFields = {
+  emailFromCharacterId: z
+    .string()
+    .nullable()
+    .describe(
+      'The id of the cast member who wrote the email. Null when it is from a place, not a person.'
+    ),
+  emailFrom: z
+    .string()
+    .nullable()
+    .describe(
+      'Who the email is from when it is not someone in the cast, as an inbox shows it: "study abroad office". Never a person\'s name. Null otherwise.'
+    ),
+  emailTimeLabel: z
+    .string()
+    .nullable()
+    .describe('When it arrived, like "1:31 am". Null if the moment has no particular time.'),
+  emailSubject: z
+    .string()
+    .nullable()
+    .describe('The subject line. Null unless surfaceKind is email.'),
+  emailBody: z
+    .string()
+    .nullable()
+    .describe(
+      `The email itself, a few short paragraphs, under ${EMAIL_BODY_CHARS} characters. Null unless surfaceKind is email.`
+    ),
+};
+
+const boardingPassFields = {
+  tripFromCode: z
+    .string()
+    .nullable()
+    .describe('The airport it leaves from, 3 capital letters: "JFK". Null unless boarding_pass.'),
+  tripFromCity: z.string().nullable().describe('That city, lowercase: "new york".'),
+  tripToCode: z.string().nullable().describe('The airport it flies to, 3 capital letters: "LIS".'),
+  tripToCity: z.string().nullable().describe('That city, lowercase: "lisbon".'),
+  tripDateLabel: z.string().nullable().describe('The date as printed: "FRI 10/03".'),
+  tripBoardsLabel: z.string().nullable().describe('When it boards, as printed: "9:40 PM".'),
+  tripGate: z.string().nullable().describe('The gate: "B12".'),
+  tripSeat: z.string().nullable().describe('The seat: "14A".'),
+  tripFlight: z.string().nullable().describe('The flight: "BR 214".'),
+  tripWhenLabel: z
+    .string()
+    .nullable()
+    .describe('How far off the trip is in the story: "six days from now". Null to leave it out.'),
+};
+
+/**
+ * The turn schema for a reader offered `kinds`. Only `SURFACE_KINDS`, and it is
+ * `turnOutputSchema` itself. Otherwise the same fields in the same order, with
+ * `surfaceKind` offering the kinds, and each offered kind's own fields after
+ * the texts and before the narrative: streamed, a surface is written before
+ * the reaction to it, as the texts are (beat-draft.ts reads this order).
+ */
+export function turnOutputSchemaFor(kinds: readonly SurfaceKind[]) {
+  if (sameKinds(kinds, SURFACE_KINDS)) return turnOutputSchema;
+  const base = turnOutputSchema.shape;
+  const shown = kinds as [SurfaceKind, ...SurfaceKind[]];
+  return z.object({
+    isEnding: base.isEnding,
+    headline: base.headline,
+    surfaceKind: z
+      .enum(shown)
+      .describe(
+        'Where this beat arrives: texts on your phone, an email on your laptop, a boarding pass by your passport, or none for a moment in person.'
+      ),
+    clockTime: base.clockTime,
+    dateLabel: base.dateLabel,
+    notifications: base.notifications,
+    ...(kinds.includes(EMAIL_TYPE) ? emailFields : {}),
+    ...(kinds.includes(BOARDING_PASS_TYPE) ? boardingPassFields : {}),
+    narrative: base.narrative,
+    replyLater: base.replyLater,
+    choices: base.choices,
+  });
+}
+
+/**
+ * Every field any writer's schema has. A kind's own fields are optional here:
+ * they exist only when the writer offered that kind.
+ */
+export type TurnOutput = Omit<z.infer<typeof turnOutputSchema>, 'surfaceKind'> & {
+  surfaceKind: SurfaceKind;
+} & Partial<{ [K in keyof typeof emailFields]: string | null }> &
+  Partial<{ [K in keyof typeof boardingPassFields]: string | null }>;
+
+function sameKinds(a: readonly SurfaceKind[], b: readonly SurfaceKind[]): boolean {
+  return a.length === b.length && a.every((kind) => b.includes(kind));
+}
 
 /**
  * Whether a generated turn obeys the rules the schema cannot express.
@@ -171,6 +274,7 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
     pausesAllowed,
     crossing,
     standings,
+    surfaceKinds,
   }) => {
     const stage = onStage(storyline);
 
@@ -220,21 +324,7 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
         '- narrative is what you do or feel now. It never repeats the headline, and it',
         '  never repeats words that appear on a surface.',
         '',
-        'Surfaces:',
-        '- When this beat is someone texting the reader right now, show it on their',
-        '  phone: set surfaceKind to imessage_notifications and write the texts as',
-        `  notifications — 1 to ${MAX_NOTIFICATIONS}, newest first. Each comes from a cast member other`,
-        '  than you, named by the id in brackets, and is written in their own voice and',
-        '  texting register. The texts are the beat; the narrative is your reaction.',
-        `- One notification is ONE message: no line breaks, and under ${MAX_NOTIFICATION_CHARS}`,
-        '  characters — the way a single text reads on a lock screen. Someone sending',
-        '  three thoughts sends three messages, so write three notifications, not one',
-        '  with three lines in it.',
-        `- Usually 1 or 2. Use ${MAX_NOTIFICATIONS} only when they are arriving in a burst, one`,
-        '  after another, because that is what a burst looks like and what it means.',
-        '- Otherwise set surfaceKind to none, clockTime and dateLabel to null, and leave',
-        '  notifications empty. Most beats are not texts — do not reach for a phone to',
-        '  make a scene feel modern.',
+        ...surfaceRules(surfaceKinds ?? SURFACE_KINDS),
       ].join('\n'),
 
       ...joinLines([
@@ -387,6 +477,108 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
     };
   },
 };
+
+/**
+ * The writer for a reader offered `kinds` (`receivableSurfaceKinds`). Only
+ * `SURFACE_KINDS`, and it is `turnPrompt` itself, name, schema and all.
+ * Otherwise a writer of its own name (so traces and the fake can tell them
+ * apart) whose schema offers the kinds and whose system prompt has their rules.
+ */
+export function turnPromptFor(kinds: readonly SurfaceKind[]): PromptSpec<TurnVars, TurnOutput> {
+  if (sameKinds(kinds, SURFACE_KINDS)) return turnPrompt;
+  if (sameKinds(kinds, MORE_SURFACE_KINDS)) return turnMoreSurfacesPrompt;
+  throw new Error(`No turn writer offers the surface kinds ${kinds.join(', ')}`);
+}
+
+const MORE_SURFACE_KINDS = [...SURFACE_KINDS, EMAIL_TYPE, BOARDING_PASS_TYPE] as const;
+
+/** With an email and a boarding pass (`MORE_SURFACES`). */
+export const turnMoreSurfacesPrompt: PromptSpec<TurnVars, TurnOutput> = {
+  name: 'turn.generate.more_surfaces',
+  stage: 'turn',
+  schema: turnOutputSchemaFor(MORE_SURFACE_KINDS),
+  render: (vars) => turnPrompt.render({ ...vars, surfaceKinds: MORE_SURFACE_KINDS }),
+};
+
+/**
+ * The texts' own rules, the same for every writer: from the cast, one message
+ * per notification, newest first.
+ */
+const TEXT_RULES = [
+  `  notifications — 1 to ${MAX_NOTIFICATIONS}, newest first. Each comes from a cast member other`,
+  '  than you, named by the id in brackets, and is written in their own voice and',
+  '  texting register. The texts are the beat; the narrative is your reaction.',
+  `- One notification is ONE message: no line breaks, and under ${MAX_NOTIFICATION_CHARS}`,
+  '  characters — the way a single text reads on a lock screen. Someone sending',
+  '  three thoughts sends three messages, so write three notifications, not one',
+  '  with three lines in it.',
+  `- Usually 1 or 2. Use ${MAX_NOTIFICATIONS} only when they are arriving in a burst, one`,
+  '  after another, because that is what a burst looks like and what it means.',
+];
+
+/**
+ * The system prompt's "Surfaces:" section. With only texts it is word for word
+ * what it was before an email or a boarding pass existed (`MORE_SURFACES` off,
+ * or an app that can't show them). With them, a beat arrives through the
+ * reader's phone or desk whenever it plausibly can, and a plain beat is for
+ * moments in person.
+ */
+function surfaceRules(kinds: readonly SurfaceKind[]): string[] {
+  const email = kinds.includes(EMAIL_TYPE);
+  const trip = kinds.includes(BOARDING_PASS_TYPE);
+  if (!email && !trip) {
+    return [
+      'Surfaces:',
+      '- When this beat is someone texting the reader right now, show it on their',
+      '  phone: set surfaceKind to imessage_notifications and write the texts as',
+      ...TEXT_RULES,
+      '- Otherwise set surfaceKind to none, clockTime and dateLabel to null, and leave',
+      '  notifications empty. Most beats are not texts — do not reach for a phone to',
+      '  make a scene feel modern.',
+    ];
+  }
+  return [
+    'Surfaces:',
+    "- The reader's life reaches them through their phone and their desk: texts on",
+    '  the phone, email on the laptop, tickets by the passport. Whenever this beat',
+    '  can plausibly arrive through one of them, it does: a text from someone, an',
+    '  email (school, work, a landlord, a friend writing more than a text holds), a',
+    '  boarding pass for a trip. A plain beat (surfaceKind none) is for moments in',
+    '  person: the reader is with someone, or somewhere, and it is happening there.',
+    '- Texts: when someone is texting the reader, set surfaceKind to',
+    '  imessage_notifications and write the texts as',
+    ...TEXT_RULES,
+    ...(email
+      ? [
+          '- Email: when it arrives as an email, set surfaceKind to email. If someone in',
+          '  the cast wrote it, emailFromCharacterId is their id in brackets and emailFrom',
+          '  is null. If a place sent it (a school office, a landlord, a job, an airline),',
+          '  emailFromCharacterId is null and emailFrom is that place as an inbox shows',
+          '  it, lowercase: "study abroad office". emailSubject is its subject line,',
+          `  emailBody the email in the sender's own voice, under ${EMAIL_BODY_CHARS} characters,`,
+          '  emailTimeLabel when it came, like "1:31 am", or null.',
+        ]
+      : []),
+    ...(trip
+      ? [
+          '- Boarding pass: when the beat is a trip coming up (a flight just booked, a',
+          '  ticket someone sent, the day of leaving), set surfaceKind to boarding_pass and',
+          '  fill every trip field: airport codes as 3 capital letters, cities lowercase,',
+          '  the date and boarding time as printed ("FRI 10/03", "9:40 PM"), gate, seat,',
+          '  flight ("BR 214"), and tripWhenLabel, how far off it is, or null.',
+        ]
+      : []),
+    '- An email or a boarding pass names no one outside the cast: no new people as',
+    '  sender, in the subject or in the body. A place is not a person; a made-up',
+    '  name for someone at it is. No real companies, schools or airlines by name.',
+    '- What is on a surface follows the same lines as the rest of the story, for a',
+    '  reader who may be 16: nothing sexual, no drinking or drugs as fun, and no',
+    '  email that asks for money, passwords or personal details.',
+    '- One surface per beat. Fill only its fields: every other surface field is',
+    '  null, and notifications is empty unless it is texts. With none, clockTime',
+    '  and dateLabel are null as well.',
+  ];
+}
 
 /**
  * What life state adds to a beat, in the user section just before "How they

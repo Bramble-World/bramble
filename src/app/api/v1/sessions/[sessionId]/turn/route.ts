@@ -9,7 +9,11 @@ import { advanceSession, type AdvanceDeps } from '@/lib/services/generation/turn
 import type { TurnWithChoices } from '@/lib/services/sessions/sessions.types';
 import { eventStream, wantsEventStream } from '@/lib/api/event-stream';
 import { TURN_DEADLINE_MS, withDeadline } from '@/lib/ai/deadline';
-import { clientShowsEndings, clientShowsPauses } from '@/lib/api/client-version';
+import {
+  clientShowsEndings,
+  clientShowsMoreSurfaces,
+  clientShowsPauses,
+} from '@/lib/api/client-version';
 import { lateRemembered, rememberedFor } from '@/lib/services/life/on-screen.service';
 
 type Params = { params: Promise<{ sessionId: string }> };
@@ -64,6 +68,8 @@ export const POST = withUser(async (user, request, { params }: Params) => {
           endings: clientShowsEndings(request),
           // Only an app that can show "hasn't replied yet" may be given a pause.
           pauses: clientShowsPauses(request),
+          // Only an app that can show an email and a boarding pass may be written one.
+          moreSurfaces: clientShowsMoreSurfaces(request),
           later: (work) => after(work),
           ...stream,
         }),
