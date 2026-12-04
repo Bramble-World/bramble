@@ -1,4 +1,5 @@
 import { db } from '@/index';
+import { env } from '@/env';
 import { NotFoundError, ReplyPendingError, ValidationError } from '@/lib/utils/errors';
 import { Generator, getGenerator } from '@/lib/ai';
 import { turnIsUsable, turnPrompt, type TurnOutput } from '@/lib/ai/prompts/turn.prompt';
@@ -88,6 +89,12 @@ export type GenerationDeps = {
    * refusal, which a request racing the clock could otherwise hit.
    */
   dueReply?: boolean;
+  /**
+   * Consequences only: their writes wait for this (the beat they were settled
+   * alongside being written), so a settle that starts with a beat never
+   * writes while the beat is being written.
+   */
+  writeAfter?: Promise<void>;
 };
 
 /**
@@ -99,6 +106,23 @@ export type GenerationDeps = {
 export type AdvanceDeps = GenerationDeps & {
   later?: (work: () => Promise<void>) => void;
 };
+
+export type SettleAlongsideRollout = 'admins' | 'on' | 'off';
+
+/**
+ * Whether this player's owed consequences are settled alongside the next beat
+ * rather than after it (`SETTLE_ALONGSIDE`). `isAdmin` is null when it isn't
+ * known without a read (a beat already open): then only `on` covers them, so
+ * deciding never costs the beat a query.
+ */
+export function settlesAlongside(
+  isAdmin: boolean | null,
+  rollout: SettleAlongsideRollout = env.SETTLE_ALONGSIDE
+): boolean {
+  if (rollout === 'off') return false;
+  if (rollout === 'on') return true;
+  return isAdmin === true;
+}
 
 /**
  * Presents the next beat of a session.
@@ -541,6 +565,10 @@ async function workOutConsequences(
     actorCharacterId: character(event.actorCharacterId),
   }));
 
+  // Settled alongside a beat: the model call ran with it; the writes wait
+  // until it is written (`advanceSession`).
+  await deps.writeAfter;
+
   let claimed = false;
   const settled = await db.transaction(async (tx) => {
     // The session's lock before anything else, as answering takes it first too:
@@ -791,9 +819,10 @@ export async function advanceSession(
   // For a guest the same placement holds the beat limit: past it, the answer is
   // SIGNUP_REQUIRED before anything is settled — the last beat's consequences
   // are written when the account plays on, not paid for on a guest's behalf now.
+  let isAdmin: boolean | null = null;
   if (!(await sessionReader.getOpenTurn(db, sessionId))) {
     if (!deps.dueReply) assertNoReplyPending(session);
-    await assertMayPlay(userId);
+    ({ isAdmin } = await assertMayPlay(userId));
   }
 
   // What a choice changed is worked out after the beat, never while the reader
@@ -804,26 +833,53 @@ export async function advanceSession(
   // still doing rather than pay for it again.
   const owed = await sessionReader.findTurnsOwedConsequences(db, sessionId);
 
+  // Its own deadline and no caller's signal: the request it rode in on may
+  // have been answered. It stops at the first turn that fails or that another
+  // request holds, as a later one can't be settled before it; the next call
+  // picks up from there. A failure counts against the budget and is logged,
+  // and never reaches the beat. `writeAfter`: its writes wait for this.
+  const settle = (writeAfter?: Promise<void>) => async () => {
+    for (const owedTurn of owed) {
+      const settled = await withDeadline(
+        (signal) =>
+          settleConsequences(userId, owedTurn.id, {
+            generator: deps.generator,
+            signal,
+            writeAfter,
+          }),
+        TURN_DEADLINE_MS
+      ).catch((error) => {
+        logLaterFailure(owedTurn.id, error);
+        return false;
+      });
+      if (!settled) return;
+    }
+  };
+
+  // Alongside the beat (`SETTLE_ALONGSIDE`): the settle's model call starts
+  // now, with the beat's, but nothing of it is written until the beat is
+  // (`writeAfter`), so the beat reads, locks and writes exactly what it did
+  // with the settle after it, and never waits on it. The beat is never awaited
+  // by it either: `later` keeps it alive past the response.
+  if (owed.length && settlesAlongside(isAdmin)) {
+    let beatDone!: () => void;
+    const beatWritten = new Promise<void>((resolve) => (beatDone = resolve));
+    const settling = settle(beatWritten)();
+    if (deps.later) deps.later(() => settling);
+    try {
+      return await generateTurn(userId, sessionId, { ...deps, waitStartedAt });
+    } finally {
+      // Written or failed: either way the settle may write now. A beat that
+      // failed leaves its choice settled, as the next call would have.
+      beatDone();
+      if (!deps.later) await settling;
+    }
+  }
+
   const turn = await generateTurn(userId, sessionId, { ...deps, waitStartedAt });
 
   if (owed.length) {
-    // Its own deadline and no caller's signal: the request it rode in on has
-    // been answered. It stops at the first turn that fails or that another
-    // request holds, as a later one can't be settled before it; the next call
-    // picks up from there. A failure counts against the budget and is logged.
-    const work = async () => {
-      for (const owedTurn of owed) {
-        const settled = await withDeadline(
-          (signal) =>
-            settleConsequences(userId, owedTurn.id, { generator: deps.generator, signal }),
-          TURN_DEADLINE_MS
-        ).catch((error) => {
-          logLaterFailure(owedTurn.id, error);
-          return false;
-        });
-        if (!settled) return;
-      }
-    };
+    const work = settle();
     if (deps.later) deps.later(work);
     else await work();
   }

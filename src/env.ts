@@ -208,6 +208,14 @@ export const env = createEnv({
      */
     RECAST: z.enum(['admins', 'on', 'off']).default('admins'),
     /**
+     * Who gets a choice's consequences worked out alongside the next beat
+     * rather than after it (src/lib/services/generation/turns.service.ts,
+     * `advanceSession`). `admins` (the default), `on` (everyone) or `off`, the
+     * kill switch: off, they are settled after the beat, exactly as before.
+     * The beat never waits for them either way.
+     */
+    SETTLE_ALONGSIDE: z.enum(['admins', 'on', 'off']).default('admins'),
+    /**
      * PostHog's private API, for deleting a person and their events when their
      * account is deleted. A personal API key with `person:write` on this one
      * project, and the project's numeric id. The private API lives on the app
@@ -269,6 +277,7 @@ export const env = createEnv({
     PAUSES_ROLLOUT: process.env.PAUSES_ROLLOUT,
     LIFE_STATE: process.env.LIFE_STATE,
     RECAST: process.env.RECAST,
+    SETTLE_ALONGSIDE: process.env.SETTLE_ALONGSIDE,
     POSTHOG_PERSONAL_API_KEY: process.env.POSTHOG_PERSONAL_API_KEY,
     POSTHOG_PROJECT_ID: process.env.POSTHOG_PROJECT_ID,
     POSTHOG_API_HOST: process.env.POSTHOG_API_HOST,

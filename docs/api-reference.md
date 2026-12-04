@@ -955,9 +955,11 @@ name in the story, not a person the reader has met, so it is not a `PersonView`.
 
 ### `POST /api/v1/sessions/{sessionId}/turn`
 
-The only paid endpoint. Writes the next beat, then works out what the reader's
-choices changed after the response (oldest first), so the reader waits for the
-beat alone.
+The only paid endpoint. Writes the next beat and works out what the reader's
+choices changed (oldest first) without the response waiting for it, so the
+reader waits for the beat alone. That work starts after the beat, or alongside
+it for readers `SETTLE_ALONGSIDE` covers; either way it is written after the
+beat and finishes after the response.
 
 No body. Returns `{ "turn": TurnView }` — the same shape nested in `SessionView`
 above. Narrative and choices arrive **together**, so you hold the decision screen

@@ -11,6 +11,7 @@ vi.mock('@/env', async (importOriginal) => {
   return { env: { ...actual.env, BRAMBLE_AI_MODE: 'fake' } };
 });
 
+const { env } = await import('@/env');
 const { db } = await import('@/index');
 const {
   characters,
@@ -130,6 +131,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
+  env.SETTLE_ALONGSIDE = 'admins';
   await db.delete(users).where(like(users.clerkId, `${CLERK}%`));
   fake.calls.length = 0;
   crossing = true;
@@ -260,5 +262,80 @@ describe('a crossing', () => {
     // The beat it became is still Sam's.
     const [still] = await db.select().from(storyTurns).where(eq(storyTurns.id, delivered.id));
     expect(still).toBeDefined();
+  });
+});
+
+/**
+ * With consequences settled alongside the next beat (`SETTLE_ALONGSIDE`), a
+ * side's crossings are still queued once each, after the beat they came with,
+ * and reach the other side once each, oldest first.
+ */
+describe('settled alongside the beat', () => {
+  it('queues each crossing once, in order, and the other side gets each once', async () => {
+    env.SETTLE_ALONGSIDE = 'on';
+    let told = 0;
+    fake.register(duetConsequencePrompt, () => ({
+      events: [
+        {
+          title: `Told them ${++told}`,
+          description: 'The reader told them the plan.',
+          stakes: null,
+          participantCharacterIds: [],
+          actorCharacterId: null,
+          partnerKnows: true,
+        },
+      ],
+      contextEntries: [],
+      relationshipStates: [],
+    }));
+    try {
+      const { maya, sam, mayaSession, samSession } = await pair();
+      let turn = await advanceSession(maya, mayaSession!, { generator: fake });
+      for (let choice = 0; choice < 3; choice++) {
+        await commitChoice(maya, turn.id, turn.choices[0].id);
+        turn = await advanceSession(maya, mayaSession!, { generator: fake });
+      }
+      const queued = (await crossingsTo(sam)).map((c) => c.title);
+      expect(new Set(queued).size).toBe(queued.length);
+      expect(queued).toHaveLength(3);
+
+      // Sam plays on: each beat opens with the oldest crossing still queued.
+      const delivered: string[] = [];
+      let samTurn = await advanceSession(sam, samSession!, { generator: fake });
+      for (let beat = 0; beat < 4; beat++) {
+        await commitChoice(sam, samTurn.id, samTurn.choices[0].id);
+        samTurn = await advanceSession(sam, samSession!, { generator: fake });
+        if (samTurn.isEnding) break;
+      }
+      const rows = (await crossingsTo(sam)).filter((c) => c.status === 'delivered');
+      const order = new Map(
+        (await db.select().from(storyTurns).where(eq(storyTurns.sessionId, samSession!))).map(
+          (t) => [t.id, t.turnOrder]
+        )
+      );
+      rows.sort((a, b) => order.get(a.deliveredTurnId!)! - order.get(b.deliveredTurnId!)!);
+      delivered.push(...rows.map((c) => c.title));
+      const byTitle = [...queued].sort();
+      expect(delivered.length).toBeGreaterThan(0);
+      // Never twice, and in the order they were queued.
+      expect(new Set(delivered).size).toBe(delivered.length);
+      expect(delivered).toStrictEqual(byTitle.slice(0, delivered.length));
+    } finally {
+      fake.register(duetConsequencePrompt, (args) => ({
+        events: [
+          {
+            title: 'Told them',
+            description: 'The reader told them the plan.',
+            stakes: null,
+            participantCharacterIds: [],
+            actorCharacterId: null,
+            partnerKnows: crossing,
+          },
+        ],
+        contextEntries: [],
+        relationshipStates: [],
+        ...(args ? {} : {}),
+      }));
+    }
   });
 });
