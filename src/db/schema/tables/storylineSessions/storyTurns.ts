@@ -122,6 +122,13 @@ export const storyTurns = pgTable(
      */
     replyLater: text('reply_later'),
 
+    /**
+     * When "{name} will remember that" for this answered turn's choice was
+     * sent on the beat's stream, after `done` (life state, unit 3). Null when
+     * it never was. A choice told there is never told again with a later beat.
+     */
+    rememberedToldAt: timestamp('remembered_told_at', { withTimezone: true }),
+
     ...timestamps,
   },
   (table) => [

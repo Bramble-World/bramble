@@ -21,7 +21,17 @@ export function wantsEventStream(request: Request): boolean {
  */
 export async function eventStream<T>(
   work: (stream: EventSender) => Promise<T>,
-  finish: (result: T) => Promise<Record<string, unknown>>
+  finish: (result: T) => Promise<Record<string, unknown>>,
+  /**
+   * Runs after `done` is sent, before the stream closes: more events the
+   * beat can do without (`remembered`). `done` never waits for it; it must
+   * never throw, and should stop when `isClosed` says the client has gone.
+   */
+  afterDone?: (
+    result: T,
+    body: Record<string, unknown>,
+    stream: EventSender & { isClosed: () => boolean }
+  ) => Promise<void>
 ): Promise<Response> {
   const encoder = new TextEncoder();
   let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
@@ -76,7 +86,16 @@ export async function eventStream<T>(
   }
 
   void running
-    .then(async (result) => send('done', await finish(result)))
+    .then(async (result) => {
+      const body = await finish(result);
+      send('done', body);
+      if (!afterDone) return;
+      try {
+        await afterDone(result, body, { send, isClosed: () => closed });
+      } catch {
+        // Best effort: the beat is already out.
+      }
+    })
     .catch(async (error: unknown) => {
       const response = handleError(error);
       send('error', { status: response.status, ...(await response.json()) });

@@ -52,7 +52,7 @@ export const POST = withUser(async (user, request, { params }: Params) => {
 
   return json(
     {
-      session: await sessionResponse(user.id, session.id),
+      session: await sessionResponse(user, session.id),
     },
     { status: 201 }
   );

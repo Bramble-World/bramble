@@ -375,6 +375,11 @@ describe('nothing internal escapes any view', () => {
     'narrativeOrder',
     'triggeredByTurnId',
     'orderIndex',
+    // Life state: only the bar's cells and a few words are ever shown.
+    'closeness',
+    'trust',
+    'tension',
+    'facts',
   ];
 
   const everyView = () => [
@@ -397,6 +402,9 @@ describe('nothing internal escapes any view', () => {
       turn,
       history: [],
     }),
+    storylineDetailView(storyline, [person], new Map([['p1', standing]])),
+    personDetailView({ person, relationshipType: 'your ex', arcs: [], standing }),
+    turnView(turn, [remembered]),
   ];
 
   it.each(FORBIDDEN)('never serialises %s', (key) => {
@@ -411,6 +419,57 @@ describe('nothing internal escapes any view', () => {
     ['a voice sample', 'i really did think you knew'],
   ])('never serialises %s', (_label, content) => {
     expect(JSON.stringify(everyView())).not.toContain(content);
+  });
+});
+
+const standing = {
+  cells: 7,
+  line: 'warming to you again',
+  remembers: 'you came to the party',
+  moved: 'closer' as const,
+};
+const remembered = {
+  person: { id: 'p1', name: 'Maya', isSelf: false },
+  memory: 'you told her the truth',
+  turnId: 't0',
+  moved: 'further' as const,
+};
+
+describe('standing on screen', () => {
+  it('puts the bar and its words on a cast member, and nothing on the rest', () => {
+    const view = storylineDetailView(
+      storyline,
+      [person, { ...person, id: 'p2', name: 'Jordan' }],
+      new Map([['p1', standing]])
+    );
+    expect(view.cast).toStrictEqual([
+      { id: 'p1', name: 'Maya', isSelf: false, standing },
+      { id: 'p2', name: 'Jordan', isSelf: false },
+    ]);
+  });
+
+  it('puts it on a person only when there is one', () => {
+    const base = { person, relationshipType: 'your ex', arcs: [] };
+    expect(personDetailView({ ...base, standing }).standing).toStrictEqual(standing);
+    expect(personDetailView({ ...base, standing: null })).not.toHaveProperty('standing');
+    expect(personDetailView(base)).not.toHaveProperty('standing');
+  });
+
+  it('carries who will remember on the beat shown, and nothing when not given', () => {
+    expect(turnView(turn, [remembered]).remembered).toStrictEqual([remembered]);
+    expect(turnView(turn, []).remembered).toStrictEqual([]);
+    expect(turnView(turn)).not.toHaveProperty('remembered');
+    const session = sessionView({
+      id: 'sess1',
+      storylineId: 's1',
+      state: 'awaiting_answer',
+      turnsAnswered: 1,
+      turn,
+      history: [{ ...turn, id: 't0', selectedChoiceId: 'c1' }],
+      remembered: [remembered],
+    });
+    expect(session.turn?.remembered).toStrictEqual([remembered]);
+    expect(session.history[0].turn).not.toHaveProperty('remembered');
   });
 });
 
