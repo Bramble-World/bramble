@@ -20,6 +20,8 @@ import * as sessions from '../sessions/sessions.service';
 import * as sessionWriter from '../sessions/sessions.writer';
 import { Executor } from '../executor';
 import { linkDuetSide, partnerNameFor } from '../duets/duets.service';
+import * as userReader from '../users/users.reader';
+import { startsEpisodic } from '../generation/episodes';
 import { fitScore, matchByName, RECAST_WAIT_MS } from '@/lib/life/recast';
 import {
   anotherReadyRecast,
@@ -444,7 +446,10 @@ export async function startNextStory(
   const session = await sessions.getSession(userId, sessionId);
   if (!session.endedAt) throw new ConflictError('This story has not ended');
 
-  const offered = await offeredAfter(userId, sessionId, { waitForOwn: false });
+  const [offered, isAdmin] = await Promise.all([
+    offeredAfter(userId, sessionId, { waitForOwn: false }),
+    userReader.isAdmin(userId),
+  ]);
 
   const started = await db.transaction(async (tx) => {
     // Locks the ended session, so two requests cannot both find no next session.
@@ -454,7 +459,7 @@ export async function startNextStory(
       .where(eq(storylineSessions.id, sessionId))
       .for('update');
     if (locked?.nextSessionId) {
-      return { sessionId: locked.nextSessionId, origin: null, recast: false };
+      return { sessionId: locked.nextSessionId, origin: null, recast: false, episodic: false };
     }
 
     if (!offered) throw new NotFoundError('Next story', sessionId);
@@ -471,14 +476,15 @@ export async function startNextStory(
       (template.origin === 'chatgpt' && (await recastsFor(userId))
         ? matchByName(template.content.cast, await matchablePeople(tx, userId))
         : undefined);
+    // Told in episodes if `EPISODES` covers the reader now; kept on the
+    // playthrough, so the switch never changes it mid-way (story-phase.ts).
+    const episodic = startsEpisodic(template.origin, isAdmin);
     const copied = await copyTemplate(
       tx,
       userId,
       template.id,
       recast?.content ?? template.content,
-      {
-        reuse,
-      }
+      { reuse, episodic }
     );
     if (recast) await markRecastUsed(tx, recast.id);
     // Their side of a story for two: say which storyline and character is whose.
@@ -490,14 +496,19 @@ export async function startNextStory(
       .update(storylineSessions)
       .set({ nextSessionId: next })
       .where(eq(storylineSessions.id, sessionId));
-    return { sessionId: next, origin: template.origin, recast: recast !== null };
+    return { sessionId: next, origin: template.origin, recast: recast !== null, episodic };
   });
 
   // Only when this call started it: a retry returning the same story is not a second start.
   if (started.origin) {
     await track(userId, {
       name: 'next_story_started',
-      properties: { origin: started.origin, how, recast: started.recast },
+      properties: {
+        origin: started.origin,
+        how,
+        recast: started.recast,
+        episodic: started.episodic,
+      },
     });
   }
   return { sessionId: started.sessionId };
@@ -527,7 +538,7 @@ async function copyTemplate(
   userId: string,
   templateId: string,
   template: StoryTemplate,
-  { reuse }: { reuse?: (string | null)[] } = {}
+  { reuse, episodic = false }: { reuse?: (string | null)[]; episodic?: boolean } = {}
 ): Promise<{ sessionId: string; storylineId: string; castCharacterIds: string[] }> {
   const self =
     (
@@ -671,7 +682,9 @@ async function copyTemplate(
     );
   }
 
-  const session = await sessionWriter.insertSession(tx, userId, storyline.id, last.id);
+  const session = await sessionWriter.insertSession(tx, userId, storyline.id, last.id, {
+    episodic,
+  });
   await sessionWriter.raisePlayheadTo(tx, session.id, last.narrativeOrder);
   return { sessionId: session.id, storylineId: storyline.id, castCharacterIds: castIds };
 }

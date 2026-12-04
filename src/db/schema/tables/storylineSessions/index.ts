@@ -1,4 +1,5 @@
 import {
+  boolean,
   index,
   integer,
   jsonb,
@@ -149,6 +150,15 @@ export const storylineSessions = pgTable(
      */
     replyDueAt: timestamp('reply_due_at', { withTimezone: true }),
     replyDueKind: text('reply_due_kind'),
+
+    /**
+     * This playthrough is told in episodes (story-phase.ts): four of about five
+     * beats, with a break between them. Decided once, when it starts (a pool
+     * or ChatGPT story, while `EPISODES` covers the player), so flipping the
+     * switch never changes a story mid-way. False for every playthrough
+     * started before episodes existed.
+     */
+    episodic: boolean().notNull().default(false),
 
     ...timestamps,
   },

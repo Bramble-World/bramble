@@ -48,6 +48,8 @@ const EVERY_EVENT: AnalyticsEvent[] = [
   { name: 'signup_completed', properties: { method: 'passkey', merged: true } },
   { name: 'push_sent', properties: { kind: 'battery_back' } },
   { name: 'story_ended', properties: { turns: 19, phase: 'closing', origin: 'none' } },
+  { name: 'episode_ended', properties: { episode: 2, of: 4, beats: 5, origin: 'reborn' } },
+  { name: 'episode_started', properties: { episode: 3, how: 'countdown', origin: 'chatgpt' } },
 ];
 
 describe('what a property may be', () => {

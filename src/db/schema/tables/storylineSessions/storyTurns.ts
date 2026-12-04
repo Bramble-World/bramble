@@ -11,7 +11,7 @@ import {
 import { storylineSessions } from '../storylineSessions';
 import { turnChoices } from './turnChoices';
 import { timestamps } from '../../../util/timestamps';
-import { integer, timestamp } from 'drizzle-orm/pg-core';
+import { integer, smallint, timestamp } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm/sql/sql';
 
 export const storyTurns = pgTable(
@@ -128,6 +128,19 @@ export const storyTurns = pgTable(
      * it never was. A choice told there is never told again with a later beat.
      */
     rememberedToldAt: timestamp('remembered_told_at', { withTimezone: true }),
+    /**
+     * In an episodic playthrough (`storyline_sessions.episodic`), the episode
+     * this beat is in, 1–4. Null in every other playthrough.
+     */
+    episode: smallint(),
+    /**
+     * This beat ends its episode: once it's answered, the app shows the break
+     * ("end of episode 2") before the next one. Never on an ending, which ends
+     * the last episode with the story.
+     */
+    endsEpisode: boolean('ends_episode').notNull().default(false),
+    /** The hook it ends on, one short lowercase line, for the break. Null when none was written. */
+    episodeHook: text('episode_hook'),
 
     ...timestamps,
   },
@@ -135,6 +148,10 @@ export const storyTurns = pgTable(
     index('idx_story_turns_session').on(table.sessionId),
     index('idx_story_turns_session_order').on(table.sessionId, table.turnOrder),
     index('idx_story_turns_selected_choice').on(table.selectedChoiceId),
+    check(
+      'chk_story_turns_ends_episode',
+      sql`NOT ${table.endsEpisode} OR (${table.episode} IS NOT NULL AND NOT ${table.isEnding})`
+    ),
     check(
       'chk_story_turns_reply_later',
       sql`${table.replyLater} IS NULL OR ${table.replyLater} IN ('soon', 'tonight', 'tomorrow')`
