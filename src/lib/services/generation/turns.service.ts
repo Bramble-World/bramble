@@ -95,6 +95,12 @@ export type GenerationDeps = {
    * writes while the beat is being written.
    */
   writeAfter?: Promise<void>;
+  /**
+   * The beat's model call is about to be made: every refusal and early return
+   * (an open turn, an ending, no battery, the guest wall, a reply not yet due)
+   * is behind it. `advanceSession` starts a settle alongside here.
+   */
+  onGenerating?: () => void;
 };
 
 /**
@@ -261,6 +267,8 @@ export async function generateTurn(
     });
   };
 
+  // Everything that could refuse or return early has: the model is asked now.
+  deps.onGenerating?.();
   let { value, meta } = await runOnceMore(write, deps.signal);
   if (!turnIsUsable(value, phase)) {
     ({ value, meta } = await write());
@@ -565,8 +573,9 @@ async function workOutConsequences(
     actorCharacterId: character(event.actorCharacterId),
   }));
 
-  // Settled alongside a beat: the model call ran with it; the writes wait
-  // until it is written (`advanceSession`).
+  // Settled alongside a beat: the model call ran with it; the timeline writes
+  // wait until it is written (`advanceSession`). The lease (90 s) covers the
+  // wait: the beat is capped at 60 s, and this settle started within it.
   await deps.writeAfter;
 
   let claimed = false;
@@ -825,9 +834,10 @@ export async function advanceSession(
     ({ isAdmin } = await assertMayPlay(userId));
   }
 
-  // What a choice changed is worked out after the beat, never while the reader
-  // waits for it: the beat is written from the playthrough, which already holds
-  // every choice, so canon only trails it. Oldest first, as each one's beats are
+  // What a choice changed is never worked out while the reader waits for it:
+  // after the beat, or alongside it (`SETTLE_ALONGSIDE`). The beat is written
+  // from the playthrough, which already holds every choice, so canon only
+  // trails it. Oldest first, as each one's beats are
   // canon for the next. A reader who answers before the last settle finishes
   // finds it still owed; the lease makes this request skip what that one is
   // still doing rather than pay for it again.
@@ -856,24 +866,44 @@ export async function advanceSession(
     }
   };
 
-  // Alongside the beat (`SETTLE_ALONGSIDE`): the settle's model call starts
-  // now, with the beat's, but nothing of it is written until the beat is
+  // Alongside the beat (`SETTLE_ALONGSIDE`): the settle starts once the beat's
+  // model call is being made (`onGenerating`), so its reads overlap only the
+  // model's wait, never the beat's own reads, and every refusal has already
+  // happened. Its timeline writes wait until the beat is written
   // (`writeAfter`), so the beat reads, locks and writes exactly what it did
-  // with the settle after it, and never waits on it. The beat is never awaited
-  // by it either: `later` keeps it alive past the response.
+  // with the settle after it, and never waits on it. `later` keeps it alive
+  // past the response. A beat returned without a model call (one already
+  // open, an ending) settles after it, as before.
   if (owed.length && settlesAlongside(isAdmin)) {
     let beatDone!: () => void;
     const beatWritten = new Promise<void>((resolve) => (beatDone = resolve));
-    const settling = settle(beatWritten)();
-    if (deps.later) deps.later(() => settling);
+    let settling: Promise<void> | null = null;
+    const startSettling = () => {
+      if (settling) return;
+      settling = settle(beatWritten)();
+      const running = settling;
+      if (deps.later) deps.later(() => running);
+    };
+    let turn: TurnWithChoices;
     try {
-      return await generateTurn(userId, sessionId, { ...deps, waitStartedAt });
+      turn = await generateTurn(userId, sessionId, {
+        ...deps,
+        waitStartedAt,
+        onGenerating: startSettling,
+      });
     } finally {
-      // Written or failed: either way the settle may write now. A beat that
-      // failed leaves its choice settled, as the next call would have.
+      // Written or failed after the model was asked: the settle may write now.
+      // A beat that failed there leaves its choice settled, as the next call
+      // would have. Refused before it: nothing was started.
       beatDone();
-      if (!deps.later) await settling;
+      if (settling && !deps.later) await settling;
     }
+    if (!settling) {
+      const work = settle();
+      if (deps.later) deps.later(work);
+      else await work();
+    }
+    return turn;
   }
 
   const turn = await generateTurn(userId, sessionId, { ...deps, waitStartedAt });

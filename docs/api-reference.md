@@ -958,8 +958,8 @@ name in the story, not a person the reader has met, so it is not a `PersonView`.
 The only paid endpoint. Writes the next beat and works out what the reader's
 choices changed (oldest first) without the response waiting for it, so the
 reader waits for the beat alone. That work starts after the beat, or alongside
-it for readers `SETTLE_ALONGSIDE` covers; either way it is written after the
-beat and finishes after the response.
+its model call for readers `SETTLE_ALONGSIDE` covers; either way it is written
+after the beat, and the response never waits for it.
 
 No body. Returns `{ "turn": TurnView }` — the same shape nested in `SessionView`
 above. Narrative and choices arrive **together**, so you hold the decision screen

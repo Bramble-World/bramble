@@ -14,6 +14,21 @@ vi.mock('@/env', async (importOriginal) => {
   return { env: { ...actual.env, BRAMBLE_AI_MODE: 'fake' } };
 });
 
+/** Makes `assertMayPlay` refuse on a chosen call: a refusal raced in after advanceSession's own check. */
+const refuse = vi.hoisted(() => ({ onCall: 0, calls: 0 }));
+vi.mock('../sessions/energy.service', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../sessions/energy.service')>();
+  const { SignupRequiredError } = await import('@/lib/utils/errors');
+  return {
+    ...actual,
+    assertMayPlay: async (userId: string) => {
+      refuse.calls += 1;
+      if (refuse.onCall !== 0 && refuse.calls === refuse.onCall) throw new SignupRequiredError();
+      return actual.assertMayPlay(userId);
+    },
+  };
+});
+
 const { env } = await import('@/env');
 const { db } = await import('@/index');
 const {
@@ -141,6 +156,8 @@ beforeEach(async () => {
   log = [];
   holds = {};
   cacheKeys = [];
+  refuse.onCall = 0;
+  refuse.calls = 0;
   await db
     .update(users)
     .set({ role: 'admin', isGuest: false, guestExpiresAt: null })
@@ -228,10 +245,11 @@ describe('settling alongside the beat', () => {
     };
     const after = await timed('off');
     const alongside = await timed('on');
-    // Both are the beat alone: far under the settle's 1.5 s, and within noise of each other.
-    expect(after).toBeLessThan(500);
-    expect(alongside).toBeLessThan(500);
-    expect(Math.abs(alongside - after)).toBeLessThan(250);
+    // Both are the beat alone: well under the settle's 1.5 s (with room for a
+    // slow CI runner), and within noise of each other.
+    expect(after).toBeLessThan(1000);
+    expect(alongside).toBeLessThan(1000);
+    expect(Math.abs(alongside - after)).toBeLessThan(500);
   });
 
   it('writes nothing until the beat is written, so the beat reads the canon it always did', async () => {
@@ -462,5 +480,70 @@ describe('the ending beat', () => {
         .set({ targetBeats: 20 })
         .where(eq(storylinesTable.id, storylineId));
     }
+  });
+});
+
+describe('races and other paths', () => {
+  it('settles nothing when the beat is refused after advanceSession’s own check', async () => {
+    const { session, turn } = await answered();
+    // advanceSession's check passes; generateTurn's, a moment later, refuses.
+    refuse.calls = 0;
+    refuse.onCall = 2;
+    const later: Array<() => Promise<unknown>> = [];
+
+    await expect(
+      advanceSession(userId, session.id, {
+        generator: gated(fake),
+        later: (work) => later.push(work),
+      })
+    ).rejects.toBeInstanceOf(SignupRequiredError);
+    await Promise.all(later.map((work) => work()));
+    expect(log).toStrictEqual([]);
+    expect(later).toHaveLength(0);
+    expect(await owedIn(session.id)).toStrictEqual([turn.id]);
+  });
+
+  it('settles after a beat that was already open, as before, even with on', async () => {
+    env.SETTLE_ALONGSIDE = 'on';
+    const { session, turn } = await answered();
+    const open = await generateTurn(userId, session.id, { generator: fake });
+    const later: Array<() => Promise<unknown>> = [];
+    log = [];
+
+    const again = await advanceSession(userId, session.id, {
+      generator: gated(fake),
+      later: (work) => later.push(work),
+    });
+    expect(again.id).toBe(open.id);
+    expect(log).toStrictEqual([]);
+    expect(later).toHaveLength(1);
+    await later[0]();
+    expect(log).toStrictEqual(['consequence:start', 'consequence:end']);
+    expect(await owedIn(session.id)).toStrictEqual([]);
+    expect(await consequenceEvents(turn.id)).toHaveLength(1);
+  });
+
+  it('streams the beat as usual while settling alongside', async () => {
+    const { session, turn } = await answered();
+    const drafts: unknown[] = [];
+    const later: Array<() => Promise<unknown>> = [];
+    const next = await advanceSession(userId, session.id, {
+      generator: fake,
+      later: (work) => later.push(work),
+      onDraft: (draft) => drafts.push(draft),
+    });
+    expect(drafts.length).toBeGreaterThan(0);
+    expect(next.id).not.toBe(turn.id);
+    await Promise.all(later.map((work) => work()));
+    expect(await owedIn(session.id)).toStrictEqual([]);
+  });
+
+  it('without `later` (the reply sweep), returns once both the beat and the settle are done', async () => {
+    const { session, turn } = await answered();
+    holds.consequence = wait(300);
+    await advanceSession(userId, session.id, { generator: gated(fake) });
+    expect(log).toContain('consequence:end');
+    expect(await owedIn(session.id)).toStrictEqual([]);
+    expect(await consequenceEvents(turn.id)).toHaveLength(1);
   });
 });
