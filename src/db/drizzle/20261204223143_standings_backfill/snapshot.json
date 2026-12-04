@@ -1,9 +1,9 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "0968662d-f288-4c10-a9b2-de24e3f0b795",
+  "id": "4a1c542f-ea33-4544-b982-c278e41eec7a",
   "prevIds": [
-    "b2a56867-954e-42b2-8730-1d682bcc85d5"
+    "b71c1701-e5c2-421b-a364-f8638474ab03"
   ],
   "ddl": [
     {
@@ -3635,6 +3635,19 @@
       "generated": null,
       "identity": null,
       "name": "reply_later",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "story_turns"
+    },
+    {
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "remembered_told_at",
       "entityType": "columns",
       "schema": "public",
       "table": "story_turns"

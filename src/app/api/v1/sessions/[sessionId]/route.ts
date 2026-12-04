@@ -25,6 +25,6 @@ export const GET = withUser(async (user, _request, { params }: Params) => {
   return json({
     // Null for a guest, who has beats rather than energy. See readerEnergy.
     energy: await readerEnergy(user),
-    session: await sessionResponse(user.id, sessionId),
+    session: await sessionResponse(user, sessionId),
   });
 });

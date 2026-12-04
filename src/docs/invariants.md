@@ -284,6 +284,12 @@ playhead, and never any other story. It never touches a standing the live
 consequence step has changed (checked again under the row's lock), writes only
 the player's own people, and writes everything for a story in one transaction
 with the mark that it ran, so a failure leaves nothing.
+What the player is shown of it (`standing`, `remembered`;
+`src/lib/services/life/on-screen.service.ts`) is closeness as a 10-cell bar, the
+`line` and the `memory`, only for people met in their current story, and only
+words that name nobody they haven't met. Trust, tension, the 0–100 numbers and
+facts never reach a response (the views test forbids the keys). A failure
+reading it is logged and the field left off, so it never costs a response.
 
 **A cast judgment never costs a story anything.** Cast tiers
 (`persons.cast_tier`) are judged after a story has ended and its ending is
@@ -294,6 +300,14 @@ columns, never the ending, the timeline or a turn. A failure is logged as
 `cast_judge_failed` (ids and codes only), counted against `CAST_MAX_ATTEMPTS`
 and dropped. A tier is never lowered by a judgment; only the main cast's cap
 (`MAIN_CAST_MAX`) moves someone down, to supporting.
+
+**Who's in your life shows only what the player has lived.** `GET
+/api/v1/people` (`your-people.service.ts`) lists only the player's own people
+(`persons.user_id`), only those met in one of their playthroughs, and only words
+that name nobody in any of their stories they haven't met. Cast tiers become
+`yourPeople` and `aroundYou`; extras and the tier names never reach the client,
+and neither do trust, tension, the 0–100 numbers or facts. A failure reading it
+is logged as `life_screen_failed` (code only) and returns `life: null`.
 
 **A recast never costs a player their next story.** Recasting the next story
 with the player's own people (`story_recasts`, `src/lib/services/life/recast.service.ts`)

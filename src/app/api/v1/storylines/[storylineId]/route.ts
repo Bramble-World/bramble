@@ -6,6 +6,7 @@ import * as storylines from '@/lib/services/storylines/storylines.service';
 import * as persons from '@/lib/services/persons/persons.service';
 import * as sessions from '@/lib/services/sessions/sessions.service';
 import * as timelineReader from '@/lib/services/timeline/timeline.reader';
+import { castStandings } from '@/lib/services/life/on-screen.service';
 
 type Params = { params: Promise<{ storylineId: string }> };
 
@@ -19,6 +20,10 @@ type Params = { params: Promise<{ storylineId: string }> };
  *
  * `setting` carries the premise. `arcSummary` is never returned; it describes
  * the whole arc.
+ *
+ * In the reader's current story, each person met carries `standing`: how they
+ * see the reader, as a 10-cell bar and a few words (life state). Never their
+ * facts or the scales behind the bar.
  */
 export const GET = withUser(async (user, _request, { params }: Params) => {
   const storylineId = uuidParam((await params).storylineId, 'storylineId');
@@ -34,7 +39,13 @@ export const GET = withUser(async (user, _request, { params }: Params) => {
     sessions.currentSession(user.id, storylineId),
   ]);
 
-  const met = await timelineReader.charactersMetUpTo(storylineId, session?.playheadOrder ?? 0);
+  const [met, standings] = await Promise.all([
+    timelineReader.charactersMetUpTo(storylineId, session?.playheadOrder ?? 0),
+    // How each person met sees the reader, when this playthrough is the one
+    // they're in now; empty otherwise, or for a reader not shown standings.
+    // Never throws.
+    castStandings(user, session?.id ?? null),
+  ]);
 
   const metPeople = await Promise.all(
     cast
@@ -42,5 +53,5 @@ export const GET = withUser(async (user, _request, { params }: Params) => {
       .map((character) => persons.getPerson(user.id, character.personId))
   );
 
-  return json({ storyline: storylineDetailView(storyline, metPeople) });
+  return json({ storyline: storylineDetailView(storyline, metPeople, standings) });
 });

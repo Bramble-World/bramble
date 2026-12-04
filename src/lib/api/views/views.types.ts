@@ -99,6 +99,52 @@ export type PersonDetailView = {
   /** The structural fact only — "Roommates", "oldest friend". Null when unrecorded. */
   relationshipType: string | null;
   arcs: ArcView[];
+  /** How they see the reader. Only someone met in the current story; absent otherwise. */
+  standing?: PersonStandingView;
+};
+
+/**
+ * How a person sees the reader, as the screen shows it (life state, unit 3).
+ *
+ * Closeness only, and only as a 10-cell bar: trust, tension, the 0–100 scales
+ * and what a person knows are never returned. Only for people met in the
+ * reader's current story, and only for readers `STANDING_ON_SCREEN` covers;
+ * absent otherwise.
+ */
+export type PersonStandingView = {
+  /** 0–10 cells of the bar. Before any choice, where the relationship starts. */
+  cells: number;
+  /** Where they stand, in a few words. Null before one is written: show the relationship. */
+  line: string | null;
+  /** The one thing they'd bring up about the reader. Null until there is one. */
+  remembers: string | null;
+  /**
+   * Which way closeness last moved: the latest recorded change for them in
+   * this story. Null before any change, or when that change left closeness alone.
+   */
+  moved: 'closer' | 'further' | null;
+};
+
+/** A person in a storyline's cast: who they are, and how they see the reader. */
+export type CastMemberView = PersonView & {
+  /** Only in the reader's current story, for people met in it. See `PersonStandingView`. */
+  standing?: PersonStandingView;
+};
+
+/**
+ * Someone who will remember a decision the reader made ("maya will remember
+ * that"). At most one per beat; arrives with the first beat written after that
+ * decision's consequences settled, normally the beat after the one it led to.
+ */
+export type RememberedView = {
+  /** Always someone met in this story, never the reader. */
+  person: PersonView;
+  /** What they'll remember, in a few words, or null when the decision gave them no new memory to show. */
+  memory: string | null;
+  /** The answered turn whose choice they'll remember (in `history`). */
+  turnId: string;
+  /** Which way that choice moved how close they are, or null when it didn't. */
+  moved: 'closer' | 'further' | null;
 };
 
 export type StorylineDetailView = {
@@ -108,7 +154,7 @@ export type StorylineDetailView = {
   tone: string | null;
   startable: boolean;
   /** Only people the reader has met. */
-  cast: PersonView[];
+  cast: CastMemberView[];
 };
 
 export type ChoiceView = {
@@ -163,6 +209,12 @@ export type TurnView = {
    * new ones are added without a version bump.
    */
   surfaces: SurfaceView[];
+  /**
+   * 0–1 people who will remember an earlier decision. Only on the beat being
+   * shown (the open turn or ending of `POST .../turn` and `GET /sessions/{id}`),
+   * for readers `STANDING_ON_SCREEN` covers; absent otherwise and in `history`.
+   */
+  remembered?: RememberedView[];
 };
 
 /**
@@ -379,4 +431,40 @@ export type SessionView = {
    * nothing.
    */
   history: AnsweredTurnView[];
+};
+
+/**
+ * "who's in your life?" (`GET /api/v1/people`, life state unit 5): everyone
+ * the reader has met across all their stories, in two sections. Null when the
+ * reader isn't shown it (a guest, or the switches don't cover them).
+ *
+ * The sections are named for what they mean to the reader, never for the cast
+ * tiers behind them: no response says "main", "supporting", "extra", "cast"
+ * or "tier". Extras are never listed.
+ */
+export type LifeView = {
+  /** The people who matter most across the reader's stories: at most 5, most recently seen first. */
+  yourPeople: LifePersonView[];
+  /** The others who keep turning up: most recently seen first, at most 30. */
+  aroundYou: LifePersonView[];
+};
+
+/** Someone the reader has met, as "who's in your life?" lists them. */
+export type LifePersonView = {
+  /** Never the reader. */
+  person: PersonView;
+  /** What they are to the reader ("ex", "oldest friend"). Null when unrecorded. */
+  relationshipType: string | null;
+  /**
+   * The title of the latest story the reader met them in (the most recently
+   * played playthrough that has reached them). Their texts stay with that story
+   * and aren't returned here.
+   */
+  lastSeenIn: string;
+  /**
+   * How they see the reader, across all their stories: the same shape as a
+   * cast member's `standing`, except that `moved` is which way the latest
+   * change in any story moved them.
+   */
+  standing: PersonStandingView;
 };

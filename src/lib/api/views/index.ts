@@ -28,8 +28,15 @@ import type {
   NextStatusView,
   EndingStatusView,
   EndingView,
+  PersonStandingView,
+  RememberedView,
+  CastMemberView,
+  LifePersonView,
+  LifeView,
 } from './views.types';
 import type { StoredEnding } from '@/lib/endings/ending';
+import type { Remembered, StandingOnScreen } from '@/lib/life/on-screen';
+import type { LifePerson, PeopleInYourLife } from '@/lib/life/your-people';
 
 /**
  * Pure functions from domain types to wire types.
@@ -97,8 +104,8 @@ export function beatDraftView(draft: BeatDraft): BeatDraftView {
   };
 }
 
-export function turnView(turn: TurnWithChoices): TurnView {
-  return {
+export function turnView(turn: TurnWithChoices, remembered?: Remembered[]): TurnView {
+  const view: TurnView = {
     id: turn.id,
     headline: turn.headline,
     narrative: turn.narrativeContent,
@@ -106,9 +113,37 @@ export function turnView(turn: TurnWithChoices): TurnView {
     choices: turn.choices.map(choiceView),
     surfaces: turn.surfaces.map(surfaceView),
   };
+  // Only on the beat being shown, and only when the reader is covered: absent
+  // is "not shown", `[]` is "nobody this beat".
+  if (remembered) view.remembered = remembered.map(rememberedView);
+  return view;
   // No selectedChoiceId or respondedAt: an open turn has neither by definition,
   // and including them would invite null-branching on the client for a state
   // that cannot occur.
+}
+
+/** How a person sees the reader: the bar's cells and words, never the scales behind them. */
+export function standingView(standing: StandingOnScreen): PersonStandingView {
+  return {
+    cells: standing.cells,
+    line: standing.line,
+    remembers: standing.remembers,
+    moved: standing.moved,
+  };
+}
+
+export function rememberedView(remembered: Remembered): RememberedView {
+  return {
+    person: {
+      id: remembered.person.id,
+      name: remembered.person.name,
+      isSelf: remembered.person.isSelf,
+    },
+    memory: remembered.memory,
+    turnId: remembered.turnId,
+    moved: remembered.moved,
+  };
+  // A direction, never a delta: the note is which way, not by how much.
 }
 
 export function arcView(
@@ -133,7 +168,8 @@ export function arcView(
 
 export function storylineDetailView(
   storyline: PublicStoryline,
-  metCast: PublicPerson[]
+  metCast: PublicPerson[],
+  standings: ReadonlyMap<string, StandingOnScreen> = new Map()
 ): StorylineDetailView {
   return {
     id: storyline.id,
@@ -141,7 +177,7 @@ export function storylineDetailView(
     setting: storyline.setting,
     tone: storyline.tone,
     startable: storyline.status === 'ready',
-    cast: metCast.map(personView),
+    cast: metCast.map((person) => castMemberView(person, standings.get(person.id))),
   };
   // No durationMinutes and no coverImageUrl. Neither has honest backing: a
   // story's length is a soft budget the model may overrun, so a duration would
@@ -188,18 +224,28 @@ export function worldEventView(event: WorldEvent, weight: number): WorldEventVie
   // never needs, because a session is started from `eventId`.
 }
 
+/** A cast member, with their standing when the reader is shown one. */
+function castMemberView(person: PublicPerson, standing?: StandingOnScreen): CastMemberView {
+  const view: CastMemberView = personView(person);
+  if (standing) view.standing = standingView(standing);
+  return view;
+}
+
 export function personDetailView(input: {
   person: PublicPerson;
   relationshipType: string | null;
   arcs: Array<{ storyline: PublicStoryline; role: CharacterRole; lastPlayedAt: Date | null }>;
+  standing?: StandingOnScreen | null;
 }): PersonDetailView {
-  return {
+  const view: PersonDetailView = {
     id: input.person.id,
     name: input.person.name,
     isSelf: input.person.isSelf,
     relationshipType: input.relationshipType,
     arcs: input.arcs.map((arc) => arcView(arc.storyline, arc.role, arc.lastPlayedAt)),
   };
+  if (input.standing) view.standing = standingView(input.standing);
+  return view;
   // No arc count as a separate field: the client has the array. A count that can
   // disagree with the list it summarises is a bug waiting for pagination.
 }
@@ -290,6 +336,8 @@ export function sessionView(input: {
   endingStatus?: EndingStatusView | null;
   replyDueAt?: Date | null;
   replyDueKind?: string | null;
+  /** Who will remember an earlier decision, for the turn on screen. Absent: not shown. */
+  remembered?: Remembered[];
 }): SessionView {
   return {
     id: input.id,
@@ -301,7 +349,7 @@ export function sessionView(input: {
       input.turn || input.state === 'ended'
         ? null
         : waitingView(input.replyDueAt ?? null, input.replyDueKind ?? null),
-    turn: input.turn ? turnView(input.turn) : null,
+    turn: input.turn ? turnView(input.turn, input.remembered) : null,
     endedAt: iso(input.endedAt),
     ending: input.ending ? endingView(input.ending, input.history) : null,
     endingStatus: input.endingStatus ?? null,
@@ -347,3 +395,24 @@ export function endingView(ending: StoredEnding, history: TurnWithChoices[]): En
 }
 
 export type * from './views.types';
+
+/** "who's in your life?": the two sections, in the reader's words, never the tiers behind them. */
+export function lifeView(life: PeopleInYourLife): LifeView {
+  return {
+    yourPeople: life.yourPeople.map(lifePersonView),
+    aroundYou: life.aroundYou.map(lifePersonView),
+  };
+  // No tier, no count and no "more": the sections are the tiers, said in the
+  // reader's words, and a count could disagree with the list.
+}
+
+export function lifePersonView(person: LifePerson): LifePersonView {
+  return {
+    person: { id: person.personId, name: person.name, isSelf: false },
+    relationshipType: person.relationshipType,
+    lastSeenIn: person.lastSeenIn.title,
+    standing: standingView(person.standing),
+  };
+  // No storyline id or date for "last seen in": the title is what's shown. No
+  // texts: they stay with their story.
+}
