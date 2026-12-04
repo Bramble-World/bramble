@@ -181,7 +181,10 @@ export function standingsForBeat(
 }
 
 /** What a character is to the player, from the story's relationships. */
-function relationshipToSelf(storyline: StorylineContext, characterId: string): string | null {
+export function relationshipToSelf(
+  storyline: StorylineContext,
+  characterId: string
+): string | null {
   const self = storyline.characters.find((c) => c.isSelf);
   if (!self) return null;
   const pair = storyline.relationships.find(

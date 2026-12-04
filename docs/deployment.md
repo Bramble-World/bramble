@@ -454,6 +454,24 @@ porter app run bramble -- node dist/sweeps/cast-sweep.js
 After the first deploy with it, check that `cast-sweep` is listed as a job with
 its schedule in Porter.
 
+## The standings backfill
+
+When `LIFE_STATE` is switched on for players (from `admins` to `on`), run the
+standings backfill once, so the people in each player's current story start
+from what has already happened in it rather than a blank baseline (life state,
+`src/lib/services/life/standings.backfill.ts`). One model call per story, three
+at a time; counts only in the output. Stories begun after life state was
+already recording the player are left out, and a story is read once, so running
+it again is safe:
+
+```bash
+porter app run bramble -- node dist/scripts/backfill-standings.js --dry-run
+porter app run bramble -- node dist/scripts/backfill-standings.js --limit 50
+```
+
+Each failure is logged as `standings_backfill_failed` (session id and error
+code) and the story stays owed for the next run.
+
 ## The reply sweep
 
 `reply-sweep` (`node dist/sweeps/reply-sweep.js`, cron `*/5 * * * *`) writes the

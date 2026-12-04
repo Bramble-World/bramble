@@ -278,6 +278,11 @@ reader hasn't met (`withoutUnmet`): standings are written by a step that sees
 the whole timeline, and the beat writer must not get ahead of the playhead.
 Like every story row, life state is the player's alone (§3): it is never read
 into another player's story and never reaches analytics.
+The standings backfill (`backfill-standings`, run by hand) only reads a story
+and writes life state: never the story, its turns or its playhead. It never
+overwrites a standing anything has recorded (checked again under the row's
+lock), writes only the player's own people, and writes everything for a story
+in one transaction with the mark that it ran, so a failure leaves nothing.
 
 **A cast judgment never costs a story anything.** Cast tiers
 (`persons.cast_tier`) are judged after a story has ended and its ending is
