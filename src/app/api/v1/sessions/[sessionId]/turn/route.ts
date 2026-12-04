@@ -1,6 +1,6 @@
 import { after } from 'next/server';
 import { withUser } from '@/lib/api/with-user';
-import { scheduleEnding } from '@/lib/api/session-response';
+import { scheduleEnding, scheduleNextStory } from '@/lib/api/session-response';
 import { json } from '@/lib/api/respond';
 import { uuidParam } from '@/lib/api/params';
 import { beatDraftView, turnView } from '@/lib/api/views';
@@ -78,7 +78,10 @@ export const POST = withUser(async (user, request, { params }: Params) => {
   // up by it. A no-op once written. A failure is tried again by the app's next
   // read of the session, and by the ending sweep.
   const finish = async (turn: TurnWithChoices) => {
-    if (turn.isEnding) scheduleEnding(user.id, sessionId, 'turn');
+    if (turn.isEnding) {
+      scheduleEnding(user.id, sessionId, 'turn');
+      scheduleNextStory(user.id, sessionId);
+    }
     return { turn: turnView(turn), energy: await readerEnergy(user) };
   };
 

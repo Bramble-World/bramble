@@ -13,6 +13,7 @@ import {
   personStandings,
   personStandingChanges,
   personFacts,
+  storyRecasts,
 } from '@/db/schema/tables';
 import { SEED_STORIES } from '@/lib/pool/seeds';
 import { instantiateTemplate } from '@/lib/services/pool/next.service';
@@ -149,6 +150,14 @@ async function makeAccount(clerkId: string, email: string) {
     turnId: turn.id,
     source: 'consequence',
     content: 'knows you read the texts',
+  });
+  // Their next story, recast with Maya.
+  await db.insert(storyRecasts).values({
+    userId,
+    sessionId: session.id,
+    templateId: template.id,
+    status: 'ready',
+    assignments: [maya.id],
   });
   // A story they reported.
   await db.insert(storyReports).values({ userId, storylineId: storyline.id, reason: 'harmful' });

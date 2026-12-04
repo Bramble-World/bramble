@@ -48,28 +48,106 @@ const BASELINES: Record<string, Standing> = {
   teacher: { closeness: 35, trust: 55, tension: 20 },
   roommate: { closeness: 50, trust: 50, tension: 30 },
   stranger: { closeness: 10, trust: 40, tension: 15 },
+  partner: { closeness: 75, trust: 65, tension: 25 },
 };
+
+/** The word that names a relationship, by kind: the phrase's head noun is looked up here. */
+const HEAD_NOUNS: Record<string, string> = {
+  friend: 'friend',
+  bff: 'best_friend',
+  crush: 'crush',
+  ex: 'ex',
+  sister: 'sibling',
+  brother: 'sibling',
+  sibling: 'sibling',
+  twin: 'sibling',
+  mom: 'parent',
+  mum: 'parent',
+  dad: 'parent',
+  mother: 'parent',
+  father: 'parent',
+  parent: 'parent',
+  stepmom: 'parent',
+  stepdad: 'parent',
+  boss: 'boss',
+  manager: 'boss',
+  teacher: 'teacher',
+  professor: 'teacher',
+  coach: 'teacher',
+  roommate: 'roommate',
+  flatmate: 'roommate',
+  stranger: 'stranger',
+  boyfriend: 'partner',
+  girlfriend: 'partner',
+  husband: 'partner',
+  wife: 'partner',
+  fiance: 'partner',
+  fiancé: 'partner',
+  fiancee: 'partner',
+  fiancée: 'partner',
+  partner: 'partner',
+};
+
+/** "lab partner" is a classmate, not a partner. */
+const NOT_ROMANTIC = new Set(['lab', 'project', 'business', 'dance', 'study', 'tennis', 'debate']);
+
+/** Where a relationship phrase's head ends and what qualifies it begins. */
+const QUALIFIER = /,|\s(since|from|in|at|who|that|and|of|on|with|for)\s/;
 
 export const NEUTRAL: Standing = { closeness: 40, trust: 50, tension: 25 };
 
+/**
+ * What kind of relationship a free-text type names, as one of the `BASELINES`
+ * keys ("your older sister" → `sibling`, "ex-boyfriend" → `ex`, "your
+ * girlfriend" → `partner`), or null when it reads as none of them. Read from
+ * the phrase's head noun, never a substring ("boyfriend" isn't a friend), and
+ * someone else's relation is nobody's ("your best friend's brother"). The one reading both the baseline and recasting
+ * (`src/lib/life/recast.ts`) use, so they never disagree about who's who.
+ */
+export function relationshipKind(relationshipType: string | null | undefined): string | null {
+  if (!relationshipType) return null;
+  // "your lab partner, and your crush", "your best friend/roommate": each
+  // clause read on its own. History wins wherever it is ("your friend, your
+  // ex" is an ex); otherwise the first clause that names a kind.
+  const kinds = relationshipType
+    .toLowerCase()
+    .replace(/’/g, "'")
+    .split(/,|\/|\s+and\s+/)
+    .map(clauseKind);
+  if (kinds.includes('ex')) return 'ex';
+  return kinds.find((kind) => kind !== null) ?? null;
+}
+
+/** One clause of a relationship phrase, read from its head noun. */
+function clauseKind(clause: string): string | null {
+  const phrase = clause.trim();
+  if (!phrase) return null;
+  // "ex-boyfriend", "your ex-friend": history first, whatever follows.
+  if (/^((your|my|an?|the)\s+)?ex(\s|-|$)/.test(phrase)) return 'ex';
+  // "your best friend since fourth grade": the head, before what qualifies it.
+  const head = phrase.split(QUALIFIER)[0].trim();
+  // "your best friend's brother" is someone else's: no kind of the reader's.
+  if (head.includes("'")) return null;
+  const words = head
+    .replace(/^((your|my|an?|the)\s+)+/, '')
+    .split(/[\s-]+/)
+    .filter(Boolean);
+  if (!words.length) return null;
+  const last = words[words.length - 1];
+  const lastTwo = words.slice(-2).join('_');
+  if (lastTwo === 'best_friend' || lastTwo === 'old_friend') return lastTwo;
+  const kind = HEAD_NOUNS[last];
+  if (!kind) return null;
+  if (kind === 'partner' && last === 'partner' && NOT_ROMANTIC.has(words[words.length - 2] ?? '')) {
+    return null;
+  }
+  return kind;
+}
+
 /** The standing someone starts from, read loosely from a free-text relationship type. */
 export function baselineFor(relationshipType: string | null | undefined): Standing {
-  if (!relationshipType) return NEUTRAL;
-  const key = relationshipType
-    .toLowerCase()
-    .replace(/^(your|my|an?|the)\s+/, '')
-    .trim()
-    .replace(/[\s-]+/g, '_');
-  if (BASELINES[key]) return BASELINES[key];
-  // "ex-boyfriend" before the loop, which would read it as a friend.
-  if (key.startsWith('ex_')) return BASELINES.ex;
-  // "your older sister", "college best friend": the last word or two decides.
-  for (const [type, standing] of Object.entries(BASELINES)) {
-    if (key.endsWith(type)) return standing;
-  }
-  if (/(sister|brother)$/.test(key)) return BASELINES.sibling;
-  if (/(mom|mum|dad|mother|father)$/.test(key)) return BASELINES.parent;
-  return NEUTRAL;
+  const kind = relationshipKind(relationshipType);
+  return kind ? BASELINES[kind] : NEUTRAL;
 }
 
 /** A model's step, made safe: whole, finite, and no bigger than `MAX_STEP`. */
