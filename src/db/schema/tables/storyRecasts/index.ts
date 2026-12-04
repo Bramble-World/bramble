@@ -4,6 +4,7 @@ import {
   pgEnum,
   pgTable,
   smallint,
+  text,
   timestamp,
   uniqueIndex,
   uuid,
@@ -84,6 +85,13 @@ export const storyRecasts = pgTable(
     content: jsonb().$type<StoryTemplate>(),
     /** Per cast member, in the template's order: the person who took the role, or null. */
     assignments: jsonb().$type<(string | null)[]>(),
+    /**
+     * The next-story card's one line, written with the recast about the
+     * player's own people ("ivo hasn't forgotten the wedding."), naming only
+     * people cast in it. Null when the model's line didn't pass
+     * (`cleanTeaser`): the card falls back on the story's own.
+     */
+    teaser: text(),
     ...timestamps,
   },
   (table) => [

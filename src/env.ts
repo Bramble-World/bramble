@@ -193,6 +193,15 @@ export const env = createEnv({
      */
     PAUSES_ROLLOUT: z.enum(['admins', 'test', 'off']).default('admins'),
     /**
+     * Who is shown "who's in your life?" (GET /api/v1/people,
+     * src/lib/services/life/your-people.service.ts): the people they've met
+     * across their stories, in "your people" and "around you". `admins` (the
+     * default), `on` (everyone) or `off`, the kill switch: off, the response
+     * says there is nothing to show. Needs `LIFE_STATE` to cover the player
+     * too, or there are no tiers to show.
+     */
+    LIFE_SCREEN: z.enum(['admins', 'on', 'off']).default('admins'),
+    /**
      * Who gets life state recorded (src/lib/services/life): how each person in
      * a player's life sees them, kept across stories. `admins` (the default),
      * `on` (everyone) or `off`, the kill switch: off, the consequence step is
@@ -207,6 +216,16 @@ export const env = createEnv({
      * or there is no cast to recast.
      */
     RECAST: z.enum(['admins', 'on', 'off']).default('admins'),
+    /**
+     * Who gets their next story picked by the storyteller
+     * (src/lib/services/life/storyteller.service.ts): a repair arc for someone
+     * hurt, relief after a heavy story, a twist after a light one, and a
+     * `teaser` on `next`. `admins` (the default), `on` (everyone) or `off`, the
+     * kill switch: off, the next story is chosen exactly as before and `next`
+     * has no teaser. Needs `LIFE_STATE` to cover the player too, since it reads
+     * their standings; repair arcs need `RECAST` as well.
+     */
+    STORYTELLER: z.enum(['admins', 'on', 'off']).default('admins'),
     /**
      * Who gets a choice's consequences worked out alongside the next beat
      * rather than after it (src/lib/services/generation/turns.service.ts,
@@ -233,6 +252,13 @@ export const env = createEnv({
      * (`MIN_IOS_BUILD_FOR_MORE_SURFACES`), and never in the first story.
      */
     MORE_SURFACES: z.enum(['admins', 'on', 'off']).default('admins'),
+    /**
+     * Who gets stories told in episodes (story-phase.ts): four of about five
+     * beats, with a break between them. `admins` (the default), `on`
+     * (everyone) or `off`, the kill switch. Read when a pool or ChatGPT story
+     * starts, and kept on its playthrough, so a story never changes mid-way.
+     */
+    EPISODES: z.enum(['admins', 'on', 'off']).default('admins'),
     /**
      * PostHog's private API, for deleting a person and their events when their
      * account is deleted. A personal API key with `person:write` on this one
@@ -293,11 +319,14 @@ export const env = createEnv({
     APNS_PRIVATE_KEY: process.env.APNS_PRIVATE_KEY,
     PUSH_ENABLED: process.env.PUSH_ENABLED,
     PAUSES_ROLLOUT: process.env.PAUSES_ROLLOUT,
+    LIFE_SCREEN: process.env.LIFE_SCREEN,
     LIFE_STATE: process.env.LIFE_STATE,
     RECAST: process.env.RECAST,
+    STORYTELLER: process.env.STORYTELLER,
     SETTLE_ALONGSIDE: process.env.SETTLE_ALONGSIDE,
     STANDING_ON_SCREEN: process.env.STANDING_ON_SCREEN,
     MORE_SURFACES: process.env.MORE_SURFACES,
+    EPISODES: process.env.EPISODES,
     POSTHOG_PERSONAL_API_KEY: process.env.POSTHOG_PERSONAL_API_KEY,
     POSTHOG_PROJECT_ID: process.env.POSTHOG_PROJECT_ID,
     POSTHOG_API_HOST: process.env.POSTHOG_API_HOST,

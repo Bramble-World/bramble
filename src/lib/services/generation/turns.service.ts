@@ -4,7 +4,15 @@ import { NotFoundError, ReplyPendingError, ValidationError } from '@/lib/utils/e
 import { Generator, getGenerator } from '@/lib/ai';
 import { turnIsUsable, turnPromptFor, type TurnOutput } from '@/lib/ai/prompts/turn.prompt';
 import { receivableSurfaceKinds } from '@/lib/surfaces/receivable';
-import { beatsToEnding, endingBounds, storyPhase } from './story-phase';
+import {
+  beatEndsEpisode,
+  beatsToEnding,
+  cleanEpisodeHook,
+  endingBounds,
+  episodePlan,
+  episodicStoryPhase,
+  storyPhase,
+} from './story-phase';
 import {
   consequencePrompt,
   duetConsequencePrompt,
@@ -116,6 +124,11 @@ export type GenerationDeps = {
    * is behind it. `advanceSession` starts a settle alongside here.
    */
   onGenerating?: () => void;
+  /**
+   * How the reader went on from an episode's break (`POST .../turn`'s `how`),
+   * for `episode_started` only: the countdown ran out, or they tapped.
+   */
+  episodeStart?: 'countdown' | 'tap';
 };
 
 /**
@@ -210,11 +223,25 @@ export async function generateTurn(
   // story ends on its target (5) and every other between 16 and 24 (`endingBounds`).
   const beat = sessionContext.turns.length + 1;
   const bounds = endingBounds(storyline.storyline);
-  const phase = deps.endings === false ? 'open' : storyPhase(beat, bounds);
+  // A story told in episodes (story-phase.ts), as decided when it started:
+  // where this beat is in its episode. Its story phase is open until the last
+  // episode, whose window is the ending's.
+  const episode =
+    session.episodic && deps.endings !== false ? episodePlan(sessionContext.turns) : null;
+  const phase =
+    deps.endings === false
+      ? 'open'
+      : episode
+        ? episodicStoryPhase(episode)
+        : storyPhase(beat, bounds);
   // Whether this beat may end with someone replying later (pauses.ts). Never
-  // for a guest in practice: their story is the first one.
+  // for a guest in practice: their story is the first one. A beat that may
+  // end its episode never pauses, as one that may end the story doesn't, so a
+  // break and a pause never fall on the same beat.
+  const pausePhase = episode && !episode.last ? episode.phase : phase;
   const mayPause =
-    deps.pauses === true && pausesAllowed(await pauseFactsFor(userId, storyline.storyline, phase));
+    deps.pauses === true &&
+    pausesAllowed(await pauseFactsFor(userId, storyline.storyline, pausePhase));
   // A story for two: something the other player did that this side's reader
   // would hear about opens this beat, as texts from their character. One per
   // beat, oldest first; never on an ending (crossings.service.ts).
@@ -241,8 +268,9 @@ export async function generateTurn(
     ...(standings ? { standings } : {}),
     beyondScript,
     phase,
-    beatsToEnding: deps.endings === false ? null : beatsToEnding(beat, bounds),
+    beatsToEnding: deps.endings === false || episode ? null : beatsToEnding(beat, bounds),
     pausesAllowed: mayPause,
+    ...(episode ? { episode } : {}),
     ...(crossing
       ? {
           crossing: {
@@ -268,7 +296,10 @@ export async function generateTurn(
     // transition ("pick up your phone"), so it is never the laptop's.
     nextStoryOpening: free,
   });
-  const spec = turnPromptFor(surfaceKinds);
+  // One writer built from what applies: the base, the episode rules when the
+  // story is told in episodes, and those surfaces. Neither, and it is exactly
+  // the usual writer; episodes alone, exactly the episodes writer.
+  const spec = turnPromptFor({ episode: episode !== null, kinds: surfaceKinds });
   // Who a surface may come from. A crossing partner can text before this side
   // has met them, as the crossing's own texts; an email only ever comes from
   // someone met on the page.
@@ -323,6 +354,10 @@ export async function generateTurn(
       (n) => n.senderCharacterId === crossing.partner.id
     );
 
+  // Whether this beat ends its episode: the model's call inside the window, and
+  // always on its last beat (story-phase.ts).
+  const endsEpisode = episode ? beatEndsEpisode(episode, value.endsEpisode === true) : false;
+
   // Set when this call wrote the turn; acted on once it's saved, since
   // `onCreated` runs inside the transaction that writes it.
   let wrote: { id: string; isEnding: boolean } | null = null;
@@ -334,6 +369,13 @@ export async function generateTurn(
       narrativeContent: value.narrative,
       isEnding: value.isEnding,
       free,
+      ...(episode
+        ? {
+            episode: episode.number,
+            endsEpisode,
+            episodeHook: endsEpisode ? cleanEpisodeHook(value.episodeHook) : null,
+          }
+        : {}),
       // Ignored unless a pause was allowed: the model is told, but the server decides.
       replyLater:
         mayPause &&
@@ -388,9 +430,24 @@ export async function generateTurn(
               : {}),
             origin,
             ...firstStory,
+            ...(episode ? { episode: episode.number } : {}),
             ...(await pausesArmProperty(userId)),
           },
         });
+        // Episodes (story-phase.ts): the reader went on from a break, and an
+        // episode ended (the last one with the story).
+        if (episode && episode.number > 1 && episode.beat === 1) {
+          await track(userId, {
+            name: 'episode_started',
+            properties: { episode: episode.number, how: deps.episodeStart ?? 'tap', origin },
+          });
+        }
+        if (episode && (written.endsEpisode || (written.isEnding && episode.last))) {
+          await track(userId, {
+            name: 'episode_ended',
+            properties: { episode: episode.number, of: episode.of, beats: episode.beat, origin },
+          });
+        }
         // The onboarding funnel's own count, beside the general one: which of a
         // guest's three beats this was. Beat 1 is scripted and reported when the
         // story is written.

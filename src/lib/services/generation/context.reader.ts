@@ -232,6 +232,8 @@ export async function assembleSessionContext(
       })),
       selectedChoiceLabel: turn.selectedChoice?.label ?? null,
       selectedChoiceReply: turn.selectedChoice?.reply ?? null,
+      endsEpisode: turn.endsEpisode,
+      episodeHook: turn.episodeHook,
     })),
   };
 }

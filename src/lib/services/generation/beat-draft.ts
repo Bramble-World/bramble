@@ -41,6 +41,8 @@ export type BeatDraft = {
 /** The turn schema's field order, which is the order the model writes in. */
 const ORDER = [
   'isEnding',
+  // Only in episodes (turnOutputSchemaFor), as is episodeHook below.
+  'endsEpisode',
   'headline',
   'surfaceKind',
   'clockTime',
@@ -64,6 +66,7 @@ const ORDER = [
   'tripFlight',
   'tripWhenLabel',
   'narrative',
+  'episodeHook',
   'replyLater',
   'choices',
 ] as const satisfies readonly (keyof TurnOutput)[];

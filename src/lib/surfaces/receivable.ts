@@ -1,5 +1,5 @@
 import { env } from '@/env';
-import { BOARDING_PASS_TYPE, EMAIL_TYPE, SURFACE_KINDS, type SurfaceKind } from '.';
+import { SURFACE_GROUPS, SURFACE_KINDS, type SurfaceGroupName, type SurfaceKind } from '.';
 
 /**
  * Which surface kinds the beat writer may use for this reader, on this app.
@@ -55,12 +55,24 @@ export function offersMoreSurfaces(
   );
 }
 
-/** The kinds this reader may be written, `SURFACE_KINDS` first, in a fixed order. */
+/**
+ * Each group's gate: whether this reader, on this app, may be written its
+ * kinds. A new group adds its line (and its field on `SurfaceAudience`).
+ */
+const GATES: Record<
+  SurfaceGroupName,
+  (audience: SurfaceAudience, rollout: MoreSurfacesRollout) => boolean
+> = {
+  more_surfaces: offersMoreSurfaces,
+};
+
+/** The kinds this reader may be written: `SURFACE_KINDS`, then each group whose gate holds, in a fixed order. */
 export function receivableSurfaceKinds(
   audience: SurfaceAudience,
   rollout: MoreSurfacesRollout = env.MORE_SURFACES
 ): readonly SurfaceKind[] {
-  return offersMoreSurfaces(audience, rollout)
-    ? [...SURFACE_KINDS, EMAIL_TYPE, BOARDING_PASS_TYPE]
+  const groups = SURFACE_GROUPS.filter((group) => GATES[group.name](audience, rollout));
+  return groups.length
+    ? [...SURFACE_KINDS, ...groups.flatMap((group) => group.kinds)]
     : SURFACE_KINDS;
 }

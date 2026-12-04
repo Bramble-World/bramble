@@ -1,7 +1,7 @@
 import { duetCheckPrompt, duetWritePrompt } from './prompts/duet.prompt';
 import { DUET_PREMISES } from '@/lib/duets/seeds';
 import { FakeGenerator } from './generator.fake';
-import { turnMoreSurfacesPrompt, turnPrompt, type TurnVars } from './prompts/turn.prompt';
+import { allTurnParts, turnPrompt, turnPromptFor, type TurnVars } from './prompts/turn.prompt';
 import {
   consequencePrompt,
   duetConsequencePrompt,
@@ -16,10 +16,13 @@ import { checkPrompt, rewritePrompt } from './prompts/pool.prompt';
 import { personalCheckPrompt, personalRewritePrompt } from './prompts/personal.prompt';
 import { endingPrompt } from './prompts/ending.prompt';
 import { castPrompt } from './prompts/cast.prompt';
+import { standingsBackfillPrompt } from './prompts/standings-backfill.prompt';
 import { recastPrompt, type RecastVars } from './prompts/recast.prompt';
+import { cardPrompt } from './prompts/card.prompt';
 import { relationshipKind } from '@/lib/life/standing';
 import { MAX_LINK_SITUATIONS, situationsPrompt } from './prompts/situations.prompt';
 import { SEED_STORIES } from '@/lib/pool/seeds';
+import { SURFACE_GROUPS, type SurfaceGroupName, type SurfaceKind } from '@/lib/surfaces';
 
 /**
  * Canned output for every prompt, so the loop runs with no key and no spend.
@@ -36,6 +39,44 @@ import { SEED_STORIES } from '@/lib/pool/seeds';
  */
 export function registerFixtures(fake: FakeGenerator): void {
   fake.register(turnPrompt, turnFixture);
+  // Every other writer (turnPromptFor): the same beat, with each part's own.
+  // In episodes: ends each episode as soon as it may, on a hook, so a test
+  // reaches a break in the fewest beats the window allows. With an email and
+  // a boarding pass on offer (MORE_SURFACES): the beats that aren't texts
+  // arrive on the laptop or by the passport in turn, so both paths are played.
+  for (const parts of allTurnParts()) {
+    const writer = turnPromptFor(parts);
+    if (writer === turnPrompt) continue;
+    // Each group offered has its own fixture (a new group adds its entry).
+    const groups = SURFACE_GROUPS.filter((g) => g.kinds.some((k) => parts.kinds.includes(k)));
+    fake.register(writer, (args) => ({
+      // One group today; a second composes onto the first's beat.
+      ...groups.reduce(
+        (beat, group) => GROUP_FIXTURES[group.name](args, beat as ReturnType<typeof turnFixture>),
+        turnFixture(args) as ReturnType<(typeof GROUP_FIXTURES)[SurfaceGroupName]>
+      ),
+      ...(parts.episode ? episodeFixture(args) : {}),
+    }));
+  }
+
+  const GROUP_FIXTURES: Record<
+    SurfaceGroupName,
+    (
+      args: { vars: TurnVars; seed: number },
+      beat: ReturnType<typeof turnFixture>
+    ) => Omit<ReturnType<typeof turnFixture>, 'surfaceKind'> & { surfaceKind: SurfaceKind }
+  > = {
+    more_surfaces: (args, beat) => moreSurfacesFixture(args, beat),
+  };
+
+  function episodeFixture({ vars }: { vars: TurnVars }) {
+    const plan = vars.episode;
+    const endsEpisode = plan !== undefined && !plan.last && plan.phase !== 'open';
+    return {
+      endsEpisode,
+      episodeHook: endsEpisode ? 'Nobody has said who was in the car.' : null,
+    };
+  }
 
   function turnFixture({ vars, seed }: { vars: TurnVars; seed: number }) {
     const others = vars.storyline.characters.filter((c) => !c.isSelf);
@@ -97,11 +138,10 @@ export function registerFixtures(fake: FakeGenerator): void {
     };
   }
 
-  // With an email and a boarding pass on offer (MORE_SURFACES): the beats
-  // that aren't texts arrive on the laptop or by the passport in turn, so both
-  // paths are played end to end.
-  fake.register(turnMoreSurfacesPrompt, (args) => {
-    const usual = turnFixture(args);
+  function moreSurfacesFixture(
+    args: { vars: TurnVars; seed: number },
+    usual: ReturnType<typeof turnFixture>
+  ) {
     const none = {
       emailFromCharacterId: null,
       emailFrom: null,
@@ -148,7 +188,7 @@ export function registerFixtures(fake: FakeGenerator): void {
       tripFlight: 'BR 214',
       tripWhenLabel: 'six days from now',
     };
-  });
+  }
 
   fake.register(consequencePrompt, (args) => consequenceFixture(args));
   // A story for two: everything crosses except keeping quiet.
@@ -350,6 +390,20 @@ export function registerFixtures(fake: FakeGenerator): void {
     })),
   }));
 
+  // The standings backfill: the first person it may record has warmed a
+  // little, by the handle the prompt showed; everyone else is left as they are.
+  fake.register(standingsBackfillPrompt, ({ vars }) => ({
+    people: vars.people.slice(0, 1).map((person) => ({
+      characterId: shortId(person.characterId),
+      closeness: 4,
+      trust: null,
+      tension: null,
+      line: 'warming to you',
+      memory: null,
+      facts: [],
+    })),
+  }));
+
   // Names the beats the reader actually chose on, so the server's check that a
   // key choice is a real answered turn is exercised; plus one beat that isn't.
   fake.register(endingPrompt, ({ vars }) => {
@@ -459,6 +513,12 @@ export function registerFixtures(fake: FakeGenerator): void {
   // keeping lowercase where the story is lowercase: what a good recast does,
   // so everything downstream of it (checks, copy, carried standings) runs.
   fake.register(recastPrompt, ({ vars }) => fakeRecast(vars));
+
+  // Every story reads as a twist, with a line naming nobody.
+  fake.register(cardPrompt, () => ({
+    weight: 'twist' as const,
+    teaser: 'something you said is about to come back.',
+  }));
 }
 
 /** The fixture's recast; see `registerFixtures`. Exported for tests that build on it. */
@@ -487,11 +547,15 @@ export function fakeRecast(vars: RecastVars) {
   story.cast = story.cast.map((member, i) =>
     assignments[i]?.pronouns ? { ...member, pronouns: assignments[i]!.pronouns! } : member
   );
+  // About the person the story is for, or the first cast, by name; nobody cast, no line.
+  const about =
+    assignments.find((p) => p && p.personId === vars.focus) ?? assignments.find(Boolean);
   return {
     assignments: assignments.map((person, i) => ({
       role: i + 1,
       person: person ? shortId(person.personId) : null,
     })),
     story,
+    teaser: about ? `${about.name.toLowerCase()} hasn't forgotten.` : null,
   };
 }

@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { storyTemplates } from '@/db/schema/tables/storyTemplates';
-import { SEED_STORIES } from './seeds';
+import { SEED_CARDS, SEED_STORIES } from './seeds';
 
 /**
  * Writes the team's seed stories into the pool, by slug. Runs after the
@@ -16,13 +16,16 @@ import { SEED_STORIES } from './seeds';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function seedPool(db: NodePgDatabase<any>): Promise<number> {
   for (const [slug, content] of Object.entries(SEED_STORIES)) {
+    // A seed without a card of its own keeps whatever `judge-story-cards` gave it.
+    const card = SEED_CARDS[slug] ?? {};
     await db
       .insert(storyTemplates)
-      .values({ origin: 'seed', slug, status: 'ready', content })
+      .values({ origin: 'seed', slug, status: 'ready', content, ...card })
       .onConflictDoUpdate({
         target: storyTemplates.slug,
         set: {
           content,
+          ...card,
           status: sql`CASE WHEN ${storyTemplates.reason} = 'reported' THEN ${storyTemplates.status} ELSE 'ready'::story_template_status END`,
           updatedAt: new Date(),
         },

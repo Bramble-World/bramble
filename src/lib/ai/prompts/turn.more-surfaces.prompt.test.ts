@@ -82,8 +82,8 @@ const TODAYS_SURFACES = [
 
 describe('the beat writer with MORE_SURFACES off, or an app that cannot show them', () => {
   it('is the usual writer, name, schema and all', () => {
-    expect(turnPromptFor(SURFACE_KINDS)).toBe(turnPrompt);
-    expect(turnOutputSchemaFor(SURFACE_KINDS)).toBe(turnOutputSchema);
+    expect(turnPromptFor({ episode: false, kinds: SURFACE_KINDS })).toBe(turnPrompt);
+    expect(turnOutputSchemaFor({ episode: false, kinds: SURFACE_KINDS })).toBe(turnOutputSchema);
     expect(turnPrompt.name).toBe('turn.generate');
   });
 
@@ -107,10 +107,12 @@ describe('the beat writer with an email and a boarding pass', () => {
   const more = turnMoreSurfacesPrompt.render(vars);
 
   it('is its own writer, picked by the kinds', () => {
-    expect(turnPromptFor(MORE)).toBe(turnMoreSurfacesPrompt);
-    expect(turnPromptFor([...MORE].reverse())).toBe(turnMoreSurfacesPrompt);
+    expect(turnPromptFor({ episode: false, kinds: MORE })).toBe(turnMoreSurfacesPrompt);
+    expect(turnPromptFor({ episode: false, kinds: [...MORE].reverse() })).toBe(
+      turnMoreSurfacesPrompt
+    );
     expect(turnMoreSurfacesPrompt.name).toBe('turn.generate.more_surfaces');
-    expect(() => turnPromptFor(['none', 'email'])).toThrow();
+    expect(() => turnPromptFor({ episode: false, kinds: ['none', 'email'] })).toThrow();
   });
 
   it('sends a beat through the phone or the desk whenever it plausibly can', () => {
@@ -184,7 +186,7 @@ describe('the beat writer with an email and a boarding pass', () => {
 
   // Streamed, a surface is written before the reaction to it (beat-draft.ts).
   it('writes the surface after the texts and before the narrative', () => {
-    const schema = turnOutputSchemaFor(MORE);
+    const schema = turnOutputSchemaFor({ episode: false, kinds: MORE });
     expect(Object.keys(schema.shape)).toStrictEqual([
       'isEnding',
       'headline',

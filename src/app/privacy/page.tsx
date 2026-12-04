@@ -64,15 +64,18 @@ export default function Privacy() {
           We keep how each person in your stories feels about you, what they know about you and how
           central they are to your stories, as the AI model writes it from your choices, with your
           account. It is used to write your own stories and, in the app, to show only you how close
-          each person you have met in your current story feels to you and what they will remember.
-          What they know about you is never shown, and none of it is shared with anyone else,
-          including the other player in a story for two. Deleting your account deletes it.
+          each person you have met in your stories feels to you, what they will remember and which
+          of them matter most in your stories, never anyone you haven&rsquo;t met yet. What they
+          know about you is never shown, and none of it is shared with anyone else, including the
+          other player in a story for two. Deleting your account deletes it.
         </li>
         <li>
           The people who matter most in your stories can come back in your later ones: when your
           next story is chosen, an AI model rewrites it so they play the parts that fit them, using
-          how they feel about you and what they know about you. That rewritten story is kept with
-          your account, only ever played by you, and deleted with your account.
+          how they feel about you and what they know about you. Which story comes next is chosen
+          from that too, so someone things are unresolved with can get a story where they matter.
+          That rewritten story, and the one line we show before it, are kept with your account, only
+          ever played by you, and deleted with your account.
         </li>
         <li>
           On iPhone you can play before signing up. What you enter and play then is kept for 7 days

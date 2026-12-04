@@ -9,9 +9,12 @@ import {
   personDetailView,
   personView,
   sessionView,
+  currentPlaythroughView,
+  episodeBreakView,
   storylineDetailView,
   turnView,
   endingView,
+  lifeView,
   worldEventView,
 } from './index';
 
@@ -129,6 +132,7 @@ describe('views', () => {
         { id: 'c2', label: 'Change the subject', description: null, reply: null },
       ],
       surfaces: [],
+      episode: null,
     });
   });
 
@@ -380,6 +384,9 @@ describe('nothing internal escapes any view', () => {
     'trust',
     'tension',
     'facts',
+    // Cast tiers are shown only as sections in the reader's words.
+    'castTier',
+    'tier',
   ];
 
   const everyView = () => [
@@ -405,6 +412,7 @@ describe('nothing internal escapes any view', () => {
     storylineDetailView(storyline, [person], new Map([['p1', standing]])),
     personDetailView({ person, relationshipType: 'your ex', arcs: [], standing }),
     turnView(turn, [remembered]),
+    lifeView({ yourPeople: [lifePerson('main')], aroundYou: [lifePerson('supporting')] }),
   ];
 
   it.each(FORBIDDEN)('never serialises %s', (key) => {
@@ -513,5 +521,152 @@ describe('endingView', () => {
       ],
       facts: { choices: 2, storyNights: 2, peopleMet: ['Maya'] },
     });
+  });
+});
+
+function lifePerson(tier: 'main' | 'supporting') {
+  return {
+    personId: tier === 'main' ? 'p-a' : 'p-b',
+    name: 'Maya',
+    tier,
+    relationshipType: 'ex',
+    lastSeenIn: { storylineId: 's1', title: 'the spare key', at: new Date() },
+    standing,
+  };
+}
+
+describe('lifeView', () => {
+  it('lists people in the two sections, never saying the tier behind them', () => {
+    const view = lifeView({
+      yourPeople: [lifePerson('main')],
+      aroundYou: [lifePerson('supporting')],
+    });
+
+    expect(view).toStrictEqual({
+      yourPeople: [
+        {
+          person: { id: 'p-a', name: 'Maya', isSelf: false },
+          relationshipType: 'ex',
+          lastSeenIn: 'the spare key',
+          standing,
+        },
+      ],
+      aroundYou: [
+        {
+          person: { id: 'p-b', name: 'Maya', isSelf: false },
+          relationshipType: 'ex',
+          lastSeenIn: 'the spare key',
+          standing,
+        },
+      ],
+    });
+    expect(JSON.stringify(view)).not.toMatch(/main|supporting|extra|cast/);
+  });
+});
+
+describe('episodes', () => {
+  const answered = (over: Partial<TurnWithChoices>): TurnWithChoices => ({
+    ...turn,
+    id: 'tx',
+    selectedChoiceId: 'c1',
+    ...over,
+  });
+
+  it("says where a beat is in a story told in episodes, and the hook only on an episode's last", () => {
+    expect(
+      turnView({ ...turn, episode: 2, endsEpisode: false, episodeHook: null }).episode
+    ).toStrictEqual({
+      number: 2,
+      of: 4,
+      endsHere: false,
+      hook: null,
+    });
+    expect(
+      turnView({ ...turn, episode: 2, endsEpisode: true, episodeHook: 'the car was hers.' }).episode
+    ).toStrictEqual({ number: 2, of: 4, endsHere: true, hook: 'the car was hers.' });
+  });
+
+  it('is null on a beat outside episodes', () => {
+    expect(turnView({ ...turn, episode: null }).episode).toBeNull();
+  });
+
+  it('is at a break once the beat that ended an episode is answered and nothing is open', () => {
+    const view = sessionView({
+      id: 'sess1',
+      storylineId: 's1',
+      state: 'awaiting_turn',
+      turnsAnswered: 5,
+      turn: null,
+      history: [answered({ episode: 1, endsEpisode: true, episodeHook: 'who was in the car?' })],
+      endedAt: null,
+    });
+    expect(view.episodeBreak).toStrictEqual({ number: 1, of: 4, hook: 'who was in the car?' });
+  });
+
+  it('is not at a break with a beat open, after any other beat, or in a story without episodes', () => {
+    const ended = answered({ episode: 1, endsEpisode: true, episodeHook: null });
+    const base = { id: 'sess1', storylineId: 's1', turnsAnswered: 5, endedAt: null };
+    expect(
+      sessionView({ ...base, state: 'awaiting_answer', turn, history: [ended] }).episodeBreak
+    ).toBeNull();
+    expect(
+      sessionView({
+        ...base,
+        state: 'awaiting_turn',
+        turn: null,
+        history: [ended, answered({ episode: 2, endsEpisode: false })],
+      }).episodeBreak
+    ).toBeNull();
+    expect(
+      sessionView({ ...base, state: 'awaiting_turn', turn: null, history: [answered({})] })
+        .episodeBreak
+    ).toBeNull();
+  });
+
+  it('lets a reply owed come first', () => {
+    const waiting = { until: '2026-12-05T10:00:00.000Z', kind: 'soon' as const };
+    expect(
+      episodeBreakView(
+        {
+          episode: 1,
+          endsEpisode: true,
+          episodeHook: null,
+          isEnding: false,
+          selectedChoiceId: 'c1',
+        },
+        waiting
+      )
+    ).toBeNull();
+  });
+
+  it("puts the break on the world screen's current story too", () => {
+    const view = currentPlaythroughView({
+      sessionId: 'sess1',
+      storylineId: 's1',
+      storylineTitle: 'night bus',
+      turnsAnswered: 10,
+      lastActiveAt: new Date('2026-12-04T10:00:00.000Z'),
+      replyDueAt: null,
+      replyDueKind: null,
+      latestTurn: {
+        episode: 2,
+        endsEpisode: true,
+        episodeHook: 'she knew.',
+        isEnding: false,
+        selectedChoiceId: 'c1',
+      },
+    });
+    expect(view.episodeBreak).toStrictEqual({ number: 2, of: 4, hook: 'she knew.' });
+    expect(
+      currentPlaythroughView({
+        sessionId: 'sess1',
+        storylineId: 's1',
+        storylineTitle: 'night bus',
+        turnsAnswered: 10,
+        lastActiveAt: new Date('2026-12-04T10:00:00.000Z'),
+        replyDueAt: null,
+        replyDueKind: null,
+      }).episodeBreak
+    ).toBeNull();
   });
 });

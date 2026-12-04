@@ -150,10 +150,24 @@ export function baselineFor(relationshipType: string | null | undefined): Standi
   return kind ? BASELINES[kind] : NEUTRAL;
 }
 
-/** A model's step, made safe: whole, finite, and no bigger than `MAX_STEP`. */
-export function clampStep(step: number | null | undefined): number {
+/** A model's step, made safe: whole, finite, and no bigger than `maxStep` (`MAX_STEP`). */
+export function clampStep(step: number | null | undefined, maxStep: number = MAX_STEP): number {
   if (typeof step !== 'number' || !Number.isFinite(step)) return 0;
-  return Math.max(-MAX_STEP, Math.min(MAX_STEP, Math.round(step)));
+  return Math.max(-maxStep, Math.min(maxStep, Math.round(step)));
+}
+
+/**
+ * The most the standings backfill may move a scale: what the choices it read
+ * could have moved it live, `MAX_STEP` each, but never more than
+ * `MAX_BACKFILL_STEP`. One look back over a whole story is a coarser judgment
+ * than one decision at a time, so it starts people near where the story left
+ * them, never at a scale's end on the strength of a summary.
+ */
+export const MAX_BACKFILL_STEP = 3 * MAX_STEP;
+
+export function backfillStepLimit(answeredChoices: number): number {
+  const choices = Math.max(0, Math.floor(answeredChoices));
+  return Math.min(MAX_BACKFILL_STEP, choices * MAX_STEP);
 }
 
 export function clampScale(value: number): number {
@@ -163,16 +177,18 @@ export function clampScale(value: number): number {
 /**
  * A standing after a change, and what actually moved once the scale's ends are
  * reached (a +10 at 95 moves 5). The recorded delta is the real movement, so
- * the change log always adds up to the standing.
+ * the change log always adds up to the standing. `maxStep` is `MAX_STEP` for
+ * one decision; the backfill passes its own (`backfillStepLimit`).
  */
 export function applyDelta(
   current: Standing,
-  step: StandingDelta
+  step: StandingDelta,
+  maxStep: number = MAX_STEP
 ): { after: Standing; moved: StandingDelta } {
   const after = {
-    closeness: clampScale(current.closeness + clampStep(step.closeness)),
-    trust: clampScale(current.trust + clampStep(step.trust)),
-    tension: clampScale(current.tension + clampStep(step.tension)),
+    closeness: clampScale(current.closeness + clampStep(step.closeness, maxStep)),
+    trust: clampScale(current.trust + clampStep(step.trust, maxStep)),
+    tension: clampScale(current.tension + clampStep(step.tension, maxStep)),
   };
   return {
     after,

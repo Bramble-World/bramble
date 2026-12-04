@@ -221,6 +221,44 @@ export type TurnView = {
    * for readers `STANDING_ON_SCREEN` covers; absent otherwise and in `history`.
    */
   remembered?: RememberedView[];
+  /**
+   * In a story told in episodes, where this beat is. Null in every other
+   * story, and on every beat written before episodes. See `EpisodeView`.
+   */
+  episode: EpisodeView | null;
+};
+
+/**
+ * A beat's place in a story told in episodes: four episodes of about five
+ * beats, each ending on a hook, with a break before the next. Only pool and
+ * ChatGPT stories started while episodes are on for the reader have them.
+ */
+export type EpisodeView = {
+  /** Which episode this beat is in, 1-based. */
+  number: number;
+  /** How many episodes the story has (4). */
+  of: number;
+  /**
+   * This beat ends its episode. It has choices like any beat; once it's
+   * answered, show the break ("end of episode 2") instead of asking for the
+   * next beat. Never true on the last episode, whose end is `isEnding`.
+   */
+  endsHere: boolean;
+  /** With `endsHere`, the hook it ends on: one short lowercase line, or null when none was written. */
+  hook: string | null;
+};
+
+/**
+ * A story told in episodes is between two: its last answered beat ended an
+ * episode and the next one's first beat isn't written yet. Show the break,
+ * then `POST .../turn` (with `{ "how": "countdown" | "tap" }`) to go on.
+ */
+export type EpisodeBreakView = {
+  /** The episode that just ended, 1-based. The next is `number + 1`. */
+  number: number;
+  of: number;
+  /** The hook it ended on, or null. */
+  hook: string | null;
 };
 
 /**
@@ -363,6 +401,8 @@ export type CurrentPlaythroughView = {
   lastActiveAt: string;
   /** Someone in it replies later, in real time; see `SessionView.waiting`. */
   waiting: WaitingView | null;
+  /** Between two episodes; see `SessionView.episodeBreak`. */
+  episodeBreak: EpisodeBreakView | null;
 };
 
 /**
@@ -418,6 +458,14 @@ export type NextStoryView = {
   fromChatGPT: boolean;
   /** This reader's side of a story for two: the other player's first name, as they gave it. Null otherwise. */
   withPartner: string | null;
+  /**
+   * The storyteller's one line of what's coming ("ivo hasn't forgotten the
+   * wedding."), for the 8 s "next" card that replaces the next-story card,
+   * title page and transition. Lowercase, one short line, naming only people
+   * the reader has met. Null for readers the storyteller doesn't cover: show
+   * the old hand-off.
+   */
+  teaser: string | null;
 };
 
 export type EndingStatusView = 'ready' | 'writing' | 'unavailable';
@@ -431,6 +479,12 @@ export type SessionView = {
   turnsAnswered: number;
   /** Someone replies later: no next beat until then. Null otherwise. See `WaitingView`. */
   waiting: WaitingView | null;
+  /**
+   * Between two episodes (`awaiting_turn`, the last answered beat ended an
+   * episode): show the break, then ask for the next episode's first beat.
+   * Null otherwise, including in every story without episodes.
+   */
+  episodeBreak: EpisodeBreakView | null;
   /** The open turn, or with `ended` the story's ending. */
   turn: TurnView | null;
   /** When the story ended. Null while it is still going. */
@@ -471,4 +525,40 @@ export type SessionView = {
    * nothing.
    */
   history: AnsweredTurnView[];
+};
+
+/**
+ * "who's in your life?" (`GET /api/v1/people`, life state unit 5): everyone
+ * the reader has met across all their stories, in two sections. Null when the
+ * reader isn't shown it (a guest, or the switches don't cover them).
+ *
+ * The sections are named for what they mean to the reader, never for the cast
+ * tiers behind them: no response says "main", "supporting", "extra", "cast"
+ * or "tier". Extras are never listed.
+ */
+export type LifeView = {
+  /** The people who matter most across the reader's stories: at most 5, most recently seen first. */
+  yourPeople: LifePersonView[];
+  /** The others who keep turning up: most recently seen first, at most 30. */
+  aroundYou: LifePersonView[];
+};
+
+/** Someone the reader has met, as "who's in your life?" lists them. */
+export type LifePersonView = {
+  /** Never the reader. */
+  person: PersonView;
+  /** What they are to the reader ("ex", "oldest friend"). Null when unrecorded. */
+  relationshipType: string | null;
+  /**
+   * The title of the latest story the reader met them in (the most recently
+   * played playthrough that has reached them). Their texts stay with that story
+   * and aren't returned here.
+   */
+  lastSeenIn: string;
+  /**
+   * How they see the reader, across all their stories: the same shape as a
+   * cast member's `standing`, except that `moved` is which way the latest
+   * change in any story moved them.
+   */
+  standing: PersonStandingView;
 };

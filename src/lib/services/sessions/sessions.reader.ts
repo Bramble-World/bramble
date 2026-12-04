@@ -70,6 +70,7 @@ const sessionColumns = {
   endedAt: storylineSessions.endedAt,
   replyDueAt: storylineSessions.replyDueAt,
   replyDueKind: storylineSessions.replyDueKind,
+  episodic: storylineSessions.episodic,
 };
 
 export async function getSession(userId: string, sessionId: string): Promise<PublicSession | null> {
@@ -401,6 +402,14 @@ export async function currentPlaythrough(userId: string): Promise<{
   lastActiveAt: Date;
   replyDueAt: Date | null;
   replyDueKind: string | null;
+  /** Its latest beat's episode facts, which say whether it's between two episodes. */
+  latestTurn?: {
+    episode: number | null;
+    endsEpisode: boolean;
+    episodeHook: string | null;
+    isEnding: boolean;
+    selectedChoiceId: string | null;
+  };
 } | null> {
   const [row] = await db
     .select({
@@ -424,7 +433,22 @@ export async function currentPlaythrough(userId: string): Promise<{
     .orderBy(desc(storylineSessions.lastActiveAt))
     .limit(1);
 
-  return row ? { ...row, lastActiveAt: new Date(row.lastActiveAt) } : null;
+  if (!row) return null;
+
+  const [latestTurn] = await db
+    .select({
+      episode: storyTurns.episode,
+      endsEpisode: storyTurns.endsEpisode,
+      episodeHook: storyTurns.episodeHook,
+      isEnding: storyTurns.isEnding,
+      selectedChoiceId: storyTurns.selectedChoiceId,
+    })
+    .from(storyTurns)
+    .where(eq(storyTurns.sessionId, row.sessionId))
+    .orderBy(desc(storyTurns.turnOrder))
+    .limit(1);
+
+  return { ...row, lastActiveAt: new Date(row.lastActiveAt), latestTurn };
 }
 
 /**

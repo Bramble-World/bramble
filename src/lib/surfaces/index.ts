@@ -97,11 +97,30 @@ const REGISTRY: Record<string, ReturnType<typeof define>> = {
 export const SURFACE_KINDS = ['none', IMESSAGE_TYPE] as const;
 
 /**
- * Every kind the writer can ever be offered, whatever the switches and the
- * app. A kind beyond `SURFACE_KINDS` is offered only through
- * `receivableSurfaceKinds`, so an app that can't show it is never written it.
+ * The gated surface kinds, in groups that come and go together: each is
+ * offered only through `receivableSurfaceKinds` (its own switch and client
+ * gate), and adds `.<name>` to the beat writer's name (`turnPromptFor`).
+ *
+ * **The extension point** for a new gated kind (`dm_messages` next): a group
+ * here (`{ name: 'phone_apps', kinds: [DM_TYPE] }`), its gate in
+ * receivable.ts, its prompt part in turn.prompt.ts (`GROUP_PROMPTS`: how it is
+ * described and its rules), its fixture in fixtures.ts, plus what any new kind
+ * needs: its `*.surface.ts`, a case in `surfacesFromModel`, and its fields in
+ * the schema and beat-draft.ts if it has its own.
  */
-export const ALL_SURFACE_KINDS = [...SURFACE_KINDS, EMAIL_TYPE, BOARDING_PASS_TYPE] as const;
+export const SURFACE_GROUPS = [
+  { name: 'more_surfaces', kinds: [EMAIL_TYPE, BOARDING_PASS_TYPE] },
+] as const;
+export type SurfaceGroupName = (typeof SURFACE_GROUPS)[number]['name'];
+
+/**
+ * Every kind the writer can ever be offered, whatever the switches and the
+ * app: `SURFACE_KINDS`, then every group's.
+ */
+export const ALL_SURFACE_KINDS = [
+  ...SURFACE_KINDS,
+  ...SURFACE_GROUPS.flatMap((group) => group.kinds),
+] as const;
 export type SurfaceKind = (typeof ALL_SURFACE_KINDS)[number];
 
 export { EMAIL_TYPE, BOARDING_PASS_TYPE };

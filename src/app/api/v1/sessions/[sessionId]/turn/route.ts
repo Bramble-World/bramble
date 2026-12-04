@@ -1,8 +1,9 @@
 import { after } from 'next/server';
+import { z } from 'zod';
 import { withUser } from '@/lib/api/with-user';
 import { scheduleEnding, scheduleNextStory } from '@/lib/api/session-response';
 import { json } from '@/lib/api/respond';
-import { uuidParam } from '@/lib/api/params';
+import { parseOptionalBody, uuidParam } from '@/lib/api/params';
 import { beatDraftView, rememberedView, turnView } from '@/lib/api/views';
 import { readerEnergy } from '@/lib/api/energy';
 import { advanceSession, type AdvanceDeps } from '@/lib/services/generation/turns.service';
@@ -17,6 +18,15 @@ import {
 import { lateRemembered, rememberedFor } from '@/lib/services/life/on-screen.service';
 
 type Params = { params: Promise<{ sessionId: string }> };
+
+const bodySchema = z.object({
+  /**
+   * How the reader went on from an episode's break, for analytics only
+   * (`episode_started`): the break's countdown ran out, or they tapped "next
+   * episode". Ignored on any other beat. No body is the same as `{}`.
+   */
+  how: z.enum(['countdown', 'tap']).optional(),
+});
 
 /**
  * Brings a session to a playable state and returns what to show.
@@ -47,6 +57,7 @@ type Params = { params: Promise<{ sessionId: string }> };
  */
 export const POST = withUser(async (user, request, { params }: Params) => {
   const sessionId = uuidParam((await params).sessionId, 'sessionId');
+  const { how } = await parseOptionalBody(request, bodySchema);
 
   // A server deadline we own, rather than undici's 300s ceiling — which is a
   // failure mode with the worst properties available: no status code and three
@@ -70,6 +81,7 @@ export const POST = withUser(async (user, request, { params }: Params) => {
           pauses: clientShowsPauses(request),
           // Only an app that can show an email and a boarding pass may be written one.
           moreSurfaces: clientShowsMoreSurfaces(request),
+          episodeStart: how,
           later: (work) => after(work),
           ...stream,
         }),

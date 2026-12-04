@@ -71,3 +71,101 @@ export function beatsToEnding(beat: number, bounds: EndingBounds): number | null
   const left = bounds.latest - beat;
   return left >= 1 && left <= BUILD_UP_BEATS ? left : null;
 }
+
+/**
+ * Episodes (2026-12-04, the user's call): a pool or ChatGPT story started while
+ * `EPISODES` covers the player is a season of four episodes of about five
+ * beats. Each episode ends when its moment lands, somewhere in its beats 4–6,
+ * on a hook, and the app shows a break ("end of episode 2") before the next
+ * one; the fourth ends the story with its real ending, so a story is still
+ * 16–24 beats. Whether a playthrough is episodic is fixed when it starts
+ * (`storyline_sessions.episodic`), so flipping the switch never changes a
+ * story mid-way. The first story and stories for two never have episodes.
+ *
+ * The same shape as the ending window: the model decides when an episode
+ * ends; this only bounds it.
+ */
+export const EPISODES_PER_STORY = 4;
+
+/** The earliest beat of an episode that may end it, and the beat that must. */
+export const EPISODE_EARLIEST = 4;
+export const EPISODE_LATEST = 6;
+
+/** Where the beat about to be written is in an episodic story. */
+export type EpisodePlan = {
+  /** 1-based. */
+  number: number;
+  of: number;
+  /** 1-based position of this beat within its episode. */
+  beat: number;
+  /**
+   * Whether this beat may or must end its episode. In the last episode, the
+   * story itself: its end is the story's ending (`isEnding`).
+   */
+  phase: StoryPhase;
+  /** The last episode, which ends with the story. */
+  last: boolean;
+  /** On an episode's first beat, the hook the one before ended on, if it had one. */
+  previousHook: string | null;
+};
+
+/**
+ * The plan for the next beat, from the beats already written, oldest first.
+ * Pure. An episode is counted from the beat after the last one that ended an
+ * episode; past the fourth (which can't happen: the fourth ends the story) it
+ * stays the fourth.
+ */
+export function episodePlan(
+  written: ReadonlyArray<{ endsEpisode?: boolean; episodeHook?: string | null }>
+): EpisodePlan {
+  let ended = 0;
+  let lastEnd = 0;
+  let hook: string | null = null;
+  written.forEach((turn, i) => {
+    if (!turn.endsEpisode) return;
+    ended += 1;
+    lastEnd = i + 1;
+    hook = turn.episodeHook ?? null;
+  });
+  const number = Math.min(ended + 1, EPISODES_PER_STORY);
+  const beat = written.length + 1 - lastEnd;
+  return {
+    number,
+    of: EPISODES_PER_STORY,
+    beat,
+    phase: storyPhase(beat, { earliest: EPISODE_EARLIEST, latest: EPISODE_LATEST }),
+    last: number === EPISODES_PER_STORY,
+    previousHook: beat === 1 ? hook : null,
+  };
+}
+
+/**
+ * The story's own phase in an episodic story: open until the last episode,
+ * whose window is the story's ending window.
+ */
+export function episodicStoryPhase(plan: EpisodePlan): StoryPhase {
+  return plan.last ? plan.phase : 'open';
+}
+
+/**
+ * Whether the beat just written ends its episode: never before the episode's
+ * window or in the last episode (whose end is the story's ending), as the model
+ * says inside the window, and always on the window's last beat, whatever it
+ * said, so an episode can't run on.
+ */
+export function beatEndsEpisode(plan: EpisodePlan, modelSays: boolean): boolean {
+  if (plan.last || plan.phase === 'open') return false;
+  return plan.phase === 'must_end' || modelSays;
+}
+
+/** An episode's hook line as the app shows it: one lowercase line, at most this long. */
+export const EPISODE_HOOK_MAX = 80;
+
+export function cleanEpisodeHook(hook: string | null | undefined): string | null {
+  const line = (hook ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+  if (!line) return null;
+  if (line.length <= EPISODE_HOOK_MAX) return line;
+  // Cut at a word, so it never ends mid-word.
+  const cut = line.slice(0, EPISODE_HOOK_MAX - 1);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), 1)).trimEnd()}…`;
+}
