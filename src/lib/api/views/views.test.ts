@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PublicPerson } from '@/lib/services/persons/persons.types';
 import type { PublicStoryline } from '@/lib/services/storylines/storylines.types';
+import type { YourLife } from '@/lib/services/life/your-life.service';
 import type { TurnWithChoices } from '@/lib/services/sessions/sessions.types';
 import {
   answeredTurnView,
@@ -13,6 +14,7 @@ import {
   turnView,
   endingView,
   lifeView,
+  yourLifeView,
   worldEventView,
 } from './index';
 
@@ -410,6 +412,7 @@ describe('nothing internal escapes any view', () => {
     personDetailView({ person, relationshipType: 'your ex', arcs: [], standing }),
     turnView(turn, [remembered]),
     lifeView({ yourPeople: [lifePerson('main')], aroundYou: [lifePerson('supporting')] }),
+    yourLifeView(yourLife),
   ];
 
   it.each(FORBIDDEN)('never serialises %s', (key) => {
@@ -424,6 +427,43 @@ describe('nothing internal escapes any view', () => {
     ['a voice sample', 'i really did think you knew'],
   ])('never serialises %s', (_label, content) => {
     expect(JSON.stringify(everyView())).not.toContain(content);
+  });
+});
+
+/** "your life", with a hidden number riding along on each scale and the current story. */
+const yourLife = {
+  stats: {
+    mood: {
+      cells: 4,
+      word: 'kind of meh',
+      moved: 'down' as const,
+      mood: 37,
+      settledAt: new Date(),
+    },
+    social: { cells: 7, word: 'liked', moved: null, social: 71 },
+  },
+  current: { sessionId: 'sess1', storylineId: 's1', title: 'the wedding', userId: 'u1' },
+  timeline: [
+    {
+      sessionId: 'sess0',
+      storylineId: 's0',
+      title: 'the spare key',
+      line: 'you danced',
+      endedAt: new Date(),
+    },
+  ],
+} as unknown as YourLife;
+
+describe('yourLifeView', () => {
+  it('shows each scale as cells, a word and a direction, and never its number', () => {
+    const view = yourLifeView(yourLife);
+    expect(view.stats).toEqual({
+      mood: { cells: 4, word: 'kind of meh', moved: 'down' },
+      social: { cells: 7, word: 'liked', moved: null },
+    });
+    expect(view.current).toEqual({ sessionId: 'sess1', storylineId: 's1', title: 'the wedding' });
+    expect(view.timeline[0].endedAt).toEqual(expect.any(String));
+    expect(JSON.stringify(view)).not.toMatch(/37|71|settledAt/);
   });
 });
 

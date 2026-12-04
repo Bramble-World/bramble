@@ -9,6 +9,8 @@ import { SURFACE_KINDS } from '@/lib/surfaces';
 import { MAX_NOTIFICATION_CHARS, MAX_NOTIFICATIONS } from '@/lib/surfaces/imessage.surface';
 import type { StoryPhase } from '@/lib/services/generation/story-phase';
 import { renderStandings, type PromptStanding } from './standings';
+import { renderYou } from './you';
+import { moodIsLow, type LifeStats } from '@/lib/life/your-life';
 
 export type TurnVars = {
   storyline: StorylineContext;
@@ -51,6 +53,13 @@ export type TurnVars = {
    * the system prompt and every cache break stay the same.
    */
   standings?: PromptStanding[];
+  /**
+   * "Your life": how the reader is doing lately, in words (`your-life.ts`).
+   * Absent, and the prompt is exactly the usual one; present, it adds one
+   * short section to the user section, after the playthrough (and any
+   * standings), so the system prompt and every cache break stay the same.
+   */
+  you?: LifeStats;
 };
 
 /**
@@ -171,6 +180,7 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
     pausesAllowed,
     crossing,
     standings,
+    you,
   }) => {
     const stage = onStage(storyline);
 
@@ -364,6 +374,8 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
         // After the playthrough: standings change with every decision, so ahead
         // of anything that repeats from beat to beat they would break its cache.
         ...(standings?.length ? [...LIFE_RULES, ...renderStandings(standings)] : []),
+        // After the standings, for the same reason.
+        ...(you ? youLines(you) : []),
         '## Where the story is',
         ...PHASE_RULES[phase],
         ...(phase === 'open' && beatsToEnding !== null ? buildUpRules(beatsToEnding) : []),
@@ -411,6 +423,23 @@ const LIFE_RULES = [
   '  actually did wins over the standing.',
   '',
 ];
+
+/**
+ * "Your life" in a beat: one line of words, then how to use it. A low mood
+ * makes for quieter beats and people checking in; otherwise it only colours
+ * the beat. Never named, never a crisis.
+ */
+function youLines(you: LifeStats): string[] {
+  const [heading, line] = renderYou(you);
+  return [
+    heading,
+    line,
+    moodIsLow(you)
+      ? 'Their mood is low: keep this beat a little quieter, and let someone check in on them. Never name it.'
+      : 'Let it colour the beat lightly. Never name it.',
+    '',
+  ];
+}
 
 /**
  * What the model may do about ending the story, by phase.

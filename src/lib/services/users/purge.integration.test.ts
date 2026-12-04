@@ -14,6 +14,9 @@ import {
   personStandingChanges,
   personFacts,
   storyRecasts,
+  playerLife,
+  playerLifeChanges,
+  lifeStoryLines,
 } from '@/db/schema/tables';
 import { SEED_STORIES } from '@/lib/pool/seeds';
 import { instantiateTemplate } from '@/lib/services/pool/next.service';
@@ -159,6 +162,20 @@ async function makeAccount(clerkId: string, email: string) {
     status: 'ready',
     assignments: [maya.id],
   });
+  // "Your life": their own scales, a change to them and a timeline line.
+  await db.insert(playerLife).values({ userId, mood: 40, social: 60, source: 'consequence' });
+  await db.insert(playerLifeChanges).values({
+    userId,
+    storylineId: storyline.id,
+    turnId: turn.id,
+    moodDelta: -2,
+    socialDelta: 1,
+    moodAfter: 40,
+    socialAfter: 60,
+  });
+  await db
+    .insert(lifeStoryLines)
+    .values({ userId, sessionId: session.id, line: 'you danced', source: 'ending' });
   // A story they reported.
   await db.insert(storyReports).values({ userId, storylineId: storyline.id, reason: 'harmful' });
 

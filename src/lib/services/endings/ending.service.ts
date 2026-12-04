@@ -4,7 +4,12 @@ import { storylineSessions } from '@/db/schema/tables';
 import { Generator, getGenerator } from '@/lib/ai';
 import { withDeadline } from '@/lib/ai/deadline';
 import { failureFields } from '@/lib/ai/failure';
-import { endingPrompt, type EndingOutput } from '@/lib/ai/prompts/ending.prompt';
+import {
+  endingLifePrompt,
+  endingPrompt,
+  type EndingLifeOutput,
+  type EndingOutput,
+} from '@/lib/ai/prompts/ending.prompt';
 import type { StoredEnding } from '@/lib/endings/ending';
 import {
   AppError,
@@ -18,6 +23,8 @@ import * as sessions from '../sessions/sessions.service';
 import * as sessionReader from '../sessions/sessions.reader';
 import type { TurnWithChoices } from '../sessions/sessions.types';
 import { relationshipToReader } from '@/lib/ai/prompts/relationship';
+import { unmetNames } from '@/lib/life/shown';
+import * as yourLife from '../life/your-life.service';
 
 /**
  * How many times an ending is attempted in all, across the turn that ended the
@@ -183,10 +190,13 @@ async function composeEnding(
   session: { storylineId: string; playheadOrder: number },
   generator: Generator
 ): Promise<StoredEnding> {
-  const [storyline, played, answered] = await Promise.all([
+  // "Your life": the timeline's line is asked in the same call, for players
+  // `LIFE_SCREEN` covers. Deciding never fails the ending.
+  const [storyline, played, answered, lifeLine] = await Promise.all([
     assembleStorylineContext(userId, session.storylineId),
     assembleSessionContext(userId, sessionId),
     sessionReader.listAnsweredTurns(db, sessionId),
+    yourLife.hasYourLife(userId).catch(() => false),
   ]);
   const reached = contextAsOf(storyline, session.playheadOrder);
   const people = reached.characters
@@ -202,10 +212,14 @@ async function composeEnding(
     people,
     toYou,
     session: played,
+    ...(lifeLine ? { lifeLine } : {}),
   };
-  const value = await onceMoreIfTransient(async () => {
+  const value: EndingOutput | EndingLifeOutput = await onceMoreIfTransient(async () => {
     const { value } = await withDeadline(
-      (signal) => generator.run(endingPrompt, vars, { signal }),
+      (signal) =>
+        lifeLine
+          ? generator.run(endingLifePrompt, vars, { signal })
+          : generator.run(endingPrompt, vars, { signal }),
       ENDING_DEADLINE_MS
     );
     return value;
@@ -247,6 +261,23 @@ async function composeEnding(
         isNull(storylineSessions.ending)
       )
     );
+
+  // The life screen's line for this story: after the ending, on its own, so a
+  // failure here never costs the page. Never naming anyone in the story the
+  // reader didn't meet.
+  if ('line' in value) {
+    try {
+      await yourLife.recordStoryLine({
+        userId,
+        sessionId,
+        line: (value as EndingLifeOutput).line,
+        unmet: unmetNames(storyline.characters, reached.characters),
+        source: 'ending',
+      });
+    } catch (error) {
+      yourLife.logYourLifeFailure('ending', error, { sessionId });
+    }
+  }
   return (await storedEnding(sessionId)) ?? ending;
 }
 

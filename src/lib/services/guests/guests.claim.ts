@@ -20,6 +20,9 @@ import {
   personStandingChanges,
   personFacts,
   storyRecasts,
+  playerLife,
+  playerLifeChanges,
+  lifeStoryLines,
 } from '@/db/schema/tables';
 import { ConflictError, ForbiddenError, UnauthorizedError } from '@/lib/utils/errors';
 import { track, trackAlias } from '@/lib/analytics/analytics';
@@ -72,6 +75,9 @@ export const USER_OWNED_TABLES = [
   personStandingChanges,
   personFacts,
   storyRecasts,
+  playerLife,
+  playerLifeChanges,
+  lifeStoryLines,
 ] as const;
 
 export type ClaimMethod = 'apple' | 'passkey' | 'email';
@@ -186,6 +192,16 @@ async function becomeAccount(
   });
 }
 
+/** Drops the guest's own scales when the account already has some (one row per player). */
+async function makeRoomForGuestLife(tx: Executor, guestId: string, accountId: string) {
+  const [account] = await tx
+    .select({ id: playerLife.id })
+    .from(playerLife)
+    .where(eq(playerLife.userId, accountId))
+    .limit(1);
+  if (account) await tx.delete(playerLife).where(eq(playerLife.userId, guestId));
+}
+
 /**
  * The existing-account path: everything the guest owns moves to the account, the
  * two self persons become one, and the guest row is deleted.
@@ -217,6 +233,10 @@ async function mergeInto(guestId: string, accountId: string): Promise<void> {
 
     // One answer per question: the guest's, newer, replace the account's.
     await makeRoomForGuestAnswers(tx, guestId, accountId);
+
+    // One "your life" per player: an account that already has one keeps its
+    // own, the longer life; the guest's moves only into an account without.
+    await makeRoomForGuestLife(tx, guestId, accountId);
 
     for (const table of USER_OWNED_TABLES) {
       await tx.update(table).set({ userId: accountId }).where(eq(table.userId, guestId));

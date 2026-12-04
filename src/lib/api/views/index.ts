@@ -33,7 +33,9 @@ import type {
   CastMemberView,
   LifePersonView,
   LifeView,
+  YourLifeView,
 } from './views.types';
+import type { YourLife } from '@/lib/services/life/your-life.service';
 import type { StoredEnding } from '@/lib/endings/ending';
 import type { Remembered, StandingOnScreen } from '@/lib/life/on-screen';
 import type { LifePerson, PeopleInYourLife } from '@/lib/life/your-people';
@@ -415,4 +417,35 @@ export function lifePersonView(person: LifePerson): LifePersonView {
   };
   // No storyline id or date for "last seen in": the title is what's shown. No
   // texts: they stay with their story.
+}
+
+/** The life screen ("your life"): cells and words, never the numbers behind them. */
+export function yourLifeView(life: YourLife): YourLifeView {
+  return {
+    // Field by field: a scale's number never rides along with its cells.
+    stats: {
+      mood: {
+        cells: life.stats.mood.cells,
+        word: life.stats.mood.word,
+        moved: life.stats.mood.moved,
+      },
+      social: {
+        cells: life.stats.social.cells,
+        word: life.stats.social.word,
+        moved: life.stats.social.moved,
+      },
+    },
+    current: life.current && {
+      sessionId: life.current.sessionId,
+      storylineId: life.current.storylineId,
+      title: life.current.title,
+    },
+    timeline: life.timeline.map((story) => ({
+      sessionId: story.sessionId,
+      storylineId: story.storylineId,
+      title: story.title,
+      line: story.line,
+      endedAt: story.endedAt.toISOString(),
+    })),
+  };
 }

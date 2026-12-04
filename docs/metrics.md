@@ -357,6 +357,20 @@ Between two beats with the same `key`, the cached part should cover the blocks
 whose hashes repeat; the first section whose hash changes is what broke the
 prefix.
 
+## Your life (logs)
+
+"Your life" (the player's own mood and social standing, and a line per
+finished story) sends no PostHog event: nothing about a player's character is
+analytics. Its model calls are the usual `generation` lines under their own
+prompt names, so their share and cost read straight off them:
+`consequence.life.you` and `consequence.duet.life.you` (the life prompt with
+the player's own steps), `ending.summarise.life` (the ending page with its
+line) and `life.backfill` (one per player, once). A failure anywhere logs
+`your_life_failed` with `stage` (`turn`, `consequence`, `ending`, `read`,
+`storyteller`, `backfill`), ids and the error's code; nothing else is lost. The
+backfill prints one `backfill_life` line of counts (`owed`, `queued`,
+`written`, `skipped`, `failed`, `lines`, `stats`).
+
 ## What is deliberately not here
 
 **Cost, stored.** The token counts are logged per call (above) but not kept

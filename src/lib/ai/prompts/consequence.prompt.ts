@@ -7,6 +7,8 @@ import { CACHE_BREAK, joinLines, PromptLine, steppedBreaks, withBreaks } from '.
 import { PRONOUN_LABELS } from './turn.prompt';
 import { relationshipToReader } from './relationship';
 import { renderStandings, type PromptStanding } from './standings';
+import { renderYou } from './you';
+import type { LifeStats } from '@/lib/life/your-life';
 
 export type { PromptStanding } from './standings';
 
@@ -31,6 +33,12 @@ export type ConsequenceVars = {
    * player; absent, the prompt is exactly the one before life state existed.
    */
   standings?: PromptStanding[];
+  /**
+   * "Your life": the reader's own mood and social standing (`your-life.ts`),
+   * shown in words. Only with `standings` and only while `LIFE_SCREEN` covers
+   * the player; absent, the prompt is exactly the life prompt without it.
+   */
+  you?: LifeStats;
   /** What the user was shown, and what they picked. */
   decision: {
     headline: string | null;
@@ -163,6 +171,29 @@ export const lifeConsequenceOutputSchema = consequenceOutputSchema.extend({
 export type LifeConsequenceOutput = z.infer<typeof lifeConsequenceOutputSchema>;
 
 /**
+ * What "your life" adds: how a decision touched the reader's own mood and
+ * social standing. Flat nullable integers, not a nested object (see the note
+ * on `consequenceOutputSchema`), with no bounds in the schema: a model that
+ * answers 9 has it clamped to 5 (`clampStatStep`), not the decision refused.
+ */
+const youStepFields = {
+  moodStep: z
+    .number()
+    .int()
+    .nullable()
+    .describe(
+      "How much this choice lifted (+) or weighed on (-) the reader's own mood, -5 to 5. Null for most choices."
+    ),
+  socialStep: z
+    .number()
+    .int()
+    .nullable()
+    .describe(
+      "How much this choice raised (+) or lowered (-) how well liked the reader is around them, -5 to 5. Null for most choices."
+    ),
+};
+
+/**
  * The duet version: each beat also says whether the other player's character
  * would know it happened. Only those cross into their side.
  */
@@ -213,6 +244,23 @@ const LIFE_RULES = [
   '- Only reference character ids that appear under "How they see the reader".',
 ];
 
+/** The rules "your life" adds: how a choice touched the reader's own life. */
+const YOU_RULES = [
+  '',
+  'The reader has a life beyond this story. "How the reader is lately" says how',
+  'they are doing. Also record how this choice touched it (moodStep, socialStep):',
+  '- Most choices touch neither: leave both null. Mood moves only for a choice that',
+  "  really lifts or weighs on the reader's own day; social standing only for one",
+  '  that changes how the people around them see them.',
+  '- Small steps: 1-2 for an ordinary moment, 3-5 for one they will feel for a while.',
+  '- Mood goes up when something went well for them, made them laugh or took a',
+  '  weight off; down for a letdown, an awkward moment or a hard conversation.',
+  '- Social standing goes up when they showed up for someone, were included or did',
+  '  the generous thing; down when they bailed, were left out or embarrassed',
+  '  themselves.',
+  '- This is everyday life, not a diagnosis: keep it light.',
+];
+
 /** The rules a story for two adds: who the other player is, and what they'd know. */
 const PARTNER_RULES = [
   '',
@@ -228,7 +276,7 @@ export const consequencePrompt: PromptSpec<ConsequenceVars, ConsequenceOutput> =
   stage: 'consequence',
   schema: consequenceOutputSchema,
 
-  render: ({ storyline, decision, playheadOrder, partnerCharacterId, standings }) => ({
+  render: ({ storyline, decision, playheadOrder, partnerCharacterId, standings, you }) => ({
     system: [
       "You decide what a reader's choice changed about a story, and record it.",
       '',
@@ -264,6 +312,7 @@ export const consequencePrompt: PromptSpec<ConsequenceVars, ConsequenceOutput> =
       '- Only reference character and relationship ids that appear below.',
       ...(partnerCharacterId ? PARTNER_RULES : []),
       ...(standings?.length ? LIFE_RULES : []),
+      ...(standings?.length && you ? YOU_RULES : []),
     ].join('\n'),
 
     ...joinLines([
@@ -298,6 +347,8 @@ export const consequencePrompt: PromptSpec<ConsequenceVars, ConsequenceOutput> =
       // After the timeline: standings change with every decision, so ahead of
       // it they would break the prompt cache the timeline's prefix relies on.
       ...(standings?.length ? renderStandings(standings) : []),
+      // After the standings, for the same reason: it changes with decisions.
+      ...(standings?.length && you ? renderYou(you) : []),
       '## The decision',
       decision.headline,
       ...decision.surfaceLines,
@@ -355,6 +406,32 @@ export const lifeDuetConsequencePrompt: PromptSpec<ConsequenceVars, LifeDuetCons
   ...(consequencePrompt as unknown as PromptSpec<ConsequenceVars, LifeDuetConsequenceOutput>),
   name: 'consequence.duet.life',
   schema: lifeDuetConsequenceOutputSchema,
+};
+
+export const lifeYouConsequenceOutputSchema = lifeConsequenceOutputSchema.extend(youStepFields);
+
+export type LifeYouConsequenceOutput = z.infer<typeof lifeYouConsequenceOutputSchema>;
+
+/** The life prompt with "your life": `standing`, and the reader's own `moodStep` and `socialStep`. */
+export const lifeYouConsequencePrompt: PromptSpec<ConsequenceVars, LifeYouConsequenceOutput> = {
+  ...(consequencePrompt as unknown as PromptSpec<ConsequenceVars, LifeYouConsequenceOutput>),
+  name: 'consequence.life.you',
+  schema: lifeYouConsequenceOutputSchema,
+};
+
+export const lifeDuetYouConsequenceOutputSchema =
+  lifeDuetConsequenceOutputSchema.extend(youStepFields);
+
+export type LifeDuetYouConsequenceOutput = z.infer<typeof lifeDuetYouConsequenceOutputSchema>;
+
+/** A story for two with life state and "your life": the player's own steps, never the other's. */
+export const lifeDuetYouConsequencePrompt: PromptSpec<
+  ConsequenceVars,
+  LifeDuetYouConsequenceOutput
+> = {
+  ...(consequencePrompt as unknown as PromptSpec<ConsequenceVars, LifeDuetYouConsequenceOutput>),
+  name: 'consequence.duet.life.you',
+  schema: lifeDuetYouConsequenceOutputSchema,
 };
 
 function nameOf(storyline: StorylineContext, characterId: string): string {

@@ -285,6 +285,23 @@ words that name nobody they haven't met. Trust, tension, the 0–100 numbers and
 facts never reach a response (the views test forbids the keys). A failure
 reading it is logged and the field left off, so it never costs a response.
 
+**"Your life" never costs a story anything.** `player_life`,
+`player_life_changes` and `life_story_lines` (the player's own mood and social
+standing, and a line per finished story) are written only for players
+`LIFE_SCREEN` and `LIFE_STATE` both cover. The scales move in the consequence
+step's one call (`consequence.life.you`), after the story's own consequences
+and standings have committed, in a transaction of their own, only by the
+caller that won `claimConsequences`; a step is clamped to `MAX_STAT_STEP` and
+applied to the value as drifted to now, and every change is logged with its
+beat. A timeline line is written after the ending page, in the same call
+(`ending.summarise.life`), and dropped if it names anyone in the story the
+player never met. A failure anywhere is logged as `your_life_failed` (stage,
+ids and codes only) and read or written as nothing: never a beat, a
+consequence or an ending. With `LIFE_SCREEN=off` every prompt is exactly the
+one before it existed and no response carries it. The 0–100 numbers never
+reach a response or a prompt: the screen gets 10 cells and a fixed word, the
+models get the word. Only ever the player's own rows (§3).
+
 **A cast judgment never costs a story anything.** Cast tiers
 (`persons.cast_tier`) are judged after a story has ended and its ending is
 written, by the cast sweep, or once for a current story by

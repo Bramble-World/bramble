@@ -146,7 +146,7 @@ confidence rather than left in place forever because nobody is sure.
 | `APNS_PRIVATE_KEY`          | web                                                                                             | Apple Developer → Keys      | That key's `.p8`, PEM, multi-line (or one line with `\n`). A secret.                                                                                                                                                                                                                                   |
 | `PUSH_ENABLED`              | worker                                                                                          | set by hand                 | `true` lets the push sweep send notifications. Anything else stops it at the next run, so it's also the off switch. Public.                                                                                                                                                                            |
 | `PAUSES_ROLLOUT`            | web, worker                                                                                     | set by hand                 | Who gets stories that pause for a reply in real time: `admins` (the default), `test` (half of players and every admin) or `off`. Public.                                                                                                                                                               |
-| `LIFE_SCREEN`               | all services and jobs (the app-level `bramble-prd` group); read by web                          | set by hand                 | Who is shown "who's in your life?" (`GET /api/v1/people`, `src/lib/services/life/your-people.service.ts`): `admins` (the default), `on` (everyone) or `off`, the kill switch (`life: null`). Needs `LIFE_STATE` to cover the player too. Public.                                                       |
+| `LIFE_SCREEN`               | all services and jobs (the app-level `bramble-prd` group); read by web, worker and ending-sweep | set by hand                 | Who gets the life screens: "who's in your life?" (`GET /api/v1/people`, `src/lib/services/life/your-people.service.ts`) and "your life" (their own mood and social standing, moved by the consequence step and read by the beat writer; a line per finished story; `GET /api/v1/me/life`; `src/lib/services/life/your-life.service.ts`): `admins` (the default), `on` (everyone) or `off`, the kill switch (`life: null` on both, no prompt carries the stats, the "your life" backfill does nothing). Needs `LIFE_STATE` to cover the player too. Public. |
 | `LIFE_STATE`                | all services and jobs (the app-level `bramble-prd` group); read by web, worker and cast-sweep   | set by hand                 | Who gets life state recorded (how each person in a player's life sees them, across stories, and their cast tier): `admins` (the default), `on` (everyone) or `off`, the kill switch. Public.                                                                                                           |
 | `RECAST`                    | all services and jobs (the app-level `bramble-prd` group); read by web and worker               | set by hand                 | Who gets their main cast recast into their next story (`src/lib/services/life/recast.service.ts`): `admins` (the default), `on` (everyone) or `off`, the kill switch (the next story is copied as before). Needs `LIFE_STATE` to cover the player too. Public.                                         |
 | `STANDING_ON_SCREEN`        | all services and jobs (the app-level `bramble-prd` group); read by web                          | set by hand                 | Who is shown how people see them (`standing` on People and a person, `remembered` on a beat; `src/lib/services/life/on-screen.service.ts`): `admins` (the default), `on` (everyone) or `off`, the kill switch (no response carries either). Needs `LIFE_STATE` to cover the player too. Public.        |
@@ -425,6 +425,27 @@ provider in 15 minutes: recasting stops for 10 minutes). In a story for two,
 and so stayed on their side. Watch the share of `recast_expired`
 and `recast_failed` against `recast_ready`. `RECAST=off` turns it off without a
 deploy (after the env sync).
+
+## Backfilling "your life"
+
+Players whose stories ended before "your life" existed get a starting mood and
+social standing, and a timeline line for each finished story, from one model
+call each (`src/scripts/backfill-life.ts`, `src/lib/services/life/your-life.backfill.ts`),
+for the players `LIFE_SCREEN` and `LIFE_STATE` both cover. It reads only their
+finished stories' ending pages (the 20 newest), never sets stats a decision has
+already set, writes each player's lines and stats in one transaction, and skips
+anyone with nothing owed, so it's safe to run again. Counts only in its output.
+Run it locally first; running it against production is the user's decision:
+
+```bash
+pnpm exec tsx src/scripts/backfill-life.ts --dry-run
+pnpm exec tsx src/scripts/backfill-life.ts --limit 20
+# production, only when the user decides to:
+porter app run bramble -- node dist/scripts/backfill-life.js --dry-run
+```
+
+A failure is logged as `your_life_failed` with `stage: backfill` and the
+error's code; nothing is written for that player and a later run tries again.
 
 ## The cast sweep
 
