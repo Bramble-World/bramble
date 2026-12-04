@@ -989,39 +989,40 @@ is a budget, not a promise.
   reader hasn't met yet counts as none: it isn't shown, and alone it doesn't
   make a decision worth telling.
 
-**`surfaces`** is what the beat is _shown on_ — texts on a lock screen today, an
-email or a boarding pass later. Always present; `[]` for a text-only beat, which
-is most of them. Each entry is discriminated by `type` and carries only that
-type's fields; none of them repeats the headline or the narrative, and the
-narrative never repeats the words on a surface.
+**`surfaces`** is what the beat is _shown on_: texts on the lock screen, an
+email on the laptop, a boarding pass by the passport. Always present; `[]` for a
+plain beat, one in person. Each entry is discriminated by `type` and carries
+only that type's fields; none of them repeats the headline or the narrative,
+and the narrative never repeats the words on a surface.
 
 **Skip any `type` you do not recognise** and render the rest of the turn. New
 types are added without a version bump.
 
-| `type`                   | Fields                                                                                                                                                                                |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `imessage_notifications` | `clockTime` (`"1:47"` or null — show the real clock), `dateLabel` (`"Saturday, June 14"` or null), `notifications`: 1–3 `{ sender: PersonView, text }`, **newest first**, never empty |
+| `type`                   | Fields                                                                                                                                                                                                                                                                  |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `imessage_notifications` | `clockTime` (`"1:47"` or null — show the real clock), `dateLabel` (`"Saturday, June 14"` or null), `notifications`: 1–3 `{ sender: PersonView, text }`, **newest first**, never empty                                                                                   |
+| `email`                  | `from` (who it's from, as an inbox shows it: `"study abroad office"`, or the name of someone met), `timeLabel` (`"1:31 am"` or null), `subject`, `body`                                                                                                                 |
+| `boarding_pass`          | `fromCode`, `fromCity`, `toCode`, `toCity` (`"JFK"`, `"new york"` → `"LIS"`, `"lisbon"`), `dateLabel` (`"FRI 10/03"`), `boardsLabel` (`"9:40 PM"`), `gate`, `seat`, `flight` (`"BR 214"`), `whenLabel` (how far off it is in the story: `"six days from now"`, or null) |
 
 Senders are always people the reader has already met in this playthrough, and
 never the reader. A sender whose person has since been deleted is dropped, and a
 surface left with no notifications is dropped with it.
 
-#### Proposed surfaces (not served yet)
+An email is from someone the reader has met (`from` is their name, as it is
+now, so a rename flows through) or from a place, never from a person they
+haven't met; an email whose sender has since been deleted is dropped. A
+boarding pass names no one. Labels arrive formatted, as `clockTime` does on
+texts. An email's `from` is a string, not a `PersonView`, because a place has
+no person.
 
-The iPhone's desk has close-ups for an email on the laptop and a boarding pass
-by the passport, built against these shapes from debug data. **Neither is
-generated or served yet.** When the backend adds them, it should match these
-fields, or update the iPhone in the same change: a payload in another shape is
-skipped like an unknown type, so the beat falls back to the notebook rather
-than failing.
-
-| `type`          | Fields                                                                                                                                                                                                                                                                  |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `email`         | `from` (who it's from, as an inbox shows it: `"study abroad office"`), `timeLabel` (`"1:31 am"` or null), `subject`, `body`                                                                                                                                             |
-| `boarding_pass` | `fromCode`, `fromCity`, `toCode`, `toCity` (`"JFK"`, `"new york"` → `"LIS"`, `"lisbon"`), `dateLabel` (`"FRI 10/03"`), `boardsLabel` (`"9:40 PM"`), `gate`, `seat`, `flight` (`"BR 214"`), `whenLabel` (how far off it is in the story: `"six days from now"`, or null) |
-
-Labels arrive formatted, as `clockTime` does on texts. An email's `from` is a
-name in the story, not a person the reader has met, so it is not a `PersonView`.
+**Only for an app that can show them.** `email` and `boarding_pass` are written
+only for a beat asked for by an iPhone (`X-Bramble-Client: ios/… (1)` or later,
+`MIN_IOS_BUILD_FOR_MORE_SURFACES`: every iPhone build has the desk's email and
+boarding-pass close-ups), for a player `MORE_SURFACES` covers (`admins` by
+default), and never in the first story (onboarding plays it on the phone
+alone). The Mac, a request without the header, and the server's own beats (a
+reply that comes later, the next story's first beat) never get either. Their
+shapes are the ones the iPhone was built against, unchanged.
 
 ### `POST /api/v1/sessions/{sessionId}/turn`
 
@@ -1085,13 +1086,13 @@ header nothing changes (older builds and the Mac app keep the JSON above).
 
 Server-sent events, each `event: <name>` and one `data: <json>` line:
 
-| Event        | Data                                                       | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| ------------ | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `draft`      | `BeatDraftView`: `{ kind, headline, surfaces, narrative }` | The beat so far, **finished pieces only**, growing with each event: the headline, then each text (a whole one, never half), then the narrative. `surfaces` has the same shape as on `TurnView`. Show it as it grows; play a text's arrival when a new one appears. `kind` is `imessage_notifications` or `none` once the model has written it (null before): show a plain beat (`none`) from its headline, a texts beat from its first text. No choices yet.                                                        |
-| `restart`    | `{}`                                                       | The beat sent so far is being written again (it broke a rule only the finished beat shows, or the provider failed mid-way). Clear the draft; new `draft`s follow.                                                                                                                                                                                                                                                                                                                                                   |
-| `done`       | `{ turn: TurnView, energy }`                               | The finished beat, exactly the JSON response above. It replaces the draft and brings the choices.                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `error`      | `{ status, error: { code, message, … } }`                  | What the JSON response's error would have been, with its HTTP status.                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `remembered` | `{ remembered: [RememberedView] }`                         | **After `done`, optional.** "{name} will remember that" for the choice this beat led on from, sent as soon as that choice's consequences settle, at most about 15 s after `done`; then the stream closes. Never on a beat whose `done` already carries a note, never on an ending, never for a reader standing isn't shown to. The beat is complete at `done`: show it then and don't wait for this. Drop it if the reader has already answered the beat. A choice told here is never told again with a later beat. |
+| Event        | Data                                                       | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ------------ | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `draft`      | `BeatDraftView`: `{ kind, headline, surfaces, narrative }` | The beat so far, **finished pieces only**, growing with each event: the headline, then each text (a whole one, never half), then the narrative. `surfaces` has the same shape as on `TurnView`. Show it as it grows; play a text's arrival when a new one appears. `kind` is `imessage_notifications`, `email`, `boarding_pass` (only for an app that can show them) or `none` once the model has written it (null before): show a plain beat (`none`) from its headline, a texts beat from its first text. An email or a boarding pass is in `surfaces` only whole, once every field of it is written, never half. No choices yet. |
+| `restart`    | `{}`                                                       | The beat sent so far is being written again (it broke a rule only the finished beat shows, or the provider failed mid-way). Clear the draft; new `draft`s follow.                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `done`       | `{ turn: TurnView, energy }`                               | The finished beat, exactly the JSON response above. It replaces the draft and brings the choices.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `error`      | `{ status, error: { code, message, … } }`                  | What the JSON response's error would have been, with its HTTP status.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `remembered` | `{ remembered: [RememberedView] }`                         | **After `done`, optional.** "{name} will remember that" for the choice this beat led on from, sent as soon as that choice's consequences settle, at most about 15 s after `done`; then the stream closes. Never on a beat whose `done` already carries a note, never on an ending, never for a reader standing isn't shown to. The beat is complete at `done`: show it then and don't wait for this. Drop it if the reader has already answered the beat. A choice told here is never told again with a later beat.                                                                                                                 |
 
 A refusal decided before anything is written (`429 RATE_LIMITED`,
 `403 SIGNUP_REQUIRED`, `404`, …) is an ordinary JSON error response with its
@@ -1316,9 +1317,9 @@ Poll every ~5s while `queued` or `running`. One indexed row read, no Redis.
   retryable; stop and show the error otherwise.
 
 **No response ever carries message content.** Surface text is not an
-exception: a notification is generated fiction written for the story, in a met
-character's voice — the same kind of thing the narrative says about them — and
-never a message from the imported conversation. The `imports` row holds none
+exception: a notification or an email is generated fiction written for the
+story, in a met character's voice or a place's — the same kind of thing the
+narrative says about them — and never a message from the imported conversation. The `imports` row holds none
 either — the transcript lives encrypted in Redis for at most 30 minutes and in
 the memory of the worker reading it, and nowhere else.
 
@@ -1497,17 +1498,17 @@ nothing else.
 
 Not oversights. Each is a field a client might expect and must not get.
 
-| Field                                                        | Why                                                                                                                                                                                                                            |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `stakes`                                                     | What is at risk in a beat — the lever the model writes with, and most of every beat the reader has not reached                                                                                                                 |
-| `generationRationale`                                        | The model explaining its own trick                                                                                                                                                                                             |
-| `arcSummary`                                                 | Describes the whole arc, including beats above the playhead. (The ended session's `ending.summary` _is_ returned: it is written after the final beat from that playthrough alone, so it describes only what the reader lived.) |
-| `narrativeOrder`, `playheadOrder`                            | Internal ordering keys. Start sessions from `eventId`                                                                                                                                                                          |
-| `voiceProfile` / `sampleTurns`                               | Model-authored imitation of a real person's messages, learned from the conversation. (A surface's notification `text` is returned: it is a line of the story, like the narrative, not a sample of how someone writes.)         |
-| `want` / `avoids`                                            | The authoring levers behind each character                                                                                                                                                                                     |
-| `clerkId`, `userId`, `sourceContactRef`, `appAttestKeyId`    | Identity and contact join keys                                                                                                                                                                                                 |
-| `closeness`, `trust`, `tension`, a person's facts            | Life state's hidden scales and what a person knows about the reader. The screen gets closeness only, as a 10-cell bar (`standing.cells`) and which way it moved (`moved`), and never the facts                                 |
-| `durationMinutes`, `coverImageUrl`, any progress denominator | No honest backing — a story's length is a soft budget the model may overrun, so "3 of 20" is both a lie and a spoiler                                                                                                          |
+| Field                                                        | Why                                                                                                                                                                                                                                      |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `stakes`                                                     | What is at risk in a beat — the lever the model writes with, and most of every beat the reader has not reached                                                                                                                           |
+| `generationRationale`                                        | The model explaining its own trick                                                                                                                                                                                                       |
+| `arcSummary`                                                 | Describes the whole arc, including beats above the playhead. (The ended session's `ending.summary` _is_ returned: it is written after the final beat from that playthrough alone, so it describes only what the reader lived.)           |
+| `narrativeOrder`, `playheadOrder`                            | Internal ordering keys. Start sessions from `eventId`                                                                                                                                                                                    |
+| `voiceProfile` / `sampleTurns`                               | Model-authored imitation of a real person's messages, learned from the conversation. (A surface's text, a notification's or an email's, is returned: it is a line of the story, like the narrative, not a sample of how someone writes.) |
+| `want` / `avoids`                                            | The authoring levers behind each character                                                                                                                                                                                               |
+| `clerkId`, `userId`, `sourceContactRef`, `appAttestKeyId`    | Identity and contact join keys                                                                                                                                                                                                           |
+| `closeness`, `trust`, `tension`, a person's facts            | Life state's hidden scales and what a person knows about the reader. The screen gets closeness only, as a 10-cell bar (`standing.cells`) and which way it moved (`moved`), and never the facts                                           |
+| `durationMinutes`, `coverImageUrl`, any progress denominator | No honest backing — a story's length is a soft budget the model may overrun, so "3 of 20" is both a lie and a spoiler                                                                                                                    |
 
 A unit test stringifies every view and asserts none of these appear, so adding a
 field by spreading a database row fails the build rather than shipping.
