@@ -459,18 +459,19 @@ its schedule in Porter.
 When `LIFE_STATE` is switched on for players (from `admins` to `on`), run the
 standings backfill once, so the people in each player's current story start
 from what has already happened in it rather than a blank baseline (life state,
-`src/lib/services/life/standings.backfill.ts`). One model call per story, three
-at a time; counts only in the output. Stories begun after life state was
-already recording the player are left out, and a story is read once, so running
-it again is safe:
+`src/lib/services/life/standings.backfill.ts`). `--before` is when the switch
+took effect: only choices settled before it are read, so nothing the
+consequence step records live is counted twice. One model call per player,
+three at a time; counts only in the output. A player is backfilled once, so
+running it again is safe:
 
 ```bash
-porter app run bramble -- node dist/scripts/backfill-standings.js --dry-run
-porter app run bramble -- node dist/scripts/backfill-standings.js --limit 50
+porter app run bramble -- node dist/scripts/backfill-standings.js --before <ISO time of the switch> --dry-run
+porter app run bramble -- node dist/scripts/backfill-standings.js --before <ISO time of the switch> --limit 50
 ```
 
 Each failure is logged as `standings_backfill_failed` (session id and error
-code) and the story stays owed for the next run.
+code); nothing is written and the story is owed again at once.
 
 ## The reply sweep
 

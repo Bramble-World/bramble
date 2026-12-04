@@ -119,7 +119,8 @@ export const storylineSessions = pgTable(
      * people in it start from what already happened, `standings.backfill.ts`),
      * and when it last claimed it: a lease, so two runs never pay for one story
      * twice. Set in the same transaction as what it writes, so a failed attempt
-     * leaves it null and nothing written.
+     * leaves it null and nothing written. Once per player: set on one story of
+     * theirs at most.
      */
     standingsBackfilledAt: timestamp('standings_backfilled_at', { withTimezone: true }),
     standingsBackfillAttemptedAt: timestamp('standings_backfill_attempted_at', {

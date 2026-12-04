@@ -7,8 +7,13 @@
  *
  * Prints counts only: never a name or anything from anyone's story.
  *
- *   porter app run bramble -- node dist/scripts/backfill-standings.js --dry-run
- *   porter app run bramble -- node dist/scripts/backfill-standings.js --limit 50
+ *   porter app run bramble -- node dist/scripts/backfill-standings.js --before 2026-12-05T15:00:00Z --dry-run
+ *   porter app run bramble -- node dist/scripts/backfill-standings.js --before 2026-12-05T15:00:00Z --limit 50
+ *
+ * `--before` is required: when `LIFE_STATE` was switched on for these players.
+ * Only choices whose consequences settled before it are read (earlier for a
+ * player whose decisions were already recorded live); everything after was, or
+ * will be, recorded by the consequence step.
  *
  * Safe to run again: a story is read once, one being read elsewhere is skipped,
  * and a standing already recorded is never touched.
@@ -18,18 +23,35 @@ import { backfillCurrentStandings } from '@/lib/services/life/standings.backfill
 async function main() {
   const args = process.argv.slice(2);
   const dryRun = args.includes('--dry-run');
-  const at = args.indexOf('--limit');
-  const limit = at >= 0 ? Number(args[at + 1]) : undefined;
-  const known = args.every(
-    (arg, i) => arg === '--dry-run' || arg === '--limit' || (at >= 0 && i === at + 1)
+  const valueOf = (flag: string) => {
+    const at = args.indexOf(flag);
+    return at >= 0 ? args[at + 1] : undefined;
+  };
+  const limitArg = valueOf('--limit');
+  const limit = limitArg === undefined ? undefined : Number(limitArg);
+  const beforeArg = valueOf('--before');
+  const before = beforeArg ? new Date(beforeArg) : null;
+  const values = new Set(
+    ['--limit', '--before'].map((f) => args.indexOf(f) + 1).filter((i) => i > 0)
   );
-  if (!known || (limit !== undefined && (!Number.isInteger(limit) || limit < 1))) {
-    console.error('usage: backfill-standings [--dry-run] [--limit N]');
+  const known = args.every(
+    (arg, i) => arg === '--dry-run' || arg === '--limit' || arg === '--before' || values.has(i)
+  );
+  if (
+    !known ||
+    !before ||
+    Number.isNaN(before.getTime()) ||
+    before.getTime() > Date.now() ||
+    (limit !== undefined && (!Number.isInteger(limit) || limit < 1))
+  ) {
+    console.error('usage: backfill-standings --before <ISO time> [--dry-run] [--limit N]');
     process.exit(2);
   }
 
-  const result = await backfillCurrentStandings({ dryRun, limit });
-  console.log(JSON.stringify({ event: 'backfill_standings', dryRun, ...result }));
+  const result = await backfillCurrentStandings({ before, dryRun, limit });
+  console.log(
+    JSON.stringify({ event: 'backfill_standings', dryRun, before: before.toISOString(), ...result })
+  );
   process.exit(0);
 }
 

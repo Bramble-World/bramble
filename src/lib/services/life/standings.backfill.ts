@@ -7,6 +7,7 @@ import {
   personStandings,
   persons,
   storylineSessions,
+  storyTurns,
   users,
 } from '@/db/schema/tables';
 import { Generator, getGenerator } from '@/lib/ai';
@@ -28,6 +29,7 @@ import {
 } from '@/lib/life/standing';
 import { failureCode, unmetNames, withoutUnmet } from '@/lib/life/shown';
 import type { Executor } from '../executor';
+import type { SessionContext } from '../generation/generation.types';
 import { assembleSessionContext, assembleStorylineContext } from '../generation/context.reader';
 import { contextAsOf } from '../generation/playhead';
 import * as sessions from '../sessions/sessions.service';
@@ -41,8 +43,9 @@ import { recordsLifeState, relationshipToSelf, type LifeStateRollout } from './l
  *
  * The consequence step records how people see the player one decision at a
  * time, from when `LIFE_STATE` covers them. The choices made before that left
- * nothing, so this reads each covered player's current story once, up to its
- * playhead, in one model call (`standings.backfill`), and starts the people in
+ * nothing, so this reads each covered player's current story once, up to the
+ * first choice not settled before their cutoff (`backfillCutoffs`: when
+ * `LIFE_STATE` was switched on for them), in one model call (`standings.backfill`), and starts the people in
  * it from what has already happened. Run by hand (`backfill-standings`), never
  * on a request: it never blocks or changes a story.
  *
@@ -53,9 +56,10 @@ import { recordsLifeState, relationshipToSelf, type LifeStateRollout } from './l
  *   with a step limit for a whole story (`backfillStepLimit`), and filtered
  *   like the beat writer's view (`withoutUnmet`).
  * - Recorded with `source: 'backfill'` and no beat.
- * - Once per story: `storyline_sessions.standings_backfilled_at` is set in the
- *   same transaction as the writes, so a failure leaves nothing half-written
- *   and the story owed, and a second run asks the model nothing.
+ * - Once per player: `storyline_sessions.standings_backfilled_at` is set at the
+ *   end of the same transaction as the writes, guarded, so a failure leaves
+ *   nothing half-written and the story owed, and a second run asks the model
+ *   nothing.
  */
 
 /** How long a claimed attempt holds the story: longer than two calls of the deadline. */
@@ -68,14 +72,47 @@ const BACKFILL_DEADLINE_MS = 90_000;
 const LANES = 3;
 
 /**
+ * Where a player's backfill stops: choices settled before then were judged
+ * without life state, so they're the backfill's to read; anything settled from
+ * then on was judged live. It's `before` (when `LIFE_STATE` was switched on for
+ * them, given by whoever runs it), or earlier if a decision of theirs was
+ * already recorded live (their first `consequence` change): admins, who were
+ * covered first.
+ */
+export async function backfillCutoffs(userIds: string[], before: Date): Promise<Map<string, Date>> {
+  const cutoffs = new Map(userIds.map((id) => [id, before]));
+  if (userIds.length === 0) return cutoffs;
+  const live = await db
+    .select({ userId: personStandingChanges.userId, since: min(personStandingChanges.createdAt) })
+    .from(personStandingChanges)
+    .where(
+      and(
+        eq(personStandingChanges.source, 'consequence'),
+        inArray(personStandingChanges.userId, userIds)
+      )
+    )
+    .groupBy(personStandingChanges.userId);
+  for (const { userId, since } of live) {
+    if (since && since < before) cutoffs.set(userId, since);
+  }
+  return cutoffs;
+}
+
+/** A player any of whose stories has been backfilled: once per player, never again. */
+function backfilledBefore(userId: unknown) {
+  return sql`EXISTS (SELECT 1 FROM ${storylineSessions} AS done WHERE done.user_id = ${userId} AND done.standings_backfilled_at IS NOT NULL)`;
+}
+
+/**
  * Each covered player's current story, when it is owed a backfill: the session
- * they played last, ended or not, never read before. An older story is never
- * read in its place. Guests are left out (their story moves with them when they
- * sign up, and from then on it's recorded live), as are stories begun after
- * life state was already recording the player (their first `consequence`
- * change): those were recorded live from their first choice.
+ * they played last, ended or not. An older story is never read in its place.
+ * Left out: guests (their story moves with them when they sign up, and from
+ * then on it's recorded live), deleted accounts, players backfilled already
+ * (once per player), and stories begun at or after the player's cutoff
+ * (`backfillCutoffs`), which have no choice to read.
  */
 export async function standingsBackfillOwed(
+  before: Date,
   rollout: LifeStateRollout = env.LIFE_STATE
 ): Promise<{ sessionId: string; userId: string }[]> {
   const covered = coveredUsers(rollout);
@@ -85,35 +122,23 @@ export async function standingsBackfillOwed(
       sessionId: storylineSessions.id,
       userId: storylineSessions.userId,
       createdAt: storylineSessions.createdAt,
-      backfilledAt: storylineSessions.standingsBackfilledAt,
     })
     .from(storylineSessions)
     .innerJoin(users, eq(users.id, storylineSessions.userId))
-    .where(and(covered, eq(users.isGuest, false)))
-    .orderBy(storylineSessions.userId, desc(storylineSessions.lastActiveAt));
-
-  const owed = latest.filter((s) => s.backfilledAt === null);
-  if (owed.length === 0) return [];
-  const live = await db
-    .select({ userId: personStandingChanges.userId, since: min(personStandingChanges.createdAt) })
-    .from(personStandingChanges)
-    .where(
-      and(
-        eq(personStandingChanges.source, 'consequence'),
-        inArray(
-          personStandingChanges.userId,
-          owed.map((s) => s.userId)
-        )
-      )
-    )
-    .groupBy(personStandingChanges.userId);
-  const liveSince = new Map(live.map((row) => [row.userId, row.since]));
-
-  return owed
-    .filter((s) => {
-      const since = liveSince.get(s.userId);
-      return !since || s.createdAt < since;
-    })
+    .where(and(covered, eq(users.isGuest, false), sql`NOT ${backfilledBefore(users.id)}`))
+    .orderBy(
+      storylineSessions.userId,
+      desc(storylineSessions.lastActiveAt),
+      desc(storylineSessions.createdAt),
+      desc(storylineSessions.id)
+    );
+  if (latest.length === 0) return [];
+  const cutoffs = await backfillCutoffs(
+    latest.map((s) => s.userId),
+    before
+  );
+  return latest
+    .filter((s) => s.createdAt < (cutoffs.get(s.userId) ?? before))
     .map(({ sessionId, userId }) => ({ sessionId, userId }));
 }
 
@@ -154,7 +179,7 @@ export type StandingsBackfill = { people: number; recorded: number };
 export async function backfillStandings(
   userId: string,
   sessionId: string,
-  deps: { generator?: Generator; rollout?: LifeStateRollout } = {}
+  deps: { before: Date; generator?: Generator; rollout?: LifeStateRollout }
 ): Promise<StandingsBackfill | null> {
   if (!(await recordsLifeState(userId, deps.rollout))) return null;
   const [player] = await db
@@ -162,19 +187,23 @@ export async function backfillStandings(
     .from(users)
     .where(eq(users.id, userId));
   if (!player || player.isGuest || player.deletedAt !== null) return null;
-  const session = await sessions.getSession(userId, sessionId);
 
-  if (!(await claimStandingsBackfill(sessionId))) return null;
-
+  let claimed = false;
   try {
+    const session = await sessions.getSession(userId, sessionId);
+    if (!(await claimStandingsBackfill(sessionId))) return null;
+    claimed = true;
+    const cutoff = (await backfillCutoffs([userId], deps.before)).get(userId) ?? deps.before;
     const result = await composeBackfill(
       userId,
       sessionId,
       session,
+      cutoff,
       deps.generator ?? getGenerator()
     );
-    if (result)
+    if (result) {
       console.log(JSON.stringify({ event: 'standings_backfilled', sessionId, ...result }));
+    }
     return result;
   } catch (error) {
     // The code, never the message: a generation error can carry the playthrough.
@@ -186,8 +215,52 @@ export async function backfillStandings(
         as: failureCode(error),
       })
     );
+    // Nothing was written, so the next run may try at once.
+    if (claimed) await releaseClaim(sessionId).catch(() => {});
     throw error;
   }
+}
+
+async function releaseClaim(sessionId: string): Promise<void> {
+  await db
+    .update(storylineSessions)
+    .set({ standingsBackfillAttemptedAt: null })
+    .where(
+      and(eq(storylineSessions.id, sessionId), isNull(storylineSessions.standingsBackfilledAt))
+    );
+}
+
+/**
+ * The playthrough as the backfill may read it: every beat up to the first
+ * choice that wasn't settled before `cutoff`. That choice, and everything
+ * after it, is the live step's (settled with life state, or about to be), so
+ * reading it here would count it twice.
+ */
+async function playthroughBefore(
+  userId: string,
+  sessionId: string,
+  cutoff: Date
+): Promise<SessionContext> {
+  const [played, settled] = await Promise.all([
+    assembleSessionContext(userId, sessionId),
+    db
+      .select({
+        turnOrder: storyTurns.turnOrder,
+        answered: storyTurns.selectedChoiceId,
+        generatedAt: storyTurns.consequencesGeneratedAt,
+        abandonedAt: storyTurns.consequencesAbandonedAt,
+      })
+      .from(storyTurns)
+      .where(eq(storyTurns.sessionId, sessionId)),
+  ]);
+  const byOrder = new Map(settled.map((t) => [t.turnOrder, t]));
+  const stop = played.turns.findIndex((turn) => {
+    const row = byOrder.get(turn.turnOrder);
+    if (!row?.answered) return false;
+    const at = row.generatedAt ?? row.abandonedAt;
+    return at === null || at >= cutoff;
+  });
+  return stop === -1 ? played : { ...played, turns: played.turns.slice(0, stop) };
 }
 
 /** A person to record, with the ids the write needs. */
@@ -197,11 +270,12 @@ async function composeBackfill(
   userId: string,
   sessionId: string,
   session: { storylineId: string; playheadOrder: number },
+  cutoff: Date,
   generator: Generator
 ): Promise<StandingsBackfill | null> {
   const [storyline, played] = await Promise.all([
     assembleStorylineContext(userId, session.storylineId),
-    assembleSessionContext(userId, sessionId),
+    playthroughBefore(userId, sessionId, cutoff),
   ]);
   const reached = contextAsOf(storyline, session.playheadOrder);
   const answered = played.turns.filter((turn) => turn.selectedChoiceLabel !== null).length;
@@ -339,19 +413,45 @@ async function settle(
   const limit = backfillStepLimit(answered);
   const ordered = [...updates].sort((a, b) => (a.person.personId < b.person.personId ? -1 : 1));
 
-  return db.transaction(async (tx) => {
-    // The real guard, before anything is written: a run whose lease ran out
-    // while another finished writes nothing.
-    const [mine] = await tx
-      .update(storylineSessions)
-      .set({ standingsBackfilledAt: sql`now()` })
-      .where(
-        and(eq(storylineSessions.id, sessionId), isNull(storylineSessions.standingsBackfilledAt))
-      )
-      .returning({ id: storylineSessions.id });
-    if (!mine) return null;
+  try {
+    return await db.transaction(async (tx) => {
+      const recorded = await writeAll(tx, userId, storylineId, ordered, limit);
+      // The real guard, last, so the session row (which the player's own
+      // requests lock) is held only for the commit: a run whose lease ran out
+      // while another finished, or a player already backfilled from another
+      // story, writes nothing.
+      const [mine] = await tx
+        .update(storylineSessions)
+        .set({ standingsBackfilledAt: sql`now()` })
+        .where(
+          and(
+            eq(storylineSessions.id, sessionId),
+            isNull(storylineSessions.standingsBackfilledAt),
+            sql`NOT ${backfilledBefore(userId)}`
+          )
+        )
+        .returning({ id: storylineSessions.id });
+      if (!mine) throw new AlreadyBackfilled();
+      return recorded;
+    });
+  } catch (error) {
+    if (error instanceof AlreadyBackfilled) return null;
+    throw error;
+  }
+}
 
-    let recorded = 0;
+/** Rolls a backfill's writes back when it turns out not to be this run's. */
+class AlreadyBackfilled extends Error {}
+
+async function writeAll(
+  tx: Executor,
+  userId: string,
+  storylineId: string,
+  ordered: Update[],
+  limit: number
+): Promise<number> {
+  let recorded = 0;
+  {
     for (const { person, step, line, memory, facts } of ordered) {
       const inserted = await tx
         .insert(personStandings)
@@ -416,8 +516,8 @@ async function settle(
       }
       recorded += 1;
     }
-    return recorded;
-  });
+  }
+  return recorded;
 }
 
 /**
@@ -474,10 +574,14 @@ function toReader(type: string | null): string | null {
  * Backfills each covered player's current story, up to `limit`; counts only.
  * With `dryRun`, only counts what it would take, and asks the model nothing.
  */
-export async function backfillCurrentStandings(
-  deps: { generator?: Generator; limit?: number; dryRun?: boolean; rollout?: LifeStateRollout } = {}
-): Promise<Record<string, number>> {
-  const owed = await standingsBackfillOwed(deps.rollout);
+export async function backfillCurrentStandings(deps: {
+  before: Date;
+  generator?: Generator;
+  limit?: number;
+  dryRun?: boolean;
+  rollout?: LifeStateRollout;
+}): Promise<Record<string, number>> {
+  const owed = await standingsBackfillOwed(deps.before, deps.rollout);
   const queue = owed.slice(0, deps.limit ?? owed.length);
   const result = {
     owed: owed.length,
@@ -494,6 +598,7 @@ export async function backfillCurrentStandings(
       for (let next = queue.shift(); next; next = queue.shift()) {
         try {
           const done = await backfillStandings(next.userId, next.sessionId, {
+            before: deps.before,
             generator: deps.generator,
             rollout: deps.rollout,
           });
