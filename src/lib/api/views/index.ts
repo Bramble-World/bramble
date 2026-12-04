@@ -2,7 +2,7 @@ import type { PublicPerson } from '@/lib/services/persons/persons.types';
 import type { CharacterRole, PublicStoryline } from '@/lib/services/storylines/storylines.types';
 import type { TurnWithChoices } from '@/lib/services/sessions/sessions.types';
 import type { BeatDraft } from '@/lib/services/generation/beat-draft';
-import type { ResolvedSurface } from '@/lib/surfaces';
+import { withoutPhoneApps, type ResolvedSurface } from '@/lib/surfaces';
 import type { PublicImport } from '@/lib/services/imports/imports.types';
 import type { Energy } from '@/lib/services/sessions/energy.service';
 import type { WorldEvent } from '@/lib/services/world/world.types';
@@ -31,7 +31,11 @@ import type {
   PersonStandingView,
   RememberedView,
   CastMemberView,
+  PhoneDmMessageView,
+  PhoneDmThreadSummaryView,
+  PhoneDmThreadView,
 } from './views.types';
+import type { DmMessage, DmThread } from '@/lib/phone/dms';
 import type { StoredEnding } from '@/lib/endings/ending';
 import type { Remembered, StandingOnScreen } from '@/lib/life/on-screen';
 
@@ -66,6 +70,9 @@ export function choiceView(choice: TurnWithChoices['choices'][number]): ChoiceVi
     label: choice.label,
     description: choice.description,
     reply: choice.reply,
+    // Nothing acts in an app yet: the bank (phase 2) and the calendar (phase 3)
+    // fill it. See `ChoiceActView`.
+    act: null,
   };
   // orderIndex is absent: the array order IS the order. Shipping both invites a
   // client that sorts by one and renders the other.
@@ -87,28 +94,63 @@ export function surfaceView(surface: ResolvedSurface): SurfaceView {
           text: notification.text,
         })),
       };
+    case 'dm_messages':
+      return {
+        type: surface.type,
+        clockTime: surface.clockTime,
+        dateLabel: surface.dateLabel,
+        sender: {
+          id: surface.sender.id,
+          name: surface.sender.name,
+          isSelf: surface.sender.isSelf,
+        },
+        messages: surface.messages.map((message) => ({ text: message.text })),
+      };
   }
   // No version and no character ids: the version is a storage concern, and a
   // character id is a per-storyline casting the client has no use for.
 }
 
-export function beatDraftView(draft: BeatDraft): BeatDraftView {
+/**
+ * What the requesting app can show, for the surfaces it is sent. Absent means
+ * an app that can't show phone apps: the safe default, so a route that forgets
+ * to say never sends an older app a type it doesn't know.
+ */
+export type ClientSurfaces = {
+  /** `clientShowsPhoneApps`: DMs (and the phone apps after them) as they are. */
+  phoneApps: boolean;
+};
+
+/**
+ * The surfaces an app is sent: all of them for one that shows phone apps;
+ * for any other, a DM as the same person's texts (`withoutPhoneApps`).
+ */
+function surfacesFor(surfaces: ResolvedSurface[], client?: ClientSurfaces): SurfaceView[] {
+  return (client?.phoneApps ? surfaces : withoutPhoneApps(surfaces)).map(surfaceView);
+}
+
+export function beatDraftView(draft: BeatDraft, client?: ClientSurfaces): BeatDraftView {
   return {
-    kind: draft.kind,
+    kind:
+      draft.kind === 'dm_messages' && !client?.phoneApps ? 'imessage_notifications' : draft.kind,
     headline: draft.headline,
-    surfaces: draft.surfaces.map(surfaceView),
+    surfaces: surfacesFor(draft.surfaces, client),
     narrative: draft.narrative,
   };
 }
 
-export function turnView(turn: TurnWithChoices, remembered?: Remembered[]): TurnView {
+export function turnView(
+  turn: TurnWithChoices,
+  remembered?: Remembered[],
+  client?: ClientSurfaces
+): TurnView {
   const view: TurnView = {
     id: turn.id,
     headline: turn.headline,
     narrative: turn.narrativeContent,
     isEnding: turn.isEnding,
     choices: turn.choices.map(choiceView),
-    surfaces: turn.surfaces.map(surfaceView),
+    surfaces: surfacesFor(turn.surfaces, client),
   };
   // Only on the beat being shown, and only when the reader is covered: absent
   // is "not shown", `[]` is "nobody this beat".
@@ -268,9 +310,9 @@ export function importView(row: PublicImport): ImportView {
 }
 
 /** An answered turn, with the decision that closed it. */
-export function answeredTurnView(turn: TurnWithChoices): AnsweredTurnView {
+export function answeredTurnView(turn: TurnWithChoices, client?: ClientSurfaces): AnsweredTurnView {
   return {
-    turn: turnView(turn),
+    turn: turnView(turn, undefined, client),
     chosenChoiceId: turn.selectedChoiceId,
   };
   // respondedAt is absent: the client renders history as a transcript, not a
@@ -335,6 +377,8 @@ export function sessionView(input: {
   replyDueKind?: string | null;
   /** Who will remember an earlier decision, for the turn on screen. Absent: not shown. */
   remembered?: Remembered[];
+  /** What the requesting app can show (`ClientSurfaces`). */
+  client?: ClientSurfaces;
 }): SessionView {
   return {
     id: input.id,
@@ -346,7 +390,7 @@ export function sessionView(input: {
       input.turn || input.state === 'ended'
         ? null
         : waitingView(input.replyDueAt ?? null, input.replyDueKind ?? null),
-    turn: input.turn ? turnView(input.turn, input.remembered) : null,
+    turn: input.turn ? turnView(input.turn, input.remembered, input.client) : null,
     endedAt: iso(input.endedAt),
     ending: input.ending ? endingView(input.ending, input.history) : null,
     endingStatus: input.endingStatus ?? null,
@@ -361,7 +405,7 @@ export function sessionView(input: {
         }
       : null,
     nextStatus: input.nextStatus ?? null,
-    history: input.history.map(answeredTurnView),
+    history: input.history.map((turn) => answeredTurnView(turn, input.client)),
   };
   // playheadOrder is absent: it is an internal key over events.narrativeOrder,
   // meaningless to a reader. Likewise there is no "beats left": a story's
@@ -388,6 +432,38 @@ export function endingView(ending: StoredEnding, history: TurnWithChoices[]): En
       storyNights: ending.storyNights,
       peopleMet: ending.peopleMet,
     },
+  };
+}
+
+export function phoneDmMessageView(message: DmMessage): PhoneDmMessageView {
+  return {
+    from: message.from,
+    text: message.text,
+    at: message.at.toISOString(),
+    clockTime: message.clockTime,
+    dateLabel: message.dateLabel,
+    storylineId: message.storylineId,
+    turnId: message.turnId,
+  };
+}
+
+/** A thread in the inbox. Never empty: `dmThreads` drops a thread with nothing in it. */
+export function phoneDmThreadSummaryView(thread: DmThread): PhoneDmThreadSummaryView {
+  return {
+    person: { id: thread.person.id, name: thread.person.name, isSelf: thread.person.isSelf },
+    lastMessage: phoneDmMessageView(thread.messages[thread.messages.length - 1]),
+    unread: thread.unread,
+  };
+}
+
+export function phoneDmThreadView(thread: DmThread, truncated: boolean): PhoneDmThreadView {
+  const summary = phoneDmThreadSummaryView(thread);
+  return {
+    person: summary.person,
+    lastMessage: summary.lastMessage,
+    unread: summary.unread,
+    messages: thread.messages.map(phoneDmMessageView),
+    truncated,
   };
 }
 

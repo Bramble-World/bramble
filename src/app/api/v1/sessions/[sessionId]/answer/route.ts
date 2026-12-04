@@ -5,6 +5,7 @@ import { parseBody, uuidParam } from '@/lib/api/params';
 import { turnView } from '@/lib/api/views';
 import * as sessions from '@/lib/services/sessions/sessions.service';
 import { NotFoundError } from '@/lib/utils/errors';
+import { clientShowsPhoneApps } from '@/lib/api/client-version';
 
 type Params = { params: Promise<{ sessionId: string }> };
 
@@ -47,5 +48,7 @@ export const POST = withUser(async (user, request, { params }: Params) => {
   // session exists.
   if (turn.sessionId !== session.id) throw new NotFoundError('Turn', body.turnId);
 
-  return json({ turn: turnView(turn) });
+  return json({
+    turn: turnView(turn, undefined, { phoneApps: clientShowsPhoneApps(request) }),
+  });
 });

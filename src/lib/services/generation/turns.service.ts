@@ -2,7 +2,13 @@ import { db } from '@/index';
 import { env } from '@/env';
 import { NotFoundError, ReplyPendingError, ValidationError } from '@/lib/utils/errors';
 import { Generator, getGenerator } from '@/lib/ai';
-import { turnIsUsable, turnPrompt, type TurnOutput } from '@/lib/ai/prompts/turn.prompt';
+import {
+  turnIsUsable,
+  turnPhoneAppsPrompt,
+  turnPrompt,
+  type TurnOutput,
+} from '@/lib/ai/prompts/turn.prompt';
+import { writesPhoneApps } from '@/lib/phone/rollout';
 import { beatsToEnding, endingBounds, storyPhase } from './story-phase';
 import {
   consequencePrompt,
@@ -68,6 +74,13 @@ export type GenerationDeps = {
    * builds all leave it unset.
    */
   pauses?: boolean;
+  /**
+   * True only for a client that can show phone apps (`clientShowsPhoneApps`).
+   * With `PHONE_APPS` covering the player too, the beat may be DMs. Absent,
+   * it never is: the reply sweep, the next story's first beat, onboarding and
+   * old builds all leave it unset.
+   */
+  phoneApps?: boolean;
   /**
    * When the player started waiting for this beat (`advanceSession` sets it),
    * so `beat_played` can say how long the wait was, not just the writing.
@@ -243,6 +256,8 @@ export async function generateTurn(
   // ending too early, choices on an ending, no ending past the cap). A failed
   // generation costs the reader nothing, so the retry is ours to pay.
   const options = { signal: deps.signal, cacheKey: `turn:${sessionId}` };
+  // DMs as well as texts (phone apps), or exactly the usual writer.
+  const spec = writesPhoneApps(isAdmin, deps.phoneApps) ? turnPhoneAppsPrompt : turnPrompt;
   // The model names senders by the short handle it was shown (short-ids.ts).
   const sender = idResolver(cast.characters.map((c) => c.id));
   let sent = '';
@@ -253,8 +268,8 @@ export async function generateTurn(
       deps.onRestart?.();
     }
     const onDraft = deps.onDraft;
-    if (!onDraft) return generator.run(turnPrompt, vars, options);
-    return generator.stream(turnPrompt, vars, {
+    if (!onDraft) return generator.run(spec, vars, options);
+    return generator.stream(spec, vars, {
       ...options,
       onPartial: (partial) => {
         const draft = beatDraft(withSenders(partial, sender), cast.characters);

@@ -13,7 +13,11 @@ import {
   turnView,
   endingView,
   worldEventView,
+  beatDraftView,
+  phoneDmThreadSummaryView,
+  phoneDmThreadView,
 } from './index';
+import type { DmThread } from '@/lib/phone/dms';
 
 /**
  * Every fixture is deliberately loaded with the things that must not ship, so
@@ -93,6 +97,47 @@ const phoneTurn: TurnWithChoices = {
   ],
 };
 
+/** A beat of DMs (phone apps). Its messages avoid every FORBIDDEN word. */
+const dmTurn: TurnWithChoices = {
+  ...turn,
+  id: 't3',
+  headline: 'Maya just slid into your DMs.',
+  surfaces: [
+    {
+      type: 'dm_messages',
+      clockTime: '1:47',
+      dateLabel: null,
+      sender: { id: 'p1', name: 'Maya', isSelf: false },
+      messages: [{ text: 'saw your post' }, { text: 'hiii' }],
+    },
+  ],
+};
+
+const dmThread: DmThread = {
+  person: { id: 'p1', name: 'Maya', isSelf: false },
+  unread: true,
+  messages: [
+    {
+      from: 'you',
+      text: 'lol hi',
+      at: new Date('2026-12-01T01:00:00.000Z'),
+      clockTime: null,
+      dateLabel: null,
+      storylineId: 's1',
+      turnId: 't0',
+    },
+    {
+      from: 'them',
+      text: 'saw your post',
+      at: new Date('2026-12-02T01:47:00.000Z'),
+      clockTime: '1:47',
+      dateLabel: null,
+      storylineId: 's2',
+      turnId: 't3',
+    },
+  ],
+};
+
 const worldEvent = {
   eventId: 'e1',
   storylineId: 's1',
@@ -125,8 +170,9 @@ describe('views', () => {
           label: 'Tell her the truth',
           description: 'It may not land.',
           reply: "i'm still in love with you",
+          act: null,
         },
-        { id: 'c2', label: 'Change the subject', description: null, reply: null },
+        { id: 'c2', label: 'Change the subject', description: null, reply: null, act: null },
       ],
       surfaces: [],
     });
@@ -145,6 +191,91 @@ describe('views', () => {
       },
     ]);
     expect(turnView(phoneTurn).headline).toBe('Maya just texted you at 1:47.');
+  });
+
+  it('renders DMs as one sender and their messages to an app with phone apps', () => {
+    expect(turnView(dmTurn, undefined, { phoneApps: true }).surfaces).toStrictEqual([
+      {
+        type: 'dm_messages',
+        clockTime: '1:47',
+        dateLabel: null,
+        sender: { id: 'p1', name: 'Maya', isSelf: false },
+        messages: [{ text: 'saw your post' }, { text: 'hiii' }],
+      },
+    ]);
+  });
+
+  // An older app is never sent a type it doesn't know: the same messages, as texts.
+  it('sends DMs as texts to any other app, wherever a turn is shown', () => {
+    const asTexts = [
+      {
+        type: 'imessage_notifications',
+        clockTime: '1:47',
+        dateLabel: null,
+        notifications: [
+          { sender: { id: 'p1', name: 'Maya', isSelf: false }, text: 'saw your post' },
+          { sender: { id: 'p1', name: 'Maya', isSelf: false }, text: 'hiii' },
+        ],
+      },
+    ];
+    expect(turnView(dmTurn).surfaces).toStrictEqual(asTexts);
+    expect(turnView(dmTurn, undefined, { phoneApps: false }).surfaces).toStrictEqual(asTexts);
+    expect(answeredTurnView(dmTurn).turn.surfaces).toStrictEqual(asTexts);
+    const session = sessionView({
+      id: 'sess1',
+      storylineId: 's1',
+      state: 'awaiting_answer',
+      turnsAnswered: 1,
+      turn: dmTurn,
+      history: [dmTurn],
+    });
+    expect(JSON.stringify(session)).not.toContain('dm_messages');
+    const shown = sessionView({
+      id: 'sess1',
+      storylineId: 's1',
+      state: 'awaiting_answer',
+      turnsAnswered: 1,
+      turn: dmTurn,
+      history: [dmTurn],
+      client: { phoneApps: true },
+    });
+    expect(shown.turn?.surfaces[0].type).toBe('dm_messages');
+    expect(shown.history[0].turn.surfaces[0].type).toBe('dm_messages');
+
+    const draft = {
+      kind: 'dm_messages' as const,
+      headline: 'Maya just slid into your DMs.',
+      surfaces: dmTurn.surfaces,
+      narrative: null,
+    };
+    expect(beatDraftView(draft)).toStrictEqual({
+      ...draft,
+      kind: 'imessage_notifications',
+      surfaces: asTexts,
+    });
+    expect(beatDraftView(draft, { phoneApps: true }).kind).toBe('dm_messages');
+  });
+
+  it('lists a DM thread by its last message, and shows it whole, dates as ISO', () => {
+    expect(phoneDmThreadSummaryView(dmThread)).toStrictEqual({
+      person: { id: 'p1', name: 'Maya', isSelf: false },
+      lastMessage: {
+        from: 'them',
+        text: 'saw your post',
+        at: '2026-12-02T01:47:00.000Z',
+        clockTime: '1:47',
+        dateLabel: null,
+        storylineId: 's2',
+        turnId: 't3',
+      },
+      unread: true,
+    });
+    const view = phoneDmThreadView(dmThread, true);
+    expect(view.messages.map((m) => [m.from, m.text, m.at])).toEqual([
+      ['you', 'lol hi', '2026-12-01T01:00:00.000Z'],
+      ['them', 'saw your post', '2026-12-02T01:47:00.000Z'],
+    ]);
+    expect(view.truncated).toBe(true);
   });
 
   // Nullable, not empty-string — the turn schema's own words are "Null if the
@@ -375,6 +506,8 @@ describe('nothing internal escapes any view', () => {
     'narrativeOrder',
     'triggeredByTurnId',
     'orderIndex',
+    // A surface's people are people, never per-storyline castings.
+    'characterId',
     // Life state: only the bar's cells and a few words are ever shown.
     'closeness',
     'trust',
@@ -386,6 +519,9 @@ describe('nothing internal escapes any view', () => {
     personView(person),
     turnView(turn),
     turnView(phoneTurn),
+    turnView(dmTurn, undefined, { phoneApps: true }),
+    turnView(dmTurn),
+    phoneDmThreadView(dmThread, false),
     arcView(storyline, 'supporting', new Date()),
     storylineDetailView(storyline, [person]),
     worldEventView(worldEvent, 1),

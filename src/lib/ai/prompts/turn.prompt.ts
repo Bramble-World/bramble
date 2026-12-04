@@ -5,7 +5,7 @@ import { SessionContext, StorylineContext } from '@/lib/services/generation/gene
 import { renderTimeline, STAKES_WINDOW } from './timeline';
 import { joinLines, PromptLine, steppedBreaks, withBreaks } from './cache';
 import { relationshipToReader } from './relationship';
-import { SURFACE_KINDS } from '@/lib/surfaces';
+import { PHONE_APP_SURFACE_KINDS, SURFACE_KINDS } from '@/lib/surfaces';
 import { MAX_NOTIFICATION_CHARS, MAX_NOTIFICATIONS } from '@/lib/surfaces/imessage.surface';
 import type { StoryPhase } from '@/lib/services/generation/story-phase';
 import { renderStandings, type PromptStanding } from './standings';
@@ -143,7 +143,23 @@ export const turnOutputSchema = z.object({
     ),
 });
 
-export type TurnOutput = z.infer<typeof turnOutputSchema>;
+/**
+ * The turn schema with phone apps (`turnPhoneAppsPrompt`): DMs as well as
+ * texts, written in the same fields. Only `surfaceKind` gains a value, so
+ * every other reader's schema, and with it their prompt cache, is unchanged.
+ */
+export const turnPhoneAppsOutputSchema = turnOutputSchema.extend({
+  surfaceKind: z
+    .enum(PHONE_APP_SURFACE_KINDS)
+    .describe(
+      'Where this beat is shown. none unless the beat is texts or DMs arriving on your phone.'
+    ),
+  notifications: turnOutputSchema.shape.notifications.describe(
+    'Newest first. Empty unless surfaceKind is imessage_notifications or dm_messages.'
+  ),
+});
+
+export type TurnOutput = z.infer<typeof turnPhoneAppsOutputSchema>;
 
 /**
  * Whether a generated turn obeys the rules the schema cannot express.
@@ -171,7 +187,8 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
     pausesAllowed,
     crossing,
     standings,
-  }) => {
+    phoneApps,
+  }: TurnVars & { phoneApps?: boolean }) => {
     const stage = onStage(storyline);
 
     return {
@@ -364,6 +381,7 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
         // After the playthrough: standings change with every decision, so ahead
         // of anything that repeats from beat to beat they would break its cache.
         ...(standings?.length ? [...LIFE_RULES, ...renderStandings(standings)] : []),
+        ...(phoneApps ? PHONE_APP_RULES : []),
         '## Where the story is',
         ...PHASE_RULES[phase],
         ...(phase === 'open' && beatsToEnding !== null ? buildUpRules(beatsToEnding) : []),
@@ -387,6 +405,41 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
     };
   },
 };
+
+/**
+ * The beat writer for a reader with phone apps (`PHONE_APPS`, on an app that
+ * can show them: `clientShowsPhoneApps`): it may write DMs as well as texts.
+ * The usual prompt with `PHONE_APP_RULES` in the user section, after the
+ * playthrough, so the system prompt and every cache break are the same.
+ */
+export const turnPhoneAppsPrompt: PromptSpec<TurnVars, TurnOutput> = {
+  name: 'turn.generate.phone_apps',
+  stage: 'turn',
+  schema: turnPhoneAppsOutputSchema,
+  render: (vars) => turnPrompt.render({ ...vars, phoneApps: true } as TurnVars),
+};
+
+/**
+ * DMs, for a reader with phone apps: when someone would message the reader in
+ * a social app rather than text them. Here rather than in the system prompt,
+ * so the system prompt never changes with it.
+ */
+const PHONE_APP_RULES = [
+  '## DMs',
+  "Besides texts, the reader's phone has DMs: direct messages in a social app.",
+  'Some people would DM rather than text: someone the reader knows mostly',
+  'online, a friend of a friend, a crush they follow but have never texted,',
+  'someone younger who lives in their DMs, someone sliding in for the first time.',
+  '- When this beat is one of those people messaging the reader right now, set',
+  '  surfaceKind to dm_messages and write their messages as notifications, with the',
+  '  same rules as texts: 1 to 3, newest first, one message each, in their voice.',
+  '  Every message in a DM beat is from that one person.',
+  '- A choice that is messaging them back carries reply, the words you send, the',
+  '  same as a text.',
+  '- Someone the reader texts keeps texting them. Move a person between texts and',
+  '  DMs only for a reason in the story. Most beats are still neither.',
+  '',
+];
 
 /**
  * What life state adds to a beat, in the user section just before "How they

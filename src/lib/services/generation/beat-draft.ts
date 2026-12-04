@@ -24,8 +24,8 @@ import {
  */
 export type BeatDraft = {
   /**
-   * What the beat is, once the model has said: texts on the phone, or none
-   * (a plain beat). Null until then. Lets a client show a plain beat from its
+   * What the beat is, once the model has said: texts on the phone, DMs (phone
+   * apps only), or none (a plain beat). Null until then. Lets a client show a plain beat from its
    * headline without mistaking a beat whose texts are still coming for one.
    */
   kind: SurfaceKind | null;
@@ -63,7 +63,11 @@ export function beatDraft(
   const narrative = finished(partial, 'narrative') ? partial.narrative?.trim() || null : null;
 
   let surfaces: ResolvedSurface[] = [];
-  if (partial.surfaceKind === 'imessage_notifications' && finished(partial, 'dateLabel')) {
+  const surfaceKind = partial.surfaceKind;
+  if (
+    (surfaceKind === 'imessage_notifications' || surfaceKind === 'dm_messages') &&
+    finished(partial, 'dateLabel')
+  ) {
     const written = partial.notifications ?? [];
     // The last one may still be mid-word until something follows it.
     const done = finished(partial, 'notifications') ? written : written.slice(0, -1);
@@ -74,7 +78,8 @@ export function beatDraft(
     );
     if (notifications.length) {
       const fields: SurfaceModelFields = {
-        surfaceKind: 'imessage_notifications',
+        // Texts or DMs: both are written in the same fields.
+        surfaceKind,
         clockTime: partial.clockTime ?? null,
         dateLabel: partial.dateLabel ?? null,
         notifications,

@@ -1,7 +1,7 @@
 import { duetCheckPrompt, duetWritePrompt } from './prompts/duet.prompt';
 import { DUET_PREMISES } from '@/lib/duets/seeds';
 import { FakeGenerator } from './generator.fake';
-import { turnPrompt, type TurnVars } from './prompts/turn.prompt';
+import { turnPhoneAppsPrompt, turnPrompt, type TurnVars } from './prompts/turn.prompt';
 import {
   consequencePrompt,
   duetConsequencePrompt,
@@ -36,6 +36,8 @@ import { SEED_STORIES } from '@/lib/pool/seeds';
  */
 export function registerFixtures(fake: FakeGenerator): void {
   fake.register(turnPrompt, turnFixture);
+  // Phone apps: the same beats (texts), which the wider schema accepts too.
+  fake.register(turnPhoneAppsPrompt, turnFixture);
 
   function turnFixture({ vars, seed }: { vars: TurnVars; seed: number }) {
     const others = vars.storyline.characters.filter((c) => !c.isSelf);

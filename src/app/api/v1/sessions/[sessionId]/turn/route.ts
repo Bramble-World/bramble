@@ -9,7 +9,11 @@ import { advanceSession, type AdvanceDeps } from '@/lib/services/generation/turn
 import type { TurnWithChoices } from '@/lib/services/sessions/sessions.types';
 import { eventStream, wantsEventStream } from '@/lib/api/event-stream';
 import { TURN_DEADLINE_MS, withDeadline } from '@/lib/ai/deadline';
-import { clientShowsEndings, clientShowsPauses } from '@/lib/api/client-version';
+import {
+  clientShowsEndings,
+  clientShowsPauses,
+  clientShowsPhoneApps,
+} from '@/lib/api/client-version';
 import { lateRemembered, rememberedFor } from '@/lib/services/life/on-screen.service';
 
 type Params = { params: Promise<{ sessionId: string }> };
@@ -55,6 +59,8 @@ export const POST = withUser(async (user, request, { params }: Params) => {
   // wait again (seen in production, 2026-11-13: every failure was the app
   // leaving). Finished, the beat is saved, and the app's next call gets it
   // instantly from the open turn, at no extra cost.
+  const phoneApps = clientShowsPhoneApps(request);
+  const client = { phoneApps };
   const advance = (stream: Pick<AdvanceDeps, 'onDraft' | 'onRestart'> = {}) =>
     withDeadline(
       // The Mac app can't show an ending, so its stories don't get one.
@@ -64,6 +70,8 @@ export const POST = withUser(async (user, request, { params }: Params) => {
           endings: clientShowsEndings(request),
           // Only an app that can show "hasn't replied yet" may be given a pause.
           pauses: clientShowsPauses(request),
+          // Only an app that can show DMs may be written one (phone apps).
+          phoneApps,
           later: (work) => after(work),
           ...stream,
         }),
@@ -89,7 +97,7 @@ export const POST = withUser(async (user, request, { params }: Params) => {
       rememberedFor(user, sessionId, turn.id),
       readerEnergy(user),
     ]);
-    return { turn: turnView(turn, remembered), energy };
+    return { turn: turnView(turn, remembered, client), energy };
   };
 
   if (!wantsEventStream(request)) return json(await finish(await advance()));
@@ -100,7 +108,7 @@ export const POST = withUser(async (user, request, { params }: Params) => {
   return eventStream(
     ({ send }) =>
       advance({
-        onDraft: (draft) => send('draft', beatDraftView(draft)),
+        onDraft: (draft) => send('draft', beatDraftView(draft, client)),
         onRestart: () => send('restart', {}),
       }),
     finish,
