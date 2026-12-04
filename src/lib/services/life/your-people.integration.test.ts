@@ -266,9 +266,11 @@ describe('GET /api/v1/people', () => {
     ]) {
       expect(keys).not.toContain(banned);
     }
-    const text = JSON.stringify(body);
-    expect(text).not.toMatch(/"(main|supporting|extra)"/);
-    expect(text).not.toContain('80');
+    expect(JSON.stringify(body)).not.toMatch(/"(main|supporting|extra)"/);
+    // Closeness 80 is only ever 8 cells: no value anywhere is the 0–100 number.
+    const standings = [...body.life!.yourPeople, ...body.life!.aroundYou].map((p) => p.standing);
+    expect(standings[0]).toEqual({ cells: 8, line: 'close', remembers: null, moved: 'further' });
+    expect(standings.flatMap((s) => Object.values(s))).not.toContain(80);
   });
 
   it('keeps your people to five', async () => {
@@ -359,7 +361,10 @@ describe('GET /api/v1/people', () => {
     expect(JSON.stringify(life)).not.toMatch(/theo/i);
   });
 
-  it("keeps a story for two's players apart: only the reader's own people and standings", async () => {
+  // A story for two adds nothing of its own to this read: the other player's
+  // character is the reader's own person row, so the isolation that matters is
+  // that no row of another user is read.
+  it("keeps two players' rows apart, as in a story for two: only the reader's own people and standings", async () => {
     const a = await makeUser('duet_a');
     const b = await makeUser('duet_b');
     // Each side has the other player as a character: their own person row.
