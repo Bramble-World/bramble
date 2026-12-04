@@ -1,7 +1,8 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, min, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import { db } from '@/index';
 import { env } from '@/env';
 import {
+  events,
   personFacts,
   personStandingChanges,
   personStandings,
@@ -86,15 +87,24 @@ const LANES = 3;
  * without life state, so they're the backfill's to read; anything settled from
  * then on was judged live. It's `before` (when `LIFE_STATE` was switched on for
  * them, given by whoever runs it), or earlier if a decision of theirs was
- * already recorded live (their first `consequence` change): admins, who were
- * covered first.
+ * already recorded live: when the decision behind their first `consequence`
+ * change was settled (admins, who were covered first).
  */
 export async function backfillCutoffs(userIds: string[], before: Date): Promise<Map<string, Date>> {
   const cutoffs = new Map(userIds.map((id) => [id, before]));
   if (userIds.length === 0) return cutoffs;
+  // When the decision behind each live change was settled, not when the
+  // change was written: the change lands just after, in its own transaction.
   const live = await db
-    .select({ userId: personStandingChanges.userId, since: min(personStandingChanges.createdAt) })
+    .select({
+      userId: personStandingChanges.userId,
+      since:
+        sql<Date | null>`min(coalesce(${storyTurns.consequencesGeneratedAt}, ${personStandingChanges.createdAt}))`.mapWith(
+          (v: string | Date | null) => (v === null ? null : new Date(v))
+        ),
+    })
     .from(personStandingChanges)
+    .leftJoin(storyTurns, eq(storyTurns.id, personStandingChanges.turnId))
     .where(
       and(
         eq(personStandingChanges.source, 'consequence'),
@@ -141,7 +151,11 @@ export async function standingsBackfillOwed(
     .innerJoin(storylines, eq(storylines.id, storylineSessions.storylineId))
     .innerJoin(
       storyTemplates,
-      and(eq(storyTemplates.id, storylines.templateId), eq(storyTemplates.origin, 'chatgpt'))
+      and(
+        eq(storyTemplates.id, storylines.templateId),
+        eq(storyTemplates.origin, 'chatgpt'),
+        eq(storyTemplates.userId, storylineSessions.userId)
+      )
     )
     .where(
       and(
@@ -282,17 +296,20 @@ async function releaseClaim(sessionId: string): Promise<void> {
  * The playthrough as the backfill may read it: every beat up to the first
  * choice that wasn't settled before `cutoff`. That choice, and everything
  * after it, is the live step's (settled with life state, or about to be), so
- * reading it here would count it twice.
+ * reading it here would count it twice. With how far into the story's
+ * timeline the reader had got by then, so nobody met later counts as met.
  */
 async function playthroughBefore(
   userId: string,
   sessionId: string,
+  playheadOrder: number,
   cutoff: Date
-): Promise<SessionContext> {
+): Promise<{ played: SessionContext; reachedOrder: number }> {
   const [played, settled] = await Promise.all([
     assembleSessionContext(userId, sessionId),
     db
       .select({
+        id: storyTurns.id,
         turnOrder: storyTurns.turnOrder,
         answered: storyTurns.selectedChoiceId,
         generatedAt: storyTurns.consequencesGeneratedAt,
@@ -308,7 +325,41 @@ async function playthroughBefore(
     const at = row.generatedAt ?? row.abandonedAt;
     return at === null || at >= cutoff;
   });
-  return stop === -1 ? played : { ...played, turns: played.turns.slice(0, stop) };
+  if (stop === -1) return { played, reachedOrder: playheadOrder };
+
+  // Cut short: the reader had reached only as far as the choices read had
+  // taken them (the beats their consequences wrote), or where the story began.
+  const kept = played.turns.slice(0, stop);
+  const readIds = kept.flatMap((turn) => byOrder.get(turn.turnOrder)?.id ?? []);
+  const [session] = await db
+    .select({
+      storylineId: storylineSessions.storylineId,
+      from: storylineSessions.startedFromEventId,
+    })
+    .from(storylineSessions)
+    .where(eq(storylineSessions.id, sessionId));
+  const [reached] = await db
+    .select({
+      order: sql<number | null>`max(${events.narrativeOrder})`,
+      first: sql<number | null>`min(${events.narrativeOrder})`,
+    })
+    .from(events)
+    .where(eq(events.storylineId, session.storylineId));
+  const [caused] = readIds.length
+    ? await db
+        .select({ order: sql<number | null>`max(${events.narrativeOrder})` })
+        .from(events)
+        .where(inArray(events.triggeredByTurnId, readIds))
+    : [{ order: null }];
+  const [start] = session.from
+    ? await db
+        .select({ order: events.narrativeOrder })
+        .from(events)
+        .where(eq(events.id, session.from))
+    : [];
+  const floor = start?.order ?? reached?.first ?? playheadOrder;
+  const reachedOrder = Math.min(playheadOrder, Math.max(floor, caused?.order ?? floor));
+  return { played: { ...played, turns: kept }, reachedOrder };
 }
 
 /** A person to record, with the ids the write needs. */
@@ -321,11 +372,12 @@ async function composeBackfill(
   cutoff: Date,
   generator: Generator
 ): Promise<StandingsBackfill | null> {
-  const [storyline, played] = await Promise.all([
+  const [storyline, { played, reachedOrder }] = await Promise.all([
     assembleStorylineContext(userId, session.storylineId),
-    playthroughBefore(userId, sessionId, cutoff),
+    playthroughBefore(userId, sessionId, session.playheadOrder, cutoff),
   ]);
-  const reached = contextAsOf(storyline, session.playheadOrder);
+  // Who the reader had met by the last choice read, not by where they are now.
+  const reached = contextAsOf(storyline, reachedOrder);
   const answered = played.turns.filter((turn) => turn.selectedChoiceLabel !== null).length;
 
   // Everyone met but the reader, and only the player's own people: a story's
@@ -500,74 +552,70 @@ async function writeAll(
   limit: number
 ): Promise<number> {
   let recorded = 0;
-  {
-    for (const { person, step, line, memory, facts } of ordered) {
-      const inserted = await tx
-        .insert(personStandings)
-        .values({ userId, personId: person.personId, ...person.standing })
-        .onConflictDoNothing({ target: personStandings.personId })
-        .returning({ id: personStandings.id });
-      const [current] = await tx
-        .select()
-        .from(personStandings)
-        .where(
-          and(eq(personStandings.personId, person.personId), eq(personStandings.userId, userId))
-        )
-        .for('update');
-      if (!current) continue;
-      // Checked again under the lock: a decision recorded live since, or
-      // anything but the backfill, and they're left alone.
-      if (inserted.length === 0 && !(await backfillOnly(tx, userId, [person.personId])).size) {
-        continue;
-      }
-
-      const { after, moved } = applyDelta(current, step, limit);
-      if (isEmptyChange(moved, { line, memory, facts })) {
-        // Nothing to say: leave no row behind that says they were affected.
-        if (inserted.length > 0) {
-          await tx.delete(personStandings).where(eq(personStandings.id, current.id));
-        }
-        continue;
-      }
-
-      await tx
-        .update(personStandings)
-        .set({
-          ...after,
-          ...(line !== null ? { line } : {}),
-          ...(memory !== null ? { memory } : {}),
-        })
-        .where(eq(personStandings.id, current.id));
-      await tx.insert(personStandingChanges).values({
-        userId,
-        personId: person.personId,
-        storylineId,
-        turnId: null,
-        source: 'backfill',
-        closenessDelta: moved.closeness,
-        trustDelta: moved.trust,
-        tensionDelta: moved.tension,
-        closenessAfter: after.closeness,
-        trustAfter: after.trust,
-        tensionAfter: after.tension,
-        line,
-        memory,
-      });
-      if (facts.length > 0) {
-        await tx.insert(personFacts).values(
-          facts.map((content) => ({
-            userId,
-            personId: person.personId,
-            storylineId,
-            turnId: null,
-            source: 'backfill' as const,
-            content,
-          }))
-        );
-        await trimFacts(tx, person.personId);
-      }
-      recorded += 1;
+  for (const { person, step, line, memory, facts } of ordered) {
+    const inserted = await tx
+      .insert(personStandings)
+      .values({ userId, personId: person.personId, ...person.standing })
+      .onConflictDoNothing({ target: personStandings.personId })
+      .returning({ id: personStandings.id });
+    const [current] = await tx
+      .select()
+      .from(personStandings)
+      .where(and(eq(personStandings.personId, person.personId), eq(personStandings.userId, userId)))
+      .for('update');
+    if (!current) continue;
+    // Checked again under the lock: a decision recorded live since, or
+    // anything but the backfill, and they're left alone.
+    if (inserted.length === 0 && !(await backfillOnly(tx, userId, [person.personId])).size) {
+      continue;
     }
+
+    const { after, moved } = applyDelta(current, step, limit);
+    if (isEmptyChange(moved, { line, memory, facts })) {
+      // Nothing to say: leave no row behind that says they were affected.
+      if (inserted.length > 0) {
+        await tx.delete(personStandings).where(eq(personStandings.id, current.id));
+      }
+      continue;
+    }
+
+    await tx
+      .update(personStandings)
+      .set({
+        ...after,
+        ...(line !== null ? { line } : {}),
+        ...(memory !== null ? { memory } : {}),
+      })
+      .where(eq(personStandings.id, current.id));
+    await tx.insert(personStandingChanges).values({
+      userId,
+      personId: person.personId,
+      storylineId,
+      turnId: null,
+      source: 'backfill',
+      closenessDelta: moved.closeness,
+      trustDelta: moved.trust,
+      tensionDelta: moved.tension,
+      closenessAfter: after.closeness,
+      trustAfter: after.trust,
+      tensionAfter: after.tension,
+      line,
+      memory,
+    });
+    if (facts.length > 0) {
+      await tx.insert(personFacts).values(
+        facts.map((content) => ({
+          userId,
+          personId: person.personId,
+          storylineId,
+          turnId: null,
+          source: 'backfill' as const,
+          content,
+        }))
+      );
+      await trimFacts(tx, person.personId);
+    }
+    recorded += 1;
   }
   return recorded;
 }

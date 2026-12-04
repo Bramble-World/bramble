@@ -537,12 +537,26 @@ describe('a standing already recorded', () => {
       ...fake,
       run: async (spec, vars, options) => {
         const answer = await fake.run(spec, vars, options);
+        // As `recordStandings` writes it: the row and its change.
         await db.insert(personStandings).values({
           userId: adminId,
           personId: s.people.Maya.personId,
           closeness: 50,
           trust: 50,
           tension: 50,
+          line: 'warming to you',
+        });
+        await db.insert(personStandingChanges).values({
+          userId: adminId,
+          personId: s.people.Maya.personId,
+          storylineId: s.storylineId,
+          source: 'consequence',
+          closenessDelta: 10,
+          trustDelta: 0,
+          tensionDelta: 25,
+          closenessAfter: 50,
+          trustAfter: 50,
+          tensionAfter: 50,
           line: 'warming to you',
         });
         return answer;
@@ -560,7 +574,7 @@ describe('a standing already recorded', () => {
       closeness: 50,
       line: 'warming to you',
     });
-    expect(await changesOf(s.people.Maya.personId)).toEqual([]);
+    expect((await changesOf(s.people.Maya.personId)).map((c) => c.source)).toEqual(['consequence']);
   });
 });
 
@@ -617,6 +631,88 @@ describe('running it again', () => {
 });
 
 describe('the choices it reads', () => {
+  it("takes a player's cutoff from when their first live decision settled, not when its change was written", async () => {
+    const s = await story(adminId, ['Maya', 'Jordan'], { answered: 2 });
+    const turns = await db
+      .select()
+      .from(storyTurns)
+      .where(eq(storyTurns.sessionId, s.sessionId))
+      .orderBy(storyTurns.turnOrder);
+    // The second choice was settled live; its change landed a moment later.
+    await db
+      .update(storyTurns)
+      .set({ consequencesGeneratedAt: sql`now() - interval '2 hours'` })
+      .where(eq(storyTurns.id, turns[1].id));
+    await db.insert(personStandingChanges).values({
+      userId: adminId,
+      personId: s.people.Maya.personId,
+      storylineId: s.storylineId,
+      turnId: turns[1].id,
+      source: 'consequence',
+      closenessDelta: 3,
+      trustDelta: 0,
+      tensionDelta: 0,
+      closenessAfter: 43,
+      trustAfter: 50,
+      tensionAfter: 25,
+      createdAt: sql`now() - interval '2 hours' + interval '3 seconds'` as never,
+    });
+    answers([{ characterId: s.people.Jordan.characterId, closeness: 5 }]);
+
+    await backfillStandings(adminId, s.sessionId, {
+      before: cut(),
+      generator: fake,
+      rollout: 'admins',
+    });
+
+    // The live decision isn't read, and Maya is the live step's now.
+    const [call] = backfillCalls();
+    expect(call.prompt).toContain('### Beat 1');
+    expect(call.prompt).not.toContain('### Beat 2');
+    expect(call.prompt.slice(call.prompt.indexOf('## Record'))).not.toContain('Maya');
+    expect((await changesOf(s.people.Jordan.personId))[0].closenessDelta).toBe(5);
+  });
+
+  it('only counts as met who the reader had met by the last choice read', async () => {
+    const s = await story(adminId, ['Maya'], { answered: 2, unmet: ['Sam'] });
+    // Sam turns up later in the story, after a choice that wasn't settled
+    // before the cutoff; the reader has since reached him.
+    await timeline.appendEvent(adminId, s.storylineId, {
+      origin: 'extracted',
+      title: 'Sam arrives',
+      description: 'Sam turns up.',
+      participantCharacterIds: [s.people.Sam.characterId],
+    });
+    await db
+      .update(storylineSessions)
+      .set({ playheadOrder: 1_000_000 })
+      .where(eq(storylineSessions.id, s.sessionId));
+    const turns = await db
+      .select()
+      .from(storyTurns)
+      .where(eq(storyTurns.sessionId, s.sessionId))
+      .orderBy(storyTurns.turnOrder);
+    await db
+      .update(storyTurns)
+      .set({ consequencesGeneratedAt: null })
+      .where(eq(storyTurns.id, turns[1].id));
+    answers([
+      { characterId: s.people.Maya.characterId, closeness: 5, line: 'worried about you and sam' },
+      { characterId: s.people.Sam.characterId, closeness: 5 },
+    ]);
+
+    await backfillStandings(adminId, s.sessionId, {
+      before: cut(),
+      generator: fake,
+      rollout: 'admins',
+    });
+
+    const [call] = backfillCalls();
+    expect(call.prompt).not.toContain('Sam');
+    expect(await standingOf(s.people.Sam.personId)).toBeUndefined();
+    expect(await standingOf(s.people.Maya.personId)).toMatchObject({ line: null });
+  });
+
   it('stops at the first choice not settled before the cutoff, so the live step never counts it twice', async () => {
     const s = await story(adminId, ['Maya'], { answered: 3 });
     const turns = await db
@@ -666,6 +762,20 @@ describe('the choices it reads', () => {
 });
 
 describe("a player's several ChatGPT stories", () => {
+  it('goes by when each story began, not the order they were written', async () => {
+    const newer = await story(adminId, ['Jordan']);
+    const older = await story(adminId, ['Maya']);
+    await db
+      .update(storylineSessions)
+      .set({ createdAt: sql`now() - interval '2 days'` })
+      .where(eq(storylineSessions.id, older.sessionId));
+
+    expect(await owedHere('admins')).toEqual([
+      { sessionId: older.sessionId, userId: adminId },
+      { sessionId: newer.sessionId, userId: adminId },
+    ]);
+  });
+
   it('reads each, oldest first, each building on what the earlier recorded', async () => {
     const first = await story(adminId, ['Maya'], { relationships: { Maya: 'ex' } });
     const second = await story(adminId, ['Maya', 'Jordan'], {
@@ -790,11 +900,15 @@ describe("a player's several ChatGPT stories", () => {
       throw new GenerationFailedError('nope');
     });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let run: Record<string, number>;
     try {
-      await backfillCurrentStandings({ before: cut(), generator: fake, rollout: 'admins' });
+      run = await backfillCurrentStandings({ before: cut(), generator: fake, rollout: 'admins' });
     } finally {
       warn.mockRestore();
     }
+    // The second story isn't even tried: the runner stops the player there.
+    expect(run.failed).toBe(1);
+    expect(run.skipped).toBe(1);
     // Only the first story was asked about (a transient failure is asked once more).
     expect(backfillCalls().length).toBeGreaterThan(0);
     expect(backfillCalls().every((c) => c.prompt.includes('Maya'))).toBe(true);
@@ -1134,23 +1248,38 @@ describe('when the model fails', () => {
     ).not.toBeNull();
   });
 
-  it('counts a failure in a run and carries on with the rest', async () => {
-    const s = await story(adminId, ['Maya']);
-    fake.register(standingsBackfillPrompt, () => {
-      throw new GenerationFailedError('nope');
+  it("counts a failure in a run and carries on with other players' stories", async () => {
+    const failing = await story(adminId, ['Maya']);
+    const fine = await story(playerId, ['Jordan']);
+    fake.register(standingsBackfillPrompt, ({ vars }) => {
+      if (vars.people.some((p) => p.name === 'Maya')) throw new GenerationFailedError('nope');
+      return {
+        people: vars.people.map((p) => ({
+          characterId: shortId(p.characterId),
+          closeness: 5,
+          trust: null,
+          tension: null,
+          line: null,
+          memory: null,
+          facts: [],
+        })),
+      };
     });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       const result = await backfillCurrentStandings({
         before: cut(),
         generator: fake,
-        rollout: 'admins',
+        rollout: 'on',
       });
       expect(result.failed).toBeGreaterThanOrEqual(1);
     } finally {
       warn.mockRestore();
     }
-    expect(await changesOf(s.people.Maya.personId)).toEqual([]);
+    expect(await changesOf(failing.people.Maya.personId)).toEqual([]);
+    expect((await sessionRow(failing.sessionId)).standingsBackfilledAt).toBeNull();
+    expect(await changesOf(fine.people.Jordan.personId)).toHaveLength(1);
+    expect((await sessionRow(fine.sessionId)).standingsBackfilledAt).not.toBeNull();
   });
 
   it('rolls back every person when one write fails', async () => {

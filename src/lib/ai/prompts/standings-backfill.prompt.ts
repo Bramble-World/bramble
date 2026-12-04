@@ -5,13 +5,13 @@ import { describeStanding, type Standing } from '@/lib/life/standing';
 import { shortId } from './short-ids';
 
 /**
- * The standings backfill: where the people in a player's current story stand
- * with them, from what has already happened in it.
+ * The standings backfill: where the people in one of a player's ChatGPT
+ * stories stand with them, from what has already happened in it.
  *
  * Life state is recorded one decision at a time by the consequence step, from
  * when it covers a player. The choices made before that left nothing, so the
  * people in the story the player is in the middle of would start from a blank
- * baseline. This reads the playthrough once, up to the playhead, and returns
+ * baseline. This reads the playthrough once, up to the cutoff, and returns
  * what the consequence step would have recorded by now, in one answer. What it
  * returns is clamped and filtered in code (`standings.backfill.ts`) like the
  * consequence step's.
@@ -43,7 +43,7 @@ export type StandingsBackfillVars = {
   cast: BackfillCastMember[];
   /** Of the cast, the people to record: nobody has recorded how they see the reader yet. */
   people: BackfillPerson[];
-  /** The playthrough, up to the playhead. */
+  /** The playthrough, up to the first choice not settled before the cutoff. */
   session: SessionContext;
 };
 
@@ -113,7 +113,7 @@ export const standingsBackfillPrompt: PromptSpec<StandingsBackfillVars, Standing
     system: [
       "The reader's stories are episodes of one ongoing life, and the people in them",
       'remember the reader from one story to the next. Nothing has recorded yet how',
-      'the people under "## Record" see the reader. Read the playthrough so far and',
+      'this story moved the people under "## Record". Read the playthrough so far and',
       'record where each of them stands with the reader now, after everything the',
       'reader has chosen in it:',
       '- Each starts where "## Record" says: from what they are to the reader, or from',

@@ -475,6 +475,11 @@ porter app run bramble -- node dist/scripts/backfill-standings.js --before <ISO 
 (session id and error code); nothing is written, and that story and the
 player's later ones are owed again at once.
 
+A story whose call fails every time holds that player's later ChatGPT stories
+back, since they build on it. To let them through, mark it read by hand
+(`storyline_sessions.standings_backfilled_at = now()` for that session id),
+which records nothing for it.
+
 ## The reply sweep
 
 `reply-sweep` (`node dist/sweeps/reply-sweep.js`, cron `*/5 * * * *`) writes the
