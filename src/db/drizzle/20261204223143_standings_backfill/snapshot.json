@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "ab80c88d-c20c-4a52-8b95-4f7e82d97554",
+  "id": "4a1c542f-ea33-4544-b982-c278e41eec7a",
   "prevIds": [
     "b71c1701-e5c2-421b-a364-f8638474ab03"
   ],
@@ -3653,45 +3653,6 @@
       "table": "story_turns"
     },
     {
-      "type": "smallint",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "episode",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "story_turns"
-    },
-    {
-      "type": "boolean",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "false",
-      "generated": null,
-      "identity": null,
-      "name": "ends_episode",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "story_turns"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "episode_hook",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "story_turns"
-    },
-    {
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
@@ -3965,6 +3926,32 @@
       "table": "storyline_sessions"
     },
     {
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "standings_backfilled_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "storyline_sessions"
+    },
+    {
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "standings_backfill_attempted_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "storyline_sessions"
+    },
+    {
       "type": "uuid",
       "typeSchema": null,
       "notNull": false,
@@ -4012,19 +3999,6 @@
       "generated": null,
       "identity": null,
       "name": "reply_due_kind",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "storyline_sessions"
-    },
-    {
-      "type": "boolean",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "false",
-      "generated": null,
-      "identity": null,
-      "name": "episodic",
       "entityType": "columns",
       "schema": "public",
       "table": "storyline_sessions"
@@ -8506,13 +8480,6 @@
       "entityType": "checks",
       "schema": "public",
       "table": "reborn_answers"
-    },
-    {
-      "value": "NOT \"ends_episode\" OR (\"episode\" IS NOT NULL AND NOT \"is_ending\")",
-      "name": "chk_story_turns_ends_episode",
-      "entityType": "checks",
-      "schema": "public",
-      "table": "story_turns"
     },
     {
       "value": "\"reply_later\" IS NULL OR \"reply_later\" IN ('soon', 'tonight', 'tomorrow')",

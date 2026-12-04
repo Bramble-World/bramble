@@ -16,6 +16,7 @@ import { checkPrompt, rewritePrompt } from './prompts/pool.prompt';
 import { personalCheckPrompt, personalRewritePrompt } from './prompts/personal.prompt';
 import { endingPrompt } from './prompts/ending.prompt';
 import { castPrompt } from './prompts/cast.prompt';
+import { standingsBackfillPrompt } from './prompts/standings-backfill.prompt';
 import { recastPrompt, type RecastVars } from './prompts/recast.prompt';
 import { relationshipKind } from '@/lib/life/standing';
 import { MAX_LINK_SITUATIONS, situationsPrompt } from './prompts/situations.prompt';
@@ -305,6 +306,20 @@ export function registerFixtures(fake: FakeGenerator): void {
     cast: vars.cast.map((person, i, all) => ({
       characterId: shortId(person.characterId),
       tier: i === 0 ? 'main' : all.length >= 3 && i === all.length - 1 ? 'extra' : 'supporting',
+    })),
+  }));
+
+  // The standings backfill: the first person it may record has warmed a
+  // little, by the handle the prompt showed; everyone else is left as they are.
+  fake.register(standingsBackfillPrompt, ({ vars }) => ({
+    people: vars.people.slice(0, 1).map((person) => ({
+      characterId: shortId(person.characterId),
+      closeness: 4,
+      trust: null,
+      tension: null,
+      line: 'warming to you',
+      memory: null,
+      facts: [],
     })),
   }));
 

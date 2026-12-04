@@ -181,7 +181,10 @@ export function standingsForBeat(
 }
 
 /** What a character is to the player, from the story's relationships. */
-function relationshipToSelf(storyline: StorylineContext, characterId: string): string | null {
+export function relationshipToSelf(
+  storyline: StorylineContext,
+  characterId: string
+): string | null {
   const self = storyline.characters.find((c) => c.isSelf);
   if (!self) return null;
   const pair = storyline.relationships.find(
@@ -322,7 +325,7 @@ function changedText(proposed: string | null, current: string | null): string | 
 }
 
 /** Keeps a person's newest `MAX_FACTS_PER_PERSON` facts. */
-async function trimFacts(tx: Executor, personId: string): Promise<void> {
+export async function trimFacts(tx: Executor, personId: string): Promise<void> {
   const keep = tx
     .select({ id: personFacts.id })
     .from(personFacts)
