@@ -72,8 +72,10 @@ export default function Privacy() {
         <li>
           The people who matter most in your stories can come back in your later ones: when your
           next story is chosen, an AI model rewrites it so they play the parts that fit them, using
-          how they feel about you and what they know about you. That rewritten story is kept with
-          your account, only ever played by you, and deleted with your account.
+          how they feel about you and what they know about you. Which story comes next is chosen
+          from that too, so someone things are unresolved with can get a story where they matter.
+          That rewritten story, and the one line we show before it, are kept with your account, only
+          ever played by you, and deleted with your account.
         </li>
         <li>
           On iPhone you can play before signing up. What you enter and play then is kept for 7 days

@@ -3,6 +3,7 @@ import {
   index,
   integer,
   jsonb,
+  pgEnum,
   pgTable,
   smallint,
   text,
@@ -17,6 +18,23 @@ import { timestamps } from '../../../util/timestamps';
 import { users } from '../users';
 import { events } from '../events';
 import { storyTemplates } from '../storyTemplates';
+import { persons } from '../persons';
+
+/**
+ * Why the storyteller picked a next story (`src/lib/life/storyteller.ts`, whose
+ * `PICK_REASONS` must match): the player's own story from ChatGPT or for two,
+ * a repair arc, relief after a heavy story, a twist after a light one, the
+ * best fit for their cast, or the deck's usual order.
+ */
+export const nextPickReasonEnum = pgEnum('next_pick_reason', [
+  'chatgpt',
+  'duet',
+  'repair',
+  'relief',
+  'twist',
+  'fit',
+  'deck',
+]);
 
 export const storylineSessions = pgTable(
   'storyline_sessions',
@@ -136,6 +154,25 @@ export const storylineSessions = pgTable(
     nextTemplateId: uuid('next_template_id').references((): AnyPgColumn => storyTemplates.id, {
       onDelete: 'set null',
     }),
+    /**
+     * Why the storyteller picked `next` (`src/lib/life/storyteller.ts`), for
+     * players `STORYTELLER` covers; null for everyone else. Chosen with
+     * `nextTemplateId`, in the same write. A code, never text.
+     */
+    nextPickReason: nextPickReasonEnum('next_pick_reason'),
+    /**
+     * Who `next` was picked for (a repair arc): recasting casts them. Always one
+     * of this player's own persons; `set null` if they go.
+     */
+    nextFocusPersonId: uuid('next_focus_person_id').references((): AnyPgColumn => persons.id, {
+      onDelete: 'set null',
+    }),
+    /**
+     * People recasting leaves out of `next`: they were in the heavy story that
+     * just ended, and this one may be heavy too. The player's own persons; one
+     * deleted since is simply nobody.
+     */
+    nextAvoidPersonIds: uuid('next_avoid_person_ids').array(),
     /** The playthrough started from `next`, so starting it twice starts it once. */
     nextSessionId: uuid('next_session_id').references((): AnyPgColumn => storylineSessions.id, {
       onDelete: 'set null',

@@ -418,6 +418,14 @@ export type NextStoryView = {
   fromChatGPT: boolean;
   /** This reader's side of a story for two: the other player's first name, as they gave it. Null otherwise. */
   withPartner: string | null;
+  /**
+   * The storyteller's one line of what's coming ("ivo hasn't forgotten the
+   * wedding."), for the 8 s "next" card that replaces the next-story card,
+   * title page and transition. Lowercase, one short line, naming only people
+   * the reader has met. Null for readers the storyteller doesn't cover: show
+   * the old hand-off.
+   */
+  teaser: string | null;
 };
 
 export type EndingStatusView = 'ready' | 'writing' | 'unavailable';

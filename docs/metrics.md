@@ -130,6 +130,13 @@ The PostHog event `next_story_started` carries `origin` (`seed`, `reborn`) and
 `story_ended` followed by a `next_story_started` is how often players go on; the
 share with `how = countdown` is the autoplay rate. The app sends
 `next_story_stayed` and `countdown_paused` itself. It also carries `recast` (a boolean: the story was recast with the player's own people), never who.
+For players the storyteller covers (`STORYTELLER`), it also carries `storyteller`,
+why the story was picked: `chatgpt` or `duet` (their own, first as always),
+`repair` (a story for someone in their main cast who is hurt or drifting; never
+who), `relief` (lighter after a heavy story), `twist` (after a light one), `fit`
+(the best fit for their cast) or `deck` (the usual order). Absent for everyone
+else, so `storyteller is set` splits the two groups when comparing how often
+players go on.
 
 ## Bramble in ChatGPT
 

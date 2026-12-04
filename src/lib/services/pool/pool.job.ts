@@ -31,6 +31,7 @@ import {
   markRefused,
   MAX_TEMPLATE_ATTEMPTS,
 } from './pool.writer';
+import { judgeCard } from './card.service';
 
 /** The length a pool story is written for. Matches the storylines default. */
 export const POOL_TARGET_BEATS = 20;
@@ -227,7 +228,11 @@ export async function runTemplate(
     );
     // Finished either way: the story, if there is one, is the only copy now.
     if (outcome !== 'retrying') await forgetContext(db, contextId);
-    if (outcome === 'ready') await announceStoryReady(claim.id);
+    if (outcome === 'ready') {
+      await announceStoryReady(claim.id);
+      // After the player's told, so nobody waits on it; never throws.
+      await judgeCard(claim.id, { generator, signal: deps.signal });
+    }
     return outcome;
   }
 
@@ -255,7 +260,7 @@ export async function runTemplate(
     text: row.text,
   };
 
-  return write(
+  const outcome = await write(
     claim,
     {
       rewrite: async (signal) =>
@@ -270,4 +275,7 @@ export async function runTemplate(
     deps.signal,
     deps.report
   );
+  // Never throws, and a story without a card is still in the pool.
+  if (outcome === 'ready') await judgeCard(claim.id, { generator, signal: deps.signal });
+  return outcome;
 }

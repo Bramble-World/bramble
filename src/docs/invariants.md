@@ -327,6 +327,21 @@ beat naming a person this side was recast with never crosses to the other side:
 one player's real people never reach the other's story. Logs carry ids, codes
 and counts only.
 
+**The storyteller never costs a player their next story, and never overrides
+their own.** For players `STORYTELLER` covers, the next story is picked by
+`pickNext` (`src/lib/life/storyteller.ts`, pure) from the same deck, after the
+same exclusions, as before: their own story from ChatGPT or for two still comes
+first, and the 90 s wait for one being written runs before anything is picked.
+A thin deck always yields a story when one exists (weights only reorder;
+nothing is dropped). `storyline_sessions.next_focus_person_id` and
+`next_avoid_person_ids` only ever hold the player's own persons, read under
+their id, and only steer that session's recast of that template (`steerFor`
+checks `next_template_id` still matches). The teaser on `next` names only people
+the player has met: the recast's line is checked against every role that stays
+and every person of theirs left out (`cleanTeaser`), a story's own line names
+nobody, and the hook is used only when it names nobody unmet. Logs carry ids
+and reason codes only (`repair:<person id>`).
+
 ---
 
 ## 6. Conventions with no enforcement
