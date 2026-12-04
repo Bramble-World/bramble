@@ -241,17 +241,27 @@ The options attached to one `storyTurn` — `label`, `description`, `reply`, `or
 
 - `reply` — nullable; the exact text the reader sends by picking this choice, when the choice is a text to someone in the scene. Null for an action (a call, putting the phone down) and for every choice written before replies. Generated turns get it from the model; the scripted beat 1s write it by hand (the words inside each `Text back: "…"` label).
 
+- No `act` column yet. The API's `ChoiceView.act` (what a choice does in a phone app: pay a request, accept an invite) is always null in phase 1; phase 2 (the bank) adds a nullable `act` `jsonb` here, validated per type like a surface's payload and always pointing at a surface on the same turn, and applies it in the same transaction as the answer. See docs/api-reference.md, "Choices that act in an app".
+
 ### `turnSurfaces`
 
 The **story surfaces** a turn plays out on — texts arriving on a lock screen, an email, a boarding pass. A turn has none (text only), one, or several, ordered by `position`.
 
-- `type` — `'imessage_notifications'`, and later `'email'`, `'boarding_pass'`… Plain `text`, not an enum, for the same reason as `sourceSurface`: a new kind of surface is a code change, never a migration.
+- `type` — `'imessage_notifications'`, `'dm_messages'` (phone apps), and later `'email'`, `'boarding_pass'`, the bank's and the calendar's… Plain `text`, not an enum, for the same reason as `sourceSurface`: a new kind of surface is a code change, never a migration.
 - `version` — the version of that type's payload, so one type's fields can change without rewriting rows.
 - `payload` — `jsonb`, that type's own fields, validated by its schema in `src/lib/surfaces` on write **and** on read. A row this build cannot read is skipped, never thrown.
 
 A surface has no headline or narrative of its own: those belong to the turn, which has them whether or not anything is shown on a surface. People inside a payload are stored as ids (`personId`, `characterId`), never names, and resolved when the turn is read — so renames reach old turns, and a sender can only be someone in the cast.
 
 Distinct from `storylines.sourceSurface`, which records where the imported conversation came from. A storyline imported from iMessage can play a beat as an email.
+
+#### Phone apps: the phone's history is the turns
+
+The phone is a phone with apps (texts, DMs; the bank and the calendar next), and the apps keep the player's whole life across stories. That history is **not stored anywhere else**: `GET /api/v1/me/phone/dms` (`src/lib/services/phone/dms.service.ts`, rules in `src/lib/phone/dms.ts`) reads every `dm_messages` surface on the player's own sessions, groups them by `payload.personId` (people are per player and outlive stories), and adds the reply the player sent from each (`turnChoices.reply` of the chosen choice). So a story for two is only ever the player's own side, a deleted story (a ChatGPT story deleted in ChatGPT, the account) takes its DMs with it, and nothing can disagree with the story. A message naming someone the player hasn't met by that session's playhead is left out (`unmetNames`, as for standings). Unread is derived: the thread's newest message is theirs, on a beat not answered yet.
+
+Who gets them is `PHONE_APPS` (`admins` by default, `on`, `off`; `src/lib/phone/rollout.ts`) **and** the asking app's build (`MIN_IOS_BUILD_FOR_PHONE_APPS` in `src/lib/api/client-version.ts`): only then does the beat writer use `turnPhoneAppsPrompt` (`turn.generate.phone_apps`: the usual prompt with a DM section in the user part and `dm_messages` added to `surfaceKind`), so everyone else's prompt and schema are exactly as before. An app below that build is sent a DM as `imessage_notifications` from the same person (`withoutPhoneApps`, in the views).
+
+The bank (phase 2) and the calendar (phase 3) follow the same shape: their surfaces are turn surfaces, their history a read over them at `/api/v1/me/phone/bank` and `/api/v1/me/phone/calendar`. A ledger or a calendar that needs state no beat holds (a balance carried between stories, a plan the player changed outside a beat) would be the first thing stored for the phone, and gets its own table then.
 
 ---
 

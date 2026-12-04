@@ -82,6 +82,11 @@ installing its last build (it shows that the app has ended and calls nothing):
 Treat 426 as terminal and show the message — retrying cannot help, and it is the
 one error whose remedy the reader performs themselves.
 
+**What an iPhone build can show is read from the header too**: a story pause
+needs build 40 (`MIN_IOS_BUILD_FOR_PAUSES`, "Replies later"), and phone apps
+(DMs) build 60 (`MIN_IOS_BUILD_FOR_PHONE_APPS`, "The phone"). Below those, or
+without the header, the feature is simply never given; nothing is refused.
+
 **Only a client that identifies itself can be refused.** A missing header, an
 unparseable one, or a platform other than `macos` is served normally — the web
 app sends no header, nor does curl, nor does any Mac build from before the header
@@ -809,9 +814,16 @@ reconstructing state locally.
           "id": "uuid",
           "label": "Text back: \"i still think about it\"",
           "description": "It may not land.",
-          "reply": "i still think about it"
+          "reply": "i still think about it",
+          "act": null
         },
-        { "id": "uuid", "label": "Change the subject", "description": null, "reply": null }
+        {
+          "id": "uuid",
+          "label": "Change the subject",
+          "description": null,
+          "reply": null,
+          "act": null
+        }
       ],
       "surfaces": [
         {
@@ -836,7 +848,13 @@ reconstructing state locally.
           "narrative": "The message sits there, unsent.",
           "isEnding": false,
           "choices": [
-            { "id": "uuid", "label": "Say the true thing", "description": null, "reply": null }
+            {
+              "id": "uuid",
+              "label": "Say the true thing",
+              "description": null,
+              "reply": null,
+              "act": null
+            }
           ],
           "surfaces": []
         },
@@ -923,19 +941,21 @@ Every turn has three parts, whatever it is shown on:
 | `isEnding`  | True on the story's last beat. An ending has **no choices** and is never answered.         |
 | `choices`   | 2–4 options, in display order. `[]` on an ending.                                          |
 
-**A choice** is `{ id, label, description, reply }`:
+**A choice** is `{ id, label, description, reply, act }`:
 
 | Field         | What it is                                                                                                                                                        |
 | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `label`       | What the choice is, in a few words: `Text back: "tell me."`, `Call Jordan right now`.                                                                             |
 | `description` | One clause on what it risks. Often null.                                                                                                                          |
 | `reply`       | **The exact words the reader sends as a text by picking it**, lowercase and casual like the story's texts — or **null** when the choice is an action, not a text. |
+| `act`         | What picking it does in a phone app (pay a request, accept an invite), or null. **Always null for now**: see "Choices that act in an app".                        |
 
 `reply` is always present. Show a choice with a reply as a message ready to send
 in the thread, and one without as an action button; never parse the words out of
 `label`. It is non-null only when the choice is literally sending a text to someone
 in the scene: a call, putting the phone down, waiting, or saying something in
-person is null. **Choices written before replies existed are all null**, so an
+person is null; on a DM beat (`dm_messages`) it is the DM the reader sends back.
+**Choices written before replies existed are all null**, so an
 old turn shows every option as an action.
 
 **Stories end.** Each storyline has a soft length of about 20 beats. From four
@@ -1001,10 +1021,32 @@ types are added without a version bump.
 | `type`                   | Fields                                                                                                                                                                                |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `imessage_notifications` | `clockTime` (`"1:47"` or null — show the real clock), `dateLabel` (`"Saturday, June 14"` or null), `notifications`: 1–3 `{ sender: PersonView, text }`, **newest first**, never empty |
+| `dm_messages`            | DMs from **one** person: `clockTime`, `dateLabel` (as on texts), `sender: PersonView`, `messages`: 1–3 `{ text }`, **newest first**, never empty. Phone apps only                     |
 
 Senders are always people the reader has already met in this playthrough, and
 never the reader. A sender whose person has since been deleted is dropped, and a
-surface left with no notifications is dropped with it.
+surface left with no notifications is dropped with it (a DM with its sender).
+
+```json
+{
+  "type": "dm_messages",
+  "clockTime": "1:47",
+  "dateLabel": "Saturday, June 14",
+  "sender": { "id": "uuid", "name": "Maya", "isSelf": false },
+  "messages": [{ "text": "wait are you ignoring me" }, { "text": "saw your story" }]
+}
+```
+
+**`dm_messages` reaches only an app that can show it**: iOS build 60 or later
+(`X-Bramble-Client: ios/… (60)`, `MIN_IOS_BUILD_FOR_PHONE_APPS`). Any other
+request, on every route that returns a turn (the turn, its stream, the answer,
+the session and its history, starting a story or the next one), gets the same
+messages as `imessage_notifications` from the same sender, in the same order,
+so the beat still reads. And the beat writer only ever writes DMs for a request
+from such a build, for a reader `PHONE_APPS` covers (see "The phone"), so an
+older app meets one only when the same reader played the beat on a newer one.
+`messages` are objects so a message can later carry more than its text (a
+photo, a reaction) without a version bump.
 
 #### Proposed surfaces (not served yet)
 
@@ -1022,6 +1064,16 @@ than failing.
 
 Labels arrive formatted, as `clockTime` does on texts. An email's `from` is a
 name in the story, not a person the reader has met, so it is not a `PersonView`.
+
+The phone's next apps (phases 2 and 3, "The phone") are proposed the same way.
+Unlike the email and the boarding pass, their senders are people the reader has
+met, so they are `PersonView`s, and like DMs they reach only an app that can
+show them:
+
+| `type`            | Fields                                                                                                                                                                                                                   |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `bank_request`    | A Venmo-like request or payment: `from: PersonView`, `direction` (`request`: they ask the reader; `payment`: they paid the reader), `amountLabel` (`"$40.00"`), `amountCents` (4000), `note` (`"pizza 🍕"`), `clockTime` |
+| `calendar_invite` | `from: PersonView`, `title` (`"maya's birthday dinner"`), `date` (a real `YYYY-MM-DD`, so the wall calendar can place it), `timeLabel` (`"8:00 pm"` or null), `place` (or null), `clockTime`                             |
 
 ### `POST /api/v1/sessions/{sessionId}/turn`
 
@@ -1087,7 +1139,7 @@ Server-sent events, each `event: <name>` and one `data: <json>` line:
 
 | Event        | Data                                                       | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | ------------ | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `draft`      | `BeatDraftView`: `{ kind, headline, surfaces, narrative }` | The beat so far, **finished pieces only**, growing with each event: the headline, then each text (a whole one, never half), then the narrative. `surfaces` has the same shape as on `TurnView`. Show it as it grows; play a text's arrival when a new one appears. `kind` is `imessage_notifications` or `none` once the model has written it (null before): show a plain beat (`none`) from its headline, a texts beat from its first text. No choices yet.                                                        |
+| `draft`      | `BeatDraftView`: `{ kind, headline, surfaces, narrative }` | The beat so far, **finished pieces only**, growing with each event: the headline, then each text (a whole one, never half), then the narrative. `surfaces` has the same shape as on `TurnView`. Show it as it grows; play a message's arrival when a new one appears. `kind` is `imessage_notifications`, `dm_messages` (phone apps only) or `none` once the model has written it (null before): show a plain beat from its headline, a texts or DMs beat from its first message. No choices yet.                   |
 | `restart`    | `{}`                                                       | The beat sent so far is being written again (it broke a rule only the finished beat shows, or the provider failed mid-way). Clear the draft; new `draft`s follow.                                                                                                                                                                                                                                                                                                                                                   |
 | `done`       | `{ turn: TurnView, energy }`                               | The finished beat, exactly the JSON response above. It replaces the draft and brings the choices.                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `error`      | `{ status, error: { code, message, … } }`                  | What the JSON response's error would have been, with its HTTP status.                                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -1492,6 +1544,147 @@ that page logs `open_page_viewed` with its `kind` (`story` or `desk`) and
 nothing else.
 `/.well-known/apple-app-site-association` claims `/open` and `/open/*` for
 `K555FJZF47.com.brambleworld.BrambleMobile`, and nothing else.
+
+## The phone
+
+The phone is a phone with apps: texts, DMs, and next a bank and a calendar.
+Beats arrive on the lock screen as notifications from any app (each beat's
+`surfaces`), and the apps keep the reader's whole life across stories: their DM
+threads, bank history and plans carry over from story to story, as the people
+in them do. Browsing the apps is free (no battery) and read-only.
+
+**Who has phone apps.** Two gates, and both must hold:
+
+- **`PHONE_APPS`** covers the reader: `admins` (the default), `on` (everyone)
+  or `off`, the kill switch. Off, the beat writer is exactly what it was before
+  and every history below is empty.
+- **The app can show them**: iOS build 60 or later
+  (`X-Bramble-Client: ios/… (60)`, `MIN_IOS_BUILD_FOR_PHONE_APPS`). Only a
+  `POST .../turn` from such a build, for a covered reader, may be written as
+  DMs: the writer is offered `dm_messages` beside texts then and only then.
+  Beats written without a request in hand (a reply that came later, the next
+  story's free first beat, onboarding) are texts. A DM already written is sent
+  to any older app as texts (see "TurnView and story surfaces").
+
+The iPhone build that ships the phone must declare a build of at least 60; if it
+ships under another number, the server's constant moves with it, in the same
+change.
+
+Every route is under `/api/v1/me/phone/<app>`: `dms` now, `bank` (phase 2) and
+`calendar` (phase 3) next, each with its own list and detail. Bodies are objects
+(`{ "threads": [...] }`), so each can grow.
+
+### `GET /api/v1/me/phone/dms`
+
+The DM app's inbox: everyone who has DMed the reader, in any story, newest
+first.
+
+```json
+{
+  "threads": [
+    {
+      "person": { "id": "uuid", "name": "Maya", "isSelf": false },
+      "lastMessage": {
+        "from": "them",
+        "text": "wait are you ignoring me",
+        "at": "2026-12-04T01:47:12.000Z",
+        "clockTime": "1:47",
+        "dateLabel": "Saturday, June 14",
+        "storylineId": "uuid",
+        "turnId": "uuid"
+      },
+      "unread": true
+    }
+  ]
+}
+```
+
+- **`unread`**: their newest message is on a beat the reader hasn't answered
+  yet. Answering it (a reply or an action) reads it. There is no separate "mark
+  read": the beat is the message.
+- `[]` for a guest, or a reader `PHONE_APPS` doesn't cover.
+
+### `GET /api/v1/me/phone/dms/{personId}`
+
+One person's thread across every story, oldest first:
+
+```json
+{
+  "thread": {
+    "person": { "id": "uuid", "name": "Maya", "isSelf": false },
+    "lastMessage": { "from": "them", "text": "wait are you ignoring me", "…": "…" },
+    "unread": true,
+    "messages": [
+      {
+        "from": "them",
+        "text": "saw your story",
+        "at": "…",
+        "clockTime": "1:47",
+        "dateLabel": "Saturday, June 14",
+        "storylineId": "uuid",
+        "turnId": "uuid"
+      },
+      {
+        "from": "you",
+        "text": "lol thanks",
+        "at": "…",
+        "clockTime": "1:47",
+        "dateLabel": "Saturday, June 14",
+        "storylineId": "uuid",
+        "turnId": "uuid"
+      }
+    ],
+    "truncated": false
+  }
+}
+```
+
+- **`from`**: `them`, or `you` for the reply the reader sent by picking a
+  choice with a `reply` on that beat.
+- **`at`** is real time (theirs when the beat was written, yours when you
+  answered); `clockTime` and `dateLabel` are the story's clock on that beat,
+  as on its surface. **`storylineId`** changes where the thread moves to
+  another story: show a break there.
+- The newest 200 messages; `truncated` says older ones were left out.
+- **404** for a person who isn't the reader's, has never DMed them, or when the
+  reader has no phone (a guest, or not covered). Never 403.
+
+What a thread holds, and why:
+
+- **Built from the story, never stored again.** A thread is the DM surfaces of
+  the reader's own beats, and their replies. Deleting a story deletes its DMs
+  (deleting a ChatGPT story removes its content, as `/privacy` says), and
+  deleting the account deletes them all.
+- **Only the reader's own side** of a story for two: the other player's side,
+  and what they were sent, is never read.
+- **Only people the reader has met.** Every sender was met when the beat was
+  written; a message naming someone the reader hasn't met yet in that story is
+  left out, as on People.
+
+### Choices that act in an app
+
+A choice can carry an **`act`**: what picking it does in a phone app, beside
+its `reply` (the words sent) or instead of it. **None exists yet**: every
+choice's `act` is null, and DMs need only `reply`. The shape each phase adds:
+
+```json
+"act": { "type": "bank_pay", "surface": 0 }
+```
+
+- **`type`** is per surface, prefixed by its app: phase 2 adds `bank_pay` and
+  `bank_decline` (on a `bank_request`), phase 3 `calendar_accept` and
+  `calendar_decline` (on a `calendar_invite`). New types arrive without a
+  version bump; **skip an `act` whose type you don't know** and show the choice
+  as you would anyway (its `label`, its `reply` if any).
+- **`surface`** is the index, in this turn's `surfaces`, of what it acts on.
+  The amount, the person and the date live on the surface only, never twice.
+- `POST .../answer` applies it, in the same transaction as the answer, so the
+  bank's history and the calendar can never disagree with the story. A client
+  shows the act happening (the payment going through) as the choice is sent.
+- Like DMs, an act reaches only an app that can show it: to an older app the
+  choice is just its label and reply.
+
+---
 
 ## What is never returned
 
