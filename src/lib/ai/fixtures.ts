@@ -7,6 +7,8 @@ import {
   duetConsequencePrompt,
   lifeConsequencePrompt,
   lifeDuetConsequencePrompt,
+  lifeDuetYouConsequencePrompt,
+  lifeYouConsequencePrompt,
   type ConsequenceVars,
 } from './prompts/consequence.prompt';
 import { shortId } from './prompts/short-ids';
@@ -14,7 +16,8 @@ import { extractionPrompt } from './prompts/extraction.prompt';
 import { arcPrompt } from './prompts/arc.prompt';
 import { checkPrompt, rewritePrompt } from './prompts/pool.prompt';
 import { personalCheckPrompt, personalRewritePrompt } from './prompts/personal.prompt';
-import { endingPrompt } from './prompts/ending.prompt';
+import { endingLifePrompt, endingPrompt, type EndingVars } from './prompts/ending.prompt';
+import { lifeBackfillPrompt } from './prompts/life-backfill.prompt';
 import { castPrompt } from './prompts/cast.prompt';
 import { standingsBackfillPrompt } from './prompts/standings-backfill.prompt';
 import { recastPrompt, type RecastVars } from './prompts/recast.prompt';
@@ -213,6 +216,28 @@ export function registerFixtures(fake: FakeGenerator): void {
     };
   });
 
+  // With "your life" too: the reader's own scales move on two decisions in three.
+  fake.register(lifeYouConsequencePrompt, (args) => ({
+    ...consequenceFixture(args),
+    standing: standingFixture(args),
+    ...youFixture(args.seed),
+  }));
+  fake.register(lifeDuetYouConsequencePrompt, (args) => {
+    const value = consequenceFixture(args);
+    const crosses = !args.vars.decision.chosenLabel.startsWith('Say nothing');
+    return {
+      ...value,
+      events: value.events.map((event) => ({ ...event, partnerKnows: crosses })),
+      standing: standingFixture(args),
+      ...youFixture(args.seed),
+    };
+  });
+
+  function youFixture(seed: number) {
+    if (seed % 3 === 0) return { moodStep: null, socialStep: null };
+    return seed % 2 === 0 ? { moodStep: 2, socialStep: 1 } : { moodStep: -3, socialStep: null };
+  }
+
   function standingFixture({ vars, seed }: { vars: ConsequenceVars; seed: number }) {
     const person = vars.standings?.[0];
     if (!person || seed % 3 === 0) return [];
@@ -406,7 +431,23 @@ export function registerFixtures(fake: FakeGenerator): void {
 
   // Names the beats the reader actually chose on, so the server's check that a
   // key choice is a real answered turn is exercised; plus one beat that isn't.
-  fake.register(endingPrompt, ({ vars }) => {
+  fake.register(endingPrompt, ({ vars }) => endingFixture(vars));
+  // With the life screen's line: one that names the reader's first person met.
+  fake.register(endingLifePrompt, ({ vars }) => ({
+    ...endingFixture(vars),
+    line: vars.people.length ? `you stayed up with ${vars.people[0]}` : 'you saw it through',
+  }));
+
+  // The backfill: a quiet mood and a line for each story that needs one.
+  fake.register(lifeBackfillPrompt, ({ vars }) => ({
+    mood: 'kind of meh',
+    social: 'in the mix',
+    lines: vars.stories
+      .filter((story) => story.needsLine)
+      .map((story) => ({ story: story.key, line: `you saw ${story.title.toLowerCase()} through` })),
+  }));
+
+  function endingFixture(vars: EndingVars) {
     const chosen = vars.session.turns
       .map((turn, i) => ({ beat: i + 1, label: turn.selectedChoiceLabel }))
       .filter((turn) => turn.label !== null)
@@ -423,7 +464,7 @@ export function registerFixtures(fake: FakeGenerator): void {
       ].slice(0, 3),
       storyNights: 1,
     };
-  });
+  }
 
   fake.register(checkPrompt, () => ({
     verdict: 'pass' as const,

@@ -18,11 +18,15 @@ import {
   duetConsequencePrompt,
   lifeConsequencePrompt,
   lifeDuetConsequencePrompt,
+  lifeDuetYouConsequencePrompt,
+  lifeYouConsequencePrompt,
   type ConsequenceOutput,
   type ConsequenceVars,
   type LifeConsequenceOutput,
+  type LifeYouConsequenceOutput,
 } from '@/lib/ai/prompts/consequence.prompt';
 import * as life from '../life/life.service';
+import * as yourLife from '../life/your-life.service';
 import * as crossings from '../duets/crossings.service';
 import * as sessions from '../sessions/sessions.service';
 import * as sessionReader from '../sessions/sessions.reader';
@@ -205,6 +209,9 @@ export async function generateTurn(
   // standings are recorded in this story, when life state covers this player.
   // A failure is logged and read as none (`turnStandings`).
   const recorded = readRecordedStandings(userId, sessionId, session.storylineId, isAdmin);
+  // "Your life": how the reader is lately, for players `LIFE_SCREEN` covers.
+  // Read alongside too, and never throws (`youForBeat`).
+  const youRead = yourLife.youForBeat(userId, sessionId, isAdmin);
   const [storyline, sessionContext, isNextStory] = await Promise.all([
     assembleStorylineContext(userId, session.storylineId),
     assembleSessionContext(userId, sessionId),
@@ -262,10 +269,12 @@ export async function generateTurn(
   // Where the people already on the page stand with the reader, when life
   // state covers them; otherwise, or if it can't be read, the usual prompt.
   const standings = turnStandings(await recorded, sessionId, cast, storyline);
+  const you = await youRead;
   const vars = {
     storyline: cast,
     session: sessionContext,
     ...(standings ? { standings } : {}),
+    ...(you ? { you } : {}),
     beyondScript,
     phase,
     beatsToEnding: deps.endings === false || episode ? null : beatsToEnding(beat, bounds),
@@ -600,7 +609,14 @@ async function workOutConsequences(
   // Life state (life.service.ts): shown to the model and recorded only for
   // players `LIFE_STATE` covers. Reading it can't fail the decision: without
   // it, the decision gets exactly the prompt it had before life state existed.
-  const standings = await lifeStandings(userId, storyline);
+  // "Your life": the reader's own scales ride along with the standings, in
+  // the same call, for players `LIFE_SCREEN` covers. Read alongside them, so
+  // the settle reaches its model call no later; never throws.
+  const [standings, youRead] = await Promise.all([
+    lifeStandings(userId, storyline),
+    yourLife.youForConsequence(userId),
+  ]);
+  const you = standings ? youRead : undefined;
 
   const generator = deps.generator ?? getGenerator();
   const vars: ConsequenceVars = {
@@ -632,14 +648,20 @@ async function workOutConsequences(
   // but the reader leaving, the decision falls back to exactly the usual
   // prompt (and records no standing), so life state can't cost a story its
   // consequences.
-  let value: ConsequenceOutput | LifeConsequenceOutput;
+  let value: ConsequenceOutput | LifeConsequenceOutput | LifeYouConsequenceOutput;
   if (standings) {
     try {
-      ({ value } = await generator.run<ConsequenceVars, LifeConsequenceOutput>(
-        partnerCharacterId ? lifeDuetConsequencePrompt : lifeConsequencePrompt,
-        { ...vars, standings },
-        options
-      ));
+      ({ value } = you
+        ? await generator.run<ConsequenceVars, LifeYouConsequenceOutput>(
+            partnerCharacterId ? lifeDuetYouConsequencePrompt : lifeYouConsequencePrompt,
+            { ...vars, standings, you },
+            options
+          )
+        : await generator.run<ConsequenceVars, LifeConsequenceOutput>(
+            partnerCharacterId ? lifeDuetConsequencePrompt : lifeConsequencePrompt,
+            { ...vars, standings },
+            options
+          ));
     } catch (error) {
       if (deps.signal?.aborted) throw error;
       life.logLifeStateFailure(turnId, error);
@@ -774,6 +796,24 @@ async function workOutConsequences(
       });
     } catch (error) {
       life.logLifeStateFailure(turnId, error);
+    }
+  }
+
+  // The reader's own scales, the same way: after the story's consequences,
+  // by the claim's winner, in a transaction of their own.
+  if (you && claimed && 'moodStep' in value) {
+    const steps = value as LifeYouConsequenceOutput;
+    try {
+      await yourLife.recordLifeStats({
+        userId,
+        storylineId: session.storylineId,
+        sessionId: session.id,
+        turnId,
+        moodStep: steps.moodStep,
+        socialStep: steps.socialStep,
+      });
+    } catch (error) {
+      yourLife.logYourLifeFailure('consequence', error, { turnId });
     }
   }
 

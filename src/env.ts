@@ -193,12 +193,15 @@ export const env = createEnv({
      */
     PAUSES_ROLLOUT: z.enum(['admins', 'test', 'off']).default('admins'),
     /**
-     * Who is shown "who's in your life?" (GET /api/v1/people,
-     * src/lib/services/life/your-people.service.ts): the people they've met
-     * across their stories, in "your people" and "around you". `admins` (the
-     * default), `on` (everyone) or `off`, the kill switch: off, the response
-     * says there is nothing to show. Needs `LIFE_STATE` to cover the player
-     * too, or there are no tiers to show.
+     * Who gets the life screens: "who's in your life?" (GET /api/v1/people,
+     * src/lib/services/life/your-people.service.ts), the people they've met
+     * across their stories, and "your life" (GET /api/v1/me/life,
+     * src/lib/services/life/your-life.service.ts), their own mood and social
+     * standing, moved by the consequence step and read by the beat writer,
+     * and a line per finished story. `admins` (the default), `on` (everyone)
+     * or `off`, the kill switch: off, both responses say there is nothing to
+     * show, no prompt carries the stats and the "your life" backfill does
+     * nothing. Needs `LIFE_STATE` to cover the player too.
      */
     LIFE_SCREEN: z.enum(['admins', 'on', 'off']).default('admins'),
     /**
@@ -319,13 +322,13 @@ export const env = createEnv({
     APNS_PRIVATE_KEY: process.env.APNS_PRIVATE_KEY,
     PUSH_ENABLED: process.env.PUSH_ENABLED,
     PAUSES_ROLLOUT: process.env.PAUSES_ROLLOUT,
-    LIFE_SCREEN: process.env.LIFE_SCREEN,
     LIFE_STATE: process.env.LIFE_STATE,
     RECAST: process.env.RECAST,
     STORYTELLER: process.env.STORYTELLER,
     SETTLE_ALONGSIDE: process.env.SETTLE_ALONGSIDE,
     STANDING_ON_SCREEN: process.env.STANDING_ON_SCREEN,
     MORE_SURFACES: process.env.MORE_SURFACES,
+    LIFE_SCREEN: process.env.LIFE_SCREEN,
     EPISODES: process.env.EPISODES,
     POSTHOG_PERSONAL_API_KEY: process.env.POSTHOG_PERSONAL_API_KEY,
     POSTHOG_PROJECT_ID: process.env.POSTHOG_PROJECT_ID,

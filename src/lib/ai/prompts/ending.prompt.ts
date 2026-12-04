@@ -23,6 +23,11 @@ export type EndingVars = {
    */
   toYou: string[];
   session: SessionContext;
+  /**
+   * "Your life": also ask for the line the life screen's timeline shows
+   * (`endingLifePrompt`). Absent, the prompt is exactly the usual one.
+   */
+  lifeLine?: boolean;
 };
 
 export const endingOutputSchema = z.object({
@@ -60,12 +65,34 @@ export const endingOutputSchema = z.object({
 
 export type EndingOutput = z.infer<typeof endingOutputSchema>;
 
+/**
+ * The life version's one extra field: how the story went for the reader, for
+ * the life screen's timeline ("the wedding · you danced"). Asked in the same
+ * call as the ending page, so it costs a few output tokens, not a call.
+ */
+export const endingLifeOutputSchema = endingOutputSchema.extend({
+  line: z
+    .string()
+    .describe(
+      'How this story went for the reader, in under 8 words, lowercase, starting with "you": "you danced", "you finally said it", "you left before the toast". Only what happened in the beats, naming nobody the reader did not meet.'
+    ),
+});
+
+export type EndingLifeOutput = z.infer<typeof endingLifeOutputSchema>;
+
+/** Rules the life version adds, after the usual ones. */
+const LINE_RULES = [
+  '- Line: how the story went for the reader, under 8 words, starting with "you":',
+  '  the one thing they would say they did. Plain and light: "you danced", "you',
+  '  finally said it". Name only people in it, and nothing after the last beat.',
+];
+
 export const endingPrompt: PromptSpec<EndingVars, EndingOutput> = {
   name: 'ending.summarise',
   stage: 'consequence',
   schema: endingOutputSchema,
 
-  render: ({ title, tone, people, toYou, session }) => ({
+  render: ({ title, tone, people, toYou, session, lifeLine }) => ({
     system: [
       'A story has just ended. Write its ending page.',
       '',
@@ -81,6 +108,7 @@ export const endingPrompt: PromptSpec<EndingVars, EndingOutput> = {
       '  choice; the last beat has none, and no number.',
       '- Count story nights from the clock times and dates on the beats. Null if',
       '  you cannot tell.',
+      ...(lifeLine ? LINE_RULES : []),
     ].join('\n'),
     prompt: [
       `# ${title}`,
@@ -108,4 +136,11 @@ export const endingPrompt: PromptSpec<EndingVars, EndingOutput> = {
       .filter((line) => line !== null)
       .join('\n'),
   }),
+};
+
+/** The ending page and the life screen's line, in one call: for players `LIFE_SCREEN` covers. */
+export const endingLifePrompt: PromptSpec<EndingVars, EndingLifeOutput> = {
+  ...(endingPrompt as unknown as PromptSpec<EndingVars, EndingLifeOutput>),
+  name: 'ending.summarise.life',
+  schema: endingLifeOutputSchema,
 };

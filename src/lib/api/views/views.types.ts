@@ -562,3 +562,36 @@ export type LifePersonView = {
    */
   standing: PersonStandingView;
 };
+
+/**
+ * One of the player's own scales on the life screen ("your life", unit 7):
+ * 10 cells, a word from a fixed scale and which way it last moved. The 0–100
+ * number behind it is never returned.
+ */
+export type LifeStatView = {
+  /** 0–10 cells. */
+  cells: number;
+  /** From a fixed scale, lowest first (see `MOOD_WORDS` and `SOCIAL_WORDS`). */
+  word: string;
+  /** Which way the latest change in the player's latest story moved it, or null. Never by how much. */
+  moved: 'up' | 'down' | null;
+};
+
+/** `GET /api/v1/me/life`'s `life`: the notebook's "your life" page. */
+export type YourLifeView = {
+  stats: { mood: LifeStatView; social: LifeStatView };
+  /**
+   * The story the player is in now, or null between stories. `episode` is
+   * absent until episodes exist.
+   */
+  current: { sessionId: string; storylineId: string; title: string; episode?: number } | null;
+  /** Finished stories, newest first, at most 50. */
+  timeline: Array<{
+    sessionId: string;
+    storylineId: string;
+    title: string;
+    /** How it went for the player ("you danced"), or null when none was written. */
+    line: string | null;
+    endedAt: string;
+  }>;
+};

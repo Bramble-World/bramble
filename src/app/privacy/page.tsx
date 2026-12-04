@@ -70,6 +70,15 @@ export default function Privacy() {
           other player in a story for two. Deleting your account deletes it.
         </li>
         <li>
+          We also keep how your own character is doing across your stories (their mood and how well
+          liked they are), as the AI model writes it from your choices, and a short line about how
+          each finished story went for you. It is used to write your stories and is shown only to
+          you, in the app; it is never shared with anyone else, including the other player in a
+          story for two. For stories you finished before we added this, we send their ending pages
+          (titles, summaries and the choices that led there) to OpenAI once, to write your starting
+          point and those lines. Deleting your account deletes it.
+        </li>
+        <li>
           The people who matter most in your stories can come back in your later ones: when your
           next story is chosen, an AI model rewrites it so they play the parts that fit them, using
           how they feel about you and what they know about you. Which story comes next is chosen
@@ -403,8 +412,10 @@ export default function Privacy() {
           each scene; and your answers to the questions about your last life, to check them with its
           moderation service and to write stories from them; and what ChatGPT sends us when you ask
           it for a story, or what a Bramble link from ChatGPT holds when you tap it, to sort it,
-          check it and write the stories. Under OpenAI&rsquo;s terms for its API, it doesn&rsquo;t
-          train its models on this data; it may keep it for up to 30 days to detect abuse.
+          check it and write the stories; and, once, the ending pages of stories you finished before
+          we kept how your own character is doing, to write its starting point. Under OpenAI&rsquo;s
+          terms for its API, it doesn&rsquo;t train its models on this data; it may keep it for up
+          to 30 days to detect abuse.
         </li>
         <li>
           <strong>Clerk</strong>: sign-in and account security.
