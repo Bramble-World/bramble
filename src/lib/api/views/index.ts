@@ -31,9 +31,12 @@ import type {
   PersonStandingView,
   RememberedView,
   CastMemberView,
+  LifePersonView,
+  LifeView,
 } from './views.types';
 import type { StoredEnding } from '@/lib/endings/ending';
 import type { Remembered, StandingOnScreen } from '@/lib/life/on-screen';
+import type { LifePerson, PeopleInYourLife } from '@/lib/life/your-people';
 
 /**
  * Pure functions from domain types to wire types.
@@ -392,3 +395,24 @@ export function endingView(ending: StoredEnding, history: TurnWithChoices[]): En
 }
 
 export type * from './views.types';
+
+/** "who's in your life?": the two sections, in the reader's words, never the tiers behind them. */
+export function lifeView(life: PeopleInYourLife): LifeView {
+  return {
+    yourPeople: life.yourPeople.map(lifePersonView),
+    aroundYou: life.aroundYou.map(lifePersonView),
+  };
+  // No tier, no count and no "more": the sections are the tiers, said in the
+  // reader's words, and a count could disagree with the list.
+}
+
+export function lifePersonView(person: LifePerson): LifePersonView {
+  return {
+    person: { id: person.personId, name: person.name, isSelf: false },
+    relationshipType: person.relationshipType,
+    lastSeenIn: person.lastSeenIn.title,
+    standing: standingView(person.standing),
+  };
+  // No storyline id or date for "last seen in": the title is what's shown. No
+  // texts: they stay with their story.
+}

@@ -64,9 +64,10 @@ export default function Privacy() {
           We keep how each person in your stories feels about you, what they know about you and how
           central they are to your stories, as the AI model writes it from your choices, with your
           account. It is used to write your own stories and, in the app, to show only you how close
-          each person you have met in your current story feels to you and what they will remember.
-          What they know about you is never shown, and none of it is shared with anyone else,
-          including the other player in a story for two. Deleting your account deletes it.
+          each person you have met in your stories feels to you, what they will remember and which
+          of them matter most in your stories, never anyone you haven&rsquo;t met yet. What they
+          know about you is never shown, and none of it is shared with anyone else, including the
+          other player in a story for two. Deleting your account deletes it.
         </li>
         <li>
           The people who matter most in your stories can come back in your later ones: when your
