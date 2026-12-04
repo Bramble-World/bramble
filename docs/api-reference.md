@@ -684,6 +684,10 @@ nobody asked the model, which is not the same as the model judging a beat dull.
 `arcs` is ordered most recently played first; never-played fall to the back.
 `startable` is false while a storyline is still generating or has failed.
 
+**`standing`** (optional) is how this person sees the reader, as the iPhone's
+Person sheet shows it. See "Standing" below. Present only for someone met in
+the reader's current story; absent otherwise.
+
 Until several conversations are imported, every person yields the same single
 arc with the same title. That is sparse data, not a bug — collapse the arc list
 into the person screen when there is one entry.
@@ -704,11 +708,40 @@ into the person screen when there is one entry.
 ```
 
 **`cast` contains only people the reader has met** — those appearing in a beat at
-or below their playhead. Extraction writes character descriptions having read the
+or below their playhead. In the reader's current story (`current` in `GET /world`),
+each of them but the reader may carry **`standing`** (below); in any other
+storyline, none does. Extraction writes character descriptions having read the
 whole conversation, and one really did read _"the investor who offers $300,000"_,
 so an uncut cast puts the ending on the first screen.
 
 No `arcSummary` and no `description`: both describe the whole arc.
+
+### Standing
+
+How a person sees the reader (life state), on `cast` entries of
+`GET /api/v1/storylines/{id}` and on `GET /api/v1/people/{id}`'s `person`:
+
+```json
+"standing": { "cells": 6, "line": "still a bit hurt about the party", "remembers": "you covered for her with her mom" }
+```
+
+| Field       | What it is                                                                                                                           |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `cells`     | 0–10: the bar, closeness only. Before any choice has moved them, where the relationship starts (an ex lower than a best friend).     |
+| `line`      | Where they stand, in a few plain words. **Null** until a choice has written one: show the relationship (`relationshipType`) instead. |
+| `remembers` | The one thing they'd bring up about the reader. Null until there is one.                                                             |
+
+- **Only people met in the reader's current story** (their most recently active
+  session, `current` in `GET /world`), never the reader. Absent for anyone
+  else, in any other storyline, and for a reader it isn't switched on for
+  (`STANDING_ON_SCREEN`, `admins` by default, and only where `LIFE_STATE`
+  covers the reader too). Branch on presence.
+- A `line` or `remembers` naming someone in the story the reader hasn't met yet
+  is null; the bar stays.
+- Only ever the reader's own: in a story for two, neither player sees the
+  other's.
+- **Never returned:** trust, tension, the 0–100 numbers behind the bar, and what
+  a person knows about the reader.
 
 ---
 
@@ -918,6 +951,33 @@ least their longest playthrough + 8 beats, so none ends without building to it.
 one, so stories played there stay open. The ending is an ordinary generated turn and costs one point of
 energy like any other. There is deliberately no "beats left" figure: the length
 is a budget, not a promise.
+
+**`remembered`** (optional) says who will remember a decision the reader made:
+"maya will remember that". Only on the beat being shown (`turn` of
+`POST .../turn`, its streamed `done`, and `GET /sessions/{id}`), never in
+`history`; absent for a reader standing isn't shown to (see "Standing").
+
+```json
+"remembered": [
+  {
+    "person": { "id": "uuid", "name": "Maya", "isSelf": false },
+    "memory": "you told her the truth",
+    "turnId": "uuid"
+  }
+]
+```
+
+- **0 or 1 entries**: a decision whose consequences gave someone a new memory
+  or moved how close they are by 5 or more (of 100), either way. With several,
+  a new memory first, then the biggest move.
+- **It arrives a beat late.** A decision's consequences are worked out after the
+  beat it led to is sent, so it's told with the first beat written after they
+  settle: normally the beat after the next one. `turnId` is the answered turn
+  (in `history`) whose choice it was, so the app can say which. Each decision is
+  told once, and re-reading a beat gives the same entry.
+- `person` is always someone met in this story, never the reader. `memory` is
+  null when the decision gave them no new memory, or when it names someone the
+  reader hasn't met yet.
 
 **`surfaces`** is what the beat is _shown on_ — texts on a lock screen today, an
 email or a boarding pass later. Always present; `[]` for a text-only beat, which
@@ -1431,6 +1491,7 @@ Not oversights. Each is a field a client might expect and must not get.
 | `voiceProfile` / `sampleTurns`                               | Model-authored imitation of a real person's messages, learned from the conversation. (A surface's notification `text` is returned: it is a line of the story, like the narrative, not a sample of how someone writes.)         |
 | `want` / `avoids`                                            | The authoring levers behind each character                                                                                                                                                                                     |
 | `clerkId`, `userId`, `sourceContactRef`, `appAttestKeyId`    | Identity and contact join keys                                                                                                                                                                                                 |
+| `closeness`, `trust`, `tension`, a person's facts            | Life state's hidden scales and what a person knows about the reader. The screen gets closeness only, as a 10-cell bar (`standing.cells`), and never the facts                                                                  |
 | `durationMinutes`, `coverImageUrl`, any progress denominator | No honest backing — a story's length is a soft budget the model may overrun, so "3 of 20" is both a lie and a spoiler                                                                                                          |
 
 A unit test stringifies every view and asserts none of these appear, so adding a

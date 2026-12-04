@@ -6,6 +6,7 @@ import * as storylines from '@/lib/services/storylines/storylines.service';
 import * as persons from '@/lib/services/persons/persons.service';
 import * as sessions from '@/lib/services/sessions/sessions.service';
 import * as timelineReader from '@/lib/services/timeline/timeline.reader';
+import { castStandings } from '@/lib/services/life/on-screen.service';
 
 type Params = { params: Promise<{ storylineId: string }> };
 
@@ -19,6 +20,10 @@ type Params = { params: Promise<{ storylineId: string }> };
  *
  * `setting` carries the premise. `arcSummary` is never returned; it describes
  * the whole arc.
+ *
+ * In the reader's current story, each person met carries `standing`: how they
+ * see the reader, as a 10-cell bar and a few words (life state). Never their
+ * facts or the scales behind the bar.
  */
 export const GET = withUser(async (user, _request, { params }: Params) => {
   const storylineId = uuidParam((await params).storylineId, 'storylineId');
@@ -29,9 +34,12 @@ export const GET = withUser(async (user, _request, { params }: Params) => {
 
   // listCharactersForUser proves ownership; everything after it is derived from
   // ids that came out of a userId-scoped query, never from the request.
-  const [cast, session] = await Promise.all([
+  const [cast, session, standings] = await Promise.all([
     storylines.listCharactersForUser(user.id, storylineId),
     sessions.currentSession(user.id, storylineId),
+    // How each person met in the reader's current story sees them; empty for
+    // any other storyline, or a reader not shown standings. Never throws.
+    castStandings(user, storylineId),
   ]);
 
   const met = await timelineReader.charactersMetUpTo(storylineId, session?.playheadOrder ?? 0);
@@ -42,5 +50,5 @@ export const GET = withUser(async (user, _request, { params }: Params) => {
       .map((character) => persons.getPerson(user.id, character.personId))
   );
 
-  return json({ storyline: storylineDetailView(storyline, metPeople) });
+  return json({ storyline: storylineDetailView(storyline, metPeople, standings) });
 });

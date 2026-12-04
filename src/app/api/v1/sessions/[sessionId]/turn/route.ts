@@ -10,6 +10,7 @@ import type { TurnWithChoices } from '@/lib/services/sessions/sessions.types';
 import { eventStream, wantsEventStream } from '@/lib/api/event-stream';
 import { TURN_DEADLINE_MS, withDeadline } from '@/lib/ai/deadline';
 import { clientShowsEndings, clientShowsPauses } from '@/lib/api/client-version';
+import { rememberedFor } from '@/lib/services/life/on-screen.service';
 
 type Params = { params: Promise<{ sessionId: string }> };
 
@@ -82,7 +83,12 @@ export const POST = withUser(async (user, request, { params }: Params) => {
       scheduleEnding(user.id, sessionId, 'turn');
       scheduleNextStory(user.id, sessionId);
     }
-    return { turn: turnView(turn), energy: await readerEnergy(user) };
+    // Who will remember an earlier decision (life state); never fails the beat.
+    const [remembered, energy] = await Promise.all([
+      rememberedFor(user, sessionId, turn.id),
+      readerEnergy(user),
+    ]);
+    return { turn: turnView(turn, remembered), energy };
   };
 
   if (!wantsEventStream(request)) return json(await finish(await advance()));

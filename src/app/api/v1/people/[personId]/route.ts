@@ -3,6 +3,7 @@ import { json } from '@/lib/api/respond';
 import { uuidParam } from '@/lib/api/params';
 import { personDetailView } from '@/lib/api/views';
 import * as persons from '@/lib/services/persons/persons.service';
+import { personStanding } from '@/lib/services/life/on-screen.service';
 
 type Params = { params: Promise<{ personId: string }> };
 
@@ -27,6 +28,9 @@ export const GET = withUser(async (user, _request, { params }: Params) => {
 
   // Throws NotFoundError for someone else's person — 404, never 403.
   const detail = await persons.personDetail(user.id, personId);
+  // Only someone met in the reader's current story, and only for a reader
+  // shown standings (life state). Read after ownership is proved; never throws.
+  const standing = await personStanding(user, personId);
 
-  return json({ person: personDetailView(detail) });
+  return json({ person: personDetailView({ ...detail, standing }) });
 });
