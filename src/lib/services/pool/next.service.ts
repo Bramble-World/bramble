@@ -33,6 +33,7 @@ import {
   readyRecast,
   recastFor,
   type RecastRow,
+  type RecastSteer,
   recastsFor,
   worthWaitingFor,
 } from '../life/recast.service';
@@ -113,6 +114,23 @@ async function ownFromChatGPT(
     .orderBy(storyTemplates.createdAt)
     .limit(1);
   return row ? { id: row.id, origin: row.origin === 'duet' ? 'duet' : 'chatgpt' } : null;
+}
+
+/** A session's stored steer, as `readyRecast` takes it. */
+function steerFrom(row: { focus: string | null; avoid: string[] | null }): RecastSteer {
+  return { focus: row.focus, avoid: row.avoid ?? [] };
+}
+
+/** The steer the storyteller stored on a session with its pick. */
+async function steerOf(sessionId: string): Promise<RecastSteer> {
+  const [row] = await db
+    .select({
+      focus: storylineSessions.nextFocusPersonId,
+      avoid: storylineSessions.nextAvoidPersonIds,
+    })
+    .from(storylineSessions)
+    .where(eq(storylineSessions.id, sessionId));
+  return steerFrom(row ?? { focus: null, avoid: null });
 }
 
 /** What `choose` chose: the story, and the storyteller's pick when it picked it. */
@@ -415,7 +433,9 @@ async function offer(
   if (template.origin !== 'chatgpt') {
     // A recast of this story for them that's ready, from any ending (another
     // story's swap brought it here): what the card shows, and what starts.
-    let shown = await readyRecast(db, userId, sessionId, template.id);
+    // The storyteller's steer for this session, read after any pick above.
+    const steer = storyteller ? await steerOf(sessionId) : null;
+    let shown = await readyRecast(db, userId, sessionId, template.id, steer);
     if (!shown) {
       let recast = waitForOwn
         ? await enqueueRecast(userId, sessionId, template.id)
@@ -474,7 +494,7 @@ async function offer(
             const theirs = current?.next ? await templateIfReady(db, current.next) : null;
             if (theirs) {
               template = theirs;
-              shown = await readyRecast(db, userId, sessionId, theirs.id);
+              shown = await readyRecast(db, userId, sessionId, theirs.id, steer);
             }
           }
         }
@@ -544,6 +564,8 @@ export async function startNextStory(
   if (!session.endedAt) throw new ConflictError('This story has not ended');
 
   const offered = await offeredAfter(userId, sessionId, { waitForOwn: false });
+  // Off since the pick: no steer, and nothing said about it.
+  const storyteller = await storytellerFor(userId);
 
   const started = await db.transaction(async (tx) => {
     // Locks the ended session, so two requests cannot both find no next session.
@@ -551,6 +573,8 @@ export async function startNextStory(
       .select({
         nextSessionId: storylineSessions.nextSessionId,
         pick: storylineSessions.nextPickReason,
+        focus: storylineSessions.nextFocusPersonId,
+        avoid: storylineSessions.nextAvoidPersonIds,
       })
       .from(storylineSessions)
       .where(eq(storylineSessions.id, sessionId))
@@ -566,8 +590,11 @@ export async function startNextStory(
     // The recast the card showed, if it's ready; otherwise the plain story
     // (any recast still being written was given up when the card went plain).
     // A ChatGPT story's people are matched to the reader's own by name.
+    const steered = storyteller && locked?.pick ? steerFrom(locked) : null;
     const recast =
-      template.origin === 'chatgpt' ? null : await readyRecast(tx, userId, sessionId, template.id);
+      template.origin === 'chatgpt'
+        ? null
+        : await readyRecast(tx, userId, sessionId, template.id, steered);
     const reuse =
       recast?.assignments ??
       (template.origin === 'chatgpt' && (await recastsFor(userId))
@@ -594,7 +621,7 @@ export async function startNextStory(
       .where(eq(storylineSessions.id, sessionId));
     // Why the storyteller picked it, when it did and the card is still its
     // pick (a ChatGPT story written since takes its place, picked as such).
-    const pick = locked?.pick ?? null;
+    const pick = storyteller ? (locked?.pick ?? null) : null;
     return { sessionId: next, origin: template.origin, recast: recast !== null, pick };
   });
 

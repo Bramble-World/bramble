@@ -365,6 +365,68 @@ describe('what it picks', () => {
     expect(SEED_CARDS['summer-shift'].weight).toBe('light');
   });
 
+  it("never shows a recast from another ending that breaks the pick's steer", async () => {
+    const me = await player('stale', { lastSlug: 'close-friends', inLast: ['nessa'] });
+    await deckOf(me.userId, ['decision-day']);
+    // decision-day, recast for an earlier ending with Nessa as the best friend.
+    const earlier = await endedStory(me.userId, null);
+    const story = SEED_STORIES['decision-day'];
+    await db.insert(storyRecasts).values({
+      userId: me.userId,
+      sessionId: earlier,
+      templateId: seeds['decision-day'],
+      status: 'ready',
+      content: { ...story, title: 'with nessa' },
+      assignments: [me.nessa, null],
+    });
+
+    // Nessa is kept out of this pick, so that recast is never the card.
+    expect(await nextStoryFor(me.userId, me.sessionId)).toBeNull();
+    expect((await recastOnce()).outcome).toBe('skipped');
+    const offered = await nextStoryFor(me.userId, me.sessionId);
+    expect(offered).toMatchObject({ templateId: seeds['decision-day'], title: story.title });
+    const { sessionId } = await startNextStory(me.userId, me.sessionId, { how: 'begin_now' });
+    const started = await sessions.getSession(me.userId, sessionId);
+    const cast = await db
+      .select({ personId: characters.personId })
+      .from(characters)
+      .where(eq(characters.storylineId, started.storylineId));
+    expect(cast.map((c) => c.personId)).not.toContain(me.nessa);
+  });
+
+  it('stops steering a pick already made once the switch is off', async () => {
+    const me = await player('off-later', { hurtIvo: true, inLast: ['ivo'] });
+    await deckOf(me.userId, ['soft-launch']);
+    await nextStoryFor(me.userId, me.sessionId);
+    expect(await pickOf(me.sessionId)).toMatchObject({ reason: 'repair', focus: me.ivo });
+
+    flags.STORYTELLER = 'off';
+    const { vars } = await recastOnce();
+    expect(vars!.focus).toBeNull();
+    expect(await nextStoryFor(me.userId, me.sessionId)).toMatchObject({ teaser: null });
+  });
+
+  it('keeps a playable recast when asking again for the person it is for fails', async () => {
+    const me = await player('retry', { hurtIvo: true, inLast: ['ivo'] });
+    await deckOf(me.userId, ['soft-launch']);
+    await nextStoryFor(me.userId, me.sessionId);
+    let calls = 0;
+    fake.register(recastPrompt, ({ vars }) => {
+      calls += 1;
+      if (calls > 1) throw new Error('provider down');
+      // Leaves Ivo out: playable, but not who it's for.
+      return fakeRecast({ ...vars, people: vars.people.filter((p) => p.personId !== vars.focus) });
+    });
+    const claim = (await claimNextRecast())!;
+    expect(await runRecast(claim, { generator: fake, safety: pass })).toBe('ready');
+    expect(calls).toBe(2);
+    const [recast] = await db
+      .select()
+      .from(storyRecasts)
+      .where(eq(storyRecasts.sessionId, me.sessionId));
+    expect(recast.assignments).not.toContain(me.ivo);
+  });
+
   it('never puts the same person through two crises in a row', async () => {
     // A heavy story with Nessa in it, and only heavy stories left.
     const me = await player('crises', { lastSlug: 'close-friends', inLast: ['nessa'] });

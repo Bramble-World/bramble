@@ -36,6 +36,7 @@ import {
 } from '@/lib/life/recast';
 import { describeStanding } from '@/lib/life/standing';
 import { cleanTeaser } from '@/lib/life/storyteller';
+import { storytellerFor } from './storyteller.service';
 import { redis } from '@/lib/redis/client';
 import { GenerationTimeoutError } from '@/lib/utils/errors';
 import type { Executor } from '../executor';
@@ -231,12 +232,21 @@ export async function anotherReadyRecast(
   return row?.story_recasts ?? null;
 }
 
-/** The ready recast of a template for this player, if any: this session's first. */
+/** What the storyteller asked of a session's recast: who it's for, and who to leave out. */
+export type RecastSteer = { focus: string | null; avoid: string[] };
+
+/**
+ * The ready recast of a template for this player, if any: this session's first.
+ * With a `steer` (the storyteller's pick for this session), one from another
+ * ending counts only if it casts the person the story is for and nobody it
+ * must leave out: it wasn't written for this pick.
+ */
 export async function readyRecast(
   tx: Executor,
   userId: string,
   sessionId: string,
-  templateId: string
+  templateId: string,
+  steer: RecastSteer | null = null
 ): Promise<RecastRow | null> {
   const rows = await tx
     .select()
@@ -249,8 +259,16 @@ export async function readyRecast(
       )
     )
     .orderBy(desc(sql`${storyRecasts.sessionId} = ${sessionId}`), desc(storyRecasts.updatedAt))
-    .limit(1);
-  return rows[0] ?? null;
+    .limit(steer ? 20 : 1);
+  if (!steer) return rows[0] ?? null;
+  return (
+    rows.find((row) => {
+      if (row.sessionId === sessionId) return true;
+      const cast = row.assignments ?? [];
+      if (steer.focus && !cast.includes(steer.focus)) return false;
+      return !steer.avoid.some((id) => cast.includes(id));
+    }) ?? null
+  );
 }
 
 /** Marks a recast started, so it is never offered again. */
@@ -644,11 +662,18 @@ export async function runRecast(
       const first = result;
       const problems = [...first.problems, ...first.missed];
       log('recast_repairing', { problems: problems.length });
-      result = await attempt({ problems, previous: first.value });
-      repaired = true;
+      const playable = !first.problems.length && first.recast !== null;
+      try {
+        result = await attempt({ problems, previous: first.value });
+        repaired = true;
+      } catch (error) {
+        // Asked again only to cast the person it's for: a failed second try
+        // never costs the playable first one.
+        if (!playable) throw error;
+      }
       // Asked again only to cast the person it's for, and the second try broke
       // something: the first was playable, so it stands.
-      if (result.problems.length && !first.problems.length && first.recast) {
+      if (result.problems.length && playable) {
         result = first;
         repaired = false;
       }
@@ -724,8 +749,10 @@ export async function runRecast(
  * by a pick that wasn't about it. Nothing for a player it doesn't pick for.
  */
 async function steerFor(
-  claim: Pick<ClaimedRecast, 'sessionId' | 'templateId'>
-): Promise<{ focus: string | null; avoid: string[] }> {
+  claim: Pick<ClaimedRecast, 'userId' | 'sessionId' | 'templateId'>
+): Promise<RecastSteer> {
+  // The switch off stops steering too, picks already made included.
+  if (!(await storytellerFor(claim.userId))) return { focus: null, avoid: [] };
   const [row] = await db
     .select({
       next: storylineSessions.nextTemplateId,
