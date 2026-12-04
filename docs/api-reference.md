@@ -657,6 +657,62 @@ nobody asked the model, which is not the same as the model judging a beat dull.
 
 ## People and arcs
 
+### `GET /api/v1/people`
+
+"who's in your life?": everyone the reader has met across **all** their stories,
+not just the current one, in two sections. The desk's People frame shows it under
+the current story's cast ("in this story", from `GET /api/v1/storylines/{id}`).
+
+```json
+{
+  "life": {
+    "yourPeople": [
+      {
+        "person": { "id": "uuid", "name": "Maya", "isSelf": false },
+        "relationshipType": "ex",
+        "lastSeenIn": "the spare key",
+        "standing": {
+          "cells": 6,
+          "line": "warming up to you again",
+          "remembers": "you left the party without her",
+          "moved": "closer"
+        }
+      }
+    ],
+    "aroundYou": []
+  }
+}
+```
+
+- **`life`** — null when the reader isn't shown it: a guest, a reader the
+  switches don't cover (`LIFE_SCREEN`, `admins` by default, and only where
+  `LIFE_STATE` covers the reader too), or a read that failed (logged as
+  `life_screen_failed`). Always present: branch on the value. An older server
+  has no such route (404): treat that as null too.
+- **`yourPeople`** — the people who matter most across the reader's stories, at
+  most 5. **`aroundYou`** — the others who keep turning up, at most 30. Both
+  most recently seen first. People there just for a scene are never listed, nor
+  anyone not yet weighed up (after a story ends). The response never says how
+  the sections are decided: no tier, "main", "supporting" or "cast".
+- **Only people the reader has met**: in a beat at or before the playhead of
+  any of their playthroughs. Someone cast in a story but not reached yet isn't
+  listed, and a `line` or `remembers` that names anyone in the reader's stories
+  not yet met comes back null.
+- **`lastSeenIn`** — the title of the latest story the reader met them in (the
+  most recently played playthrough that has reached them). Their texts stay with
+  that story and aren't returned here.
+- **`standing`** — the same shape as a cast member's (`cells` 0–10, `line`,
+  `remembers`, `moved`), across all stories: `moved` is which way the latest
+  change in any story moved them. Before any choice moved them, `cells` is where
+  their relationship starts and the words are null (show `relationshipType`).
+  Never trust, tension, the 0–100 numbers or what they know.
+- **Read-only.** It's earned only through play: no route changes who is in it.
+  Only the reader's own people: in a story for two, the other player's character
+  is the reader's own person, and the other player's side is never read.
+- A ChatGPT story the reader deleted takes the people it brought with it; anyone
+  who stays (they're in another story) is listed only if they were met there,
+  last seen in that story.
+
 ### `GET /api/v1/people/{personId}`
 
 ```json

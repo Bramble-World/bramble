@@ -295,6 +295,14 @@ columns, never the ending, the timeline or a turn. A failure is logged as
 and dropped. A tier is never lowered by a judgment; only the main cast's cap
 (`MAIN_CAST_MAX`) moves someone down, to supporting.
 
+**Who's in your life shows only what the player has lived.** `GET
+/api/v1/people` (`your-people.service.ts`) lists only the player's own people
+(`persons.user_id`), only those met in one of their playthroughs, and only words
+that name nobody in any of their stories they haven't met. Cast tiers become
+`yourPeople` and `aroundYou`; extras and the tier names never reach the client,
+and neither do trust, tension, the 0–100 numbers or facts. A failure reading it
+is logged as `life_screen_failed` (code only) and returns `life: null`.
+
 **A recast never costs a player their next story.** Recasting the next story
 with the player's own people (`story_recasts`, `src/lib/services/life/recast.service.ts`)
 runs on the worker, never on a request. A read waits on it (`nextStatus:
