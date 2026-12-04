@@ -208,6 +208,14 @@ export const env = createEnv({
      */
     RECAST: z.enum(['admins', 'on', 'off']).default('admins'),
     /**
+     * Who gets a choice's consequences worked out alongside the next beat
+     * rather than after it (src/lib/services/generation/turns.service.ts,
+     * `advanceSession`). `admins` (the default), `on` (everyone) or `off`, the
+     * kill switch: off, they are settled after the beat, exactly as before.
+     * The beat never waits for them either way.
+     */
+    SETTLE_ALONGSIDE: z.enum(['admins', 'on', 'off']).default('admins'),
+    /**
      * Who is shown how people see them (src/lib/services/life/on-screen.service.ts):
      * the standing bar on People and a person, and "will remember that" on a
      * beat. `admins` (the default), `on` (everyone) or `off`, the kill switch:
@@ -277,6 +285,7 @@ export const env = createEnv({
     PAUSES_ROLLOUT: process.env.PAUSES_ROLLOUT,
     LIFE_STATE: process.env.LIFE_STATE,
     RECAST: process.env.RECAST,
+    SETTLE_ALONGSIDE: process.env.SETTLE_ALONGSIDE,
     STANDING_ON_SCREEN: process.env.STANDING_ON_SCREEN,
     POSTHOG_PERSONAL_API_KEY: process.env.POSTHOG_PERSONAL_API_KEY,
     POSTHOG_PROJECT_ID: process.env.POSTHOG_PROJECT_ID,

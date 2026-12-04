@@ -24,8 +24,9 @@ type Params = { params: Promise<{ sessionId: string }> };
  * would generate every later turn against stale canon, with no error anywhere
  * and quality quietly decaying.
  *
- * The last choice's consequences are settled after the response (`after`), so
- * the player waits for the beat alone. The beat is written from the playthrough,
+ * The last choice's consequences are settled after the beat, or alongside it
+ * (`SETTLE_ALONGSIDE`), never in the response's wait (`after` keeps them
+ * going), so the player waits for the beat alone. The beat is written from the playthrough,
  * which already holds that choice; canon catches up before the beat after.
  *
  * Convergent, so the same URL is the loop, the resume and the retry. Calling it
