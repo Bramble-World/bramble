@@ -1,5 +1,7 @@
 import { after } from 'next/server';
 import { sessionView, type SessionView } from '@/lib/api/views';
+import type { PublicUser } from '@/lib/services/users/users.types';
+import { rememberedFor } from '@/lib/services/life/on-screen.service';
 import * as sessions from '@/lib/services/sessions/sessions.service';
 import { nextStoryAndStatus, nextStoryFor } from '@/lib/services/pool/next.service';
 import {
@@ -20,12 +22,16 @@ import {
  * and never calls `POST .../turn` again. The claim inside `writeEnding` keeps
  * the app's every-2 s reads (on any pod) to one model call between them.
  */
-export async function sessionResponse(userId: string, sessionId: string): Promise<SessionView> {
+export async function sessionResponse(user: PublicUser, sessionId: string): Promise<SessionView> {
+  const userId = user.id;
   const snapshot = await sessions.sessionSnapshot(userId, sessionId);
   const ended = snapshot.state === 'ended';
-  const [offered, record] = ended
-    ? await Promise.all([nextStoryAndStatus(userId, sessionId), endingRecord(sessionId)])
-    : [null, null];
+  const [offered, record, remembered] = await Promise.all([
+    ended ? nextStoryAndStatus(userId, sessionId) : null,
+    ended ? endingRecord(sessionId) : null,
+    // Who will remember an earlier decision, for the beat on screen. Never throws.
+    snapshot.turn ? rememberedFor(user, sessionId, snapshot.turn.id) : undefined,
+  ]);
 
   if (record && mayAttemptEnding(record)) scheduleEnding(userId, sessionId, 'read');
 
@@ -43,6 +49,7 @@ export async function sessionResponse(userId: string, sessionId: string): Promis
     endingStatus: record ? endingStatus(record) : null,
     replyDueAt: snapshot.session.replyDueAt,
     replyDueKind: snapshot.session.replyDueKind,
+    remembered,
   });
 }
 

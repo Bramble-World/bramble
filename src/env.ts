@@ -193,6 +193,15 @@ export const env = createEnv({
      */
     PAUSES_ROLLOUT: z.enum(['admins', 'test', 'off']).default('admins'),
     /**
+     * Who is shown "who's in your life?" (GET /api/v1/people,
+     * src/lib/services/life/your-people.service.ts): the people they've met
+     * across their stories, in "your people" and "around you". `admins` (the
+     * default), `on` (everyone) or `off`, the kill switch: off, the response
+     * says there is nothing to show. Needs `LIFE_STATE` to cover the player
+     * too, or there are no tiers to show.
+     */
+    LIFE_SCREEN: z.enum(['admins', 'on', 'off']).default('admins'),
+    /**
      * Who gets life state recorded (src/lib/services/life): how each person in
      * a player's life sees them, kept across stories. `admins` (the default),
      * `on` (everyone) or `off`, the kill switch: off, the consequence step is
@@ -217,6 +226,22 @@ export const env = createEnv({
      * their standings; repair arcs need `RECAST` as well.
      */
     STORYTELLER: z.enum(['admins', 'on', 'off']).default('admins'),
+    /**
+     * Who gets a choice's consequences worked out alongside the next beat
+     * rather than after it (src/lib/services/generation/turns.service.ts,
+     * `advanceSession`). `admins` (the default), `on` (everyone) or `off`, the
+     * kill switch: off, they are settled after the beat, exactly as before.
+     * The beat never waits for them either way.
+     */
+    SETTLE_ALONGSIDE: z.enum(['admins', 'on', 'off']).default('admins'),
+    /**
+     * Who is shown how people see them (src/lib/services/life/on-screen.service.ts):
+     * the standing bar on People and a person, and "will remember that" on a
+     * beat. `admins` (the default), `on` (everyone) or `off`, the kill switch:
+     * off, no response carries `standing` or `remembered`. Needs `LIFE_STATE`
+     * to cover the player too, or there is nothing recorded to show.
+     */
+    STANDING_ON_SCREEN: z.enum(['admins', 'on', 'off']).default('admins'),
     /**
      * PostHog's private API, for deleting a person and their events when their
      * account is deleted. A personal API key with `person:write` on this one
@@ -277,9 +302,12 @@ export const env = createEnv({
     APNS_PRIVATE_KEY: process.env.APNS_PRIVATE_KEY,
     PUSH_ENABLED: process.env.PUSH_ENABLED,
     PAUSES_ROLLOUT: process.env.PAUSES_ROLLOUT,
+    LIFE_SCREEN: process.env.LIFE_SCREEN,
     LIFE_STATE: process.env.LIFE_STATE,
     RECAST: process.env.RECAST,
     STORYTELLER: process.env.STORYTELLER,
+    SETTLE_ALONGSIDE: process.env.SETTLE_ALONGSIDE,
+    STANDING_ON_SCREEN: process.env.STANDING_ON_SCREEN,
     POSTHOG_PERSONAL_API_KEY: process.env.POSTHOG_PERSONAL_API_KEY,
     POSTHOG_PROJECT_ID: process.env.POSTHOG_PROJECT_ID,
     POSTHOG_API_HOST: process.env.POSTHOG_API_HOST,

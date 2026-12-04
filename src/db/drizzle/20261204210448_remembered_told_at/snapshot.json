@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "93ec8788-a09b-4999-8e05-92bae44ede17",
+  "id": "b71c1701-e5c2-421b-a364-f8638474ab03",
   "prevIds": [
     "b2a56867-954e-42b2-8730-1d682bcc85d5"
   ],
@@ -63,20 +63,6 @@
         "failed"
       ],
       "name": "import_status",
-      "entityType": "enums",
-      "schema": "public"
-    },
-    {
-      "values": [
-        "chatgpt",
-        "duet",
-        "repair",
-        "relief",
-        "twist",
-        "fit",
-        "deck"
-      ],
-      "name": "next_pick_reason",
       "entityType": "enums",
       "schema": "public"
     },
@@ -184,16 +170,6 @@
         "failed"
       ],
       "name": "story_template_status",
-      "entityType": "enums",
-      "schema": "public"
-    },
-    {
-      "values": [
-        "light",
-        "twist",
-        "heavy"
-      ],
-      "name": "story_weight",
       "entityType": "enums",
       "schema": "public"
     },
@@ -3118,19 +3094,6 @@
       "table": "story_recasts"
     },
     {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "teaser",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "story_recasts"
-    },
-    {
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
@@ -3417,32 +3380,6 @@
       "table": "story_templates"
     },
     {
-      "type": "story_weight",
-      "typeSchema": "public",
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "weight",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "story_templates"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "teaser",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "story_templates"
-    },
-    {
       "type": "uuid",
       "typeSchema": null,
       "notNull": false,
@@ -3698,6 +3635,19 @@
       "generated": null,
       "identity": null,
       "name": "reply_later",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "story_turns"
+    },
+    {
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "remembered_told_at",
       "entityType": "columns",
       "schema": "public",
       "table": "story_turns"
@@ -3984,45 +3934,6 @@
       "generated": null,
       "identity": null,
       "name": "next_template_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "storyline_sessions"
-    },
-    {
-      "type": "next_pick_reason",
-      "typeSchema": "public",
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "next_pick_reason",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "storyline_sessions"
-    },
-    {
-      "type": "uuid",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "next_focus_person_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "storyline_sessions"
-    },
-    {
-      "type": "uuid",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 1,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "next_avoid_person_ids",
       "entityType": "columns",
       "schema": "public",
       "table": "storyline_sessions"
@@ -7956,23 +7867,6 @@
       "onUpdate": "NO ACTION",
       "onDelete": "SET NULL",
       "name": "storyline_sessions_next_template_id_story_templates_id_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "storyline_sessions"
-    },
-    {
-      "nameExplicit": false,
-      "columns": [
-        "next_focus_person_id"
-      ],
-      "schemaTo": "public",
-      "tableTo": "persons",
-      "columnsTo": [
-        "id"
-      ],
-      "onUpdate": "NO ACTION",
-      "onDelete": "SET NULL",
-      "name": "storyline_sessions_next_focus_person_id_persons_id_fkey",
       "entityType": "fks",
       "schema": "public",
       "table": "storyline_sessions"

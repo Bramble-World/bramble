@@ -3,13 +3,14 @@ import { withUser } from '@/lib/api/with-user';
 import { scheduleEnding, scheduleNextStory } from '@/lib/api/session-response';
 import { json } from '@/lib/api/respond';
 import { uuidParam } from '@/lib/api/params';
-import { beatDraftView, turnView } from '@/lib/api/views';
+import { beatDraftView, rememberedView, turnView } from '@/lib/api/views';
 import { readerEnergy } from '@/lib/api/energy';
 import { advanceSession, type AdvanceDeps } from '@/lib/services/generation/turns.service';
 import type { TurnWithChoices } from '@/lib/services/sessions/sessions.types';
 import { eventStream, wantsEventStream } from '@/lib/api/event-stream';
 import { TURN_DEADLINE_MS, withDeadline } from '@/lib/ai/deadline';
 import { clientShowsEndings, clientShowsPauses } from '@/lib/api/client-version';
+import { lateRemembered, rememberedFor } from '@/lib/services/life/on-screen.service';
 
 type Params = { params: Promise<{ sessionId: string }> };
 
@@ -23,8 +24,9 @@ type Params = { params: Promise<{ sessionId: string }> };
  * would generate every later turn against stale canon, with no error anywhere
  * and quality quietly decaying.
  *
- * The last choice's consequences are settled after the response (`after`), so
- * the player waits for the beat alone. The beat is written from the playthrough,
+ * The last choice's consequences are settled after the beat, or alongside it
+ * (`SETTLE_ALONGSIDE`), never in the response's wait (`after` keeps them
+ * going), so the player waits for the beat alone. The beat is written from the playthrough,
  * which already holds that choice; canon catches up before the beat after.
  *
  * Convergent, so the same URL is the loop, the resume and the retry. Calling it
@@ -82,7 +84,12 @@ export const POST = withUser(async (user, request, { params }: Params) => {
       scheduleEnding(user.id, sessionId, 'turn');
       scheduleNextStory(user.id, sessionId);
     }
-    return { turn: turnView(turn), energy: await readerEnergy(user) };
+    // Who will remember an earlier decision (life state); never fails the beat.
+    const [remembered, energy] = await Promise.all([
+      rememberedFor(user, sessionId, turn.id),
+      readerEnergy(user),
+    ]);
+    return { turn: turnView(turn, remembered), energy };
   };
 
   if (!wantsEventStream(request)) return json(await finish(await advance()));
@@ -96,6 +103,16 @@ export const POST = withUser(async (user, request, { params }: Params) => {
         onDraft: (draft) => send('draft', beatDraftView(draft)),
         onRestart: () => send('restart', {}),
       }),
-    finish
+    finish,
+    // After `done`: "{name} will remember that" for the choice this beat led
+    // on from, as soon as its consequences settle (at most ~15 s; nothing if
+    // the beat already carries a note, nothing on an ending). Holds no lock
+    // or lease: it only reads, and marks the choice told before sending it.
+    async (turn, body, stream) => {
+      const shown = (body.turn as { remembered?: unknown[] }).remembered;
+      if (!shown || shown.length > 0 || turn.isEnding) return;
+      const late = await lateRemembered(user, sessionId, turn.id, stream.isClosed);
+      if (late) stream.send('remembered', { remembered: late.map(rememberedView) });
+    }
   );
 });

@@ -27,7 +27,7 @@ export const metadata: Metadata = {
 
 export default function Privacy() {
   return (
-    <LegalPage title="Privacy Policy" effective="December 3, 2026">
+    <LegalPage title="Privacy Policy" effective="December 4, 2026">
       <p>
         Bramble turns conversations you choose, or on iPhone the people you name, into interactive
         stories you can play. That means handling some of the most personal data there is, so this
@@ -63,7 +63,11 @@ export default function Privacy() {
         <li>
           We keep how each person in your stories feels about you, what they know about you and how
           central they are to your stories, as the AI model writes it from your choices, with your
-          account. It is only used to write your own stories, and deleting your account deletes it.
+          account. It is used to write your own stories and, in the app, to show only you how close
+          each person you have met in your stories feels to you, what they will remember and which
+          of them matter most in your stories, never anyone you haven&rsquo;t met yet. What they
+          know about you is never shown, and none of it is shared with anyone else, including the
+          other player in a story for two. Deleting your account deletes it.
         </li>
         <li>
           The people who matter most in your stories can come back in your later ones: when your
