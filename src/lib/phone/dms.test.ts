@@ -92,4 +92,20 @@ describe('DM threads', () => {
     const [thread] = dmThreads([beat({ answeredAt: null, reply: 'typed' })], new Map());
     expect(thread.messages.map((m) => m.from)).toEqual(['them']);
   });
+
+  it('keeps a thread in time order when two stories with the same person interleave', () => {
+    const a = beat({ sessionId: 's1', messages: ['story one'] });
+    const b = beat({ sessionId: 's2', storylineId: 'story2', messages: ['story two'] });
+    // The reply to story one's beat comes after story two's beat arrived.
+    a.reply = 'late reply';
+    a.answeredAt = new Date(b.arrivedAt.getTime() + 60_000);
+    b.answeredAt = null;
+    const [thread] = dmThreads([a, b], new Map());
+    expect(thread.messages.map((m) => m.text)).toEqual(['story one', 'story two', 'late reply']);
+  });
+
+  it('never hides a message for naming its own sender', () => {
+    const [thread] = dmThreads([beat({ messages: ['its maya lol'] })], new Map([['s1', ['Maya']]]));
+    expect(thread.messages.map((m) => m.text)).toEqual(['its maya lol']);
+  });
 });

@@ -158,12 +158,20 @@ No auth.
   "shareUsage": true,
   "isGuest": false,
   "isAdmin": false,
+  "phoneApps": false,
   "chatgpt": { "connected": true, "writing": false }
 }
 ```
 
 A guest gets the same shape with `"email": null`, `"isGuest": true`,
-`"isAdmin": false` and `chatgpt` both false.
+`"isAdmin": false`, `"phoneApps": false` and `chatgpt` both false.
+
+**`phoneApps`** is whether this app shows the phone's home screen and its apps
+(gleam, the DM app; then tab and soon): `PHONE_APPS` covers the reader, this
+request's build can show them (`X-Bramble-Client: ios/… (60)` or later), and
+it's an account. It's exactly when a beat may be written as DMs, so the two
+never disagree. Read per request: the same reader on an older build gets
+`false`. See "The phone".
 
 **`isAdmin`** is whether this reader is on the Bramble team. Always present.
 An admin has unlimited energy (see _Energy_) and the server sends no analytics
@@ -1560,11 +1568,19 @@ in them do. Browsing the apps is free (no battery) and read-only.
   and every history below is empty.
 - **The app can show them**: iOS build 60 or later
   (`X-Bramble-Client: ios/… (60)`, `MIN_IOS_BUILD_FOR_PHONE_APPS`). Only a
-  `POST .../turn` from such a build, for a covered reader, may be written as
-  DMs: the writer is offered `dm_messages` beside texts then and only then.
-  Beats written without a request in hand (a reply that came later, the next
-  story's free first beat, onboarding) are texts. A DM already written is sent
-  to any older app as texts (see "TurnView and story surfaces").
+  `POST .../turn` from such a build, for a covered reader with an account (never
+  a guest), may be written as DMs: the writer is offered `dm_messages` beside
+  texts then and only then. A reply that comes later (written by the server,
+  with no request in hand) is texts, even from someone who DMed. A DM already
+  written is sent to any older app as texts (see "TurnView and story
+  surfaces").
+- `GET /api/me`'s **`phoneApps`** is the same decision for this request: show
+  the home screen and the apps (gleam for DMs; then tab, the bank, and soon,
+  the calendar) only when it's true.
+
+Turning `PHONE_APPS` off stops new DMs and empties the histories below; DMs
+already written stay in their stories and are still shown on their beats (as
+texts to an older app).
 
 The iPhone build that ships the phone must declare a build of at least 60; if it
 ships under another number, the server's constant moves with it, in the same

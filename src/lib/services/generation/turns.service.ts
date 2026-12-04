@@ -76,9 +76,9 @@ export type GenerationDeps = {
   pauses?: boolean;
   /**
    * True only for a client that can show phone apps (`clientShowsPhoneApps`).
-   * With `PHONE_APPS` covering the player too, the beat may be DMs. Absent,
-   * it never is: the reply sweep, the next story's first beat, onboarding and
-   * old builds all leave it unset.
+   * With `PHONE_APPS` covering the player too, and an account (never a guest),
+   * the beat may be DMs. Absent, it never is: the reply sweep and old builds
+   * leave it unset.
    */
   phoneApps?: boolean;
   /**
@@ -257,7 +257,9 @@ export async function generateTurn(
   // generation costs the reader nothing, so the retry is ours to pay.
   const options = { signal: deps.signal, cacheKey: `turn:${sessionId}` };
   // DMs as well as texts (phone apps), or exactly the usual writer.
-  const spec = writesPhoneApps(isAdmin, deps.phoneApps) ? turnPhoneAppsPrompt : turnPrompt;
+  const spec = writesPhoneApps({ isAdmin, isGuest: guestBeat !== null }, deps.phoneApps)
+    ? turnPhoneAppsPrompt
+    : turnPrompt;
   // The model names senders by the short handle it was shown (short-ids.ts).
   const sender = idResolver(cast.characters.map((c) => c.id));
   let sent = '';
@@ -297,11 +299,20 @@ export async function generateTurn(
   const surfaces = surfacesFromModel(withSenders(value, sender), cast.characters);
   // Reached them only if the beat really opens with that character's texts;
   // otherwise it waits for the next beat.
+  // Read from what is stored, so a text the surface dropped (a DM beat keeps
+  // one sender) never marks it delivered.
   const crossingLanded =
     crossing !== null &&
-    withSenders(value, sender).notifications.some(
-      (n) => n.senderCharacterId === crossing.partner.id
-    );
+    surfaces.some((surface) => {
+      const payload = surface.payload as {
+        characterId?: string;
+        notifications?: Array<{ characterId: string }>;
+      };
+      return (
+        payload.characterId === crossing.partner.id ||
+        (payload.notifications ?? []).some((n) => n.characterId === crossing.partner.id)
+      );
+    });
 
   // Set when this call wrote the turn; acted on once it's saved, since
   // `onCreated` runs inside the transaction that writes it.

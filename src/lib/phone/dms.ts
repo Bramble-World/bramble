@@ -1,4 +1,4 @@
-import { names } from '@/lib/life/shown';
+import { firstName, names } from '@/lib/life/shown';
 import type { ResolvedDmMessages, SurfacePerson } from '@/lib/surfaces';
 
 /**
@@ -72,7 +72,10 @@ export function dmThreads(
     const messages: DmMessage[] = [];
     let unread = false;
     for (const beat of theirs) {
-      const unmet = unmetIn.get(beat.sessionId) ?? [];
+      // The sender is met by their own DM, whatever the timeline says (a story
+      // for two's partner can message first).
+      const own = firstName(person.name).toLowerCase();
+      const unmet = (unmetIn.get(beat.sessionId) ?? []).filter((n) => n.toLowerCase() !== own);
       const shown = (text: string) => !unmet.some((name) => names(text, name));
       const base = {
         clockTime: beat.surface.clockTime,
@@ -94,7 +97,10 @@ export function dmThreads(
       unread = theirMessages.length > 0 && beat.answeredAt === null && !beat.isEnding;
     }
     if (messages.length === 0) continue;
-    // A reply to an older beat can't make a newer unanswered beat read.
+    // In time order: two stories with the same person can interleave, a beat in
+    // one written before the reply to the other. Stable, so a beat's own order holds.
+    messages.sort((a, b) => a.at.getTime() - b.at.getTime());
+    // A reply sent after their newest message means it has been answered.
     if (messages.at(-1)!.from === 'you') unread = false;
     threads.push({ person, messages, unread });
   }

@@ -25,11 +25,21 @@ export function phoneAppsCovers(
   return isAdmin;
 }
 
-/** Whether this beat may be written as DMs: the switch covers the player, and their app can show them. */
+/**
+ * Whether this player has phone apps on this app: the switch covers them,
+ * their app can show them, and they have an account. A guest never does: their
+ * story is the first one, and the phone's history is an account's.
+ *
+ * The one decision behind both the beat writer (`generateTurn`) and
+ * `GET /api/me`'s `phoneApps`, so the app shows the phone exactly when DMs
+ * can be written.
+ */
 export function writesPhoneApps(
-  isAdmin: boolean,
+  player: { isAdmin: boolean; isGuest: boolean },
   clientShowsPhoneApps: boolean | undefined,
   rollout: PhoneAppsRollout = env.PHONE_APPS
 ): boolean {
-  return clientShowsPhoneApps === true && phoneAppsCovers(isAdmin, rollout);
+  return (
+    clientShowsPhoneApps === true && !player.isGuest && phoneAppsCovers(player.isAdmin, rollout)
+  );
 }

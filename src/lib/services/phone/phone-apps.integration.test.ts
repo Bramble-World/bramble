@@ -58,6 +58,7 @@ const { deleteStory } = await import('@/lib/services/chatgpt/chatgpt.service');
 const { SEED_STORIES } = await import('@/lib/pool/seeds');
 const { MAX_THREAD_MESSAGES } = await import('./dms.service');
 
+const meRoute = await import('@/app/api/me/route');
 const turnRoute = await import('@/app/api/v1/sessions/[sessionId]/turn/route');
 const answerRoute = await import('@/app/api/v1/sessions/[sessionId]/answer/route');
 const sessionRoute = await import('@/app/api/v1/sessions/[sessionId]/route');
@@ -531,7 +532,7 @@ describe('the DM app', () => {
     expect((await thread(admin, theirs.maya.personId)).status).toBe(404);
   });
 
-  it('has nothing for a guest', async () => {
+  it('has nothing for a guest, who is never written a DM', async () => {
     env.PHONE_APPS = 'on';
     const [guest] = await db
       .insert(users)
@@ -539,8 +540,12 @@ describe('the DM app', () => {
       .returning({ id: users.id });
     GUEST_EMAILLESS.push(guest.id);
     const story = await seedStory(guest.id);
+    // Through the route, from the new app, with the switch on for everyone.
+    await writeBeat(story, NEW_APP);
+    expect(lastPrompt().promptName).toBe('turn.generate');
+    expect(await storedTypes(story.sessionId)).not.toContain('dm_messages');
     await generateTurn(guest.id, story.sessionId, { generator: fake, phoneApps: true });
-    expect(await storedTypes(story.sessionId)).toEqual(['dm_messages']);
+    expect(lastPrompt().promptName).toBe('turn.generate');
 
     expect((await inbox(guest.id)).threads).toEqual([]);
     expect((await thread(guest.id, story.maya.personId)).status).toBe(404);
@@ -609,5 +614,38 @@ describe('deleting the account', () => {
       .from(turnSurfaces)
       .where(inArray(turnSurfaces.turnId, turnIds));
     expect(left).toEqual([]);
+  });
+});
+
+describe('GET /api/me phoneApps', () => {
+  async function phoneApps(userId: string, app?: string) {
+    as(userId);
+    const response = await meRoute.GET(request('/api/me', { app }));
+    expect(response.status).toBe(200);
+    return ((await response.json()) as { phoneApps: boolean }).phoneApps;
+  }
+
+  it('is true only when the switch covers the reader and their app can show the phone', async () => {
+    expect(await phoneApps(admin, NEW_APP)).toBe(true);
+    expect(await phoneApps(admin, OLD_APP)).toBe(false);
+    expect(await phoneApps(admin)).toBe(false);
+    expect(await phoneApps(player, NEW_APP)).toBe(false);
+
+    env.PHONE_APPS = 'on';
+    expect(await phoneApps(player, NEW_APP)).toBe(true);
+    expect(await phoneApps(player, OLD_APP)).toBe(false);
+
+    env.PHONE_APPS = 'off';
+    expect(await phoneApps(admin, NEW_APP)).toBe(false);
+  });
+
+  it('is false for a guest', async () => {
+    env.PHONE_APPS = 'on';
+    const [guest] = await db
+      .insert(users)
+      .values({ isGuest: true, guestExpiresAt: new Date(Date.now() + 86_400_000) })
+      .returning({ id: users.id });
+    GUEST_EMAILLESS.push(guest.id);
+    expect(await phoneApps(guest.id, NEW_APP)).toBe(false);
   });
 });

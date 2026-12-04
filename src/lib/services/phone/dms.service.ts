@@ -135,8 +135,8 @@ async function dmBeats(userId: string, personId?: string): Promise<DmBeat[]> {
 
 /**
  * Per session, the first names of people in its story the player hasn't met
- * by where they are in it (`unmetNames`). A DM's sender counts as met: the
- * beat itself is where the player met them.
+ * by where they are in it (`unmetNames`), from the timeline alone, so a list
+ * and a thread read the same. A DM's own sender is met by it (`dmThreads`).
  */
 async function unmetBySession(
   userId: string,
@@ -178,16 +178,12 @@ async function unmetBySession(
 
   const unmet = new Map<string, string[]>();
   for (const sessionId of sessionIds) {
-    const inSession = beats.filter((b) => b.sessionId === sessionId);
-    const storylineId = inSession[0].storylineId;
+    const storylineId = beats.find((b) => b.sessionId === sessionId)!.storylineId;
     const everyone = cast.filter((c) => c.storylineId === storylineId);
     const metIds = new Set(
       metRows.filter((r) => r.sessionId === sessionId).map((r) => r.characterId)
     );
-    const senders = new Set(inSession.map((b) => b.surface.sender.id));
-    const met = everyone.filter(
-      (c) => c.isSelf || metIds.has(c.characterId) || senders.has(c.personId)
-    );
+    const met = everyone.filter((c) => c.isSelf || metIds.has(c.characterId));
     unmet.set(sessionId, unmetNames(everyone, met));
   }
   return unmet;

@@ -11,14 +11,22 @@ describe('PHONE_APPS', () => {
 });
 
 describe('whether a beat may be DMs', () => {
+  const admin = { isAdmin: true, isGuest: false };
+  const player = { isAdmin: false, isGuest: false };
+  const guest = { isAdmin: false, isGuest: true };
+
   it('needs both the switch and an app that can show them', () => {
-    expect(writesPhoneApps(true, true, 'admins')).toBe(true);
-    expect(writesPhoneApps(false, true, 'on')).toBe(true);
+    expect(writesPhoneApps(admin, true, 'admins')).toBe(true);
+    expect(writesPhoneApps(player, true, 'on')).toBe(true);
     // An app that can't show them is never written one, whatever the switch says.
-    expect(writesPhoneApps(true, false, 'on')).toBe(false);
-    expect(writesPhoneApps(true, undefined, 'on')).toBe(false);
+    expect(writesPhoneApps(admin, false, 'on')).toBe(false);
+    expect(writesPhoneApps(admin, undefined, 'on')).toBe(false);
     // And the switch off is off for every app.
-    expect(writesPhoneApps(true, true, 'off')).toBe(false);
-    expect(writesPhoneApps(false, true, 'admins')).toBe(false);
+    expect(writesPhoneApps(admin, true, 'off')).toBe(false);
+    expect(writesPhoneApps(player, true, 'admins')).toBe(false);
+  });
+
+  it('is never a guest’s', () => {
+    expect(writesPhoneApps(guest, true, 'on')).toBe(false);
   });
 });
