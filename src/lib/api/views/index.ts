@@ -87,6 +87,28 @@ export function surfaceView(surface: ResolvedSurface): SurfaceView {
           text: notification.text,
         })),
       };
+    case 'email':
+      return {
+        type: surface.type,
+        from: surface.from,
+        timeLabel: surface.timeLabel,
+        subject: surface.subject,
+        body: surface.body,
+      };
+    case 'boarding_pass':
+      return {
+        type: surface.type,
+        fromCode: surface.fromCode,
+        fromCity: surface.fromCity,
+        toCode: surface.toCode,
+        toCity: surface.toCity,
+        dateLabel: surface.dateLabel,
+        boardsLabel: surface.boardsLabel,
+        gate: surface.gate,
+        seat: surface.seat,
+        flight: surface.flight,
+        whenLabel: surface.whenLabel,
+      };
   }
   // No version and no character ids: the version is a storage concern, and a
   // character id is a per-storyline casting the client has no use for.

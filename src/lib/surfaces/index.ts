@@ -9,6 +9,25 @@ import {
   resolveImessage,
   type ImessageModelFields,
 } from './imessage.surface';
+import {
+  EMAIL_TYPE,
+  EMAIL_VERSION,
+  emailFromModel,
+  emailHistoryLine,
+  emailPayloadSchema,
+  emailPersonIds,
+  resolveEmail,
+  type EmailModelFields,
+} from './email.surface';
+import {
+  BOARDING_PASS_TYPE,
+  BOARDING_PASS_VERSION,
+  boardingPassFromModel,
+  boardingPassHistoryLine,
+  boardingPassPayloadSchema,
+  resolveBoardingPass,
+  type BoardingPassModelFields,
+} from './boarding-pass.surface';
 import type {
   NewTurnSurface,
   ResolvedSurface,
@@ -56,14 +75,43 @@ const REGISTRY: Record<string, ReturnType<typeof define>> = {
     personIds: imessagePersonIds,
     resolve: resolveImessage,
   }),
+  [EMAIL_TYPE]: define({
+    version: EMAIL_VERSION,
+    schema: emailPayloadSchema,
+    personIds: emailPersonIds,
+    resolve: resolveEmail,
+  }),
+  [BOARDING_PASS_TYPE]: define({
+    version: BOARDING_PASS_VERSION,
+    schema: boardingPassPayloadSchema,
+    personIds: () => [],
+    resolve: resolveBoardingPass,
+  }),
 };
 
-/** What the turn prompt lets the model choose from. `none` means text only. */
+/**
+ * What the turn prompt lets the model choose from by default: every reader,
+ * every app. `none` means text only. Which further kinds a reader may be
+ * written is `receivableSurfaceKinds` (receivable.ts).
+ */
 export const SURFACE_KINDS = ['none', IMESSAGE_TYPE] as const;
-export type SurfaceKind = (typeof SURFACE_KINDS)[number];
 
-/** The flattened surface fields of the turn output. */
-export type SurfaceModelFields = ImessageModelFields & { surfaceKind: SurfaceKind };
+/**
+ * Every kind the writer can ever be offered, whatever the switches and the
+ * app. A kind beyond `SURFACE_KINDS` is offered only through
+ * `receivableSurfaceKinds`, so an app that can't show it is never written it.
+ */
+export const ALL_SURFACE_KINDS = [...SURFACE_KINDS, EMAIL_TYPE, BOARDING_PASS_TYPE] as const;
+export type SurfaceKind = (typeof ALL_SURFACE_KINDS)[number];
+
+export { EMAIL_TYPE, BOARDING_PASS_TYPE };
+
+/**
+ * The flattened surface fields of the turn output. A kind's own fields are
+ * optional: the writer has them only when that kind was offered.
+ */
+export type SurfaceModelFields = ImessageModelFields &
+  Partial<EmailModelFields & BoardingPassModelFields> & { surfaceKind: SurfaceKind };
 
 /**
  * What the model asked to show, validated, ready to store.
@@ -81,6 +129,34 @@ export function surfacesFromModel(
       return [];
     case IMESSAGE_TYPE: {
       const surface = imessageFromModel(fields, cast);
+      return surface ? [surface] : [];
+    }
+    case EMAIL_TYPE: {
+      const surface = emailFromModel(
+        {
+          emailFromCharacterId: fields.emailFromCharacterId ?? null,
+          emailFrom: fields.emailFrom ?? null,
+          emailTimeLabel: fields.emailTimeLabel ?? null,
+          emailSubject: fields.emailSubject ?? null,
+          emailBody: fields.emailBody ?? null,
+        },
+        cast
+      );
+      return surface ? [surface] : [];
+    }
+    case BOARDING_PASS_TYPE: {
+      const surface = boardingPassFromModel({
+        tripFromCode: fields.tripFromCode ?? null,
+        tripFromCity: fields.tripFromCity ?? null,
+        tripToCode: fields.tripToCode ?? null,
+        tripToCity: fields.tripToCity ?? null,
+        tripDateLabel: fields.tripDateLabel ?? null,
+        tripBoardsLabel: fields.tripBoardsLabel ?? null,
+        tripGate: fields.tripGate ?? null,
+        tripSeat: fields.tripSeat ?? null,
+        tripFlight: fields.tripFlight ?? null,
+        tripWhenLabel: fields.tripWhenLabel ?? null,
+      });
       return surface ? [surface] : [];
     }
   }
@@ -117,5 +193,9 @@ export function surfaceHistoryLine(surface: ResolvedSurface): string {
   switch (surface.type) {
     case IMESSAGE_TYPE:
       return imessageHistoryLine(surface);
+    case EMAIL_TYPE:
+      return emailHistoryLine(surface);
+    case BOARDING_PASS_TYPE:
+      return boardingPassHistoryLine(surface);
   }
 }
