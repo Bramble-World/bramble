@@ -512,3 +512,39 @@ export type SessionView = {
    */
   history: AnsweredTurnView[];
 };
+
+/**
+ * "who's in your life?" (`GET /api/v1/people`, life state unit 5): everyone
+ * the reader has met across all their stories, in two sections. Null when the
+ * reader isn't shown it (a guest, or the switches don't cover them).
+ *
+ * The sections are named for what they mean to the reader, never for the cast
+ * tiers behind them: no response says "main", "supporting", "extra", "cast"
+ * or "tier". Extras are never listed.
+ */
+export type LifeView = {
+  /** The people who matter most across the reader's stories: at most 5, most recently seen first. */
+  yourPeople: LifePersonView[];
+  /** The others who keep turning up: most recently seen first, at most 30. */
+  aroundYou: LifePersonView[];
+};
+
+/** Someone the reader has met, as "who's in your life?" lists them. */
+export type LifePersonView = {
+  /** Never the reader. */
+  person: PersonView;
+  /** What they are to the reader ("ex", "oldest friend"). Null when unrecorded. */
+  relationshipType: string | null;
+  /**
+   * The title of the latest story the reader met them in (the most recently
+   * played playthrough that has reached them). Their texts stay with that story
+   * and aren't returned here.
+   */
+  lastSeenIn: string;
+  /**
+   * How they see the reader, across all their stories: the same shape as a
+   * cast member's `standing`, except that `moved` is which way the latest
+   * change in any story moved them.
+   */
+  standing: PersonStandingView;
+};

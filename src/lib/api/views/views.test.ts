@@ -12,6 +12,7 @@ import {
   storylineDetailView,
   turnView,
   endingView,
+  lifeView,
   worldEventView,
   beatDraftView,
   phoneDmThreadSummaryView,
@@ -513,6 +514,9 @@ describe('nothing internal escapes any view', () => {
     'trust',
     'tension',
     'facts',
+    // Cast tiers are shown only as sections in the reader's words.
+    'castTier',
+    'tier',
   ];
 
   const everyView = () => [
@@ -541,6 +545,7 @@ describe('nothing internal escapes any view', () => {
     storylineDetailView(storyline, [person], new Map([['p1', standing]])),
     personDetailView({ person, relationshipType: 'your ex', arcs: [], standing }),
     turnView(turn, [remembered]),
+    lifeView({ yourPeople: [lifePerson('main')], aroundYou: [lifePerson('supporting')] }),
   ];
 
   it.each(FORBIDDEN)('never serialises %s', (key) => {
@@ -649,5 +654,45 @@ describe('endingView', () => {
       ],
       facts: { choices: 2, storyNights: 2, peopleMet: ['Maya'] },
     });
+  });
+});
+
+function lifePerson(tier: 'main' | 'supporting') {
+  return {
+    personId: tier === 'main' ? 'p-a' : 'p-b',
+    name: 'Maya',
+    tier,
+    relationshipType: 'ex',
+    lastSeenIn: { storylineId: 's1', title: 'the spare key', at: new Date() },
+    standing,
+  };
+}
+
+describe('lifeView', () => {
+  it('lists people in the two sections, never saying the tier behind them', () => {
+    const view = lifeView({
+      yourPeople: [lifePerson('main')],
+      aroundYou: [lifePerson('supporting')],
+    });
+
+    expect(view).toStrictEqual({
+      yourPeople: [
+        {
+          person: { id: 'p-a', name: 'Maya', isSelf: false },
+          relationshipType: 'ex',
+          lastSeenIn: 'the spare key',
+          standing,
+        },
+      ],
+      aroundYou: [
+        {
+          person: { id: 'p-b', name: 'Maya', isSelf: false },
+          relationshipType: 'ex',
+          lastSeenIn: 'the spare key',
+          standing,
+        },
+      ],
+    });
+    expect(JSON.stringify(view)).not.toMatch(/main|supporting|extra|cast/);
   });
 });

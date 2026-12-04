@@ -135,7 +135,7 @@ Who a player's life is about, in a TV show's tiers (unit 2 of the life build, st
 - **When:** the `cast-sweep` job (`src/sweeps/cast-sweep.ts`, every five minutes, its own job so it never holds up `ending-sweep`): ended sessions with an ending, within `CAST_SWEEP_WINDOW_MS` (7 days), owed a judgment (`castOwed`: never judged, or judged before they ended), for players `LIFE_STATE` covers (filtered in SQL). Each player's current story, ended or not, is judged once by `src/scripts/judge-current-casts.ts` (`--dry-run`, `--limit N`); a story it judged mid-way is judged again by the sweep once it ends.
 - **Attempts:** `storylineSessions.castAttempts`/`castAttemptedAt` are a lease like the ending's (`CAST_LEASE_MS`, `CAST_MAX_ATTEMPTS` 3), and `castJudgedAt` is when it was last judged. The backfill's attempts take the lease but aren't counted, so a failed backfill never uses up the attempts the end-of-story judgment has. A failure is logged as `cast_judge_failed` (ids and code only) and never touches the story or its ending (invariants.md §5).
 
-Silent for now: nothing reads a tier into a prompt or a response. `show-life` prints them.
+Read by recasting (below) and shown to the player, never by name, as "your people" and "around you" (`GET /api/v1/people`, below); nothing reads a tier into a beat's prompt. `show-life` prints them.
 
 #### Recasting the next story: `storyRecasts`
 
@@ -150,6 +150,16 @@ The player's people come back (unit 2 of the life build, step 3; `src/lib/servic
 - **Picked:** with a main cast, the pool prefers stories whose roles fit it (`fitScore` over 30 candidates), reordering only within the leading origin (a fitting seed never jumps a player's story).
 - **Deleting a ChatGPT story** (`deleteStory`) deletes every recast whose roles or text involve the people that story brought in, started or not. Those people themselves are deleted only if no other story has them, as before: one recast into another started story is kept, and that story with them.
 - **Logged** by code: `recast_ready`, `recast_repairing`, `recast_failed` (`reason`: `provider`, `invalid`, `moderation`, `timeout`), `recast_skipped` (`off`, `breaker`, `no_cast`, `no_fit`), `recast_expired` (with `attempts`: 0 means no worker ever claimed it), `recast_breaker_opened`. Ids, codes and counts only. `next_story_started` carries `recast` (boolean).
+
+#### Who's in your life: `GET /api/v1/people`
+
+The player's people across all their stories, shown to them (unit 5 of the life build; `src/lib/services/life/your-people.service.ts`, rules in `src/lib/life/your-people.ts`). Read-only, nothing stored, for players `LIFE_SCREEN` (`admins` by default, `on`, `off`) and `LIFE_STATE` both cover; never a guest.
+
+- **Who:** every non-self person of the player's met in any of their playthroughs (a participant in an event at or before that session's `playheadOrder`). The `main` tier is `yourPeople` (at most `MAIN_CAST_MAX`, the most recently seen; any over it, which the cap should prevent, are shown around you), `supporting` is `aroundYou` (at most 30, most recently seen first); `extra` and null are never shown. The tier names never reach the client.
+- **Last seen in:** the title of the storyline of the most recently active session (`lastActiveAt`) that has met them.
+- **Standing:** `standingOnScreen` (`src/lib/life/on-screen.ts`, the same rules as unit 3's `standing`): `cells` from `personStandings.closeness`, or `baselineFor` the relationship with no row (here `personRelationships` between the player's own person and theirs, since it isn't one story's); `moved` from the person's latest `personStandingChanges` row in any story.
+- **Spoilers:** a `line` or memory naming the first name of anyone cast in any of the player's storylines (started or not) who isn't met in any playthrough is dropped (`unmetNames` over all of them, `withoutUnmet`).
+- **Deleted stories:** a ChatGPT story's deletion (`deleteStory`) deletes the people only it had; anyone kept is shown only if met in a remaining playthrough. No table of its own, so nothing new for the purge cascade.
 
 ### `storylineLinks`
 
