@@ -139,6 +139,10 @@ describe('the beat writer with an email and a boarding pass', () => {
     );
   });
 
+  it('keeps a pause on texts', () => {
+    expect(more.system).toContain('- A beat that pauses (replyLater not none) is always texts.');
+  });
+
   it('keeps the narrative off whatever is on the surface', () => {
     expect(more.system).toContain('never repeats words that appear on a surface');
   });

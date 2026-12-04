@@ -14,8 +14,8 @@ export type SurfaceAudience = {
   isAdmin: boolean;
   /**
    * The app asking can show an email and a boarding pass
-   * (`clientShowsMoreSurfaces`). Absent, it can't: the reply sweep, the next
-   * story's first beat and every other caller leave it unset.
+   * (`clientShowsMoreSurfaces`). Absent, it can't: the reply sweep and every
+   * caller but the turn route leave it unset.
    */
   moreSurfaces?: boolean;
   /**
@@ -23,6 +23,11 @@ export type SurfaceAudience = {
    * the phone alone, with no laptop or passport, so it never gets either.
    */
   firstStory: boolean;
+  /**
+   * The next story's free first beat: the app holds it back and lands it on
+   * the phone in its transition into the new story, so it is never either.
+   */
+  nextStoryOpening?: boolean;
 };
 
 export type MoreSurfacesRollout = 'admins' | 'on' | 'off';
@@ -45,6 +50,7 @@ export function offersMoreSurfaces(
   return (
     audience.moreSurfaces === true &&
     !audience.firstStory &&
+    audience.nextStoryOpening !== true &&
     moreSurfacesCovers(audience.isAdmin, rollout)
   );
 }

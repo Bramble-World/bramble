@@ -574,6 +574,7 @@ function surfaceRules(kinds: readonly SurfaceKind[]): string[] {
     '- What is on a surface follows the same lines as the rest of the story, for a',
     '  reader who may be 16: nothing sexual, no drinking or drugs as fun, and no',
     '  email that asks for money, passwords or personal details.',
+    '- A beat that pauses (replyLater not none) is always texts.',
     '- One surface per beat. Fill only its fields: every other surface field is',
     '  null, and notifications is empty unless it is texts. With none, clockTime',
     '  and dateLabel are null as well.',

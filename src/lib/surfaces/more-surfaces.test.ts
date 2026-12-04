@@ -205,6 +205,11 @@ describe('which kinds a reader may be written', () => {
     ['the app cannot show them', { ...app, moreSurfaces: false }, 'on'],
     ['the app did not say', { isAdmin: true, firstStory: false }, 'on'],
     ['it is the first story, on the phone alone', { ...app, firstStory: true }, 'on'],
+    [
+      "it is the next story's first beat, held for the phone",
+      { ...app, nextStoryOpening: true },
+      'on',
+    ],
   ] as const)('offers only texts when %s', (_label, audience, rollout) => {
     expect(offersMoreSurfaces(audience, rollout)).toBe(false);
     expect(receivableSurfaceKinds(audience, rollout)).toStrictEqual([

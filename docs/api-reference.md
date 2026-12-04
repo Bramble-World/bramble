@@ -1010,7 +1010,8 @@ surface left with no notifications is dropped with it.
 
 An email is from someone the reader has met (`from` is their name, as it is
 now, so a rename flows through) or from a place, never from a person they
-haven't met; an email whose sender has since been deleted is dropped. A
+haven't met: the sender is checked, and the writer is told to name no one
+else in a place's name, the subject or the body; an email whose sender has since been deleted is dropped. A
 boarding pass names no one. Labels arrive formatted, as `clockTime` does on
 texts. An email's `from` is a string, not a `PersonView`, because a place has
 no person.

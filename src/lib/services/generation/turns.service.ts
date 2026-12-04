@@ -78,9 +78,9 @@ export type GenerationDeps = {
   /**
    * True only for a client that can show an email and a boarding pass
    * (`clientShowsMoreSurfaces`). With `MORE_SURFACES` covering the player, and
-   * outside the first story, the beat may be either. Absent, it never is: the
-   * reply sweep, the next story's first beat and every other caller leave it
-   * unset.
+   * outside the first story and the next story's free first beat (which the
+   * app lands on the phone), the beat may be either. Absent, it never is: the
+   * reply sweep and every other caller leave it unset.
    */
   moreSurfaces?: boolean;
   /**
@@ -264,8 +264,16 @@ export async function generateTurn(
     isAdmin,
     moreSurfaces: deps.moreSurfaces,
     firstStory: storyline.storyline.openingId !== null || guestBeat !== null,
+    // The next story's free first beat lands on the phone in the app's
+    // transition ("pick up your phone"), so it is never the laptop's.
+    nextStoryOpening: free,
   });
   const spec = turnPromptFor(surfaceKinds);
+  // Who a surface may come from. A crossing partner can text before this side
+  // has met them, as the crossing's own texts; an email only ever comes from
+  // someone met on the page.
+  const castFor = (kind: SurfaceKind | null | undefined) =>
+    kind === EMAIL_TYPE ? visible.characters : cast.characters;
   // The model names senders by the short handle it was shown (short-ids.ts).
   const sender = idResolver(cast.characters.map((c) => c.id));
   let sent = '';
@@ -280,7 +288,7 @@ export async function generateTurn(
     return generator.stream(spec, vars, {
       ...options,
       onPartial: (partial) => {
-        const draft = beatDraft(withSenders(partial, sender), cast.characters);
+        const draft = beatDraft(withSenders(partial, sender), castFor(partial.surfaceKind));
         const key = JSON.stringify(draft);
         if (isEmptyDraft(draft) || key === sent) return;
         sent = key;
@@ -302,7 +310,7 @@ export async function generateTurn(
 
   // Senders are checked against the same cut the model was shown, so a text can
   // only come from someone the reader has already met.
-  const surfaces = surfacesFromModel(withSenders(value, sender), cast.characters);
+  const surfaces = surfacesFromModel(withSenders(value, sender), castFor(value.surfaceKind));
   // Reached them only if the beat really opens with that character's texts;
   // otherwise it waits for the next beat.
   // An email or a boarding pass carries no texts, whatever else the model left
@@ -328,7 +336,14 @@ export async function generateTurn(
       free,
       // Ignored unless a pause was allowed: the model is told, but the server decides.
       replyLater:
-        mayPause && !value.isEnding && value.replyLater !== 'none' ? value.replyLater : undefined,
+        mayPause &&
+        !value.isEnding &&
+        value.replyLater !== 'none' &&
+        // A pause waits on the texts just answered: never on an email or a pass.
+        value.surfaceKind !== EMAIL_TYPE &&
+        value.surfaceKind !== BOARDING_PASS_TYPE
+          ? value.replyLater
+          : undefined,
       choices: value.choices.map((choice) => ({
         label: choice.label,
         // The schema says nullable because structured output has no absent; the
