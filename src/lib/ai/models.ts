@@ -35,7 +35,8 @@ export type StageName =
   | 'pool'
   | 'personal'
   | 'personalCheck'
-  | 'situations';
+  | 'situations'
+  | 'card';
 
 export type StageModel = {
   model: string;
@@ -88,4 +89,7 @@ export const STAGE_MODELS: Record<StageName, StageModel> = {
   // Sorting a link from ChatGPT into situations to write. On the request path,
   // and it decides what is too sensitive to keep, so not the lowest.
   situations: { model: DEFAULT_MODEL, reasoningEffort: 'medium' },
+  // A story's weight and teaser, judged once when it's ready: a label and one
+  // line, after the story is written, so nobody waits on it.
+  card: { model: DEFAULT_MODEL, reasoningEffort: 'low', flex: { withinMs: 60_000 } },
 };

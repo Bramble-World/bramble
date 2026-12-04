@@ -147,7 +147,16 @@ describe('writing a story from what ChatGPT sent', () => {
     expect(story).toMatchObject({ status: 'ready', sourceContextId: null });
     expect(story.content!.cast.map((c) => c.name)).toContain('Priya');
     expect(await contextsOf(player)).toHaveLength(0);
-    expect(fake.calls.map((c) => c.promptName)).toEqual(['personal.rewrite', 'personal.check']);
+    // Then its card for the storyteller, judged from the story alone.
+    expect(fake.calls.map((c) => c.promptName)).toEqual([
+      'personal.rewrite',
+      'personal.check',
+      'story.card',
+    ]);
+    expect(story).toMatchObject({
+      weight: 'twist',
+      teaser: 'something you said is about to come back.',
+    });
     expect(await listStories(player)).toMatchObject([
       { status: 'ready', title: story.content!.title },
     ]);
@@ -412,6 +421,7 @@ describe('a second writing after the check', () => {
       'personal.check',
       'personal.rewrite',
       'personal.check',
+      'story.card',
     ]);
     // The second writing is reminded of the rule, by code; the first story never reaches it.
     expect(fake.calls[0].system).not.toContain('An earlier version');
