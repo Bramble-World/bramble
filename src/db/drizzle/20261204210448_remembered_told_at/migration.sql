@@ -1,0 +1,1 @@
+ALTER TABLE "story_turns" ADD COLUMN "remembered_told_at" timestamp with time zone;

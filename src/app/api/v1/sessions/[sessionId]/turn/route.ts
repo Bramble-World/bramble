@@ -3,14 +3,14 @@ import { withUser } from '@/lib/api/with-user';
 import { scheduleEnding, scheduleNextStory } from '@/lib/api/session-response';
 import { json } from '@/lib/api/respond';
 import { uuidParam } from '@/lib/api/params';
-import { beatDraftView, turnView } from '@/lib/api/views';
+import { beatDraftView, rememberedView, turnView } from '@/lib/api/views';
 import { readerEnergy } from '@/lib/api/energy';
 import { advanceSession, type AdvanceDeps } from '@/lib/services/generation/turns.service';
 import type { TurnWithChoices } from '@/lib/services/sessions/sessions.types';
 import { eventStream, wantsEventStream } from '@/lib/api/event-stream';
 import { TURN_DEADLINE_MS, withDeadline } from '@/lib/ai/deadline';
 import { clientShowsEndings, clientShowsPauses } from '@/lib/api/client-version';
-import { rememberedFor } from '@/lib/services/life/on-screen.service';
+import { lateRemembered, rememberedFor } from '@/lib/services/life/on-screen.service';
 
 type Params = { params: Promise<{ sessionId: string }> };
 
@@ -102,6 +102,16 @@ export const POST = withUser(async (user, request, { params }: Params) => {
         onDraft: (draft) => send('draft', beatDraftView(draft)),
         onRestart: () => send('restart', {}),
       }),
-    finish
+    finish,
+    // After `done`: "{name} will remember that" for the choice this beat led
+    // on from, as soon as its consequences settle (at most ~15 s; nothing if
+    // the beat already carries a note, nothing on an ending). Holds no lock
+    // or lease: it only reads, and marks the choice told before sending it.
+    async (turn, body, stream) => {
+      const shown = (body.turn as { remembered?: unknown[] }).remembered;
+      if (!shown || shown.length > 0 || turn.isEnding) return;
+      const late = await lateRemembered(user, sessionId, turn.id, stream.isClosed);
+      if (late) stream.send('remembered', { remembered: late.map(rememberedView) });
+    }
   );
 });

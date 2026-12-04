@@ -49,8 +49,15 @@ vi.mock('@/lib/services/timeline/timeline.reader', async (importOriginal) => {
 
 const { env } = await import('@/env');
 const { db } = await import('@/index');
-const { personFacts, personStandingChanges, personStandings, storylineSessions, users } =
-  await import('@/db/schema/tables');
+const {
+  personFacts,
+  personStandingChanges,
+  personStandings,
+  storylines: storylinesTable,
+  storylineSessions,
+  storyTurns,
+  users,
+} = await import('@/db/schema/tables');
 const auth = vi.mocked(await import('@/lib/services/auth/auth.service'));
 const userReader = await import('@/lib/services/users/users.reader');
 const persons = await import('@/lib/services/persons/persons.service');
@@ -62,7 +69,8 @@ const { lifeConsequencePrompt } = await import('@/lib/ai/prompts/consequence.pro
 const { shortId } = await import('@/lib/ai/prompts/short-ids');
 const { baselineFor } = await import('@/lib/life/standing');
 const { cellsFor } = await import('@/lib/life/on-screen');
-const { standingOnScreenCovers } = await import('./on-screen.service');
+const { standingOnScreenCovers, lateRememberedTiming } = await import('./on-screen.service');
+const sessionWriter = await import('@/lib/services/sessions/sessions.writer');
 
 const personRoute = await import('@/app/api/v1/people/[personId]/route');
 const storylineRoute = await import('@/app/api/v1/storylines/[storylineId]/route');
@@ -731,5 +739,242 @@ describe('the baseline', () => {
     expect(named(cast, 'Maya')!.standing).toMatchObject({
       cells: cellsFor(baselineFor('your ex').closeness),
     });
+  });
+});
+
+/** A streamed beat, read to its end: each event, when it came, and when the stream closed. */
+async function streamBeat(sessionId: string) {
+  const started = Date.now();
+  const response = await turnRoute.POST(
+    new Request(`http://api.test/api/v1/sessions/${sessionId}/turn`, {
+      method: 'POST',
+      headers: { accept: 'text/event-stream' },
+    }),
+    ctx({ sessionId })
+  );
+  expect(response.headers.get('content-type')).toContain('text/event-stream');
+  const reader = response.body!.getReader();
+  const decoder = new TextDecoder();
+  const events: Array<{ event: string; data: Record<string, unknown>; atMs: number }> = [];
+  let buffer = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let end: number;
+    while ((end = buffer.indexOf('\n\n')) !== -1) {
+      const chunk = buffer.slice(0, end);
+      buffer = buffer.slice(end + 2);
+      const event = /^event: (.*)$/m.exec(chunk)![1];
+      const data = JSON.parse(/^data: (.*)$/m.exec(chunk)![1]);
+      events.push({ event, data, atMs: Date.now() - started });
+    }
+  }
+  const named = (name: string) => events.filter((e) => e.event === name);
+  return { events, named, closedMs: Date.now() - started, raw: JSON.stringify(events) };
+}
+
+describe('remembered on the stream, after done', () => {
+  /** One beat answered with `first`; the next beat streamed while that choice settles. */
+  async function streamSecondBeat(s: Story, first: typeof moves) {
+    as(s === story.admin ? ADMIN : s === story.partner ? PARTNER : PLAYER);
+    movesFor = s;
+    const session = await sessions.startSession(s.userId, s.storylineId);
+    const one = await playBeat(session.id);
+    moves = first;
+    await answer(session.id, one.turn);
+    const two = await streamBeat(session.id);
+    await drainAfterWork();
+    moves = {};
+    return { session, one, two };
+  }
+
+  it('tells the choice the beat led on from as soon as it settles, then closes', async () => {
+    const { session, one, two } = await streamSecondBeat(story.admin, {
+      maya: { closeness: 6, memory: 'you told her the truth' },
+    });
+    const done = two.named('done');
+    expect(done).toHaveLength(1);
+    // The beat's own note: nothing had settled when it was written.
+    expect((done[0].data.turn as { remembered: unknown }).remembered).toEqual([]);
+    const late = two.named('remembered');
+    expect(late).toHaveLength(1);
+    expect(late[0].data).toEqual({
+      remembered: [
+        {
+          person: { id: story.admin.maya.personId, name: 'Maya', isSelf: false },
+          memory: 'you told her the truth',
+          turnId: one.turn.id,
+          moved: 'closer',
+        },
+      ],
+    });
+    // After done, never before it; and it's the last thing sent.
+    expect(two.events.at(-1)!.event).toBe('remembered');
+
+    // Told once: the next beat doesn't tell it again, streamed or not.
+    const two2 = (done[0].data.turn as { id: string; choices: { id: string }[] }) ?? null;
+    await answer(session.id, two2);
+    const three = await playBeat(session.id);
+    expect(three.turn.remembered).toEqual([]);
+    const [told] = await db.select().from(storyTurns).where(eq(storyTurns.id, one.turn.id));
+    expect(told.rememberedToldAt).not.toBeNull();
+  });
+
+  it('sends nothing more when nothing is worth telling, and closes at once', async () => {
+    const { two } = await streamSecondBeat(story.admin, { maya: { closeness: 2 } });
+    expect(two.named('remembered')).toHaveLength(0);
+    expect(two.events.at(-1)!.event).toBe('done');
+  });
+
+  it('sends nothing more for a player the switches don’t cover', async () => {
+    env.LIFE_STATE = 'on';
+    const { two } = await streamSecondBeat(story.player, { maya: { closeness: 9 } });
+    expect(two.named('remembered')).toHaveLength(0);
+    expect(two.named('done')[0].data.turn).not.toHaveProperty('remembered');
+  });
+
+  it('never repeats the beat’s own note: one per beat', async () => {
+    // The first choice settles before the third beat is written, so the
+    // third beat carries it; the second choice, settling on the third beat's
+    // stream, waits for the beat after.
+    as(ADMIN);
+    movesFor = story.admin;
+    const session = await sessions.startSession(story.admin.userId, story.admin.storylineId);
+    const one = await playBeat(session.id);
+    moves = { maya: { closeness: 7, memory: 'you came back' } };
+    await answer(session.id, one.turn);
+    const two = await playBeat(session.id);
+    await drainAfterWork();
+    moves = { jordan: { closeness: 8, memory: 'you remembered his birthday' } };
+    await answer(session.id, two.turn);
+    const three = await streamBeat(session.id);
+    await drainAfterWork();
+    const done = three.named('done')[0].data.turn as { remembered: Array<{ turnId: string }> };
+    // Not on beat two's stream (it was plain), so with beat three.
+    expect(done.remembered.map((r) => r.turnId)).toEqual([one.turn.id]);
+    expect(three.named('remembered')).toHaveLength(0);
+  });
+
+  it('gives up quietly when the settle doesn’t finish in time, and holds nothing meanwhile', async () => {
+    const before = { ...lateRememberedTiming };
+    lateRememberedTiming.waitMs = 600;
+    try {
+      as(ADMIN);
+      movesFor = story.admin;
+      const session = await sessions.startSession(story.admin.userId, story.admin.storylineId);
+      const one = await playBeat(session.id);
+      moves = { maya: { closeness: 9, memory: 'you told her' } };
+      await answer(session.id, one.turn);
+      // Someone else holds the choice's lease and never finishes: in flight.
+      await sessionWriter.startConsequenceAttempt(db, one.turn.id);
+
+      const started = Date.now();
+      const streaming = streamBeat(session.id);
+      // While it waits, the next answer and the next beat go through.
+      await vi.waitFor(async () => {
+        const [row] = await db
+          .select({ id: storyTurns.id })
+          .from(storyTurns)
+          .where(eq(storyTurns.sessionId, session.id));
+        expect(row).toBeDefined();
+      });
+      const two = await streaming;
+      expect(two.named('remembered')).toHaveLength(0);
+      expect(two.named('done')).toHaveLength(1);
+      expect(Date.now() - started).toBeLessThan(5000);
+      // done went out before the wait, the stream closed after it.
+      expect(two.named('done')[0].atMs).toBeLessThan(two.closedMs);
+      expect(two.closedMs - two.named('done')[0].atMs).toBeGreaterThanOrEqual(400);
+
+      const turn = two.named('done')[0].data.turn as { id: string; choices: { id: string }[] };
+      await answer(session.id, turn);
+      const three = await playBeat(session.id);
+      expect(three.turn.id).not.toBe(turn.id);
+    } finally {
+      Object.assign(lateRememberedTiming, before);
+    }
+  });
+
+  it('answers the next beat while a stream is still waiting', async () => {
+    const before = { ...lateRememberedTiming };
+    lateRememberedTiming.waitMs = 1500;
+    try {
+      as(ADMIN);
+      movesFor = story.admin;
+      const session = await sessions.startSession(story.admin.userId, story.admin.storylineId);
+      const one = await playBeat(session.id);
+      await answer(session.id, one.turn);
+      await sessionWriter.startConsequenceAttempt(db, one.turn.id);
+
+      // Read until done, then act while the stream is still open.
+      const response = await turnRoute.POST(
+        new Request(`http://api.test/api/v1/sessions/${session.id}/turn`, {
+          method: 'POST',
+          headers: { accept: 'text/event-stream' },
+        }),
+        ctx({ sessionId: session.id })
+      );
+      const reader = response.body!.getReader();
+      const decoder = new TextDecoder();
+      let text = '';
+      while (!text.includes('event: done')) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        text += decoder.decode(value, { stream: true });
+      }
+      const doneData = JSON.parse(/event: done\ndata: (.*)\n/.exec(text)![1]);
+      const started = Date.now();
+      await answerRoute.POST(
+        post(`/api/v1/sessions/${session.id}/answer`, {
+          turnId: doneData.turn.id,
+          choiceId: doneData.turn.choices[0].id,
+        }),
+        ctx({ sessionId: session.id })
+      );
+      const next = await playBeat(session.id);
+      expect(next.turn.id).not.toBe(doneData.turn.id);
+      // Neither waited for the open stream.
+      expect(Date.now() - started).toBeLessThan(1000);
+      while (!(await reader.read()).done) {
+        // drain
+      }
+    } finally {
+      Object.assign(lateRememberedTiming, before);
+    }
+  });
+
+  it('never holds an ending’s stream open', async () => {
+    as(ADMIN);
+    movesFor = story.admin;
+    const session = await sessions.startSession(story.admin.userId, story.admin.storylineId);
+    const one = await playBeat(session.id);
+    moves = { maya: { closeness: 9, memory: 'you stayed' } };
+    await answer(session.id, one.turn);
+    await db
+      .update(storylinesTable)
+      .set({ targetBeats: 2 })
+      .where(eq(storylinesTable.id, story.admin.storylineId));
+    const two = await streamBeat(session.id);
+    const turn = two.named('done')[0].data.turn as { isEnding: boolean };
+    expect(turn.isEnding).toBe(true);
+    expect(two.named('remembered')).toHaveLength(0);
+  });
+
+  it('leaves the plain JSON path as it was: the note comes with the next beat', async () => {
+    as(ADMIN);
+    movesFor = story.admin;
+    const session = await sessions.startSession(story.admin.userId, story.admin.storylineId);
+    const one = await playBeat(session.id);
+    moves = { maya: { closeness: 6 } };
+    await answer(session.id, one.turn);
+    const two = await playBeat(session.id);
+    expect(two.raw).not.toContain('event:');
+    await drainAfterWork();
+    moves = {};
+    await answer(session.id, two.turn);
+    const three = await playBeat(session.id);
+    expect(three.turn.remembered).toHaveLength(1);
+    expect(three.turn.remembered[0].turnId).toBe(one.turn.id);
   });
 });

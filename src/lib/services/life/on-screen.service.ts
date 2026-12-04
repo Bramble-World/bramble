@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, lte, or } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, lt, lte, or } from 'drizzle-orm';
 import { db } from '@/index';
 import { env } from '@/env';
 import {
@@ -13,6 +13,7 @@ import {
 import type { PublicUser } from '../users/users.types';
 import * as sessionReader from '../sessions/sessions.reader';
 import * as sessions from '../sessions/sessions.service';
+import { CONSEQUENCE_LEASE_MS } from '../sessions/sessions.writer';
 import * as timelineReader from '../timeline/timeline.reader';
 import { lifeStateCovers, type LifeStateRollout } from './life.service';
 import { failureCode, unmetNames, withoutUnmet } from '@/lib/life/shown';
@@ -274,7 +275,12 @@ async function readRemembered(
   // Scoped to the player: someone else's session is a NotFoundError.
   const session = await sessions.getSession(userId, sessionId);
   const turns = await db
-    .select({ id: storyTurns.id, turnOrder: storyTurns.turnOrder, createdAt: storyTurns.createdAt })
+    .select({
+      id: storyTurns.id,
+      turnOrder: storyTurns.turnOrder,
+      createdAt: storyTurns.createdAt,
+      toldAt: storyTurns.rememberedToldAt,
+    })
     .from(storyTurns)
     .where(eq(storyTurns.sessionId, session.id))
     .orderBy(asc(storyTurns.turnOrder));
@@ -282,7 +288,12 @@ async function readRemembered(
   if (index <= 0) return [];
   const turn = turns[index];
   const previous = turns[index - 1];
-  const earlier = turns.slice(0, index).map((t) => t.id);
+  // A choice already told on an earlier beat's stream is never told again.
+  const earlier = turns
+    .slice(0, index)
+    .filter((t) => t.toldAt === null)
+    .map((t) => t.id);
+  if (earlier.length === 0) return [];
 
   const rows = await db
     .select({
@@ -307,31 +318,174 @@ async function readRemembered(
     r.turnId ? [{ ...r, turnId: r.turnId, createdAt: new Date(r.createdAt) }] : []
   );
   if (changes.length === 0) return [];
+  const picked = await pickForScreen(userId, session, changes);
+  return picked ? [picked] : [];
+}
 
+/**
+ * Of these changes, the one worth telling, as the screen shows it: only people
+ * met by the session's playhead, a memory naming someone not yet met counting
+ * as none (it neither shows nor makes a change worth telling).
+ */
+async function pickForScreen(
+  userId: string,
+  session: { storylineId: string; playheadOrder: number },
+  changes: SettledChange[]
+): Promise<Remembered | null> {
   const { everyone, met } = await castAsOf(userId, session.storylineId, session.playheadOrder);
   const metPeople = new Map(met.filter((c) => !c.isSelf).map((c) => [c.personId, c]));
-  // A memory naming someone not yet met is no memory here: it neither shows
-  // nor makes the change worth telling (`pickRemembered` sees it as null).
   const unmet = unmetNames(everyone, met);
   const readable = changes.map((c) => ({
     ...c,
     memory: withoutUnmet({ line: null, memory: c.memory, facts: [] }, unmet).memory,
   }));
   const picked = pickRemembered(readable, new Set(metPeople.keys()));
-  if (!picked) return [];
+  if (!picked) return null;
   const person = metPeople.get(picked.personId)!;
-  return [
-    {
-      person: { id: person.personId, name: person.name, isSelf: false },
-      memory: picked.memory,
-      turnId: picked.turnId,
-      moved: movedBy(picked.closenessDelta),
-    },
-  ];
+  return {
+    person: { id: person.personId, name: person.name, isSelf: false },
+    memory: picked.memory,
+    turnId: picked.turnId,
+    moved: movedBy(picked.closenessDelta),
+  };
+}
+
+/**
+ * How long a streamed beat stays open after `done` for its late note, and how
+ * often it looks. Mutable for tests only.
+ */
+export const lateRememberedTiming = {
+  /** At most this long after `done`. */
+  waitMs: 15_000,
+  pollMs: 250,
+  /** Life state lands just after the consequences commit, in its own transaction. */
+  lifeGraceMs: 1_500,
+};
+
+/**
+ * "{name} will remember that" for a streamed beat, sent after `done` (life
+ * state, unit 3): the choice this beat led on from, as soon as its
+ * consequences settle. Null when there's nothing to tell, the player isn't
+ * covered, it took longer than `waitMs`, the client went (`isClosed`) or
+ * anything failed (logged): the stream then just closes.
+ *
+ * Only changes recorded after the beat was written: anything before it was the
+ * beat's own window (`rememberedFor`). It waits only for choices whose settle
+ * is under way (`consequences_started_at` within the lease): a settle that
+ * hasn't started (it starts after the response, without `SETTLE_ALONGSIDE`)
+ * isn't waited for. Reads only, holding no lock or lease. The choice is
+ * marked told (`rememberedToldAt`, a guarded update) before it's sent, so it
+ * is never told again with a later beat; a send that doesn't arrive is lost,
+ * never repeated.
+ */
+export async function lateRemembered(
+  user: PublicUser,
+  sessionId: string,
+  turnId: string,
+  isClosed: () => boolean = () => false
+): Promise<Remembered[] | null> {
+  if (!covers(user)) return null;
+  try {
+    return await readLateRemembered(user.id, sessionId, turnId, isClosed);
+  } catch (error) {
+    logOnScreenFailure('late', error);
+    return null;
+  }
+}
+
+async function readLateRemembered(
+  userId: string,
+  sessionId: string,
+  turnId: string,
+  isClosed: () => boolean
+): Promise<Remembered[] | null> {
+  const deadline = Date.now() + lateRememberedTiming.waitMs;
+  const session = await sessions.getSession(userId, sessionId);
+  const [beat] = await db
+    .select({ turnOrder: storyTurns.turnOrder, createdAt: storyTurns.createdAt })
+    .from(storyTurns)
+    .where(and(eq(storyTurns.id, turnId), eq(storyTurns.sessionId, session.id)));
+  if (!beat) return null;
+
+  const earlierTurns = () =>
+    db
+      .select({
+        id: storyTurns.id,
+        settledAt: storyTurns.consequencesGeneratedAt,
+        abandonedAt: storyTurns.consequencesAbandonedAt,
+        startedAt: storyTurns.consequencesStartedAt,
+        answered: storyTurns.selectedChoiceId,
+        toldAt: storyTurns.rememberedToldAt,
+      })
+      .from(storyTurns)
+      .where(and(eq(storyTurns.sessionId, session.id), lt(storyTurns.turnOrder, beat.turnOrder)));
+  const leaseFloor = () => Date.now() - CONSEQUENCE_LEASE_MS;
+  const underWay = (t: Awaited<ReturnType<typeof earlierTurns>>[number]) =>
+    t.answered !== null &&
+    t.settledAt === null &&
+    t.abandonedAt === null &&
+    t.startedAt !== null &&
+    t.startedAt.getTime() > leaseFloor();
+  const changesSince = (untold: string[]) =>
+    untold.length === 0
+      ? Promise.resolve([])
+      : db
+          .select({
+            id: personStandingChanges.id,
+            personId: personStandingChanges.personId,
+            turnId: personStandingChanges.turnId,
+            closenessDelta: personStandingChanges.closenessDelta,
+            memory: personStandingChanges.memory,
+            createdAt: personStandingChanges.createdAt,
+          })
+          .from(personStandingChanges)
+          .where(
+            and(
+              eq(personStandingChanges.userId, userId),
+              eq(personStandingChanges.source, 'consequence'),
+              inArray(personStandingChanges.turnId, untold),
+              gt(personStandingChanges.createdAt, beat.createdAt)
+            )
+          );
+
+  let settledAt: number | null = null;
+  for (;;) {
+    if (isClosed()) return null;
+    const turns = await earlierTurns();
+    const untold = turns.filter((t) => t.toldAt === null).map((t) => t.id);
+    const waiting = turns.some(underWay);
+    const rows = await changesSince(untold);
+    if (!waiting) {
+      settledAt ??= Date.now();
+      const changes: SettledChange[] = rows.flatMap((r) =>
+        r.turnId ? [{ ...r, turnId: r.turnId, createdAt: new Date(r.createdAt) }] : []
+      );
+      const picked = changes.length > 0 ? await pickForScreen(userId, session, changes) : null;
+      if (picked) {
+        // Marked before it's sent: told at most once, even if this send is lost.
+        const [marked] = await db
+          .update(storyTurns)
+          .set({ rememberedToldAt: new Date() })
+          .where(and(eq(storyTurns.id, picked.turnId), isNull(storyTurns.rememberedToldAt)))
+          .returning({ id: storyTurns.id });
+        return marked ? [picked] : null;
+      }
+      // Settled with nothing yet: life state may still be landing. Nothing
+      // was under way at all (no settle started): nothing to wait for.
+      const anySettledSince = turns.some(
+        (t) => t.settledAt !== null && t.settledAt.getTime() >= beat.createdAt.getTime()
+      );
+      if (!anySettledSince || Date.now() - settledAt >= lateRememberedTiming.lifeGraceMs) {
+        return null;
+      }
+    }
+    if (Date.now() + lateRememberedTiming.pollMs > deadline) return null;
+    await new Promise((resolve) => setTimeout(resolve, lateRememberedTiming.pollMs));
+  }
 }
 
 /** Ids and codes only: the error can carry story text. */
-function logOnScreenFailure(stage: 'cast' | 'person' | 'turn', error: unknown): void {
+function logOnScreenFailure(stage: 'cast' | 'person' | 'turn' | 'late', error: unknown): void {
   console.warn(
     JSON.stringify({ event: 'standing_on_screen_failed', stage, as: failureCode(error) })
   );
