@@ -1,0 +1,444 @@
+import { describe, expect, it } from 'vitest';
+import {
+  chooseTeaser,
+  cleanTeaser,
+  GENERIC_TEASER,
+  hurt,
+  pickNext,
+  rankDeck,
+  reasonCode,
+  storytellerCovers,
+  TEASER_MAX_CHARS,
+  type CastMember,
+  type DeckStory,
+  type StorytellerState,
+} from './storyteller';
+import type { StoryTemplate } from '@/lib/pool/template';
+import { SEED_CARDS, SEED_STORIES } from '@/lib/pool/seeds';
+
+const IVO = 'person-ivo';
+const NESSA = 'person-nessa';
+const LAST = 'storyline-last';
+
+/** Someone in the main cast, at their baseline and never moved, unless said otherwise. */
+function member(over: Partial<CastMember> & { personId: string }): CastMember {
+  return {
+    kind: 'friend',
+    standing: null,
+    baseline: { closeness: 60, trust: 60, tension: 20 },
+    changes: [],
+    ...over,
+  };
+}
+
+/** Ivo, the player's ex: further apart over the last story, and tense. */
+const hurtIvo = member({
+  personId: IVO,
+  kind: 'ex',
+  baseline: { closeness: 30, trust: 30, tension: 55 },
+  standing: { closeness: 14, trust: 25, tension: 70 },
+  changes: [
+    {
+      storylineId: LAST,
+      closenessDelta: -6,
+      trustDelta: -3,
+      tensionDelta: 8,
+      closenessAfter: 14,
+    },
+    {
+      storylineId: LAST,
+      closenessDelta: -4,
+      trustDelta: -2,
+      tensionDelta: 7,
+      closenessAfter: 20,
+    },
+  ],
+});
+
+const fineNessa = member({
+  personId: NESSA,
+  kind: 'best_friend',
+  baseline: { closeness: 75, trust: 70, tension: 20 },
+  standing: { closeness: 80, trust: 75, tension: 15 },
+  changes: [
+    { storylineId: LAST, closenessDelta: 5, trustDelta: 5, tensionDelta: -5, closenessAfter: 80 },
+  ],
+});
+
+function story(templateId: string, over: Partial<DeckStory> = {}): DeckStory {
+  return { templateId, origin: 'seed', weight: null, kinds: ['friend'], ...over };
+}
+
+function state(over: Partial<StorytellerState> = {}): StorytellerState {
+  return {
+    own: null,
+    last: { storylineId: LAST, weight: null, personIds: [], repairedPersonId: null },
+    mainCast: [],
+    recasts: true,
+    deck: [],
+    ...over,
+  };
+}
+
+describe('storytellerCovers', () => {
+  it('follows the switch, and needs life state to cover the player too', () => {
+    expect(storytellerCovers({ rollout: 'off', lifeState: true, isAdmin: true })).toBe(false);
+    expect(storytellerCovers({ rollout: 'on', lifeState: true, isAdmin: false })).toBe(true);
+    expect(storytellerCovers({ rollout: 'admins', lifeState: true, isAdmin: true })).toBe(true);
+    expect(storytellerCovers({ rollout: 'admins', lifeState: true, isAdmin: false })).toBe(false);
+    // No standings to read: today's selection.
+    expect(storytellerCovers({ rollout: 'on', lifeState: false, isAdmin: true })).toBe(false);
+  });
+});
+
+describe('hurt', () => {
+  it('is nothing for someone who never moved', () => {
+    expect(hurt(member({ personId: NESSA }), LAST).signals).toEqual([]);
+  });
+
+  it('reads a closeness drop, "further" moves, high tension and a bad ending', () => {
+    expect(hurt(hurtIvo, LAST).signals.sort()).toEqual(
+      ['drop', 'ended_badly', 'further', 'tension'].sort()
+    );
+  });
+
+  it('counts the drop from their best, not their baseline', () => {
+    const rose = member({
+      personId: NESSA,
+      baseline: { closeness: 40, trust: 50, tension: 20 },
+      standing: { closeness: 45, trust: 50, tension: 20 },
+      changes: [
+        {
+          storylineId: 'x',
+          closenessDelta: -10,
+          trustDelta: 0,
+          tensionDelta: 0,
+          closenessAfter: 45,
+        },
+        {
+          storylineId: 'y',
+          closenessDelta: 10,
+          trustDelta: 0,
+          tensionDelta: 0,
+          closenessAfter: 55,
+        },
+        {
+          storylineId: 'y',
+          closenessDelta: 10,
+          trustDelta: 0,
+          tensionDelta: 0,
+          closenessAfter: 45,
+        },
+      ],
+    });
+    expect(hurt(rose, LAST).signals).toEqual([]);
+    const fell = { ...rose, standing: { closeness: 35, trust: 50, tension: 20 } };
+    expect(hurt(fell, LAST).signals).toContain('drop');
+  });
+
+  it('is nothing for someone who is doing well', () => {
+    expect(hurt(fineNessa, LAST).signals).toEqual([]);
+  });
+});
+
+describe('pickNext', () => {
+  it("puts the player's ChatGPT story first, whatever else is in the deck", () => {
+    const pick = pickNext(
+      state({
+        own: { templateId: 'mine', origin: 'chatgpt' },
+        mainCast: [hurtIvo],
+        deck: [story('ex-story', { kinds: ['ex'] })],
+      })
+    );
+    expect(pick).toEqual({
+      templateId: 'mine',
+      reason: 'chatgpt',
+      focusPersonId: null,
+      avoidPersonIds: [],
+    });
+  });
+
+  it('puts a story for two first too', () => {
+    expect(
+      pickNext(state({ own: { templateId: 'ours', origin: 'duet' }, deck: [story('a')] }))?.reason
+    ).toBe('duet');
+  });
+
+  it('gives someone hurt a story where they matter, over the usual order', () => {
+    const pick = pickNext(
+      state({
+        mainCast: [fineNessa, hurtIvo],
+        deck: [
+          story('first-in-order', { kinds: ['best_friend'] }),
+          story('with-an-ex', { kinds: ['friend', 'ex'] }),
+        ],
+      })
+    );
+    expect(pick).toMatchObject({ templateId: 'with-an-ex', reason: 'repair', focusPersonId: IVO });
+  });
+
+  it('never repairs without recasting: nobody of theirs could be in it', () => {
+    const pick = pickNext(
+      state({
+        recasts: false,
+        mainCast: [hurtIvo],
+        deck: [story('first'), story('with-an-ex', { kinds: ['ex'] })],
+      })
+    );
+    expect(pick).toMatchObject({ templateId: 'first', reason: 'deck', focusPersonId: null });
+  });
+
+  it('never repairs the same person twice in a row', () => {
+    const pick = pickNext(
+      state({
+        last: { storylineId: LAST, weight: null, personIds: [IVO], repairedPersonId: IVO },
+        mainCast: [hurtIvo],
+        deck: [story('first'), story('with-an-ex', { kinds: ['ex'] })],
+      })
+    );
+    expect(pick?.reason).not.toBe('repair');
+  });
+
+  it('repairs the next most hurt when nothing fits the most hurt', () => {
+    const drifting = member({
+      personId: NESSA,
+      kind: 'best_friend',
+      baseline: { closeness: 75, trust: 70, tension: 20 },
+      standing: { closeness: 55, trust: 70, tension: 20 },
+    });
+    const pick = pickNext(
+      state({
+        mainCast: [hurtIvo, drifting],
+        deck: [story('first'), story('with-a-best-friend', { kinds: ['best_friend'] })],
+      })
+    );
+    expect(pick).toMatchObject({ templateId: 'with-a-best-friend', focusPersonId: NESSA });
+  });
+
+  it("doesn't invent anyone when nobody fits: the usual story, its own people", () => {
+    const pick = pickNext(state({ mainCast: [hurtIvo], deck: [story('a'), story('b')] }));
+    expect(pick).toMatchObject({ templateId: 'a', reason: 'deck', focusPersonId: null });
+  });
+
+  it('follows a heavy story with a lighter one', () => {
+    const pick = pickNext(
+      state({
+        last: { storylineId: LAST, weight: 'heavy', personIds: [], repairedPersonId: null },
+        deck: [
+          story('heavy', { weight: 'heavy' }),
+          story('twist', { weight: 'twist' }),
+          story('light', { weight: 'light' }),
+        ],
+      })
+    );
+    expect(pick).toMatchObject({ templateId: 'light', reason: 'relief' });
+  });
+
+  it('follows a light story with a twist', () => {
+    const pick = pickNext(
+      state({
+        last: { storylineId: LAST, weight: 'light', personIds: [], repairedPersonId: null },
+        deck: [story('light', { weight: 'light' }), story('twist', { weight: 'twist' })],
+      })
+    );
+    expect(pick).toMatchObject({ templateId: 'twist', reason: 'twist' });
+  });
+
+  it('weighs tone before origin, and origin before fit', () => {
+    const ranked = rankDeck(
+      state({
+        last: { storylineId: LAST, weight: 'heavy', personIds: [], repairedPersonId: null },
+        mainCast: [fineNessa],
+        deck: [
+          story('seed-heavy-fits', { weight: 'heavy', kinds: ['best_friend'] }),
+          story('seed-light', { weight: 'light' }),
+          story('seed-light-fits', { weight: 'light', kinds: ['best_friend'] }),
+          story('reborn-light', { weight: 'light', origin: 'reborn' }),
+        ],
+      })
+    ).map((p) => p.templateId);
+    expect(ranked).toEqual(['reborn-light', 'seed-light-fits', 'seed-light', 'seed-heavy-fits']);
+  });
+
+  it('never puts the same person through two crises in a row', () => {
+    // Only heavy stories left, after a heavy one with Ivo in it: one goes
+    // ahead, but Ivo can't be cast in it.
+    const pick = pickNext(
+      state({
+        last: { storylineId: LAST, weight: 'heavy', personIds: [IVO], repairedPersonId: null },
+        mainCast: [hurtIvo],
+        deck: [story('heavy-with-an-ex', { weight: 'heavy', kinds: ['ex'] })],
+      })
+    );
+    expect(pick).toMatchObject({ templateId: 'heavy-with-an-ex', focusPersonId: null });
+    expect(pick?.avoidPersonIds).toEqual([IVO]);
+  });
+
+  it('repairs after a crisis only with something lighter', () => {
+    const last = {
+      storylineId: LAST,
+      weight: 'heavy' as const,
+      personIds: [IVO],
+      repairedPersonId: null,
+    };
+    const heavyOnly = pickNext(
+      state({
+        last,
+        mainCast: [hurtIvo],
+        deck: [
+          story('heavy-ex', { weight: 'heavy', kinds: ['ex'] }),
+          story('unknown-ex', { kinds: ['ex'] }),
+          story('light-other', { weight: 'light' }),
+        ],
+      })
+    );
+    expect(heavyOnly).toMatchObject({ templateId: 'light-other', reason: 'relief' });
+
+    const withLight = pickNext(
+      state({
+        last,
+        mainCast: [hurtIvo],
+        deck: [
+          story('heavy-ex', { weight: 'heavy', kinds: ['ex'] }),
+          story('twist-ex', { weight: 'twist', kinds: ['ex'] }),
+        ],
+      })
+    );
+    expect(withLight).toMatchObject({
+      templateId: 'twist-ex',
+      reason: 'repair',
+      focusPersonId: IVO,
+    });
+    expect(withLight?.avoidPersonIds).toEqual([]);
+  });
+
+  it('keeps the people of a crisis out of an unknown story after it', () => {
+    const pick = pickNext(
+      state({
+        last: {
+          storylineId: LAST,
+          weight: 'heavy',
+          personIds: [IVO, NESSA],
+          repairedPersonId: null,
+        },
+        deck: [story('unknown')],
+      })
+    );
+    expect(pick?.avoidPersonIds).toEqual([IVO, NESSA]);
+  });
+
+  it('falls back on a thin deck: unknown weights, one story, or none', () => {
+    expect(pickNext(state({ deck: [] }))).toBeNull();
+    expect(pickNext(state({ deck: [story('only')] }))).toMatchObject({
+      templateId: 'only',
+      reason: 'deck',
+    });
+    // A light story after a light one, when it's all there is.
+    expect(
+      pickNext(
+        state({
+          last: { storylineId: LAST, weight: 'light', personIds: [], repairedPersonId: null },
+          deck: [story('light', { weight: 'light' })],
+        })
+      )
+    ).toMatchObject({ templateId: 'light', reason: 'deck' });
+  });
+
+  it('says fit when the main cast fits and nothing else decided it', () => {
+    const pick = pickNext(
+      state({ mainCast: [fineNessa], deck: [story('a'), story('b', { kinds: ['best_friend'] })] })
+    );
+    expect(pick).toMatchObject({ templateId: 'b', reason: 'fit' });
+  });
+
+  it('keeps the deck order otherwise', () => {
+    expect(
+      rankDeck(state({ deck: [story('a'), story('b'), story('c')] })).map((p) => p.templateId)
+    ).toEqual(['a', 'b', 'c']);
+  });
+});
+
+describe('reasonCode', () => {
+  it('is the reason, with the person for a repair: ids only', () => {
+    expect(
+      reasonCode({ templateId: 't', reason: 'repair', focusPersonId: IVO, avoidPersonIds: [] })
+    ).toBe(`repair:${IVO}`);
+    expect(
+      reasonCode({ templateId: 't', reason: 'relief', focusPersonId: null, avoidPersonIds: [] })
+    ).toBe('relief');
+  });
+});
+
+describe('cleanTeaser', () => {
+  it('keeps one short lowercase line', () => {
+    expect(cleanTeaser('  Ivo hasn’t forgotten\nthe wedding.  ', [])).toBe(
+      'ivo hasn’t forgotten the wedding.'
+    );
+  });
+
+  it("drops a line that names someone the player hasn't met", () => {
+    expect(cleanTeaser('ivo and jayden are back.', ['Jayden'])).toBeNull();
+    expect(cleanTeaser("jayden's hoodie is back.", ['Jayden Cole'])).toBeNull();
+  });
+
+  it('allows a word that is also what someone is', () => {
+    expect(cleanTeaser('your mom found out.', ['Mom'])).toBe('your mom found out.');
+  });
+
+  it('drops an empty or overlong line', () => {
+    expect(cleanTeaser('   ', [])).toBeNull();
+    expect(cleanTeaser(null, [])).toBeNull();
+    expect(cleanTeaser('a'.repeat(TEASER_MAX_CHARS + 1), [])).toBeNull();
+  });
+});
+
+describe('chooseTeaser', () => {
+  const content = {
+    hook: 'your ex soft-launched someone new. you know that hoodie.',
+    cast: [{ name: 'Jayden' }, { name: 'Priya' }],
+  } as unknown as StoryTemplate;
+
+  it("prefers the recast's line, then the story's own, then the hook", () => {
+    expect(
+      chooseTeaser({ recastTeaser: 'ivo is back.', templateTeaser: 'b', content, metNames: [] })
+    ).toBe('ivo is back.');
+    expect(chooseTeaser({ recastTeaser: null, templateTeaser: 'b.', content, metNames: [] })).toBe(
+      'b.'
+    );
+    expect(chooseTeaser({ recastTeaser: null, templateTeaser: null, content, metNames: [] })).toBe(
+      content.hook
+    );
+  });
+
+  it('skips a hook that names someone unmet, and never says nothing', () => {
+    const naming = { ...content, hook: 'jayden soft-launched someone new.' } as StoryTemplate;
+    expect(
+      chooseTeaser({ recastTeaser: null, templateTeaser: null, content: naming, metNames: [] })
+    ).toBe(GENERIC_TEASER);
+    // Met (recast as them, or the other player of a story for two): fine.
+    expect(
+      chooseTeaser({
+        recastTeaser: null,
+        templateTeaser: null,
+        content: naming,
+        metNames: ['Jayden'],
+      })
+    ).toBe('jayden soft-launched someone new.');
+  });
+});
+
+describe('seed cards', () => {
+  it('gives every seed a weight and a teaser that passes, naming nobody in it', () => {
+    for (const [slug, story] of Object.entries(SEED_STORIES)) {
+      const card = SEED_CARDS[slug];
+      expect(card, slug).toBeDefined();
+      expect(
+        cleanTeaser(
+          card.teaser,
+          story.cast.map((m) => m.name)
+        ),
+        slug
+      ).toBe(card.teaser);
+    }
+  });
+});
