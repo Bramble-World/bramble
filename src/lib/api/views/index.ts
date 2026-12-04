@@ -125,6 +125,7 @@ export function standingView(standing: StandingOnScreen): PersonStandingView {
     cells: standing.cells,
     line: standing.line,
     remembers: standing.remembers,
+    moved: standing.moved,
   };
 }
 
@@ -137,8 +138,9 @@ export function rememberedView(remembered: Remembered): RememberedView {
     },
     memory: remembered.memory,
     turnId: remembered.turnId,
+    moved: remembered.moved,
   };
-  // No delta and no direction: the note is that they'll remember, not by how much.
+  // A direction, never a delta: the note is which way, not by how much.
 }
 
 export function arcView(

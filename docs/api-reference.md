@@ -722,14 +722,15 @@ How a person sees the reader (life state), on `cast` entries of
 `GET /api/v1/storylines/{id}` and on `GET /api/v1/people/{id}`'s `person`:
 
 ```json
-"standing": { "cells": 6, "line": "still a bit hurt about the party", "remembers": "you covered for her with her mom" }
+"standing": { "cells": 6, "line": "still a bit hurt about the party", "remembers": "you covered for her with her mom", "moved": "further" }
 ```
 
-| Field       | What it is                                                                                                                                       |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `cells`     | 0–10: the bar, closeness only. Before any choice has moved them, where their relationship in this story starts (an ex lower than a best friend). |
-| `line`      | Where they stand, in a few plain words. **Null** until a choice has written one: show the relationship (`relationshipType`) instead.             |
-| `remembers` | The one thing they'd bring up about the reader. Null until there is one.                                                                         |
+| Field       | What it is                                                                                                                                                         |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `cells`     | 0–10: the bar, closeness only. Before any choice has moved them, where their relationship in this story starts (an ex lower than a best friend).                   |
+| `line`      | Where they stand, in a few plain words. **Null** until a choice has written one: show the relationship (`relationshipType`) instead.                               |
+| `remembers` | The one thing they'd bring up about the reader. Null until there is one.                                                                                           |
+| `moved`     | Which way the bar last moved: `closer`, `further`, or **null** before any change in this story, or when the latest change left closeness alone. Never by how much. |
 
 - **Only people met in the reader's current story** (their most recently active
   session, `current` in `GET /world`), never the reader. Absent for anyone
@@ -962,7 +963,8 @@ is a budget, not a promise.
   {
     "person": { "id": "uuid", "name": "Maya", "isSelf": false },
     "memory": "you told her the truth",
-    "turnId": "uuid"
+    "turnId": "uuid",
+    "moved": "closer"
   }
 ]
 ```
@@ -977,6 +979,8 @@ is a budget, not a promise.
   at most once: if two settle in the same window (a late settle), only one is
   told. A re-read usually gives the same entry, but can differ once more people
   have been met.
+- `moved` is which way that choice moved how close they are (`closer`,
+  `further`), or null when it didn't (a new memory alone). Never by how much.
 - `person` is always someone met in this story, never the reader. `memory` is
   null when the decision gave them no new memory. A memory naming someone the
   reader hasn't met yet counts as none: it isn't shown, and alone it doesn't
@@ -1494,7 +1498,7 @@ Not oversights. Each is a field a client might expect and must not get.
 | `voiceProfile` / `sampleTurns`                               | Model-authored imitation of a real person's messages, learned from the conversation. (A surface's notification `text` is returned: it is a line of the story, like the narrative, not a sample of how someone writes.)         |
 | `want` / `avoids`                                            | The authoring levers behind each character                                                                                                                                                                                     |
 | `clerkId`, `userId`, `sourceContactRef`, `appAttestKeyId`    | Identity and contact join keys                                                                                                                                                                                                 |
-| `closeness`, `trust`, `tension`, a person's facts            | Life state's hidden scales and what a person knows about the reader. The screen gets closeness only, as a 10-cell bar (`standing.cells`), and never the facts                                                                  |
+| `closeness`, `trust`, `tension`, a person's facts            | Life state's hidden scales and what a person knows about the reader. The screen gets closeness only, as a 10-cell bar (`standing.cells`) and which way it moved (`moved`), and never the facts                                 |
 | `durationMinutes`, `coverImageUrl`, any progress denominator | No honest backing — a story's length is a soft budget the model may overrun, so "3 of 20" is both a lie and a spoiler                                                                                                          |
 
 A unit test stringifies every view and asserts none of these appear, so adding a

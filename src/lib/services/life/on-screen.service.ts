@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, inArray, lte, or } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, lte, or } from 'drizzle-orm';
 import { db } from '@/index';
 import { env } from '@/env';
 import {
@@ -17,6 +17,7 @@ import * as timelineReader from '../timeline/timeline.reader';
 import { lifeStateCovers, type LifeStateRollout } from './life.service';
 import { failureCode, unmetNames, withoutUnmet } from '@/lib/life/shown';
 import {
+  movedBy,
   pickRemembered,
   standingOnScreen,
   type Remembered,
@@ -155,7 +156,7 @@ async function currentStandings(
   if (shown.length === 0) return new Map();
   const personIds = shown.map((c) => c.personId);
 
-  const [rows, relationships] = await Promise.all([
+  const [rows, relationships, latest] = await Promise.all([
     db
       .select({
         personId: personStandings.personId,
@@ -168,6 +169,25 @@ async function currentStandings(
         and(eq(personStandings.userId, user.id), inArray(personStandings.personId, personIds))
       ),
     relationshipsInStory(user.id, current.storylineId, everyone),
+    // The latest change per person in this story: which way the bar last moved.
+    db
+      .selectDistinctOn([personStandingChanges.personId], {
+        personId: personStandingChanges.personId,
+        closenessDelta: personStandingChanges.closenessDelta,
+      })
+      .from(personStandingChanges)
+      .where(
+        and(
+          eq(personStandingChanges.userId, user.id),
+          eq(personStandingChanges.storylineId, current.storylineId),
+          inArray(personStandingChanges.personId, personIds)
+        )
+      )
+      .orderBy(
+        personStandingChanges.personId,
+        desc(personStandingChanges.createdAt),
+        desc(personStandingChanges.id)
+      ),
   ]);
   const unmet = unmetNames(everyone, met);
   return new Map(
@@ -175,6 +195,7 @@ async function currentStandings(
       c.personId,
       standingOnScreen({
         recorded: rows.find((r) => r.personId === c.personId) ?? null,
+        lastDelta: latest.find((r) => r.personId === c.personId)?.closenessDelta ?? null,
         relationshipType: relationships.get(c.personId) ?? null,
         unmet,
       }),
@@ -304,6 +325,7 @@ async function readRemembered(
       person: { id: person.personId, name: person.name, isSelf: false },
       memory: picked.memory,
       turnId: picked.turnId,
+      moved: movedBy(picked.closenessDelta),
     },
   ];
 }

@@ -118,6 +118,11 @@ export type PersonStandingView = {
   line: string | null;
   /** The one thing they'd bring up about the reader. Null until there is one. */
   remembers: string | null;
+  /**
+   * Which way closeness last moved: the latest recorded change for them in
+   * this story. Null before any change, or when that change left closeness alone.
+   */
+  moved: 'closer' | 'further' | null;
 };
 
 /** A person in a storyline's cast: who they are, and how they see the reader. */
@@ -138,6 +143,8 @@ export type RememberedView = {
   memory: string | null;
   /** The answered turn whose choice they'll remember (in `history`). */
   turnId: string;
+  /** Which way that choice moved how close they are, or null when it didn't. */
+  moved: 'closer' | 'further' | null;
 };
 
 export type StorylineDetailView = {

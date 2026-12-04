@@ -27,7 +27,20 @@ export type StandingOnScreen = {
   line: string | null;
   /** The one thing they'd bring up. Null until there is one. */
   remembers: string | null;
+  /** Which way closeness last moved, from the latest change in this story. Null before any, or when it didn't. */
+  moved: Moved;
 };
+
+/** Which way a change moved closeness: never by how much. */
+export type Moved = 'closer' | 'further' | null;
+
+/** A closeness delta's direction; null for none (or no change at all). */
+export function movedBy(closenessDelta: number | null): Moved {
+  if (closenessDelta === null || !Number.isFinite(closenessDelta) || closenessDelta === 0) {
+    return null;
+  }
+  return closenessDelta > 0 ? 'closer' : 'further';
+}
 
 /** Closeness as cells: whole, 0 to `STANDING_CELLS`. */
 export function cellsFor(closeness: number): number {
@@ -43,6 +56,8 @@ export function cellsFor(closeness: number): number {
  */
 export function standingOnScreen(input: {
   recorded: { closeness: number; line: string | null; memory: string | null } | null;
+  /** The closeness delta of the latest recorded change in this story, or null when there is none. */
+  lastDelta: number | null;
   relationshipType: string | null;
   unmet: readonly string[];
 }): StandingOnScreen {
@@ -51,13 +66,19 @@ export function standingOnScreen(input: {
       cells: cellsFor(baselineFor(input.relationshipType).closeness),
       line: null,
       remembers: null,
+      moved: movedBy(input.lastDelta),
     };
   }
   const words = withoutUnmet(
     { line: input.recorded.line, memory: input.recorded.memory, facts: [] },
     input.unmet
   );
-  return { cells: cellsFor(input.recorded.closeness), line: words.line, remembers: words.memory };
+  return {
+    cells: cellsFor(input.recorded.closeness),
+    line: words.line,
+    remembers: words.memory,
+    moved: movedBy(input.lastDelta),
+  };
 }
 
 /** A recorded change to a standing, as "will remember that" reads it. */
@@ -102,4 +123,6 @@ export type Remembered = {
   memory: string | null;
   /** The answered turn whose choice it was. */
   turnId: string;
+  /** Which way that choice moved closeness, or null when it didn't. */
+  moved: Moved;
 };

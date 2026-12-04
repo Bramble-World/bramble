@@ -422,11 +422,17 @@ describe('nothing internal escapes any view', () => {
   });
 });
 
-const standing = { cells: 7, line: 'warming to you again', remembers: 'you came to the party' };
+const standing = {
+  cells: 7,
+  line: 'warming to you again',
+  remembers: 'you came to the party',
+  moved: 'closer' as const,
+};
 const remembered = {
   person: { id: 'p1', name: 'Maya', isSelf: false },
   memory: 'you told her the truth',
   turnId: 't0',
+  moved: 'further' as const,
 };
 
 describe('standing on screen', () => {

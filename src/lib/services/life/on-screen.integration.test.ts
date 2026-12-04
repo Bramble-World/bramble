@@ -287,12 +287,14 @@ describe('standing on the current story’s cast', () => {
       cells: cellsFor(baselineFor('your ex').closeness),
       line: null,
       remembers: null,
+      moved: null,
     });
     // Nothing recorded about what Jordan is: the neutral start.
     expect(named(cast, 'Jordan')!.standing).toEqual({
       cells: cellsFor(baselineFor(null).closeness),
       line: null,
       remembers: null,
+      moved: null,
     });
     // The reader has no standing, and Michael isn't met.
     expect(named(cast, 'Blossom')!.standing).toBeUndefined();
@@ -319,6 +321,7 @@ describe('standing on the current story’s cast', () => {
       cells: 7,
       line: 'warming to you again',
       remembers: 'you came to the party',
+      moved: null,
     });
     // Facts and the scales behind the bar never leave the server.
     expect(raw).not.toContain('you still want the house');
@@ -337,7 +340,12 @@ describe('standing on the current story’s cast', () => {
     });
 
     const { raw, cast } = await castOf(story.admin);
-    expect(named(cast, 'Maya')!.standing).toEqual({ cells: 2, line: null, remembers: null });
+    expect(named(cast, 'Maya')!.standing).toEqual({
+      cells: 2,
+      line: null,
+      remembers: null,
+      moved: null,
+    });
     expect(raw.toLowerCase()).not.toContain('michael');
   });
 
@@ -383,6 +391,59 @@ describe('standing on the current story’s cast', () => {
   });
 });
 
+describe('which way the bar last moved', () => {
+  it('is the latest recorded change’s closeness, in this story, on the cast and the person', async () => {
+    as(ADMIN);
+    movesFor = story.admin;
+    const session = await sessions.startSession(story.admin.userId, story.admin.storylineId);
+    const one = await playBeat(session.id);
+    moves = { maya: { closeness: 6 }, jordan: { closeness: -3 } };
+    await answer(session.id, one.turn);
+    const two = await playBeat(session.id);
+    await drainAfterWork();
+
+    let { cast } = await castOf(story.admin);
+    expect(named(cast, 'Maya')!.standing).toMatchObject({ moved: 'closer' });
+    expect(named(cast, 'Jordan')!.standing).toMatchObject({ moved: 'further' });
+    expect(
+      JSON.parse((await personOf(story.admin.jordan.personId)).raw).person.standing.moved
+    ).toBe('further');
+
+    // A later change that leaves closeness alone: the bar says nothing moved.
+    moves = { maya: { line: 'thinking it over' } };
+    await answer(session.id, two.turn);
+    await playBeat(session.id);
+    await drainAfterWork();
+    ({ cast } = await castOf(story.admin));
+    expect(named(cast, 'Maya')!.standing).toMatchObject({ moved: null, line: 'thinking it over' });
+    expect(named(cast, 'Jordan')!.standing).toMatchObject({ moved: 'further' });
+  });
+
+  it('ignores changes from another story', async () => {
+    as(ADMIN);
+    await sessions.startSession(story.admin.userId, story.admin.storylineId);
+    await recordStanding(story.admin, story.admin.maya.personId, { closeness: 40 });
+    const other = await storylines.createStoryline(story.admin.userId, {
+      title: 'Before',
+      sourceSurface: 'imessage',
+    });
+    await db.insert(personStandingChanges).values({
+      userId: story.admin.userId,
+      personId: story.admin.maya.personId,
+      storylineId: other.id,
+      source: 'consequence',
+      closenessDelta: 9,
+      trustDelta: 0,
+      tensionDelta: 0,
+      closenessAfter: 40,
+      trustAfter: 50,
+      tensionAfter: 25,
+    });
+    const { cast } = await castOf(story.admin);
+    expect(named(cast, 'Maya')!.standing).toMatchObject({ cells: 4, moved: null });
+  });
+});
+
 describe('standing on a person', () => {
   it('is on someone met in the current story, never on the unmet or the reader', async () => {
     as(ADMIN);
@@ -401,6 +462,7 @@ describe('standing on a person', () => {
       cells: 6,
       line: 'still a bit hurt',
       remembers: null,
+      moved: null,
     });
     const michael = await personOf(story.admin.michael.personId);
     expect(michael.status).toBe(200);
@@ -436,6 +498,7 @@ describe('standing on a person', () => {
       cells: cellsFor(baselineFor('your ex').closeness),
       line: null,
       remembers: null,
+      moved: null,
     });
     expect((await personOf(story.partner.maya.personId)).status).toBe(404);
   });
@@ -474,6 +537,7 @@ describe('remembered on a beat', () => {
         person: { id: story.admin.maya.personId, name: 'Maya', isSelf: false },
         memory: 'you told her the truth',
         turnId: one.turn.id,
+        moved: 'closer',
       },
     ]);
     expect(three.raw).not.toContain('about the key');
@@ -500,6 +564,7 @@ describe('remembered on a beat', () => {
         person: { id: story.admin.maya.personId, name: 'Maya', isSelf: false },
         memory: null,
         turnId: drop.one.turn.id,
+        moved: 'further',
       },
     ]);
   });
@@ -543,6 +608,7 @@ describe('remembered on a beat', () => {
         person: { id: story.admin.maya.personId, name: 'Maya', isSelf: false },
         memory: null,
         turnId: big.one.turn.id,
+        moved: 'further',
       },
     ]);
     expect(big.three.raw.toLowerCase()).not.toContain('michael');

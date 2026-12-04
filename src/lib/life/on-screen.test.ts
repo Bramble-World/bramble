@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   cellsFor,
+  movedBy,
   pickRemembered,
   REMEMBER_CLOSENESS,
   STANDING_CELLS,
@@ -29,25 +30,34 @@ describe('cellsFor', () => {
 
 describe('standingOnScreen', () => {
   it('before any choice: the relationship’s baseline bar, and no words', () => {
-    expect(standingOnScreen({ recorded: null, relationshipType: 'your ex', unmet: [] })).toEqual({
+    expect(
+      standingOnScreen({ recorded: null, lastDelta: null, relationshipType: 'your ex', unmet: [] })
+    ).toEqual({
       cells: cellsFor(baselineFor('ex').closeness),
       line: null,
       remembers: null,
+      moved: null,
     });
     // Nothing recorded about what they are: the neutral start.
-    expect(standingOnScreen({ recorded: null, relationshipType: null, unmet: [] }).cells).toBe(
-      cellsFor(baselineFor(null).closeness)
-    );
+    expect(
+      standingOnScreen({ recorded: null, lastDelta: null, relationshipType: null, unmet: [] }).cells
+    ).toBe(cellsFor(baselineFor(null).closeness));
   });
 
   it('once recorded: closeness as cells, the line and the memory', () => {
     expect(
       standingOnScreen({
         recorded: { closeness: 72, line: 'warming to you again', memory: 'you came to the party' },
+        lastDelta: 4,
         relationshipType: 'your ex',
         unmet: [],
       })
-    ).toEqual({ cells: 7, line: 'warming to you again', remembers: 'you came to the party' });
+    ).toEqual({
+      cells: 7,
+      line: 'warming to you again',
+      remembers: 'you came to the party',
+      moved: 'closer',
+    });
   });
 
   it('drops words naming someone not yet met, keeping the bar', () => {
@@ -58,10 +68,31 @@ describe('standingOnScreen', () => {
           line: 'hurt you chose Jordan',
           memory: 'you lied for her',
         },
+        lastDelta: -3,
         relationshipType: null,
         unmet: ['Jordan'],
       })
-    ).toEqual({ cells: 4, line: null, remembers: 'you lied for her' });
+    ).toEqual({ cells: 4, line: null, remembers: 'you lied for her', moved: 'further' });
+  });
+});
+
+describe('movedBy', () => {
+  it('is which way closeness last moved, or null when it did not', () => {
+    expect(movedBy(3)).toBe('closer');
+    expect(movedBy(-1)).toBe('further');
+    expect(movedBy(0)).toBeNull();
+    expect(movedBy(null)).toBeNull();
+  });
+
+  it('is null on the bar when the latest change left closeness alone', () => {
+    expect(
+      standingOnScreen({
+        recorded: { closeness: 50, line: 'quiet', memory: null },
+        lastDelta: 0,
+        relationshipType: null,
+        unmet: [],
+      }).moved
+    ).toBeNull();
   });
 });
 
