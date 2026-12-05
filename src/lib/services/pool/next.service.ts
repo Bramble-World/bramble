@@ -558,11 +558,18 @@ export async function nextStoryAndStatus(
  * Idempotent per ended session: the new session is remembered, and asking
  * again returns it, so a retried request or a second tap starts one story.
  * Free — the first beat is an ordinary `/turn`.
+ *
+ * `clientShowsEpisodes`: whether the app asking can show an episode break
+ * (`clientShowsEpisodes(request)`, iOS build 49 and later). Every start today
+ * comes from `POST /sessions/{id}/next` (the card's "begin now", the
+ * countdown's autoplay, "later" from the next story's page, and a recast that
+ * is ready by then), which passes it. A caller with no request (a sweep or a
+ * worker) leaves it out, and the story isn't told in episodes.
  */
 export async function startNextStory(
   userId: string,
   sessionId: string,
-  { how }: { how: NextStoryHow }
+  { how, clientShowsEpisodes = false }: { how: NextStoryHow; clientShowsEpisodes?: boolean }
 ): Promise<{ sessionId: string }> {
   const session = await sessions.getSession(userId, sessionId);
   if (!session.endedAt) throw new ConflictError('This story has not ended');
@@ -618,9 +625,10 @@ export async function startNextStory(
       (template.origin === 'chatgpt' && (await recastsFor(userId))
         ? matchByName(template.content.cast, await matchablePeople(tx, userId))
         : undefined);
-    // Told in episodes if `EPISODES` covers the reader now; kept on the
-    // playthrough, so the switch never changes it mid-way (story-phase.ts).
-    const episodic = startsEpisodic(template.origin, isAdmin);
+    // Told in episodes if `EPISODES` covers the reader now and their app can
+    // show the break; kept on the playthrough, so neither the switch nor a
+    // different app later changes it mid-way (story-phase.ts).
+    const episodic = startsEpisodic(template.origin, isAdmin, { clientShowsEpisodes });
     const copied = await copyTemplate(
       tx,
       userId,

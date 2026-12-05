@@ -84,7 +84,9 @@ one error whose remedy the reader performs themselves.
 
 **What an iPhone build can show is read from the header too**: a story pause
 needs build 40 (`MIN_IOS_BUILD_FOR_PAUSES`, "Replies later"), and phone apps
-(DMs) build 49 (`MIN_IOS_BUILD_FOR_PHONE_APPS`, "The phone"). Below those, or
+(DMs) build 49 (`MIN_IOS_BUILD_FOR_PHONE_APPS`, "The phone"), and a story told
+in episodes build 49 (`MIN_IOS_BUILD_FOR_EPISODES`, "Stories in episodes",
+read from the request that starts the story). Below those, or
 without the header, the feature is simply never given; nothing is refused.
 
 ### The player's time zone
@@ -1154,7 +1156,9 @@ is a budget, not a promise.
 #### Stories in episodes
 
 A pool or ChatGPT story **started** while episodes are on for the reader (the
-server's `EPISODES` switch: admins first) is a season of **four episodes of
+server's `EPISODES` switch: admins first), from an iPhone build that shows the
+break (build 49 and later, `MIN_IOS_BUILD_FOR_EPISODES`, read from the
+`POST /sessions/{id}/next` that starts it), is a season of **four episodes of
 about five beats**. Each episode ends when its moment lands, in its beats 4–6,
 on a hook; the fourth ends the story with its real ending, so the story is still
 about 20 beats (16–24). Stories already going keep their length, as do stories
@@ -1189,8 +1193,10 @@ together), and null everywhere else. Going on is the usual `POST .../turn`, with
 for "next episode" (analytics only; no body is the same as `tap`). The next
 episode's first beat costs a point like any beat (it isn't free, unlike a next
 story's), so at 0 it's a `429 RATE_LIMITED` and the session stays at the break.
-Clients that don't know episodes just ask for the next beat, and play on with
-no break.
+Clients that don't know episodes are never started on one (the build gate
+above); a story already in episodes stays so whatever app plays it next, and
+such an app just asks for the next beat and plays on with no break. A story
+started without a request (none today) is never told in episodes.
 
 **`surfaces`** is what the beat is _shown on_: texts on the lock screen, an
 email on the laptop, a boarding pass by the passport. Always present; `[]` for a
