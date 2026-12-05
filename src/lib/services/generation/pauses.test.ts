@@ -10,6 +10,7 @@ const {
   pausedConversationOf,
   pausesAllowed,
   pausesArm,
+  pausesArmProperty,
   replyDueAt,
   usualHourOf,
   PAUSE_MIN_BEATS,
@@ -48,6 +49,12 @@ describe('who gets pauses', () => {
   it('admins only, by default', () => {
     expect(inPauses('a', true, 'admins')).toBe(true);
     expect(inPauses('a', false, 'admins')).toBe(false);
+  });
+
+  it('everyone when on, outside any test arm', async () => {
+    const players = Array.from({ length: 200 }, (_, i) => `user-${i}`);
+    expect(players.every((id) => inPauses(id, false, 'on'))).toBe(true);
+    expect(await pausesArmProperty('user-1', 'on')).toEqual({});
   });
 
   it('nobody when off, not even admins', () => {
