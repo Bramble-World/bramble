@@ -220,6 +220,16 @@ export const env = createEnv({
      */
     RECAST: z.enum(['admins', 'on', 'off']).default('admins'),
     /**
+     * Who has a same-name person with a compatible relationship treated as
+     * one person (src/lib/services/life/merge-people.service.ts): a new story's
+     * role is given the player's own person rather than a new one, and the
+     * one-off merge-duplicate-people script merges the duplicates made before.
+     * `admins` (the default), `on` (everyone) or `off`, the kill switch: off,
+     * stories are copied exactly as before and the script merges nobody.
+     * Needs `LIFE_STATE` to cover the player too.
+     */
+    MERGE_PEOPLE: z.enum(['admins', 'on', 'off']).default('admins'),
+    /**
      * Who gets their next story picked by the storyteller
      * (src/lib/services/life/storyteller.service.ts): a repair arc for someone
      * hurt, relief after a heavy story, a twist after a light one, and a
@@ -332,6 +342,7 @@ export const env = createEnv({
     PAUSES_ROLLOUT: process.env.PAUSES_ROLLOUT,
     LIFE_STATE: process.env.LIFE_STATE,
     RECAST: process.env.RECAST,
+    MERGE_PEOPLE: process.env.MERGE_PEOPLE,
     STORYTELLER: process.env.STORYTELLER,
     SETTLE_ALONGSIDE: process.env.SETTLE_ALONGSIDE,
     STANDING_ON_SCREEN: process.env.STANDING_ON_SCREEN,
