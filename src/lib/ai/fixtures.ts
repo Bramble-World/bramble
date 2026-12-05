@@ -1,7 +1,7 @@
 import { duetCheckPrompt, duetWritePrompt } from './prompts/duet.prompt';
 import { DUET_PREMISES } from '@/lib/duets/seeds';
 import { FakeGenerator } from './generator.fake';
-import { episodeTurnPrompt, turnPrompt, type TurnVars } from './prompts/turn.prompt';
+import { allTurnParts, turnPrompt, turnPromptFor, type TurnVars } from './prompts/turn.prompt';
 import {
   consequencePrompt,
   duetConsequencePrompt,
@@ -25,6 +25,7 @@ import { cardPrompt } from './prompts/card.prompt';
 import { relationshipKind } from '@/lib/life/standing';
 import { MAX_LINK_SITUATIONS, situationsPrompt } from './prompts/situations.prompt';
 import { SEED_STORIES } from '@/lib/pool/seeds';
+import { SURFACE_GROUPS, type SurfaceGroupName, type SurfaceKind } from '@/lib/surfaces';
 
 /**
  * Canned output for every prompt, so the loop runs with no key and no spend.
@@ -41,17 +42,44 @@ import { SEED_STORIES } from '@/lib/pool/seeds';
  */
 export function registerFixtures(fake: FakeGenerator): void {
   fake.register(turnPrompt, turnFixture);
-  // A story told in episodes: ends each episode as soon as it may, on a hook,
-  // so a test reaches a break in the fewest beats the window allows.
-  fake.register(episodeTurnPrompt, (args) => {
-    const plan = args.vars.episode;
+  // Every other writer (turnPromptFor): the same beat, with each part's own.
+  // In episodes: ends each episode as soon as it may, on a hook, so a test
+  // reaches a break in the fewest beats the window allows. With an email and
+  // a boarding pass on offer (MORE_SURFACES): the beats that aren't texts
+  // arrive on the laptop or by the passport in turn, so both paths are played.
+  for (const parts of allTurnParts()) {
+    const writer = turnPromptFor(parts);
+    if (writer === turnPrompt) continue;
+    // Each group offered has its own fixture (a new group adds its entry).
+    const groups = SURFACE_GROUPS.filter((g) => g.kinds.some((k) => parts.kinds.includes(k)));
+    fake.register(writer, (args) => ({
+      // One group today; a second composes onto the first's beat.
+      ...groups.reduce(
+        (beat, group) => GROUP_FIXTURES[group.name](args, beat as ReturnType<typeof turnFixture>),
+        turnFixture(args) as ReturnType<(typeof GROUP_FIXTURES)[SurfaceGroupName]>
+      ),
+      ...(parts.episode ? episodeFixture(args) : {}),
+    }));
+  }
+
+  const GROUP_FIXTURES: Record<
+    SurfaceGroupName,
+    (
+      args: { vars: TurnVars; seed: number },
+      beat: ReturnType<typeof turnFixture>
+    ) => Omit<ReturnType<typeof turnFixture>, 'surfaceKind'> & { surfaceKind: SurfaceKind }
+  > = {
+    more_surfaces: (args, beat) => moreSurfacesFixture(args, beat),
+  };
+
+  function episodeFixture({ vars }: { vars: TurnVars }) {
+    const plan = vars.episode;
     const endsEpisode = plan !== undefined && !plan.last && plan.phase !== 'open';
     return {
-      ...turnFixture(args),
       endsEpisode,
       episodeHook: endsEpisode ? 'Nobody has said who was in the car.' : null,
     };
-  });
+  }
 
   function turnFixture({ vars, seed }: { vars: TurnVars; seed: number }) {
     const others = vars.storyline.characters.filter((c) => !c.isSelf);
@@ -110,6 +138,58 @@ export function registerFixtures(fake: FakeGenerator): void {
           : { label: 'Say the easy thing', description: null, reply: null },
         { label: 'Say nothing yet', description: 'Let the silence do the work.', reply: null },
       ].slice(0, isEnding ? 0 : 2 + (seed % 2)),
+    };
+  }
+
+  function moreSurfacesFixture(
+    args: { vars: TurnVars; seed: number },
+    usual: ReturnType<typeof turnFixture>
+  ) {
+    const none = {
+      emailFromCharacterId: null,
+      emailFrom: null,
+      emailTimeLabel: null,
+      emailSubject: null,
+      emailBody: null,
+      tripFromCode: null,
+      tripFromCity: null,
+      tripToCode: null,
+      tripToCity: null,
+      tripDateLabel: null,
+      tripBoardsLabel: null,
+      tripGate: null,
+      tripSeat: null,
+      tripFlight: null,
+      tripWhenLabel: null,
+    };
+    if (usual.surfaceKind !== 'none') return { ...usual, ...none };
+    if (args.seed % 4 < 2) {
+      return {
+        ...usual,
+        ...none,
+        headline: 'An email just landed.',
+        surfaceKind: 'email' as const,
+        emailFrom: 'housing office',
+        emailTimeLabel: '9:12 am',
+        emailSubject: 'your room for next term',
+        emailBody: 'hi, we need your answer about next term by friday. reply to keep your room.',
+      };
+    }
+    return {
+      ...usual,
+      ...none,
+      headline: 'Your flight is booked.',
+      surfaceKind: 'boarding_pass' as const,
+      tripFromCode: 'JFK',
+      tripFromCity: 'new york',
+      tripToCode: 'LIS',
+      tripToCity: 'lisbon',
+      tripDateLabel: 'FRI 10/03',
+      tripBoardsLabel: '9:40 PM',
+      tripGate: 'B12',
+      tripSeat: '14A',
+      tripFlight: 'BR 214',
+      tripWhenLabel: 'six days from now',
     };
   }
 

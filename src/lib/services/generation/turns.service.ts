@@ -2,15 +2,8 @@ import { db } from '@/index';
 import { env } from '@/env';
 import { NotFoundError, ReplyPendingError, ValidationError } from '@/lib/utils/errors';
 import { Generator, getGenerator } from '@/lib/ai';
-import {
-  episodeTurnPrompt,
-  turnIsUsable,
-  turnPrompt,
-  type EpisodeTurnOutput,
-  type TurnOutput,
-  type TurnVars,
-} from '@/lib/ai/prompts/turn.prompt';
-import type { PromptSpec } from '@/lib/ai/prompt';
+import { turnIsUsable, turnPromptFor, type TurnOutput } from '@/lib/ai/prompts/turn.prompt';
+import { receivableSurfaceKinds } from '@/lib/surfaces/receivable';
 import {
   beatEndsEpisode,
   beatsToEnding,
@@ -56,7 +49,13 @@ import {
 } from '@/lib/utils/errors';
 import { failureFields } from '@/lib/ai/failure';
 import { TURN_DEADLINE_MS, withDeadline } from '@/lib/ai/deadline';
-import { surfaceHistoryLine, surfacesFromModel } from '@/lib/surfaces';
+import {
+  BOARDING_PASS_TYPE,
+  EMAIL_TYPE,
+  surfaceHistoryLine,
+  surfacesFromModel,
+  type SurfaceKind,
+} from '@/lib/surfaces';
 import { beatDraft, isEmptyDraft, type BeatDraft } from './beat-draft';
 import { idResolver } from '@/lib/ai/prompts/short-ids';
 import { pauseFactsFor, pausesAllowed, pausesArmProperty } from './pauses';
@@ -88,6 +87,14 @@ export type GenerationDeps = {
    * builds all leave it unset.
    */
   pauses?: boolean;
+  /**
+   * True only for a client that can show an email and a boarding pass
+   * (`clientShowsMoreSurfaces`). With `MORE_SURFACES` covering the player, and
+   * outside the first story and the next story's free first beat (which the
+   * app lands on the phone), the beat may be either. Absent, it never is: the
+   * reply sweep and every other caller leave it unset.
+   */
+  moreSurfaces?: boolean;
   /**
    * When the player started waiting for this beat (`advanceSession` sets it),
    * so `beat_played` can say how long the wait was, not just the writing.
@@ -127,9 +134,6 @@ export type GenerationDeps = {
    */
   episodeStart?: 'countdown' | 'tap';
 };
-
-/** A beat's output, with the episode fields when it was written in episodes. */
-type BeatOutput = TurnOutput & Partial<Pick<EpisodeTurnOutput, 'endsEpisode' | 'episodeHook'>>;
 
 /**
  * `advanceSession`'s own: where the newest choice's consequences are settled
@@ -291,8 +295,25 @@ export async function generateTurn(
   // ending too early, choices on an ending, no ending past the cap). A failed
   // generation costs the reader nothing, so the retry is ours to pay.
   const options = { signal: deps.signal, cacheKey: `turn:${sessionId}` };
-  // Its own prompt in episodes, so a story without them is sent exactly what it was.
-  const prompt: PromptSpec<TurnVars, BeatOutput> = episode ? episodeTurnPrompt : turnPrompt;
+  // Which surfaces this reader's app may be written, and so which writer: the
+  // usual one, or one that also offers an email and a boarding pass.
+  const surfaceKinds = receivableSurfaceKinds({
+    isAdmin,
+    moreSurfaces: deps.moreSurfaces,
+    firstStory: storyline.storyline.openingId !== null || guestBeat !== null,
+    // The next story's free first beat lands on the phone in the app's
+    // transition ("pick up your phone"), so it is never the laptop's.
+    nextStoryOpening: free,
+  });
+  // One writer built from what applies: the base, the episode rules when the
+  // story is told in episodes, and those surfaces. Neither, and it is exactly
+  // the usual writer; episodes alone, exactly the episodes writer.
+  const spec = turnPromptFor({ episode: episode !== null, kinds: surfaceKinds });
+  // Who a surface may come from. A crossing partner can text before this side
+  // has met them, as the crossing's own texts; an email only ever comes from
+  // someone met on the page.
+  const castFor = (kind: SurfaceKind | null | undefined) =>
+    kind === EMAIL_TYPE ? visible.characters : cast.characters;
   // The model names senders by the short handle it was shown (short-ids.ts).
   const sender = idResolver(cast.characters.map((c) => c.id));
   let sent = '';
@@ -303,11 +324,11 @@ export async function generateTurn(
       deps.onRestart?.();
     }
     const onDraft = deps.onDraft;
-    if (!onDraft) return generator.run(prompt, vars, options);
-    return generator.stream(prompt, vars, {
+    if (!onDraft) return generator.run(spec, vars, options);
+    return generator.stream(spec, vars, {
       ...options,
       onPartial: (partial) => {
-        const draft = beatDraft(withSenders(partial, sender), cast.characters);
+        const draft = beatDraft(withSenders(partial, sender), castFor(partial.surfaceKind));
         const key = JSON.stringify(draft);
         if (isEmptyDraft(draft) || key === sent) return;
         sent = key;
@@ -329,11 +350,15 @@ export async function generateTurn(
 
   // Senders are checked against the same cut the model was shown, so a text can
   // only come from someone the reader has already met.
-  const surfaces = surfacesFromModel(withSenders(value, sender), cast.characters);
+  const surfaces = surfacesFromModel(withSenders(value, sender), castFor(value.surfaceKind));
   // Reached them only if the beat really opens with that character's texts;
   // otherwise it waits for the next beat.
+  // An email or a boarding pass carries no texts, whatever else the model left
+  // in the texts' fields.
   const crossingLanded =
     crossing !== null &&
+    value.surfaceKind !== EMAIL_TYPE &&
+    value.surfaceKind !== BOARDING_PASS_TYPE &&
     withSenders(value, sender).notifications.some(
       (n) => n.senderCharacterId === crossing.partner.id
     );
@@ -362,7 +387,14 @@ export async function generateTurn(
         : {}),
       // Ignored unless a pause was allowed: the model is told, but the server decides.
       replyLater:
-        mayPause && !value.isEnding && value.replyLater !== 'none' ? value.replyLater : undefined,
+        mayPause &&
+        !value.isEnding &&
+        value.replyLater !== 'none' &&
+        // A pause waits on the texts just answered: never on an email or a pass.
+        value.surfaceKind !== EMAIL_TYPE &&
+        value.surfaceKind !== BOARDING_PASS_TYPE
+          ? value.replyLater
+          : undefined,
       choices: value.choices.map((choice) => ({
         label: choice.label,
         // The schema says nullable because structured output has no absent; the
@@ -392,6 +424,12 @@ export async function generateTurn(
             // Types only. A surface payload holds notification text and the
             // names of real people, which is exactly what may never leave here.
             surfaces: surfaces.map((surface) => surface.type),
+            // What the beat arrived on, or none: the measure of how much stories
+            // use surfaces, recorded whatever MORE_SURFACES says.
+            surface: (surfaces[0]?.type ?? 'none') as SurfaceKind,
+            // Whether an email and a boarding pass were on offer (MORE_SURFACES,
+            // an app that shows them, not the first story).
+            more_surfaces: surfaceKinds.includes(EMAIL_TYPE),
             beyond_script: beyondScript,
             started_from_event: session.startedFromEventId !== null,
             generation_ms: meta.durationMs,
@@ -1066,13 +1104,19 @@ function withSenders<T extends DeepPartial<TurnOutput> | TurnOutput>(
   output: T,
   sender: (handle: string | null | undefined) => string | undefined
 ): T {
-  if (!output.notifications) return output;
-  return {
-    ...output,
-    notifications: output.notifications.map((n) =>
+  const resolved = { ...output };
+  if (output.notifications) {
+    resolved.notifications = output.notifications.map((n) =>
       n?.senderCharacterId ? { ...n, senderCharacterId: sender(n.senderCharacterId) ?? '' } : n
-    ),
-  };
+    );
+  }
+  // Kept as written when it names no one: an id nobody has, so the email is
+  // dropped rather than read as being from a place.
+  if (output.emailFromCharacterId) {
+    resolved.emailFromCharacterId =
+      sender(output.emailFromCharacterId) ?? output.emailFromCharacterId;
+  }
+  return resolved;
 }
 
 /** Refuses a beat while someone in the story is still to reply (pauses.ts). */

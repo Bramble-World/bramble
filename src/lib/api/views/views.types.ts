@@ -179,13 +179,19 @@ export type ChoiceView = {
  */
 export type BeatDraftView = {
   /**
-   * `imessage_notifications` (texts are coming) or `none` (a plain beat), once
-   * the model has written it; null before. A client can show a plain beat from
-   * its headline, and wait for the first text otherwise.
+   * `imessage_notifications` (texts are coming), `email`, `boarding_pass`, or
+   * `none` (a plain beat), once the model has written it; null before. A
+   * client can show a plain beat from its headline, and wait for the surface
+   * otherwise. An email or a boarding pass is only ever written for an app
+   * that can show it (`MIN_IOS_BUILD_FOR_MORE_SURFACES`).
    */
-  kind: 'imessage_notifications' | 'none' | null;
+  kind: 'imessage_notifications' | 'email' | 'boarding_pass' | 'none' | null;
   headline: string | null;
-  /** Finished texts only, in the order they will be in the finished beat. */
+  /**
+   * Finished surfaces only, in the order they will be in the finished beat:
+   * each text once it's whole, an email or a boarding pass only once every
+   * field of it is written. Never half a surface.
+   */
   surfaces: SurfaceView[];
   /** Null until it's finished. */
   narrative: string | null;
@@ -273,8 +279,42 @@ export type ImessageNotificationsView = {
   notifications: Array<{ sender: PersonView; text: string }>;
 };
 
+/**
+ * An email on the reader's laptop. Generated fiction, like a text. `from` is
+ * the name of someone the reader has met, or a place ("study abroad office"):
+ * never a person they haven't met, so it is a string rather than a `PersonView`.
+ */
+export type EmailView = {
+  type: 'email';
+  from: string;
+  /** e.g. "1:31 am". Null when the moment has no particular time. */
+  timeLabel: string | null;
+  subject: string;
+  body: string;
+};
+
+/** A boarding pass for a trip coming up, by the reader's passport. Names no one. */
+export type BoardingPassView = {
+  type: 'boarding_pass';
+  /** "JFK", "new york" → "LIS", "lisbon". */
+  fromCode: string;
+  fromCity: string;
+  toCode: string;
+  toCity: string;
+  /** As printed: "FRI 10/03". */
+  dateLabel: string;
+  /** As printed: "9:40 PM". */
+  boardsLabel: string;
+  gate: string;
+  seat: string;
+  /** "BR 214". */
+  flight: string;
+  /** How far off the trip is in the story: "six days from now". Null to leave it out. */
+  whenLabel: string | null;
+};
+
 /** Every surface the API serves. Grows one member per surface type. */
-export type SurfaceView = ImessageNotificationsView;
+export type SurfaceView = ImessageNotificationsView | EmailView | BoardingPassView;
 
 /**
  * Where a playthrough is, as three states with one remedy each.

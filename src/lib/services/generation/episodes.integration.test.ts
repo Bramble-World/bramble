@@ -48,6 +48,7 @@ const sessions = await import('../sessions/sessions.service');
 const sessionReader = await import('../sessions/sessions.reader');
 const { instantiateTemplate, startNextStory } = await import('../pool/next.service');
 const { advanceSession, commitChoice } = await import('./turns.service');
+type BeatDraftType = import('./beat-draft').BeatDraft;
 const { TURN_ENERGY_PER_DAY } = await import('../sessions/energy.service');
 
 const CLERK = 'user_episodes_';
@@ -271,6 +272,126 @@ describe('a story told in episodes', () => {
     });
     expect(turn.episode).toBe(1);
     expect(drafts.length).toBeGreaterThan(0);
+  });
+});
+
+/**
+ * One writer built from parts: a story in episodes gets an email and a
+ * boarding pass too, with its hook rules, when MORE_SURFACES covers the player
+ * and the app can show them (`moreSurfaces`, from the build gate).
+ */
+describe('a story in episodes, with more surfaces', () => {
+  const emailBeat = (endsEpisode: boolean) => ({
+    isEnding: false,
+    endsEpisode,
+    headline: 'The housing office wrote back.',
+    surfaceKind: 'email' as const,
+    clockTime: null,
+    dateLabel: null,
+    notifications: [],
+    emailFromCharacterId: null,
+    emailFrom: 'housing office',
+    emailTimeLabel: '9:12 am',
+    emailSubject: 'your room',
+    emailBody: 'we need your answer by friday.',
+    tripFromCode: null,
+    tripFromCity: null,
+    tripToCode: null,
+    tripToCity: null,
+    tripDateLabel: null,
+    tripBoardsLabel: null,
+    tripGate: null,
+    tripSeat: null,
+    tripFlight: null,
+    tripWhenLabel: null,
+    narrative: 'You read it with your coat still on.',
+    episodeHook: endsEpisode ? 'the room was never the real question.' : null,
+    replyLater: 'none' as const,
+    choices: [
+      { label: 'Answer it', description: null, reply: null },
+      { label: 'Leave it', description: null, reply: null },
+    ],
+  });
+
+  beforeEach(async () => {
+    env.MORE_SURFACES = 'on';
+    const { episodeMoreSurfacesTurnPrompt } = await import('@/lib/ai/prompts/turn.prompt');
+    // Ends the episode wherever the window allows, on an email.
+    fake.register(episodeMoreSurfacesTurnPrompt, ({ vars }) =>
+      emailBeat(vars.episode !== undefined && vars.episode.phase !== 'open')
+    );
+  });
+  afterAll(() => {
+    env.MORE_SURFACES = 'admins';
+  });
+
+  it('writes an email in an episode, and ends the episode on it with a hook', async () => {
+    const player = await newUser('email-episode');
+    const sessionId = await poolSession(player, true);
+
+    const first = await play(player, sessionId, { moreSurfaces: true });
+    expect(fake.calls.at(-1)!.promptName).toBe('turn.episode.more_surfaces');
+    expect(fake.calls.at(-1)!.system).toContain('set surfaceKind to email');
+    expect(fake.calls.at(-1)!.prompt).toContain('This is beat 1 of');
+    expect(first).toMatchObject({ episode: 1, endsEpisode: false });
+    expect(first.surfaces).toStrictEqual([
+      {
+        type: 'email',
+        from: 'housing office',
+        timeLabel: '9:12 am',
+        subject: 'your room',
+        body: 'we need your answer by friday.',
+      },
+    ]);
+
+    let last = first;
+    while (!last.endsEpisode) last = await play(player, sessionId, { moreSurfaces: true });
+    expect(last).toMatchObject({
+      episode: 1,
+      endsEpisode: true,
+      episodeHook: 'the room was never the real question.',
+    });
+    expect(last.surfaces.map((x) => x.type)).toStrictEqual(['email']);
+    expect(events('beat_played').at(-1)!.event.properties).toMatchObject({
+      surface: 'email',
+      more_surfaces: true,
+      episode: 1,
+    });
+  });
+
+  it('streams the episodic email whole, never half of it', async () => {
+    const player = await newUser('email-stream');
+    const sessionId = await poolSession(player, true);
+    const drafts: BeatDraftType[] = [];
+
+    const turn = await advanceSession(player, sessionId, {
+      generator: fake,
+      moreSurfaces: true,
+      onDraft: (draft) => drafts.push(draft),
+    });
+
+    expect(drafts.some((d) => d.kind === 'email')).toBe(true);
+    for (const draft of drafts) {
+      if (draft.surfaces.length) expect(draft.surfaces).toStrictEqual(turn.surfaces);
+    }
+    expect(drafts.some((d) => d.surfaces.length > 0)).toBe(true);
+  });
+
+  // The build gate and the switch hold in episodes as everywhere: without
+  // them, an episodic story gets exactly the episodes writer.
+  it.each([
+    ['an app that cannot show them', 'on', false],
+    ['the switch off', 'off', true],
+  ] as const)('is the episodes writer alone with %s', async (_label, rollout, moreSurfaces) => {
+    env.MORE_SURFACES = rollout;
+    const player = await newUser(`gate-${rollout}`);
+    const sessionId = await poolSession(player, true);
+
+    await play(player, sessionId, { moreSurfaces });
+
+    expect(fake.calls.at(-1)!.promptName).toBe('turn.episode');
+    expect(fake.calls.at(-1)!.system).not.toContain('boarding_pass');
+    expect(events('beat_played').at(-1)!.event.properties.more_surfaces).toBe(false);
   });
 });
 

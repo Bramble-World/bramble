@@ -56,6 +56,28 @@ a Mac import). Never which story. Breaking retention or beats per player down by
 `origin` is what tells ChatGPT stories from pool ones. A resumed turn is not a
 beat and fires nothing.
 
+### How much stories use surfaces
+
+`beat_played` also carries `surface`: what the beat arrived on,
+`imessage_notifications`, `email`, `boarding_pass`, or `none` for a plain beat
+(including one whose surface failed its checks and played as text). The type
+only, never a word of it. It is recorded for everyone, whatever `MORE_SURFACES`
+says, so the share of beats that arrive through the phone or the desk can be
+compared before and after the switch. `more_surfaces` says whether an email and
+a boarding pass were on offer for that beat (`MORE_SURFACES` covers the player,
+an iPhone asked, and it isn't the first story).
+
+- **Share of beats with a surface:** `beat_played` where `surface != 'none'`
+  over all `beat_played`, by week. Before `MORE_SURFACES`, nearly all of them
+  were `none`.
+- **The switch's effect:** the same, split by `more_surfaces`, on stories that
+  aren't the first (the first story never has it on). Also `surface` broken down
+  within `more_surfaces = true`, to see whether emails and passes are used or
+  everything is still texts.
+- **Whether it keeps players:** beats per player per week and day-7 return for
+  players whose beats are mostly `more_surfaces = true` against the rest. With
+  the switch at `admins` this is only the team; read it once it is `on`.
+
 ## Stories finished, and how long they ran
 
 Every story ends somewhere around 16–24 beats (`storylines.target_beats`, 20 by
