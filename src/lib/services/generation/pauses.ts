@@ -2,7 +2,9 @@ import { createHash } from 'node:crypto';
 import { and, desc, eq, gte, isNotNull } from 'drizzle-orm';
 import { db } from '@/index';
 import { env } from '@/env';
-import { pushDevices, storylineSessions, storyTurns } from '@/db/schema/tables';
+import { pushDevices, storylineSessions, storyTurns, turnSurfaces } from '@/db/schema/tables';
+import { DM_TYPE } from '@/lib/surfaces/dm.surface';
+import { IMESSAGE_TYPE } from '@/lib/surfaces/imessage.surface';
 import type { Executor } from '../executor';
 import * as sessionReader from '../sessions/sessions.reader';
 import * as userReader from '../users/users.reader';
@@ -21,6 +23,15 @@ import type { StoryPhase } from './story-phase';
  * picks how long (`replyLater`). Until 2026-11-29 the model was only told it
  * *may* pause, and it took fewer than 1 in 100 beats it was offered; if it
  * still writes `none`, the next allowed beat tries again (`PAUSES_RULE`).
+ *
+ * The reply comes in the app the conversation was in (2026-12-04): a beat of
+ * texts pauses on texts, a beat of DMs on DMs, and the reply is written in the
+ * same app from the same person (`pausedConversation`). The paused beat itself
+ * is what remembers it: a DM beat is only ever written for a request from an
+ * app that shows DMs, for a reader `PHONE_APPS` covers, so it records that
+ * decision, made while there was a request. The reply sweep has none, and
+ * trusts it; anything that no longer holds then (the switch, the account) puts
+ * the reply back on texts (`generateTurn`).
  */
 
 /** Which pause rule a beat ran under, on `beat_played` while the test runs: read the test from its start. */
@@ -261,4 +272,56 @@ export async function pausesArmProperty(
 ): Promise<{ pauses_arm?: PausesArm; pauses_rule?: typeof PAUSES_RULE }> {
   if (rollout !== 'test' || (await userReader.isAdmin(userId))) return {};
   return { pauses_arm: pausesArm(userId), pauses_rule: PAUSES_RULE };
+}
+
+// ── The paused conversation ──────────────────────────────────────────────────
+
+/** Which app a paused conversation was in, and so which its reply comes in. */
+export type ReplyChannel = 'texts' | 'dms';
+
+/** Who the reader is waiting on, and in which app. */
+export type PausedConversation = { channel: ReplyChannel; characterId: string };
+
+/**
+ * The conversation a paused beat was: its first surface's app, and the sender
+ * of its newest message (texts are stored newest first; a DM has one sender).
+ * Null for a beat with neither (a plain beat that paused): its reply then
+ * names no app.
+ */
+export function pausedConversationOf(
+  surface: { type: string; payload: unknown } | undefined
+): PausedConversation | null {
+  if (!surface) return null;
+  if (surface.type === DM_TYPE) {
+    const characterId = (surface.payload as { characterId?: unknown }).characterId;
+    return typeof characterId === 'string' ? { channel: 'dms', characterId } : null;
+  }
+  if (surface.type === IMESSAGE_TYPE) {
+    const newest = (surface.payload as { notifications?: Array<{ characterId?: unknown }> })
+      .notifications?.[0]?.characterId;
+    return typeof newest === 'string' ? { channel: 'texts', characterId: newest } : null;
+  }
+  return null;
+}
+
+/**
+ * The conversation the reply owed in this playthrough answers: the newest
+ * beat that paused (`reply_later`), read for its first surface. Null when none
+ * did, or it carried no messages.
+ */
+export async function pausedConversation(
+  tx: Executor,
+  sessionId: string
+): Promise<PausedConversation | null> {
+  const [row] = await tx
+    .select({ type: turnSurfaces.type, payload: turnSurfaces.payload })
+    .from(storyTurns)
+    .innerJoin(
+      turnSurfaces,
+      and(eq(turnSurfaces.turnId, storyTurns.id), eq(turnSurfaces.position, 0))
+    )
+    .where(and(eq(storyTurns.sessionId, sessionId), isNotNull(storyTurns.replyLater)))
+    .orderBy(desc(storyTurns.turnOrder))
+    .limit(1);
+  return pausedConversationOf(row);
 }

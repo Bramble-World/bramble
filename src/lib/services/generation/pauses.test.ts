@@ -4,8 +4,16 @@ import type { PauseFacts } from './pauses';
 vi.mock('@/index', () => ({ db: {} }));
 vi.mock('@/env', () => ({ env: { PAUSES_ROLLOUT: 'admins' } }));
 
-const { inPauses, localHour, pausesAllowed, pausesArm, replyDueAt, usualHourOf, PAUSE_MIN_BEATS } =
-  await import('./pauses');
+const {
+  inPauses,
+  localHour,
+  pausedConversationOf,
+  pausesAllowed,
+  pausesArm,
+  replyDueAt,
+  usualHourOf,
+  PAUSE_MIN_BEATS,
+} = await import('./pauses');
 
 const facts = (change: Partial<PauseFacts> = {}): PauseFacts => ({
   inFeature: true,
@@ -113,5 +121,36 @@ describe('the usual hour', () => {
 
   it('is 10:00 with nothing to go on', () => {
     expect(usualHourOf([])).toBe(10);
+  });
+});
+
+describe('the paused conversation', () => {
+  it('is texts from the newest text’s sender', () => {
+    expect(
+      pausedConversationOf({
+        type: 'imessage_notifications',
+        payload: {
+          notifications: [
+            { characterId: 'maya', personId: 'p1', text: 'night' },
+            { characterId: 'jo', personId: 'p2', text: 'hey' },
+          ],
+        },
+      })
+    ).toEqual({ channel: 'texts', characterId: 'maya' });
+  });
+
+  it('is DMs from their one sender', () => {
+    expect(
+      pausedConversationOf({
+        type: 'dm_messages',
+        payload: { characterId: 'maya', personId: 'p1', messages: [{ text: 'brb' }] },
+      })
+    ).toEqual({ channel: 'dms', characterId: 'maya' });
+  });
+
+  it('is nothing for a beat without messages', () => {
+    expect(pausedConversationOf(undefined)).toBeNull();
+    expect(pausedConversationOf({ type: 'email', payload: {} })).toBeNull();
+    expect(pausedConversationOf({ type: 'dm_messages', payload: {} })).toBeNull();
   });
 });

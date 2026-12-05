@@ -46,7 +46,14 @@ const { sessionResponse: respond } = await import('@/lib/api/session-response');
 const { getUserById } = await import('../users/users.reader');
 const sessions = await import('../sessions/sessions.service');
 const sessionReader = await import('../sessions/sessions.reader');
-const { instantiateTemplate, startNextStory } = await import('../pool/next.service');
+const { instantiateTemplate, startNextStory: startNext } = await import('../pool/next.service');
+const { clientShowsEpisodes, CLIENT_HEADER } = await import('@/lib/api/client-version');
+/** Started from an app that shows episode breaks, unless said otherwise. */
+const startNextStory = (
+  userId: string,
+  sessionId: string,
+  opts: { how: 'countdown' | 'begin_now' | 'later'; clientShowsEpisodes?: boolean }
+) => startNext(userId, sessionId, { clientShowsEpisodes: true, ...opts });
 const { advanceSession, commitChoice } = await import('./turns.service');
 type BeatDraftType = import('./beat-draft').BeatDraft;
 const { TURN_ENERGY_PER_DAY } = await import('../sessions/energy.service');
@@ -415,6 +422,44 @@ describe('who gets episodes', () => {
     env.EPISODES = 'off';
     const off = await startNextStory(admin, await finishAStory(admin), { how: 'countdown' });
     expect((await sessions.getSession(admin, off.sessionId)).episodic).toBe(false);
+  });
+
+  // The build gate (MIN_IOS_BUILD_FOR_EPISODES): the request that starts the
+  // story decides, as POST /sessions/{id}/next passes it on.
+  it.each([
+    ['ios/1.1 (48)', false],
+    ['ios/1.2 (49)', true],
+    ['ios/1.3 (60)', true],
+    ['macos/1.0 (11)', false],
+    [undefined, false],
+  ] as const)('starts episodes for %s: %s', async (header, episodic) => {
+    env.EPISODES = 'on';
+    const player = await newUser(`build-${header ?? 'none'}`);
+    const request = new Request(
+      'https://api.test/x',
+      header ? { headers: { [CLIENT_HEADER]: header } } : {}
+    );
+    const started = await startNextStory(player, await finishAStory(player), {
+      how: 'countdown',
+      clientShowsEpisodes: clientShowsEpisodes(request),
+    });
+    expect((await sessions.getSession(player, started.sessionId)).episodic).toBe(episodic);
+    expect(events('next_story_started').at(-1)?.event.properties).toMatchObject({ episodic });
+  });
+
+  // No request at all (a sweep or a worker starting a story): never episodic.
+  it('starts no episodes where there is no app to ask', async () => {
+    env.EPISODES = 'on';
+    const admin = await newUser('no-client', 'admin');
+    const started = await startNext(admin, await finishAStory(admin), { how: 'countdown' });
+    expect((await sessions.getSession(admin, started.sessionId)).episodic).toBe(false);
+  });
+
+  it('keeps a story episodic when an older app plays it later', async () => {
+    env.EPISODES = 'on';
+    const player = await newUser('old-app-later');
+    const started = await startNextStory(player, await finishAStory(player), { how: 'countdown' });
+    expect((await play(player, started.sessionId)).episode).toBe(1);
   });
 
   it('never changes a story already going when the switch flips', async () => {

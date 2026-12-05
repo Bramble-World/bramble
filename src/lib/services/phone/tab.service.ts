@@ -1,10 +1,11 @@
-import { and, asc, eq, inArray, lte } from 'drizzle-orm';
+import { and, asc, eq, inArray, lte, ne } from 'drizzle-orm';
 import { db } from '@/index';
 import {
   characters,
   eventParticipants,
   events,
   persons,
+  plans,
   storylineSessions,
   storyTurns,
   turnChoices,
@@ -46,11 +47,14 @@ const MAX_BEATS = 5000;
 /** The newest transactions the activity returns. */
 export const MAX_TAB_ACTIVITY = 200;
 
+/** The plan in soon a ticket is for, as tab shows it. */
+export type TabPlan = { id: string; title: string; date: string };
+
 export type TabHistory = {
   /** Null when the player has no phone. */
   balanceCents: number | null;
-  /** Newest first. */
-  activity: TabEntry[];
+  /** Newest first, each ticket with its plan, or null. */
+  activity: Array<TabEntry & { plan: TabPlan | null }>;
   truncated: boolean;
 };
 
@@ -65,11 +69,34 @@ export async function tabHistory(user: PublicUser): Promise<TabHistory> {
   const { balanceCents, entries } = tabLedger(beats);
   const unmet = await unmetBySession(user.id, beats);
   const shown = entries.filter((entry) => namesNoOneUnmet(entry, unmet)).reverse();
+  const activity = shown.slice(0, MAX_TAB_ACTIVITY);
+  const linked = await plansById(user.id, activity);
   return {
     balanceCents,
-    activity: shown.slice(0, MAX_TAB_ACTIVITY),
+    activity: activity.map((entry) => ({
+      ...entry,
+      plan: entry.planId ? (linked.get(entry.planId) ?? null) : null,
+    })),
     truncated: shown.length > MAX_TAB_ACTIVITY,
   };
+}
+
+/**
+ * The plans tickets are linked to (`planId`, src/lib/phone/tab/tickets.ts):
+ * the player's own, and only ones the calendar lists. One deleted (with its
+ * story), or an invite said no to, isn't here, so its ticket shows none.
+ */
+async function plansById(
+  userId: string,
+  entries: readonly TabEntry[]
+): Promise<Map<string, TabPlan>> {
+  const ids = [...new Set(entries.flatMap((e) => (e.planId ? [e.planId] : [])))];
+  if (ids.length === 0) return new Map();
+  const rows = await db
+    .select({ id: plans.id, title: plans.title, date: plans.localDate })
+    .from(plans)
+    .where(and(eq(plans.userId, userId), inArray(plans.id, ids), ne(plans.status, 'declined')));
+  return new Map(rows.map((row) => [row.id, row]));
 }
 
 /**

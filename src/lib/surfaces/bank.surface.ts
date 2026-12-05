@@ -48,9 +48,10 @@ const MAX_DATE = 40;
  * looked up when shown, so a rename flows through); a purchase has a merchant
  * instead, never a person.
  *
- * `planId` is the link from a ticket to its plan in soon, the calendar
- * (phase 3). Always null until then; nullable so phase 3 can fill it without
- * a version bump.
+ * `planId` is the link from a ticket to its plan in soon, the calendar: set
+ * when the ticket is stored, or when the plan is (src/lib/phone/tab/tickets.ts),
+ * and null on anything else. Read back with the plan, so a plan gone leaves it
+ * pointing at nothing, shown as none.
  */
 export const bankPayloadSchema = z
   .object({

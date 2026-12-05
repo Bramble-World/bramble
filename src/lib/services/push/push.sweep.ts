@@ -119,6 +119,27 @@ async function waitingTexts(turnId: string): Promise<number> {
   return row?.texts ?? 0;
 }
 
+/**
+ * Whether the player's latest beat leaves them at the break between two
+ * episodes: answered, ending its episode, and not the story's end (as
+ * `episodeBreakView` reads it; a reply owed holds "story waiting" back first).
+ */
+async function atEpisodeBreak(turnId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: storyTurns.id })
+    .from(storyTurns)
+    .where(
+      and(
+        eq(storyTurns.id, turnId),
+        isNotNull(storyTurns.selectedChoiceId),
+        isNotNull(storyTurns.episode),
+        eq(storyTurns.endsEpisode, true),
+        eq(storyTurns.isEnding, false)
+      )
+    );
+  return row !== undefined;
+}
+
 /** The notifications that are due. Off until `PUSH_ENABLED` says otherwise. */
 export async function sweepPush(now = new Date()): Promise<Record<string, number>> {
   const result = { due: 0, delivered: 0, undelivered: 0 };
@@ -151,7 +172,9 @@ export async function sweepPush(now = new Date()): Promise<Record<string, number
 
     const { message, copy } =
       decision.kind === 'story_waiting'
-        ? storyWaitingMessage(storyWaitingArm(id), await waitingTexts(found.lastTurnId))
+        ? storyWaitingMessage(storyWaitingArm(id), await waitingTexts(found.lastTurnId), {
+            atEpisodeBreak: await atEpisodeBreak(found.lastTurnId),
+          })
         : { message: MESSAGES[decision.kind], copy: undefined };
     const sent = await sendToUser(id, message, decision.kind);
     if (sent.delivered > 0) {

@@ -1,0 +1,1 @@
+ALTER TYPE "next_pick_reason" ADD VALUE 'reconnect' BEFORE 'relief';

@@ -4,6 +4,7 @@ import {
   MESSAGES,
   storyWaitingArm,
   storyWaitingMessage,
+  EPISODE_WAITING,
   type PushFacts,
 } from './push.policy';
 
@@ -163,6 +164,23 @@ describe('the story waiting wording test', () => {
       },
       copy: 'choice',
     });
+  });
+});
+
+describe('at an episode break', () => {
+  it('says the next episode is waiting, in either arm, never who', () => {
+    for (const arm of ['today', 'texts'] as const) {
+      expect(storyWaitingMessage(arm, 0, { atEpisodeBreak: true })).toEqual({
+        message: { title: 'your next episode’s waiting.', body: 'pick up where you left off.' },
+        copy: 'episode',
+      });
+    }
+    expect(EPISODE_WAITING).toBe(storyWaitingMessage('texts', 2, { atEpisodeBreak: true }).message);
+  });
+
+  it('is "story waiting", decided the same way', () => {
+    // The break changes the words only: same kind, same timing.
+    expect(storyWaitingMessage('today', 0, { atEpisodeBreak: false }).copy).toBe('today');
   });
 });
 

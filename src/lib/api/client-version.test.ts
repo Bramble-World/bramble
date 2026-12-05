@@ -6,6 +6,8 @@ import {
   clientShowsPauses,
   clientShowsPhoneApps,
   MIN_IOS_BUILD_FOR_PHONE_APPS,
+  MIN_IOS_BUILD_FOR_EPISODES,
+  clientShowsEpisodes,
   MIN_IOS_BUILD_FOR_MORE_SURFACES,
   parseClientHeader,
 } from './client-version';
@@ -183,5 +185,25 @@ describe('clientShowsPhoneApps', () => {
   it('is false with no header or a broken one', () => {
     expect(clientShowsPhoneApps(from())).toBe(false);
     expect(clientShowsPhoneApps(from('not a header'))).toBe(false);
+  });
+});
+
+describe('clientShowsEpisodes', () => {
+  const from = (header?: string) =>
+    new Request('https://api.test/x', header ? { headers: { [CLIENT_HEADER]: header } } : {});
+
+  it('is build 49, the first with the episode card, and later, only', () => {
+    expect(MIN_IOS_BUILD_FOR_EPISODES).toBe(49);
+    expect(clientShowsEpisodes(from('ios/1.2 (49)'))).toBe(true);
+    expect(clientShowsEpisodes(from('ios/1.3 (60)'))).toBe(true);
+    expect(clientShowsEpisodes(from('ios/1.2 (48)'))).toBe(false);
+    expect(clientShowsEpisodes(from('ios/1.1 (40)'))).toBe(false);
+    expect(clientShowsEpisodes(from('macos/1.1 (149)'))).toBe(false);
+  });
+
+  // Nothing says the app can show a break, so it never gets one.
+  it('is false with no header or a broken one', () => {
+    expect(clientShowsEpisodes(from())).toBe(false);
+    expect(clientShowsEpisodes(from('not a header'))).toBe(false);
   });
 });

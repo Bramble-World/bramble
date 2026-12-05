@@ -61,7 +61,8 @@ import {
 import { IMESSAGE_TYPE } from '@/lib/surfaces/imessage.surface';
 import { beatDraft, isEmptyDraft, type BeatDraft } from './beat-draft';
 import { idResolver } from '@/lib/ai/prompts/short-ids';
-import { pauseFactsFor, pausesAllowed, pausesArmProperty } from './pauses';
+import { withTicketPlans } from '@/lib/phone/soon/plans';
+import { pauseFactsFor, pausedConversation, pausesAllowed, pausesArmProperty } from './pauses';
 import type { DeepPartial } from '@/lib/ai/prompt';
 import * as storylineReader from '../storylines/storylines.reader';
 import * as tab from '../phone/tab.service';
@@ -107,8 +108,9 @@ export type GenerationDeps = {
   /**
    * True only for a client that can show phone apps (`clientShowsPhoneApps`).
    * With `PHONE_APPS` covering the player too, and an account outside the
-   * first story, the beat may be DMs. Absent, it never is: the reply sweep and
-   * old builds leave it unset.
+   * first story, the beat may be DMs. Absent, it never is (old builds leave it
+   * unset), except for the reply sweep writing the reply to a paused beat of
+   * DMs: that beat was written for an app that shows them, and is trusted.
    */
   phoneApps?: boolean;
   /**
@@ -265,12 +267,22 @@ export async function generateTurn(
   const mayPause =
     deps.pauses === true &&
     pausesAllowed(await pauseFactsFor(userId, storyline.storyline, pausePhase));
+  // This beat is the reply someone owed (pauses.ts): it comes in the app the
+  // paused conversation was in, from the same person. A paused beat of DMs
+  // was written for an app that shows them; the reply sweep, with no request
+  // of its own, trusts that (`phoneApps` below), while a request says for
+  // itself. The other gates are checked again now (`receivableSurfaceKinds`),
+  // and the reply falls back to texts when DMs no longer reach the reader.
+  const owed = session.replyDueAt ? await pausedConversation(db, sessionId) : null;
+  const phoneApps = deps.phoneApps ?? (owed?.channel === 'dms' ? true : undefined);
   // A story for two: something the other player did that this side's reader
   // would hear about opens this beat, as texts from their character. One per
   // beat, oldest first; never on an ending (crossings.service.ts).
   const duet = await crossings.duetSideOf(db, session.storylineId);
+  // Never on a reply owed since a pause, which opens with the one who went
+  // quiet: the crossing waits for the next beat.
   const pending =
-    duet?.partnerCharacterId && duet.otherUserId && phase !== 'must_end'
+    duet?.partnerCharacterId && duet.otherUserId && phase !== 'must_end' && !owed
       ? await crossings.nextCrossing(session.storylineId)
       : null;
   const partner = pending
@@ -320,9 +332,19 @@ export async function generateTurn(
     // The next story's free first beat lands on the phone in the app's
     // transition ("pick up your phone"), so it is never the laptop's.
     nextStoryOpening: free,
-    phoneApps: deps.phoneApps,
+    phoneApps,
     isGuest: guestBeat !== null,
   });
+  const reply =
+    owed && cast.characters.some((c) => c.id === owed.characterId)
+      ? {
+          channel:
+            owed.channel === 'dms' && surfaceKinds.includes(DM_TYPE)
+              ? ('dms' as const)
+              : ('texts' as const),
+          fromCharacterId: owed.characterId,
+        }
+      : null;
   // One writer built from what applies: the base, the episode rules when the
   // story is told in episodes, and those surfaces. Neither, and it is exactly
   // the usual writer; episodes alone, exactly the episodes writer.
@@ -333,7 +355,9 @@ export async function generateTurn(
   const tabBalance = surfaceKinds.includes(BANK_TYPE)
     ? await tab.tabBalanceCents(userId)
     : undefined;
-  const beatVars = tabBalance === undefined ? vars : { ...vars, tabBalanceCents: tabBalance };
+  const replyVars = reply ? { ...vars, reply } : vars;
+  const beatVars =
+    tabBalance === undefined ? replyVars : { ...replyVars, tabBalanceCents: tabBalance };
   const fit = (written: NewTurnSurface[], ending: boolean) =>
     tabBalance === undefined
       ? { surfaces: written, fitted: false, dropped: [] }
@@ -389,15 +413,36 @@ export async function generateTurn(
       throw new GenerationUnusableError('The model broke the story-length rules twice');
     }
   }
+  // A reply owed since a pause comes from the one who went quiet, in the
+  // conversation's app: asked once more if it isn't their messages at all,
+  // and moved into that app if it's theirs in the other one.
+  if (reply) {
+    if (!isReplyFrom(value, reply.fromCharacterId, sender)) {
+      const again = await write();
+      if (
+        turnIsUsable(again.value, phase) &&
+        isReplyFrom(again.value, reply.fromCharacterId, sender)
+      ) {
+        ({ value, meta } = again);
+      }
+    }
+    value = inReplyApp(value, reply.channel);
+  }
 
   // Senders are checked against the same cut the model was shown, so a text can
   // only come from someone the reader has already met.
   // Money the reader pays is written no bigger than their balance, and a
   // request never on an ending (`fitToBalance`).
-  const { surfaces, fitted, dropped } = fit(
+  const fitting = fit(
     surfacesFromModel(withSenders(value, sender), castFor(value.surfaceKind), clock),
     value.isEnding
   );
+  const { fitted, dropped } = fitting;
+  // A ticket in tab is linked to the plan in soon it's for, if the story
+  // already has one (src/lib/phone/tab/tickets.ts). Read only for a ticket.
+  const surfaces = surfaceKinds.includes(BANK_TYPE)
+    ? await withTicketPlans(db, userId, sessionId, fitting.surfaces, new Date())
+    : fitting.surfaces;
   // What each choice does in a phone app (tab, soon): kept only on a beat
   // whose request or invite was stored (`actsFor`). Phone apps only: the
   // same gate that offers them.
@@ -440,11 +485,10 @@ export async function generateTurn(
         mayPause &&
         !value.isEnding &&
         value.replyLater !== 'none' &&
-        // A pause waits on the texts just answered: never on an email or a pass.
+        // A pause waits on the texts or DMs just answered (its reply comes in
+        // the same app): never on an email or a pass.
         value.surfaceKind !== EMAIL_TYPE &&
         value.surfaceKind !== BOARDING_PASS_TYPE &&
-        // Nor on DMs: the reply comes later, written as texts by the sweep.
-        value.surfaceKind !== DM_TYPE &&
         // Nor on money in tab.
         value.surfaceKind !== BANK_TYPE &&
         // Nor on an invite: its answer is the choice, not a reply.
@@ -1262,4 +1306,24 @@ function assertNoReplyPending(session: { replyDueAt: Date | null }): void {
   if (!session.replyDueAt) return;
   const left = session.replyDueAt.getTime() - Date.now();
   if (left > 0) throw new ReplyPendingError(Math.max(1, Math.ceil(left / 1000)));
+}
+
+/** Whether a beat is someone's messages, texts or DMs, the newest from them. */
+function isReplyFrom(
+  value: { surfaceKind?: string | null; notifications?: Array<{ senderCharacterId: string }> },
+  characterId: string,
+  sender: (handle: string) => string | undefined
+): boolean {
+  if (value.surfaceKind !== IMESSAGE_TYPE && value.surfaceKind !== DM_TYPE) return false;
+  const newest = value.notifications?.[0]?.senderCharacterId;
+  return newest !== undefined && (sender(newest) ?? newest) === characterId;
+}
+
+/** Texts and DMs are written alike: a reply's are moved into the app it's owed in. */
+function inReplyApp<T extends { surfaceKind?: string | null }>(
+  value: T,
+  channel: 'texts' | 'dms'
+): T {
+  if (value.surfaceKind !== IMESSAGE_TYPE && value.surfaceKind !== DM_TYPE) return value;
+  return { ...value, surfaceKind: channel === 'dms' ? DM_TYPE : IMESSAGE_TYPE };
 }

@@ -1,4 +1,9 @@
-import { planPeople, plans } from '@/db/schema/tables';
+import { and, asc, eq, ne, sql } from 'drizzle-orm';
+import { failureCode } from '@/lib/life/shown';
+import { planPeople, plans, storyTurns, turnSurfaces } from '@/db/schema/tables';
+import type { NewTurnSurface } from '@/lib/surfaces';
+import { BANK_TYPE, bankPayloadSchema } from '@/lib/surfaces/bank.surface';
+import { isTicket, planForTicket, type TicketPlan } from '../tab/tickets';
 import type { Executor } from '@/lib/services/executor';
 import { track } from '@/lib/analytics/analytics';
 import { PLAN_DAYS, WEEKDAYS, resolveWhen, startsAt, type PlanWhen } from './dates';
@@ -38,7 +43,11 @@ export type NewPlan = {
  * Stores a plan and who it's with. An invite's answer is stored once
  * (`idx_plans_invite_turn`): a second write is a no-op and returns null.
  */
-export async function insertPlan(tx: Executor, plan: NewPlan): Promise<string | null> {
+export async function insertPlan(
+  tx: Executor,
+  plan: NewPlan,
+  options: { linkTickets?: boolean } = {}
+): Promise<string | null> {
   const [written] = await tx
     .insert(plans)
     .values({
@@ -61,6 +70,11 @@ export async function insertPlan(tx: Executor, plan: NewPlan): Promise<string | 
     .onConflictDoNothing()
     .returning({ id: plans.id });
   if (!written) return null;
+  // A ticket in tab already bought for it is linked to it now; a caller
+  // storing several at once links once they're all in.
+  if (plan.status !== 'declined' && options.linkTickets !== false) {
+    await linkTickets(tx, plan.userId, plan.sessionId);
+  }
 
   const people = [...new Set(plan.personIds)];
   if (people.length) {
@@ -160,4 +174,111 @@ export function plansFromConsequence(
     });
   }
   return out;
+}
+
+// ── Tickets in tab ───────────────────────────────────────────────────────────
+
+/**
+ * The plans in a playthrough a ticket may be for: the player's own, and only
+ * ones the calendar lists (never an invite they said no to).
+ */
+async function ticketPlans(tx: Executor, userId: string, sessionId: string): Promise<TicketPlan[]> {
+  const rows = await tx
+    .select({
+      id: plans.id,
+      title: plans.title,
+      place: plans.place,
+      date: plans.localDate,
+      timeZone: plans.timeZone,
+      turnId: plans.turnId,
+    })
+    .from(plans)
+    .where(
+      and(eq(plans.userId, userId), eq(plans.sessionId, sessionId), ne(plans.status, 'declined'))
+    );
+  return rows;
+}
+
+/**
+ * Links each of the playthrough's tickets not yet linked to the plan it's for
+ * (`planForTicket`, among every plan in the playthrough), once a plan is
+ * stored: one made by the decision on a ticket's beat, or an invite accepted
+ * after the tickets were bought. In the plans' own transaction.
+ */
+export async function linkTickets(tx: Executor, userId: string, sessionId: string): Promise<void> {
+  // In a savepoint of its own: a link is a nicety, and a failure here must
+  // never cost the answer or the plans it's stored with. Ids and codes only.
+  try {
+    await tx.transaction((inner) => linkTicketsNow(inner, userId, sessionId));
+  } catch (error) {
+    console.warn(
+      JSON.stringify({ event: 'tab_ticket_link_failed', sessionId, as: failureCode(error) })
+    );
+  }
+}
+
+async function linkTicketsNow(tx: Executor, userId: string, sessionId: string): Promise<void> {
+  const rows = await tx
+    .select({
+      id: turnSurfaces.id,
+      payload: turnSurfaces.payload,
+      turnId: storyTurns.id,
+      writtenAt: storyTurns.createdAt,
+    })
+    .from(turnSurfaces)
+    .innerJoin(storyTurns, eq(storyTurns.id, turnSurfaces.turnId))
+    .where(and(eq(storyTurns.sessionId, sessionId), eq(turnSurfaces.type, BANK_TYPE)))
+    // In one order, so two transactions linking at once never deadlock.
+    .orderBy(asc(turnSurfaces.id));
+  const tickets = rows.flatMap((row) => {
+    const parsed = bankPayloadSchema.safeParse(row.payload);
+    return parsed.success && isTicket(parsed.data) && parsed.data.planId === null
+      ? [{ row, payload: parsed.data }]
+      : [];
+  });
+  if (tickets.length === 0) return;
+  const candidates = await ticketPlans(tx, userId, sessionId);
+  for (const { row, payload } of tickets) {
+    const ticket = { ...payload, turnId: row.turnId, writtenAt: new Date(row.writtenAt) };
+    const planId = planForTicket(ticket, candidates);
+    if (!planId) continue;
+    await tx
+      .update(turnSurfaces)
+      .set({
+        payload: sql`jsonb_set(${turnSurfaces.payload}, '{planId}', to_jsonb(${planId}::text))`,
+      })
+      // Only while still unlinked: a link another transaction made first stands.
+      .where(and(eq(turnSurfaces.id, row.id), sql`${turnSurfaces.payload}->>'planId' IS NULL`));
+  }
+}
+
+/**
+ * A beat's surfaces about to be stored, each ticket among them linked to the
+ * plan already in the playthrough it's for (`planForTicket`), if there's one.
+ * Reads the plans only when the beat has a ticket.
+ */
+export async function withTicketPlans(
+  tx: Executor,
+  userId: string,
+  sessionId: string,
+  surfaces: NewTurnSurface[],
+  writtenAt: Date
+): Promise<NewTurnSurface[]> {
+  const tickets = surfaces.map((surface) => {
+    if (surface.type !== BANK_TYPE) return null;
+    const parsed = bankPayloadSchema.safeParse(surface.payload);
+    return parsed.success && isTicket(parsed.data) && parsed.data.planId === null
+      ? parsed.data
+      : null;
+  });
+  if (!tickets.some(Boolean)) return surfaces;
+  const candidates = await ticketPlans(tx, userId, sessionId);
+  if (candidates.length === 0) return surfaces;
+  return surfaces.map((surface, i) => {
+    const payload = tickets[i];
+    if (!payload) return surface;
+    // Not yet stored: no beat of its own for a plan to have been made on.
+    const planId = planForTicket({ ...payload, turnId: '', writtenAt }, candidates);
+    return planId ? { ...surface, payload: { ...payload, planId } } : surface;
+  });
 }

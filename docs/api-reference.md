@@ -84,7 +84,9 @@ one error whose remedy the reader performs themselves.
 
 **What an iPhone build can show is read from the header too**: a story pause
 needs build 40 (`MIN_IOS_BUILD_FOR_PAUSES`, "Replies later"), and phone apps
-(DMs) build 49 (`MIN_IOS_BUILD_FOR_PHONE_APPS`, "The phone"). Below those, or
+(DMs) build 49 (`MIN_IOS_BUILD_FOR_PHONE_APPS`, "The phone"), and a story told
+in episodes build 49 (`MIN_IOS_BUILD_FOR_EPISODES`, "Stories in episodes",
+read from the request that starts the story). Below those, or
 without the header, the feature is simply never given; nothing is refused.
 
 ### The player's time zone
@@ -275,6 +277,11 @@ something this player's side will open with; or `invite_accepted`, sent once to
 the inviter when their friend accepts: "your friend said yes. / your story for
 two is next."), so the app can tell which was opened. A `duet_moved` tap should open the desk like any other; the next beat
 of that story is the one that opens with the other player's texts. It never carries a name or a line of story.
+A player at the break between two episodes (see "Stories in episodes") is sent
+`story_waiting` with "your next episode's waiting. / pick up where you left
+off.": the same kind, rules and timing, so a tap opens the desk, where the
+session's `episodeBreak` shows the break. No new `kind`; nothing for the app
+to add.
 
 ### `DELETE /api/v1/me`
 
@@ -1154,7 +1161,9 @@ is a budget, not a promise.
 #### Stories in episodes
 
 A pool or ChatGPT story **started** while episodes are on for the reader (the
-server's `EPISODES` switch: admins first) is a season of **four episodes of
+server's `EPISODES` switch: admins first), from an iPhone build that shows the
+break (build 49 and later, `MIN_IOS_BUILD_FOR_EPISODES`, read from the
+`POST /sessions/{id}/next` that starts it), is a season of **four episodes of
 about five beats**. Each episode ends when its moment lands, in its beats 4–6,
 on a hook; the fourth ends the story with its real ending, so the story is still
 about 20 beats (16–24). Stories already going keep their length, as do stories
@@ -1189,8 +1198,10 @@ together), and null everywhere else. Going on is the usual `POST .../turn`, with
 for "next episode" (analytics only; no body is the same as `tap`). The next
 episode's first beat costs a point like any beat (it isn't free, unlike a next
 story's), so at 0 it's a `429 RATE_LIMITED` and the session stays at the break.
-Clients that don't know episodes just ask for the next beat, and play on with
-no break.
+Clients that don't know episodes are never started on one (the build gate
+above); a story already in episodes stays so whatever app plays it next, and
+such an app just asks for the next beat and plays on with no break. A story
+started without a request (none today) is never told in episodes.
 
 **`surfaces`** is what the beat is _shown on_: texts on the lock screen, an
 email on the laptop, a boarding pass by the passport. Always present; `[]` for a
@@ -1385,10 +1396,23 @@ Answering it sets the session's **`waiting`**:
 - At `until` (never between 22:00 and 09:00 where the reader is, and only once
   they have battery) the server writes the reply as the next beat, spending a
   point, and sends a `reply_arrived` notification ("2 new texts in your
-  story."). Opening the app then finds it as the open turn. A reader who asks
+  story.", or "2 new messages in your story." for DMs). Opening the app then finds it as the open turn. A reader who asks
   for it once it's due, before the server has, gets it written there and then.
 - `waiting` is `null` with a turn open, on an ended story, and once `until` has
   passed.
+- **The reply comes in the app the conversation was in.** A beat of texts
+  pauses on texts, and its reply is texts from the same person. A beat of DMs
+  (`dm_messages`, gleam) can pause too, and its reply is DMs from the same
+  sender, as long as DMs still reach the reader when it's written (`PHONE_APPS`
+  still covers them, and a request asking for it is from a build that shows
+  DMs; the server's own reply, with no request, trusts the build that played
+  the paused beat). Otherwise it comes as texts from the same person. So the
+  app reads who it's waiting on, and in which app, from the answered beat in
+  `history`: its `surfaces[0].type` is `imessage_notifications` or
+  `dm_messages`, its sender the person. A waiting reply from a DM says so in
+  the DM thread's words ("maya hasn't replied yet."), and its notification is
+  "1 new message in your story." rather than texts. To an app that can't show
+  DMs, a DM beat (paused or the reply) arrives as texts, as everywhere.
 
 A pause comes only in a story that isn't the reader's first, after at least six
 beats in a day, at most once a day, and not as the story closes. Once a reader
@@ -1850,8 +1874,10 @@ in them do. Browsing the apps is free (no battery) and read-only.
   beside texts (and beside an email and a boarding pass when those are on
   offer, in any story, episodes too) then and only then. Never in the first story, which
   onboarding plays as texts, nor the next story's free first beat (the app's
-  transition lands it as texts), and a beat of DMs never pauses. A reply that comes later (written by the server,
-  with no request in hand) is texts, even from someone who DMed. A DM already
+  transition lands it as texts). A beat of DMs can pause like a beat of
+  texts, and the reply that comes later is DMs from the same sender, even when
+  the server writes it with no request in hand, unless DMs no longer reach the
+  reader then (see "Replies later"). A DM already
   written is sent to any older app as texts (see "TurnView and story
   surfaces").
 - `GET /api/me`'s **`phoneApps`** is the same decision for this request: show
@@ -2035,7 +2061,15 @@ newest first, each with everything its detail screen shows.
 - **`at`** is real time, when it arrived; **`settledAt`** when a request was
   paid or declined (for anything else, `at`). `clockTime` and `dateLabel` are
   the story's clock on that beat, as on its surface.
-- **`plan`**: a ticket's plan in soon (phase 3), `{ "id" }`. Always null for now.
+- **`plan`**: the plan in soon a ticket is for, `{ "id", "title", "date" }`
+  (`date` is the plan's local `YYYY-MM-DD`, as on `PlanView`), or null. Show it
+  as "on your calendar in soon". Set on a `purchase` with `what` or
+  `eventLabel` when the same story has the plan: the decision on the ticket's
+  own beat made it, or a plan already in the story (or one made later in it,
+  by a decision or an accepted invite) is for the same day (`eventLabel`) or
+  names the same thing (`what`, `merchant`). Only the reader's own plans, and
+  only ones the calendar lists: a declined invite, or a plan deleted with its
+  story, leaves it null.
 - The newest 200; `truncated` says older ones were left out of `activity`
   (never out of `balance`).
 - There is **no detail route**: each entry already carries everything the
