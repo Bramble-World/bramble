@@ -6,9 +6,11 @@ import {
   mergedFacts,
   mergedRelationshipType,
   mergedTier,
+  newestRelationshipType,
   normalizeName,
   pickSurvivor,
   pronounsCompatible,
+  relationshipCategory,
   relationshipKey,
   relationshipsCompatible,
   type PersonRecord,
@@ -29,6 +31,7 @@ function person(overrides: Partial<PersonRecord> = {}): PersonRecord {
     storylineIds: [`s${next}`],
     fromChatGPT: false,
     lastChangeAt: null,
+    storyActiveAt: null,
     createdAt: day(1),
     ...overrides,
   };
@@ -91,11 +94,97 @@ describe('relationshipsCompatible', () => {
     expect(relationshipsCompatible(null, null)).toBe(true);
   });
 
-  it('never matches two different relationships', () => {
+  it('matches relationships one person can move between', () => {
+    expect(relationshipsCompatible('your partner', 'your ex')).toBe(true);
+    expect(relationshipsCompatible('your boyfriend', 'your ex-boyfriend')).toBe(true);
+    expect(relationshipsCompatible('crush', 'partner')).toBe(true);
+    expect(relationshipsCompatible('your friend', 'your best friend')).toBe(true);
+    expect(relationshipsCompatible('ex', 'crush')).toBe(true);
+    expect(relationshipsCompatible('your boss', 'your coworker')).toBe(true);
+    expect(relationshipsCompatible('your boss', 'your teacher')).toBe(true);
+    expect(relationshipsCompatible('your neighbor', 'your friend')).toBe(true);
+  });
+
+  it('matches a peer at work or school with a friend or a crush, never a boss or teacher', () => {
+    expect(relationshipsCompatible('your coworker', 'your friend')).toBe(true);
+    expect(relationshipsCompatible('your classmate', 'your crush')).toBe(true);
+    expect(relationshipsCompatible('your lab partner', 'your ex')).toBe(true);
+    expect(relationshipsCompatible('your teacher', 'your ex')).toBe(false);
+    expect(relationshipsCompatible('your boss', 'your best friend')).toBe(false);
+  });
+
+  it('never matches family with anything else, or two kinds of relative', () => {
     expect(relationshipsCompatible('your sister', 'your coworker')).toBe(false);
-    expect(relationshipsCompatible('ex', 'crush')).toBe(false);
-    expect(relationshipsCompatible('your friend', 'your best friend')).toBe(false);
-    expect(relationshipsCompatible('your boss', 'your teacher')).toBe(false);
+    expect(relationshipsCompatible('your sibling', 'your ex')).toBe(false);
+    expect(relationshipsCompatible('your mom', 'your neighbor')).toBe(false);
+    expect(relationshipsCompatible('your cousin', 'your best friend')).toBe(false);
+    expect(relationshipsCompatible('your sister', 'your mom')).toBe(false);
+    expect(relationshipsCompatible('your cousin', 'your aunt')).toBe(false);
+    expect(relationshipsCompatible('your sister', 'your sister-in-law')).toBe(false);
+    expect(relationshipsCompatible('your older cousin', 'cousin')).toBe(true);
+    expect(relationshipsCompatible('a relative', 'your cousin')).toBe(true);
+  });
+});
+
+describe('relationshipsCompatible, on harder phrasings', () => {
+  it('reads an in-law, hyphenated or not, as its own relative', () => {
+    expect(relationshipsCompatible('your mother in law', 'your mom')).toBe(false);
+    expect(relationshipsCompatible('your mother-in-law', 'your mother in law')).toBe(true);
+  });
+
+  it('never makes someone else’s relative the player’s own', () => {
+    expect(relationshipsCompatible('your ex’s sister', 'your sister')).toBe(false);
+    expect(relationshipsCompatible("your best friend's mom", 'your mom')).toBe(false);
+    expect(relationshipCategory("your ex's sister")).toBe('other');
+  });
+
+  it('reads an ex-something as what they were, unless that was romance', () => {
+    expect(relationshipsCompatible('your ex-boss', 'your crush')).toBe(false);
+    expect(relationshipsCompatible('your ex-boss', 'your boss')).toBe(true);
+    expect(relationshipsCompatible('your ex-stepbrother', 'your boyfriend')).toBe(false);
+    expect(relationshipsCompatible('your ex-stepbrother', 'your ex')).toBe(false);
+    expect(relationshipsCompatible('your ex-girlfriend', 'your crush')).toBe(true);
+    expect(relationshipsCompatible('your ex from college', 'your partner')).toBe(true);
+  });
+
+  it('never matches someone over the player at work or school with someone under them', () => {
+    expect(relationshipsCompatible('your teacher', 'your student')).toBe(false);
+    expect(relationshipsCompatible('your boss', 'your employee')).toBe(false);
+    expect(relationshipsCompatible('your coworker', 'your intern')).toBe(true);
+  });
+
+  it('never reads a tennis partner as romance', () => {
+    expect(relationshipCategory('your tennis partner')).toBe('other');
+    expect(relationshipsCompatible('your tennis partner', 'your coach')).toBe(true);
+  });
+
+  it('reads a word like "constructor" as nothing in particular, without throwing', () => {
+    expect(relationshipCategory('constructor')).toBe('other');
+    expect(relationshipsCompatible('toString', 'your sister')).toBe(false);
+  });
+});
+
+describe('relationshipCategory', () => {
+  it('sorts relationships into the kinds one person can move between', () => {
+    for (const type of [
+      'your sister',
+      'your dad',
+      'your older cousin',
+      'aunt',
+      'your sister-in-law',
+    ]) {
+      expect(relationshipCategory(type)).toBe('family');
+    }
+    for (const type of ['partner', 'your crush', 'your ex', 'best friend', 'friend', 'roommate']) {
+      expect(relationshipCategory(type)).toBe('romantic_close');
+    }
+    for (const type of ['boss', 'your coworker', 'classmate', 'your teacher', 'your lab partner']) {
+      expect(relationshipCategory(type)).toBe('work_school');
+    }
+    expect(relationshipCategory('your neighbor')).toBe('other');
+    expect(relationshipCategory('a stranger')).toBe('other');
+    expect(relationshipCategory('someone')).toBeNull();
+    expect(relationshipCategory(null)).toBeNull();
   });
 });
 
@@ -126,7 +215,16 @@ describe('conflictBetween', () => {
     expect(conflictBetween(person({ sourceContactRef: 'c_a' }), person())).toBeNull();
   });
 
-  it('keeps different pronouns and relationships apart', () => {
+  it('finds none for a partner who is an ex in the next story', () => {
+    expect(
+      conflictBetween(
+        person({ relationshipType: 'your partner' }),
+        person({ relationshipType: 'your ex' })
+      )
+    ).toBeNull();
+  });
+
+  it('keeps different pronouns, and relationships that can\u2019t be one person, apart', () => {
     expect(conflictBetween(person({ pronouns: 'he' }), person({ pronouns: 'she' }))).toBe(
       'pronouns'
     );
@@ -200,6 +298,24 @@ describe('findDuplicates', () => {
     expect(groups[0].duplicateIds).toHaveLength(2);
   });
 
+  it('merges Ivo, your partner in one story and your ex in the next', () => {
+    const partner = person({ relationshipType: 'your partner', lastChangeAt: day(2) });
+    const ex = person({ relationshipType: 'your ex', lastChangeAt: day(5) });
+    expect(findDuplicates([partner, ex])).toEqual({
+      groups: [{ survivorId: ex.personId, duplicateIds: [partner.personId] }],
+      conflicts: [],
+    });
+  });
+
+  it('never merges across pronouns, whatever the relationships', () => {
+    const partner = person({ relationshipType: 'your partner', pronouns: 'he' });
+    const ex = person({ relationshipType: 'your ex', pronouns: 'they' });
+    expect(findDuplicates([partner, ex])).toEqual({
+      groups: [],
+      conflicts: [{ personIds: [partner.personId, ex.personId].sort(), reason: 'pronouns' }],
+    });
+  });
+
   it('never merges a sister Maya and a coworker Maya, and says so', () => {
     const sister = person({ name: 'Maya', pronouns: 'she', relationshipType: 'your sister' });
     const coworker = person({ name: 'Maya', pronouns: 'she', relationshipType: 'your coworker' });
@@ -215,13 +331,22 @@ describe('findDuplicates', () => {
     const sister1 = person({ name: 'Maya', pronouns: 'she', relationshipType: 'your sister' });
     const sister2 = person({ name: 'Maya', pronouns: 'she', relationshipType: 'sibling' });
     const coworker = person({ name: 'Maya', pronouns: 'she', relationshipType: 'your coworker' });
+    const colleague = person({ name: 'Maya', pronouns: 'she', relationshipType: 'colleague' });
+    const boss = person({ name: 'Maya', pronouns: 'she', relationshipType: 'your boss' });
     const unknown = person({ name: 'Maya', pronouns: 'she', relationshipType: null });
-    const { groups, conflicts } = findDuplicates([sister1, sister2, coworker, unknown]);
+    const { groups, conflicts } = findDuplicates([
+      sister1,
+      sister2,
+      coworker,
+      colleague,
+      boss,
+      unknown,
+    ]);
     expect(conflicts).toHaveLength(1);
-    expect(groups).toHaveLength(1);
-    expect([groups[0].survivorId, ...groups[0].duplicateIds].sort()).toEqual(
-      [sister1.personId, sister2.personId].sort()
-    );
+    expect(groups.map((g) => [g.survivorId, ...g.duplicateIds].sort())).toEqual([
+      [sister1.personId, sister2.personId].sort(),
+      [coworker.personId, colleague.personId].sort(),
+    ]);
   });
 
   it('never merges people in the same story, or with different pronouns', () => {
@@ -284,10 +409,20 @@ describe('findReusable', () => {
     );
   });
 
-  it('makes someone new for a different relationship, pronouns or name', () => {
+  it('reuses last story\u2019s partner for this story\u2019s ex', () => {
+    const partner = person({ relationshipType: 'your boyfriend' });
+    expect(
+      findReusable({ name: 'Ivo', pronouns: 'he', relationshipType: 'your ex' }, [partner])
+    ).toBe(partner.personId);
+  });
+
+  it('makes someone new for a relationship that can\u2019t be them, other pronouns or name', () => {
     const ivo = person();
     expect(
-      findReusable({ name: 'Ivo', pronouns: 'he', relationshipType: 'your coworker' }, [ivo])
+      findReusable({ name: 'Ivo', pronouns: 'he', relationshipType: 'your brother' }, [ivo])
+    ).toBeNull();
+    expect(
+      findReusable({ name: 'Ivo', pronouns: 'he', relationshipType: 'your teacher' }, [ivo])
     ).toBeNull();
     expect(
       findReusable({ name: 'Ivo', pronouns: 'she', relationshipType: 'your ex' }, [ivo])
@@ -327,6 +462,48 @@ describe('mergedRelationshipType', () => {
     expect(mergedRelationshipType(['someone', 'your sister'])).toBe('your sister');
     expect(mergedRelationshipType(['someone', null])).toBe('someone');
     expect(mergedRelationshipType([null, null])).toBeNull();
+  });
+});
+
+describe('newestRelationshipType', () => {
+  it('takes the relationship from the most recently active story', () => {
+    expect(
+      newestRelationshipType([
+        { relationshipType: 'your partner', storyActiveAt: day(2) },
+        { relationshipType: 'your ex', storyActiveAt: day(5) },
+      ])
+    ).toBe('your ex');
+    expect(
+      newestRelationshipType([
+        { relationshipType: 'your ex', storyActiveAt: day(5) },
+        { relationshipType: 'your partner', storyActiveAt: day(2) },
+      ])
+    ).toBe('your ex');
+  });
+
+  it('skips one that says nothing, however new', () => {
+    expect(
+      newestRelationshipType([
+        { relationshipType: 'someone', storyActiveAt: day(9) },
+        { relationshipType: 'your partner', storyActiveAt: day(2) },
+      ])
+    ).toBe('your partner');
+    expect(
+      newestRelationshipType([
+        { relationshipType: null, storyActiveAt: day(9) },
+        { relationshipType: 'someone', storyActiveAt: null },
+      ])
+    ).toBe('someone');
+    expect(newestRelationshipType([{ relationshipType: null, storyActiveAt: null }])).toBeNull();
+  });
+
+  it('keeps the first given (the survivor) on a tie or with no times', () => {
+    expect(
+      newestRelationshipType([
+        { relationshipType: 'your crush', storyActiveAt: null },
+        { relationshipType: 'your ex', storyActiveAt: null },
+      ])
+    ).toBe('your crush');
   });
 });
 
