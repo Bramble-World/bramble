@@ -18,6 +18,7 @@ const {
   playerLifeChanges,
   storylines: storylinesTable,
   storylineSessions,
+  storyTurns,
   users,
 } = await import('@/db/schema/tables');
 const { createFakeGenerator } = await import('@/lib/ai');
@@ -395,6 +396,8 @@ describe('GET /api/v1/me/life', () => {
       sessionId: session.id,
       storylineId: admin.storylineId,
       title: 'The spare key',
+      episode: null,
+      episodes: null,
     });
     expect(life.timeline).toEqual([
       {
@@ -407,6 +410,25 @@ describe('GET /api/v1/me/life', () => {
     ]);
     // Never the numbers behind the cells.
     expect(JSON.stringify(life)).not.toMatch(/"(mood|social)":\s*\d/);
+  });
+
+  it('says which episode the current story is in, when it is told in episodes', async () => {
+    youAnswers(null, null);
+    const { session, turn } = await answeredTurn(admin);
+    await db
+      .update(storylineSessions)
+      .set({ episodic: true })
+      .where(eq(storylineSessions.id, session.id));
+    await db.update(storyTurns).set({ episode: 2 }).where(eq(storyTurns.id, turn.id));
+
+    signIn(admin.userId);
+    expect((await getLife()).current).toEqual({
+      sessionId: session.id,
+      storylineId: admin.storylineId,
+      title: 'The spare key',
+      episode: 2,
+      episodes: 4,
+    });
   });
 
   it('drifts toward the middle on read, and has no current story between stories', async () => {

@@ -7,6 +7,7 @@ import {
   playerLifeChanges,
   storylineSessions,
   storylines,
+  storyTurns,
   users,
 } from '@/db/schema/tables';
 import type { Executor } from '../executor';
@@ -15,10 +16,12 @@ import * as userReader from '../users/users.reader';
 import type { LifeStateRollout } from './life.service';
 import { lifeScreenCovers, type LifeScreenRollout } from './your-people.service';
 import { failureCode, names } from '@/lib/life/shown';
+import { EPISODES_PER_STORY } from '../generation/story-phase';
 import {
   applyStatSteps,
   clampStatStep,
   cleanLine,
+  currentEpisode,
   driftedStats,
   favoursReconnect,
   moodWord,
@@ -281,8 +284,18 @@ export function lineFor(text: string | null, unmet: readonly string[]): string |
 /** The life screen, as `GET /api/v1/me/life` returns it. */
 export type YourLife = {
   stats: LifeStatsOnScreen;
-  /** The story the player is in now, or null between stories. */
-  current: { sessionId: string; storylineId: string; title: string } | null;
+  /**
+   * The story the player is in now, or null between stories. `episode` and
+   * `episodes` ("episode 3 of 4") only in a story told in episodes; null in
+   * any other.
+   */
+  current: {
+    sessionId: string;
+    storylineId: string;
+    title: string;
+    episode: number | null;
+    episodes: number | null;
+  } | null;
   /** Finished stories, newest first. */
   timeline: Array<{
     sessionId: string;
@@ -332,14 +345,27 @@ export async function yourLife(user: PublicUser, now = new Date()): Promise<Your
       : { mood: STAT_MIDDLE, social: STAT_MIDDLE };
     // Which way each last moved: the latest change in the player's latest
     // playthrough (going or just ended), so an arrow never outlives it.
-    const lastChange = latest ? await latestChangeIn(user.id, latest.sessionId) : null;
+    const going = latest && latest.endedAt === null ? latest : null;
+    const [lastChange, episode] = await Promise.all([
+      latest ? latestChangeIn(user.id, latest.sessionId) : null,
+      going?.episodic
+        ? latestEpisodeIn(going.sessionId).then((latestEpisode) =>
+            currentEpisode({ episodic: true, latestEpisode }, EPISODES_PER_STORY)
+          )
+        : null,
+    ]);
 
     return {
       stats: statsOnScreen(stats, lastChange),
-      current:
-        latest && latest.endedAt === null
-          ? { sessionId: latest.sessionId, storylineId: latest.storylineId, title: latest.title }
-          : null,
+      current: going
+        ? {
+            sessionId: going.sessionId,
+            storylineId: going.storylineId,
+            title: going.title,
+            episode: episode?.episode ?? null,
+            episodes: episode?.episodes ?? null,
+          }
+        : null,
       timeline: sessions.map((s) => ({
         sessionId: s.sessionId,
         storylineId: s.storylineId,
@@ -362,6 +388,7 @@ async function latestSession(userId: string) {
       storylineId: storylineSessions.storylineId,
       title: storylines.title,
       endedAt: storylineSessions.endedAt,
+      episodic: storylineSessions.episodic,
     })
     .from(storylineSessions)
     .innerJoin(storylines, eq(storylines.id, storylineSessions.storylineId))
@@ -369,6 +396,17 @@ async function latestSession(userId: string) {
     .orderBy(desc(storylineSessions.lastActiveAt))
     .limit(1);
   return row ?? null;
+}
+
+/** The episode of a playthrough's latest written beat, or null before any. */
+async function latestEpisodeIn(sessionId: string): Promise<number | null> {
+  const [row] = await db
+    .select({ episode: storyTurns.episode })
+    .from(storyTurns)
+    .where(eq(storyTurns.sessionId, sessionId))
+    .orderBy(desc(storyTurns.turnOrder))
+    .limit(1);
+  return row?.episode ?? null;
 }
 
 async function latestChangeIn(

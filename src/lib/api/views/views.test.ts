@@ -865,7 +865,14 @@ const yourLife = {
     },
     social: { cells: 7, word: 'liked', moved: null, social: 71 },
   },
-  current: { sessionId: 'sess1', storylineId: 's1', title: 'the wedding', userId: 'u1' },
+  current: {
+    sessionId: 'sess1',
+    storylineId: 's1',
+    title: 'the wedding',
+    episode: 3,
+    episodes: 4,
+    userId: 'u1',
+  },
   timeline: [
     {
       sessionId: 'sess0',
@@ -885,9 +892,23 @@ describe('yourLifeView', () => {
       mood: { cells: 4, word: 'kind of meh', moved: 'down' },
       social: { cells: 7, word: 'liked', moved: null },
     });
-    expect(view.current).toEqual({ sessionId: 'sess1', storylineId: 's1', title: 'the wedding' });
+    expect(view.current).toEqual({
+      sessionId: 'sess1',
+      storylineId: 's1',
+      title: 'the wedding',
+      episode: 3,
+      episodes: 4,
+    });
     expect(view.timeline[0].endedAt).toEqual(expect.any(String));
     expect(JSON.stringify(view)).not.toMatch(/\b(37|71)\b|settledAt/);
+  });
+
+  it('says null for both outside a story told in episodes', () => {
+    const view = yourLifeView({
+      ...yourLife,
+      current: { ...yourLife.current!, episode: null, episodes: null },
+    });
+    expect(view.current).toMatchObject({ episode: null, episodes: null });
   });
 });
 

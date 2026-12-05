@@ -214,3 +214,21 @@ export function cleanLine(text: string | null | undefined): string | null {
   }
   return line.length > MAX_LINE_CHARS ? `${line.slice(0, MAX_LINE_CHARS - 1).trimEnd()}…` : line;
 }
+
+/** Where the reader is in a story told in episodes, as "episode 3 of 4". */
+export type CurrentEpisode = { episode: number; episodes: number };
+
+/**
+ * The episode the reader is in now: the latest written beat's (so at a break,
+ * the episode that just ended, as `episodeBreak.number`), or the first before
+ * any beat is written; kept within the season. Null for a story not told in
+ * episodes (`storyline_sessions.episodic`), whatever its beats say.
+ */
+export function currentEpisode(
+  story: { episodic: boolean; latestEpisode: number | null | undefined },
+  episodes: number
+): CurrentEpisode | null {
+  if (!story.episodic) return null;
+  const latest = story.latestEpisode ?? 1;
+  return { episode: Math.max(1, Math.min(episodes, latest)), episodes };
+}
