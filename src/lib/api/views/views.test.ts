@@ -21,6 +21,8 @@ import {
   beatDraftView,
   phoneDmThreadSummaryView,
   phoneDmThreadView,
+  phoneTextThreadSummaryView,
+  phoneTextThreadView,
   postEmailView,
   surfaceView,
   phoneTabView,
@@ -453,6 +455,17 @@ describe('views', () => {
     expect(view.truncated).toBe(true);
   });
 
+  it('lists a texts thread as a DM thread, with the story its last message is in', () => {
+    expect(phoneTextThreadSummaryView(dmThread, 'The spare key')).toStrictEqual({
+      ...phoneDmThreadSummaryView(dmThread),
+      storyTitle: 'The spare key',
+    });
+    expect(phoneTextThreadView(dmThread, 'The spare key', false)).toStrictEqual({
+      ...phoneDmThreadView(dmThread, false),
+      storyTitle: 'The spare key',
+    });
+  });
+
   it("shows a turn's email with its sender's person, and none for a place", () => {
     const fromMaya = {
       type: 'email' as const,
@@ -811,6 +824,7 @@ describe('nothing internal escapes any view', () => {
     turnView(inviteTurn),
     phoneSoonView(soonMonth),
     phoneDmThreadView(dmThread, false),
+    phoneTextThreadView(dmThread, 'The spare key', false),
     postEmailView(postEmail),
     turnView(tabTurn, undefined, { phoneApps: true }),
     turnView(tabTurn),

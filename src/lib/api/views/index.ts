@@ -34,6 +34,8 @@ import type {
   PhoneDmMessageView,
   PhoneDmThreadSummaryView,
   PhoneDmThreadView,
+  PhoneTextThreadSummaryView,
+  PhoneTextThreadView,
   PostEmailView,
   MoneyView,
   PhoneTabView,
@@ -620,6 +622,23 @@ export function phoneDmThreadView(thread: DmThread, truncated: boolean): PhoneDm
     messages: thread.messages.map(phoneDmMessageView),
     truncated,
   };
+}
+
+/** A thread in the texts app's inbox: the DM app's row, and its last message's story. */
+export function phoneTextThreadSummaryView(
+  thread: DmThread,
+  storyTitle: string
+): PhoneTextThreadSummaryView {
+  return { ...phoneDmThreadSummaryView(thread), storyTitle };
+}
+
+/** One person's texts across every story, as the DM app's thread. */
+export function phoneTextThreadView(
+  thread: DmThread,
+  storyTitle: string,
+  truncated: boolean
+): PhoneTextThreadView {
+  return { ...phoneDmThreadView(thread, truncated), storyTitle };
 }
 
 /** One past email in post's inbox. */
