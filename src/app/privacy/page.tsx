@@ -69,8 +69,10 @@ export default function Privacy() {
           each person you have met in your stories feels to you, what they will remember and which
           of them matter most in your stories, never anyone you haven&rsquo;t met yet. What they
           know about you is never shown, and none of it is shared with anyone else, including the
-          other player in a story for two. Someone in two of your stories with the same name, and no
-          different relationship to you, is treated as one person: what we keep about them is
+          other player in a story for two. Someone in two of your stories with the same name is
+          treated as one person, unless their relationship to you clearly makes them different
+          people (your sister and your coworker), or their pronouns differ; their relationship to
+          you is then the one from the story you played most recently: what we keep about them is
           joined, and your later stories give them back their part rather than a new person of the
           same name. Someone from a story you asked ChatGPT for is only ever joined with someone
           from another story you asked ChatGPT for, never with someone we made up. Deleting your
@@ -236,12 +238,13 @@ export default function Privacy() {
         the story is the only copy. We also note when your account first connected. You can delete a
         story in ChatGPT (&ldquo;delete my bramble story&rdquo;), which removes it and the people it
         added from your account, except anyone who is also in another of your stories (including
-        someone there with the same name and no different relationship to you, whom we treat as the
-        same person): they stay, with how they feel about you and what they know, until you delete
-        those stories or your account. Any rewritten story waiting for you with them in it is
-        deleted. You can also disconnect Bramble in ChatGPT&rsquo;s settings; a story made from a
-        link is deleted with your account, or when you email us to delete it. What ChatGPT itself
-        keeps is covered by OpenAI&rsquo;s own privacy policy, not this one.
+        someone there with the same name, unless their relationship to you clearly makes them
+        different people, whom we treat as the same person): they stay, with how they feel about you
+        and what they know, until you delete those stories or your account. Any rewritten story
+        waiting for you with them in it is deleted. You can also disconnect Bramble in
+        ChatGPT&rsquo;s settings; a story made from a link is deleted with your account, or when you
+        email us to delete it. What ChatGPT itself keeps is covered by OpenAI&rsquo;s own privacy
+        policy, not this one.
       </p>
 
       <h3>Stories for two (iPhone)</h3>
