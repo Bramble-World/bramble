@@ -51,11 +51,14 @@ import { failureFields } from '@/lib/ai/failure';
 import { TURN_DEADLINE_MS, withDeadline } from '@/lib/ai/deadline';
 import {
   BOARDING_PASS_TYPE,
+  DM_TYPE,
   EMAIL_TYPE,
   surfaceHistoryLine,
   surfacesFromModel,
+  type NewTurnSurface,
   type SurfaceKind,
 } from '@/lib/surfaces';
+import { IMESSAGE_TYPE } from '@/lib/surfaces/imessage.surface';
 import { beatDraft, isEmptyDraft, type BeatDraft } from './beat-draft';
 import { idResolver } from '@/lib/ai/prompts/short-ids';
 import { pauseFactsFor, pausesAllowed, pausesArmProperty } from './pauses';
@@ -95,6 +98,13 @@ export type GenerationDeps = {
    * reply sweep and every other caller leave it unset.
    */
   moreSurfaces?: boolean;
+  /**
+   * True only for a client that can show phone apps (`clientShowsPhoneApps`).
+   * With `PHONE_APPS` covering the player too, and an account outside the
+   * first story, the beat may be DMs. Absent, it never is: the reply sweep and
+   * old builds leave it unset.
+   */
+  phoneApps?: boolean;
   /**
    * When the player started waiting for this beat (`advanceSession` sets it),
    * so `beat_played` can say how long the wait was, not just the writing.
@@ -304,6 +314,8 @@ export async function generateTurn(
     // The next story's free first beat lands on the phone in the app's
     // transition ("pick up your phone"), so it is never the laptop's.
     nextStoryOpening: free,
+    phoneApps: deps.phoneApps,
+    isGuest: guestBeat !== null,
   });
   // One writer built from what applies: the base, the episode rules when the
   // story is told in episodes, and those surfaces. Neither, and it is exactly
@@ -351,17 +363,11 @@ export async function generateTurn(
   // Senders are checked against the same cut the model was shown, so a text can
   // only come from someone the reader has already met.
   const surfaces = surfacesFromModel(withSenders(value, sender), castFor(value.surfaceKind));
-  // Reached them only if the beat really opens with that character's texts;
-  // otherwise it waits for the next beat.
-  // An email or a boarding pass carries no texts, whatever else the model left
-  // in the texts' fields.
-  const crossingLanded =
-    crossing !== null &&
-    value.surfaceKind !== EMAIL_TYPE &&
-    value.surfaceKind !== BOARDING_PASS_TYPE &&
-    withSenders(value, sender).notifications.some(
-      (n) => n.senderCharacterId === crossing.partner.id
-    );
+  // Reached them only if the beat really opens with that character's texts
+  // (or DMs); otherwise it waits for the next beat. Read from what is stored,
+  // so a text the surface dropped (a DM keeps one sender; an email or a
+  // boarding pass carries no texts) never marks it delivered.
+  const crossingLanded = crossing !== null && carriesMessagesFrom(surfaces, crossing.partner.id);
 
   // Whether this beat ends its episode: the model's call inside the window, and
   // always on its last beat (story-phase.ts).
@@ -392,7 +398,9 @@ export async function generateTurn(
         value.replyLater !== 'none' &&
         // A pause waits on the texts just answered: never on an email or a pass.
         value.surfaceKind !== EMAIL_TYPE &&
-        value.surfaceKind !== BOARDING_PASS_TYPE
+        value.surfaceKind !== BOARDING_PASS_TYPE &&
+        // Nor on DMs: the reply comes later, written as texts by the sweep.
+        value.surfaceKind !== DM_TYPE
           ? value.replyLater
           : undefined,
       choices: value.choices.map((choice) => ({
@@ -430,6 +438,8 @@ export async function generateTurn(
             // Whether an email and a boarding pass were on offer (MORE_SURFACES,
             // an app that shows them, not the first story).
             more_surfaces: surfaceKinds.includes(EMAIL_TYPE),
+            // Whether DMs were on offer (PHONE_APPS, an app that shows them).
+            phone_apps: surfaceKinds.includes(DM_TYPE),
             beyond_script: beyondScript,
             started_from_event: session.startedFromEventId !== null,
             generation_ms: meta.durationMs,
@@ -1117,6 +1127,20 @@ function withSenders<T extends DeepPartial<TurnOutput> | TurnOutput>(
       sender(output.emailFromCharacterId) ?? output.emailFromCharacterId;
   }
   return resolved;
+}
+
+/** Whether a stored texts or DMs surface has a message from this character. */
+function carriesMessagesFrom(surfaces: NewTurnSurface[], characterId: string): boolean {
+  return surfaces.some((surface) => {
+    if (surface.type === IMESSAGE_TYPE) {
+      const payload = surface.payload as { notifications: Array<{ characterId: string }> };
+      return payload.notifications.some((n) => n.characterId === characterId);
+    }
+    if (surface.type === DM_TYPE) {
+      return (surface.payload as { characterId: string }).characterId === characterId;
+    }
+    return false;
+  });
 }
 
 /** Refuses a beat while someone in the story is still to reply (pauses.ts). */

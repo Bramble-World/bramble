@@ -2,6 +2,7 @@ import type { DeepPartial } from '@/lib/ai/prompt';
 import type { TurnOutput } from '@/lib/ai/prompts/turn.prompt';
 import {
   BOARDING_PASS_TYPE,
+  DM_TYPE,
   EMAIL_TYPE,
   resolveSurfaces,
   surfacesFromModel,
@@ -96,7 +97,10 @@ export function beatDraft(
     surfaces = whole(partial, cast, people());
   } else if (partial.surfaceKind === BOARDING_PASS_TYPE && finished(partial, 'tripWhenLabel')) {
     surfaces = whole(partial, cast, people());
-  } else if (partial.surfaceKind === 'imessage_notifications' && finished(partial, 'dateLabel')) {
+  } else if (
+    (partial.surfaceKind === 'imessage_notifications' || partial.surfaceKind === DM_TYPE) &&
+    finished(partial, 'dateLabel')
+  ) {
     const written = partial.notifications ?? [];
     // The last one may still be mid-word until something follows it.
     const done = finished(partial, 'notifications') ? written : written.slice(0, -1);
@@ -107,7 +111,8 @@ export function beatDraft(
     );
     if (notifications.length) {
       const fields: SurfaceModelFields = {
-        surfaceKind: 'imessage_notifications',
+        // Texts or DMs: both are written in the same fields.
+        surfaceKind: partial.surfaceKind,
         clockTime: partial.clockTime ?? null,
         dateLabel: partial.dateLabel ?? null,
         notifications,

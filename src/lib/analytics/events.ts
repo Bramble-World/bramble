@@ -42,6 +42,11 @@ export type AnalyticsEvent =
          * isn't the first story).
          */
         more_surfaces: boolean;
+        /**
+         * Whether DMs were on offer for this beat (`PHONE_APPS` covers the
+         * player, their app shows them, an account, not the first story).
+         */
+        phone_apps: boolean;
         /** Whether the extracted script has run out and the model is inventing. */
         beyond_script: boolean;
         /** Whether this playthrough began at a moment the reader picked. */
@@ -317,6 +322,7 @@ export const ALLOWED_PROPERTY_KEYS = [
   'surfaces',
   'surface',
   'more_surfaces',
+  'phone_apps',
   'beyond_script',
   'started_from_event',
   'generation_ms',

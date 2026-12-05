@@ -65,7 +65,10 @@ only, never a word of it. It is recorded for everyone, whatever `MORE_SURFACES`
 says, so the share of beats that arrive through the phone or the desk can be
 compared before and after the switch. `more_surfaces` says whether an email and
 a boarding pass were on offer for that beat (`MORE_SURFACES` covers the player,
-an iPhone asked, and it isn't the first story).
+an iPhone asked, and it isn't the first story). `surface` is `dm_messages` for a
+beat of DMs, and `phone_apps` says whether DMs were on offer (`PHONE_APPS` covers
+the player, their app is iOS build 60 or later, an account, and it isn't the
+first story).
 
 - **Share of beats with a surface:** `beat_played` where `surface != 'none'`
   over all `beat_played`, by week. Before `MORE_SURFACES`, nearly all of them

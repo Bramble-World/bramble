@@ -3,6 +3,7 @@ import { json } from '@/lib/api/respond';
 import { uuidParam } from '@/lib/api/params';
 import { sessionResponse } from '@/lib/api/session-response';
 import { readerEnergy } from '@/lib/api/energy';
+import { clientShowsPhoneApps } from '@/lib/api/client-version';
 
 type Params = { params: Promise<{ sessionId: string }> };
 
@@ -19,12 +20,14 @@ type Params = { params: Promise<{ sessionId: string }> };
  * for "answered but consequences not yet written" — the remedy is the same call,
  * and every state named here is a branch a shipped binary carries forever.
  */
-export const GET = withUser(async (user, _request, { params }: Params) => {
+export const GET = withUser(async (user, request, { params }: Params) => {
   const sessionId = uuidParam((await params).sessionId, 'sessionId');
 
   return json({
     // Null for a guest, who has beats rather than energy. See readerEnergy.
     energy: await readerEnergy(user),
-    session: await sessionResponse(user, sessionId),
+    session: await sessionResponse(user, sessionId, {
+      phoneApps: clientShowsPhoneApps(request),
+    }),
   });
 });

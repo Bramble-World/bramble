@@ -306,6 +306,7 @@ describe('POST /api/v1/guests', () => {
       shareUsage: true,
       isGuest: true,
       isAdmin: false,
+      phoneApps: false,
       chatgpt: { connected: false, writing: false },
     });
   });

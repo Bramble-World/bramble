@@ -7,6 +7,7 @@ import { joinLines, PromptLine, steppedBreaks, withBreaks } from './cache';
 import { relationshipToReader } from './relationship';
 import {
   BOARDING_PASS_TYPE,
+  DM_TYPE,
   EMAIL_TYPE,
   SURFACE_GROUPS,
   SURFACE_KINDS,
@@ -264,7 +265,18 @@ export type TurnParts = {
  */
 const GROUP_PROMPTS: Record<
   SurfaceGroupName,
-  { arrives: string[]; places: string[]; examples: string[]; rules: string[] }
+  {
+    arrives: string[];
+    places: string[];
+    examples: string[];
+    rules: string[];
+    /**
+     * Its rules go in the user section (`userRules`, after the playthrough)
+     * rather than the system prompt's "Surfaces:", which then stays exactly
+     * what it is without the group. Only its kind and `arrives` reach the schema.
+     */
+    inUserSection?: boolean;
+  }
 > = {
   more_surfaces: {
     arrives: ['an email on your laptop', 'a boarding pass by your passport'],
@@ -294,7 +306,41 @@ const GROUP_PROMPTS: Record<
       '  email that asks for money, passwords or personal details.',
     ],
   },
+  // Phone apps (DMs, the gleam app): `PHONE_APPS` and the app's build. Its
+  // rules are in the user section, so the system prompt and every cache break
+  // are the same with or without it.
+  phone_apps: {
+    arrives: ['DMs on your phone'],
+    places: [],
+    examples: [],
+    inUserSection: true,
+    rules: [
+      '## DMs',
+      "Besides texts, the reader's phone has DMs: direct messages in a social app.",
+      'Some people would DM rather than text: someone the reader knows mostly',
+      'online, a friend of a friend, a crush they follow but have never texted,',
+      'someone younger who lives in their DMs, someone sliding in for the first time.',
+      '- When this beat is one of those people messaging the reader right now, set',
+      '  surfaceKind to dm_messages and write their messages as notifications, with the',
+      '  same rules as texts: 1 to 3, newest first, one message each, in their voice.',
+      '  Every message in a DM beat is from that one person. Every other surface',
+      '  field is null.',
+      '- A choice that is messaging them back carries reply, the words you send, the',
+      '  same as a text.',
+      '- Someone the reader texts keeps texting them. Move a person between texts and',
+      '  DMs only for a reason in the story. Most beats are still neither.',
+      '- A beat that pauses (replyLater not none) is texts, never DMs.',
+      '',
+    ],
+  },
 };
+
+/** The rules of the groups offered whose rules travel in the user section. */
+function userRules(kinds: readonly SurfaceKind[]): string[] {
+  return groupsOf(kinds).flatMap((g) =>
+    GROUP_PROMPTS[g.name].inUserSection ? GROUP_PROMPTS[g.name].rules : []
+  );
+}
 
 /** The groups `kinds` holds, in `SURFACE_GROUPS` order; throws on a partial group or a stray kind. */
 function groupsOf(kinds: readonly SurfaceKind[]) {
@@ -348,7 +394,11 @@ function composedSchema(episode: boolean, kinds: readonly SurfaceKind[]) {
       : base.surfaceKind,
     clockTime: base.clockTime,
     dateLabel: base.dateLabel,
-    notifications: base.notifications,
+    notifications: kinds.includes(DM_TYPE)
+      ? base.notifications.describe(
+          'Newest first. Empty unless surfaceKind is imessage_notifications or dm_messages.'
+        )
+      : base.notifications,
     ...(kinds.includes(EMAIL_TYPE) ? emailFields : {}),
     ...(kinds.includes(BOARDING_PASS_TYPE) ? boardingPassFields : {}),
     narrative: base.narrative,
@@ -591,6 +641,9 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
         ...(standings?.length ? [...LIFE_RULES, ...renderStandings(standings)] : []),
         // After the standings, for the same reason.
         ...(you ? youLines(you) : []),
+        // DMs (phone apps): after everything that changes beat to beat, so the
+        // system prompt and every cache break are the usual ones.
+        ...userRules(surfaceKinds ?? SURFACE_KINDS),
         '## Where the story is',
         ...(episode ? episodeRules(episode) : []),
         ...PHASE_RULES[phase],
@@ -675,6 +728,12 @@ export const episodeMoreSurfacesTurnPrompt = turnPromptFor({
   kinds: [...SURFACE_KINDS, EMAIL_TYPE, BOARDING_PASS_TYPE],
 });
 
+/** With DMs (`PHONE_APPS`): `turn.generate.phone_apps`. */
+export const turnPhoneAppsPrompt = turnPromptFor({
+  episode: false,
+  kinds: [...SURFACE_KINDS, DM_TYPE],
+});
+
 /**
  * The texts' own rules, the same for every writer: from the cast, one message
  * per notification, newest first.
@@ -699,7 +758,7 @@ const TEXT_RULES = [
  * moments in person; then the texts' rules, and each group's own.
  */
 function surfaceRules(kinds: readonly SurfaceKind[]): string[] {
-  const groups = groupsOf(kinds);
+  const groups = groupsOf(kinds).filter((g) => !GROUP_PROMPTS[g.name].inUserSection);
   if (groups.length === 0) {
     return [
       'Surfaces:',

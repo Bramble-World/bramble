@@ -263,6 +263,14 @@ export const env = createEnv({
      */
     EPISODES: z.enum(['admins', 'on', 'off']).default('admins'),
     /**
+     * Who gets phone apps (src/lib/phone): DMs written into their story, and
+     * the phone's history at /api/v1/me/phone. `admins` (the default), `on`
+     * (everyone) or `off`, the kill switch: off, the beat writer is exactly
+     * what it was before phone apps and the phone's history is empty. Only an
+     * app that can show them is written them (`MIN_IOS_BUILD_FOR_PHONE_APPS`).
+     */
+    PHONE_APPS: z.enum(['admins', 'on', 'off']).default('admins'),
+    /**
      * PostHog's private API, for deleting a person and their events when their
      * account is deleted. A personal API key with `person:write` on this one
      * project, and the project's numeric id. The private API lives on the app
@@ -330,6 +338,7 @@ export const env = createEnv({
     MORE_SURFACES: process.env.MORE_SURFACES,
     LIFE_SCREEN: process.env.LIFE_SCREEN,
     EPISODES: process.env.EPISODES,
+    PHONE_APPS: process.env.PHONE_APPS,
     POSTHOG_PERSONAL_API_KEY: process.env.POSTHOG_PERSONAL_API_KEY,
     POSTHOG_PROJECT_ID: process.env.POSTHOG_PROJECT_ID,
     POSTHOG_API_HOST: process.env.POSTHOG_API_HOST,

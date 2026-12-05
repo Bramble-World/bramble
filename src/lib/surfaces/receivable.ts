@@ -1,4 +1,5 @@
 import { env } from '@/env';
+import { writesPhoneApps } from '@/lib/phone/rollout';
 import { SURFACE_GROUPS, SURFACE_KINDS, type SurfaceGroupName, type SurfaceKind } from '.';
 
 /**
@@ -28,6 +29,14 @@ export type SurfaceAudience = {
    * the phone in its transition into the new story, so it is never either.
    */
   nextStoryOpening?: boolean;
+  /**
+   * The app asking can show phone apps (`clientShowsPhoneApps`, iOS build
+   * `MIN_IOS_BUILD_FOR_PHONE_APPS` and later). Absent, it can't: the reply
+   * sweep and every caller but the turn route leave it unset.
+   */
+  phoneApps?: boolean;
+  /** A guest (`assertMayPlay`): never written DMs, as they have no phone history. */
+  isGuest?: boolean;
 };
 
 export type MoreSurfacesRollout = 'admins' | 'on' | 'off';
@@ -64,6 +73,17 @@ const GATES: Record<
   (audience: SurfaceAudience, rollout: MoreSurfacesRollout) => boolean
 > = {
   more_surfaces: offersMoreSurfaces,
+  // DMs: `PHONE_APPS` covers the player, the app can show them, an account
+  // (`writesPhoneApps`, the same decision as `/api/me`'s `phoneApps`), and
+  // not the first story, which onboarding plays on the phone as texts, nor
+  // the next story's held first beat, which the app's transition lands as texts.
+  phone_apps: (audience) =>
+    !audience.firstStory &&
+    audience.nextStoryOpening !== true &&
+    writesPhoneApps(
+      { isAdmin: audience.isAdmin, isGuest: audience.isGuest === true },
+      audience.phoneApps
+    ),
 };
 
 /** The kinds this reader may be written: `SURFACE_KINDS`, then each group whose gate holds, in a fixed order. */

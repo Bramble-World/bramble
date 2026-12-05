@@ -4,6 +4,8 @@ import {
   clientShowsEndings,
   clientShowsMoreSurfaces,
   clientShowsPauses,
+  clientShowsPhoneApps,
+  MIN_IOS_BUILD_FOR_PHONE_APPS,
   MIN_IOS_BUILD_FOR_MORE_SURFACES,
   parseClientHeader,
 } from './client-version';
@@ -160,5 +162,26 @@ describe('clientShowsMoreSurfaces', () => {
   it('is false with no header or a broken one', () => {
     expect(clientShowsMoreSurfaces(from())).toBe(false);
     expect(clientShowsMoreSurfaces(from('not a header'))).toBe(false);
+  });
+});
+
+describe('clientShowsPhoneApps', () => {
+  const from = (header?: string) =>
+    new Request('https://api.test/x', header ? { headers: { [CLIENT_HEADER]: header } } : {});
+  const build = MIN_IOS_BUILD_FOR_PHONE_APPS;
+
+  it('is the iPhone build that ships the phone, and later, only', () => {
+    expect(build).toBeGreaterThan(48); // the newest TestFlight build when this was written
+    expect(clientShowsPhoneApps(from(`ios/1.2 (${build})`))).toBe(true);
+    expect(clientShowsPhoneApps(from(`ios/1.3 (${build + 10})`))).toBe(true);
+    expect(clientShowsPhoneApps(from(`ios/1.2 (${build - 1})`))).toBe(false);
+    expect(clientShowsPhoneApps(from('ios/1.1 (48)'))).toBe(false);
+    expect(clientShowsPhoneApps(from(`macos/1.1 (${build + 100})`))).toBe(false);
+  });
+
+  // No header, no phone apps: the web, curl and anything unrecognised get texts.
+  it('is false with no header or a broken one', () => {
+    expect(clientShowsPhoneApps(from())).toBe(false);
+    expect(clientShowsPhoneApps(from('not a header'))).toBe(false);
   });
 });

@@ -28,6 +28,15 @@ import {
   resolveBoardingPass,
   type BoardingPassModelFields,
 } from './boarding-pass.surface';
+import {
+  DM_TYPE,
+  DM_VERSION,
+  dmFromModel,
+  dmHistoryLine,
+  dmPayloadSchema,
+  dmPersonIds,
+  resolveDm,
+} from './dm.surface';
 import type {
   NewTurnSurface,
   ResolvedSurface,
@@ -87,6 +96,12 @@ const REGISTRY: Record<string, ReturnType<typeof define>> = {
     personIds: () => [],
     resolve: resolveBoardingPass,
   }),
+  [DM_TYPE]: define({
+    version: DM_VERSION,
+    schema: dmPayloadSchema,
+    personIds: dmPersonIds,
+    resolve: resolveDm,
+  }),
 };
 
 /**
@@ -110,6 +125,8 @@ export const SURFACE_KINDS = ['none', IMESSAGE_TYPE] as const;
  */
 export const SURFACE_GROUPS = [
   { name: 'more_surfaces', kinds: [EMAIL_TYPE, BOARDING_PASS_TYPE] },
+  // Phone apps: DMs (gleam). Gated by `PHONE_APPS` and the app's build.
+  { name: 'phone_apps', kinds: [DM_TYPE] },
 ] as const;
 export type SurfaceGroupName = (typeof SURFACE_GROUPS)[number]['name'];
 
@@ -123,7 +140,7 @@ export const ALL_SURFACE_KINDS = [
 ] as const;
 export type SurfaceKind = (typeof ALL_SURFACE_KINDS)[number];
 
-export { EMAIL_TYPE, BOARDING_PASS_TYPE };
+export { EMAIL_TYPE, BOARDING_PASS_TYPE, DM_TYPE };
 
 /**
  * The flattened surface fields of the turn output. A kind's own fields are
@@ -178,6 +195,10 @@ export function surfacesFromModel(
       });
       return surface ? [surface] : [];
     }
+    case DM_TYPE: {
+      const surface = dmFromModel(fields, cast);
+      return surface ? [surface] : [];
+    }
   }
 }
 
@@ -216,5 +237,26 @@ export function surfaceHistoryLine(surface: ResolvedSurface): string {
       return emailHistoryLine(surface);
     case BOARDING_PASS_TYPE:
       return boardingPassHistoryLine(surface);
+    case DM_TYPE:
+      return dmHistoryLine(surface);
   }
+}
+
+/**
+ * What an app that can't show phone apps is sent instead: a DM as the same
+ * person's texts, so the beat still reads, and never a type it doesn't know.
+ * Only a reader whose app was gated (`clientShowsPhoneApps`) is written a DM,
+ * so this is for that reader opening the same story on an older app.
+ */
+export function withoutPhoneApps(surfaces: ResolvedSurface[]): ResolvedSurface[] {
+  return surfaces.map((surface) =>
+    surface.type === DM_TYPE
+      ? {
+          type: IMESSAGE_TYPE,
+          clockTime: surface.clockTime,
+          dateLabel: surface.dateLabel,
+          notifications: surface.messages.map((m) => ({ sender: surface.sender, text: m.text })),
+        }
+      : surface
+  );
 }

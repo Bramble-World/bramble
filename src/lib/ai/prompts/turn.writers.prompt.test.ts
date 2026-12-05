@@ -90,8 +90,12 @@ describe('the writer for each combination of parts', () => {
     expect(allTurnParts().map((parts) => turnPromptFor(parts).name)).toStrictEqual([
       'turn.generate',
       'turn.generate.more_surfaces',
+      'turn.generate.phone_apps',
+      'turn.generate.more_surfaces.phone_apps',
       'turn.episode',
       'turn.episode.more_surfaces',
+      'turn.episode.phone_apps',
+      'turn.episode.more_surfaces.phone_apps',
     ]);
     expect(turnPromptFor({ episode: false, kinds: SURFACE_KINDS })).toBe(turnPrompt);
     expect(turnPromptFor({ episode: true, kinds: SURFACE_KINDS })).toBe(episodeTurnPrompt);

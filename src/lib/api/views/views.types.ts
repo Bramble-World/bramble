@@ -167,9 +167,37 @@ export type ChoiceView = {
    * when the choice is an action rather than a text (a call, putting the phone
    * down, waiting). Show a choice with a reply as a message ready to send, and
    * one without as an action. Null on every choice written before replies.
+   * On a DM beat it is the DM the reader sends back.
    */
   reply: string | null;
+  /**
+   * What picking this choice does inside a phone app, or null: always null
+   * until the bank (phase 2) and the calendar (phase 3). See `ChoiceActView`.
+   */
+  act: ChoiceActView | null;
 };
+
+/**
+ * What a choice does in a phone app when it's picked: pay a request, accept
+ * an invite. Typed per surface, and always about a surface on the same beat
+ * (`surface` is its index in `TurnView.surfaces`), so the amounts, names and
+ * dates live on the surface alone and never twice.
+ *
+ * **No act exists yet**, so this type has no members and every choice's `act`
+ * is null. Each phase adds its own, without a version bump; a client skips an
+ * act whose `type` it doesn't know and shows the choice as it would anyway
+ * (its `label`, and `reply` if any):
+ *
+ * - Phase 2, the bank (`bank_request` surface): `{ type: 'bank_pay', surface }`
+ *   and `{ type: 'bank_decline', surface }`.
+ * - Phase 3, the calendar (`calendar_invite` surface): `{ type:
+ *   'calendar_accept', surface }` and `{ type: 'calendar_decline', surface }`.
+ *
+ * The act is applied by `POST .../answer`, in the same transaction as the
+ * answer, so the bank's history or the calendar can never disagree with the
+ * story. See docs/api-reference.md, "Choices that act in an app".
+ */
+export type ChoiceActView = never;
 
 /**
  * A beat while it is still being written, streamed from `POST .../turn` when
@@ -185,7 +213,7 @@ export type BeatDraftView = {
    * otherwise. An email or a boarding pass is only ever written for an app
    * that can show it (`MIN_IOS_BUILD_FOR_MORE_SURFACES`).
    */
-  kind: 'imessage_notifications' | 'email' | 'boarding_pass' | 'none' | null;
+  kind: 'imessage_notifications' | 'dm_messages' | 'email' | 'boarding_pass' | 'none' | null;
   headline: string | null;
   /**
    * Finished surfaces only, in the order they will be in the finished beat:
@@ -280,6 +308,58 @@ export type ImessageNotificationsView = {
 };
 
 /**
+ * DMs in the phone's social app: one person's messages, arriving on the lock
+ * screen like texts and opening their thread in that app. Only sent to an app
+ * that can show phone apps (`clientShowsPhoneApps`); any other app is sent the
+ * same messages as `imessage_notifications`. Generated fiction, like texts.
+ */
+export type DmMessagesView = {
+  type: 'dm_messages';
+  /** As on texts: e.g. "1:47", or null (show the real clock). */
+  clockTime: string | null;
+  /** As on texts: e.g. "Saturday, June 14", or null. */
+  dateLabel: string | null;
+  /** Who it's from: someone the reader has met, never the reader. */
+  sender: PersonView;
+  /** 1–3, newest first. Never empty. */
+  messages: Array<{ text: string }>;
+};
+
+/**
+ * One message in a DM thread (`GET /api/v1/me/phone/dms/{personId}`): theirs,
+ * or the reply the reader sent by picking a choice.
+ */
+export type PhoneDmMessageView = {
+  from: 'them' | 'you';
+  text: string;
+  /** When it was sent, for real: theirs when the beat was written, yours when you answered. */
+  at: string;
+  /** The story's clock and date on that beat, as on the surface (null when it had none). */
+  clockTime: string | null;
+  dateLabel: string | null;
+  /** Which story it was in: a thread runs across every story, and changes story where this does. */
+  storylineId: string;
+  /** The beat it was on. */
+  turnId: string;
+};
+
+/** A thread as the DM app's inbox lists it. */
+export type PhoneDmThreadSummaryView = {
+  person: PersonView;
+  lastMessage: PhoneDmMessageView;
+  /** Their newest message is on a beat not answered yet. */
+  unread: boolean;
+};
+
+/** One person's thread, across every story. */
+export type PhoneDmThreadView = PhoneDmThreadSummaryView & {
+  /** Oldest first: the newest `MAX_THREAD_MESSAGES` (200). */
+  messages: PhoneDmMessageView[];
+  /** True when older messages were left out. */
+  truncated: boolean;
+};
+
+/**
  * An email on the reader's laptop. Generated fiction, like a text. `from` is
  * the name of someone the reader has met, or a place ("study abroad office"):
  * never a person they haven't met, so it is a string rather than a `PersonView`.
@@ -314,7 +394,7 @@ export type BoardingPassView = {
 };
 
 /** Every surface the API serves. Grows one member per surface type. */
-export type SurfaceView = ImessageNotificationsView | EmailView | BoardingPassView;
+export type SurfaceView = ImessageNotificationsView | DmMessagesView | EmailView | BoardingPassView;
 
 /**
  * Where a playthrough is, as three states with one remedy each.

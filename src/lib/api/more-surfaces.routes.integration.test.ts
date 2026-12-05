@@ -11,7 +11,9 @@ import { eq } from 'drizzle-orm';
  */
 vi.mock('@/env', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/env')>();
-  return { env: { ...actual.env, BRAMBLE_AI_MODE: 'fake' } };
+  // Phone apps off: these tests are about the email and the boarding pass
+  // alone (phone-apps.integration.test.ts composes the two).
+  return { env: { ...actual.env, BRAMBLE_AI_MODE: 'fake', PHONE_APPS: 'off' } };
 });
 vi.mock('@/lib/services/auth/auth.service', () => ({ requireCurrentUser: vi.fn() }));
 const afterWork = vi.hoisted(() => [] as Promise<unknown>[]);

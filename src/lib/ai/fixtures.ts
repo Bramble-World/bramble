@@ -70,6 +70,12 @@ export function registerFixtures(fake: FakeGenerator): void {
     ) => Omit<ReturnType<typeof turnFixture>, 'surfaceKind'> & { surfaceKind: SurfaceKind }
   > = {
     more_surfaces: (args, beat) => moreSurfacesFixture(args, beat),
+    // With DMs on offer (PHONE_APPS): every third beat of texts is the same
+    // messages as DMs, so that path is played too.
+    phone_apps: (args, beat) =>
+      beat.surfaceKind === 'imessage_notifications' && args.seed % 3 === 0
+        ? { ...beat, surfaceKind: 'dm_messages' as const }
+        : beat,
   };
 
   function episodeFixture({ vars }: { vars: TurnVars }) {
