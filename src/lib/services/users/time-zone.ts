@@ -1,7 +1,7 @@
 import { and, eq, isNull, ne, or } from 'drizzle-orm';
 import { db } from '@/index';
 import { users } from '@/db/schema/tables';
-import { isTimeZone } from '@/lib/phone/soon/dates';
+import { canonicalTimeZone } from '@/lib/phone/soon/dates';
 import type { PublicUser } from './users.types';
 
 /**
@@ -18,10 +18,10 @@ import type { PublicUser } from './users.types';
  */
 export const TIME_ZONE_HEADER = 'x-bramble-timezone';
 
-/** The request's time zone if it's a valid IANA name, else null. */
+/** The request's time zone, canonically spelt, if it's a valid IANA name; else null. */
 export function requestTimeZone(request: Request): string | null {
   const value = request.headers.get(TIME_ZONE_HEADER)?.trim();
-  return value && isTimeZone(value) ? value : null;
+  return value ? canonicalTimeZone(value) : null;
 }
 
 /**

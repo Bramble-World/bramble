@@ -2000,8 +2000,9 @@ A **`PlanView`**:
 - **`approximate`**: dated in UTC because the reader's zone wasn't known yet;
   the day may be off by one.
 - Plans run across stories: the calendar is the reader's whole life, like DMs.
-- Free and read-only. Empty lists for a guest, or a reader `PHONE_APPS`
-  doesn't cover.
+- Free: it never spends battery or changes the story. (Reading it does store a
+  plan whose day has gone by as `past`.) Empty lists for a guest, or a reader
+  `PHONE_APPS` doesn't cover.
 
 What the calendar holds, and why:
 

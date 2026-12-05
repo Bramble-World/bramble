@@ -3,6 +3,7 @@ import { track } from '@/lib/analytics/analytics';
 import { CALENDAR_INVITE_TYPE } from '@/lib/surfaces/calendar-invite.surface';
 import type { ActContext } from '../acts';
 import { insertPlan } from './plans';
+import { localDate } from './dates';
 
 /**
  * soon's acts: a beat's calendar invite answered through its choices
@@ -22,6 +23,9 @@ export async function answerInvite(
   status: 'accepted' | 'declined'
 ): Promise<void> {
   if (surface.type !== CALENDAR_INVITE_TYPE) return;
+  // Answered after its day had gone by (a beat left open for days): nothing
+  // to put on the calendar.
+  if (surface.date < localDate(new Date(), surface.timeZone)) return;
   const added = await insertPlan(tx, {
     userId,
     storylineId,

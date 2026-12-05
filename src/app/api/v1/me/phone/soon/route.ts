@@ -10,8 +10,9 @@ import { ValidationError } from '@/lib/utils/errors';
  * The desk's wall calendar reads the same.
  *
  * `?month=YYYY-MM` picks the month; without it, the reader's current month
- * in their time zone (`X-Bramble-Timezone`, as last sent). Free and
- * read-only, like every phone app. Empty for a guest and for a reader
+ * in their time zone (`X-Bramble-Timezone`, as last sent). Free, like
+ * every phone app; it changes nothing but marking a plan whose day has gone
+ * by as past. Empty for a guest and for a reader
  * `PHONE_APPS` doesn't cover.
  */
 export const GET = withUser(async (user, request) => {

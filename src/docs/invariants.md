@@ -323,13 +323,15 @@ it.** soon's plans (`plans`, `plan_people`) are the player's alone, like every
 story row (§3): written only on their own playthroughs, read only for them,
 never the other side of a story for two, and deleted with the story or the
 account (every key cascades). An invite's answer is applied in the answer's own
-transaction (`applyChoiceAct`), once, so a plan exists exactly when the story
-says yes. A decision's plans are written after the story's consequences commit,
+transaction (`applyChoiceAct`, in a savepoint: a failing act is logged as
+`choice_act_failed` and costs only the plan, never the answer), once, so a plan
+exists exactly when the story says yes. A decision's plans are written after the story's consequences commit,
 by the claim's winner, in their own transaction; a failure is logged as
 `soon_plans_failed` (stage and code only) and dropped. Dates are always worked
 out in code (`resolveWhen`), never taken from the model. Only people the player
 had met are ever on a plan, and a plan naming anyone else in its story is never
-shown. Nothing about a plan reaches analytics but its kind and counts
+shown. When the other player in a story for two deletes their
+account, `forgetDuetPartner` renames them in that side's plans too. Nothing about a plan reaches analytics but its kind and counts
 (`plan_added`, `calendar_invite_answered`). A reader without phone apps gets
 every prompt and schema byte for byte as before (`unchanged.prompt.test.ts`).
 

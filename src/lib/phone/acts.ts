@@ -3,6 +3,7 @@ import type { TurnWithChoices } from '@/lib/services/sessions/sessions.types';
 import type { ResolvedSurface } from '@/lib/surfaces/surfaces.types';
 import { readAct, type ActType, type ChoiceAct } from './act-types';
 import * as soon from './soon/acts';
+import { failureCode } from '@/lib/life/shown';
 
 /**
  * Applies the act on the choice the reader just picked, inside the answer's
@@ -47,6 +48,18 @@ export async function applyChoiceAct(
   if (!act) return null;
   const handler = HANDLERS[act.type as ActType];
   if (!handler) return null;
-  await handler(tx, { userId, turn, storylineId, act, surface: turn.surfaces[act.surface] });
+  // In a savepoint of the answer's transaction: the act commits with the
+  // answer, but a failure in it costs only the act, never the answer (which
+  // would otherwise fail the same way on every retry). Logged, codes only.
+  try {
+    await tx.transaction(async (savepoint) =>
+      handler(savepoint, { userId, turn, storylineId, act, surface: turn.surfaces[act.surface] })
+    );
+  } catch (error) {
+    console.warn(
+      JSON.stringify({ event: 'choice_act_failed', type: act.type, as: failureCode(error) })
+    );
+    return null;
+  }
   return act.type as ActType;
 }

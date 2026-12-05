@@ -266,4 +266,8 @@ async function renameInStoryline(
   await tx.execute(sql`
     update storyline_sessions set ending = regexp_replace(ending::text, ${re}, ${to}, 'g')::jsonb
     where storyline_id = ${id} and ending is not null`);
+  // soon's plans from this story: their words can name them too.
+  await tx.execute(
+    sql`update plans set ${swap('title')}, ${swap('place')}, ${swap('note')} where storyline_id = ${id}`
+  );
 }

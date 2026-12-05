@@ -131,6 +131,15 @@ export function weekdayOf(date: string): number {
   return asUtc(date).getUTCDay();
 }
 
+/**
+ * The zone's canonical spelling (`america/new_york` → `America/New_York`), or
+ * null when it isn't one (`isTimeZone`).
+ */
+export function canonicalTimeZone(name: string): string | null {
+  if (!isTimeZone(name)) return null;
+  return new Intl.DateTimeFormat('en-US', { timeZone: name }).resolvedOptions().timeZone;
+}
+
 /** The local date it is at `now` in `timeZone`: `YYYY-MM-DD`. */
 export function localDate(now: Date, timeZone: string): string {
   const p = localParts(now, timeZone);

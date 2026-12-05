@@ -1,10 +1,11 @@
-import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, ne } from 'drizzle-orm';
 import { db } from '@/index';
 import { persons, planPeople, plans, storylines, storylineSessions } from '@/db/schema/tables';
 import { phoneAppsCovers } from '@/lib/phone/rollout';
 import { localDate, monthOf } from '@/lib/phone/soon/dates';
 import { soonCalendar, type SoonCalendar, type StoredPlan } from '@/lib/phone/soon/calendar';
 import type { SurfacePerson } from '@/lib/surfaces';
+import { failureCode } from '@/lib/life/shown';
 import type { PublicUser } from '../users/users.types';
 import { storedTimeZone } from '../users/time-zone';
 import { unmetBySession } from './unmet';
@@ -52,9 +53,9 @@ export async function soonMonth(
   const empty = { month: shownMonth, today, timeZone, plans: [], comingUp: [], earlier: [] };
   if (!hasPhone(user)) return empty;
 
-  await markPast(user.id);
   const stored = await readPlans(user.id);
   if (stored.length === 0) return empty;
+  await markPast(stored, now);
   const unmetIn = await unmetBySession(user.id, stored);
   return {
     month: shownMonth,
@@ -64,18 +65,27 @@ export async function soonMonth(
   };
 }
 
-/** A plan whose day has gone by in its own zone is past: stored so, once. */
-async function markPast(userId: string): Promise<void> {
-  await db
-    .update(plans)
-    .set({ status: 'past' })
-    .where(
-      and(
-        eq(plans.userId, userId),
-        inArray(plans.status, ['planned', 'accepted']),
-        sql`${plans.localDate} < (now() at time zone ${plans.timeZone})::date`
-      )
+/**
+ * A plan whose day has gone by in its own zone is past: stored so, once.
+ * Worked out here rather than in SQL, so a zone this server's ICU knows and
+ * Postgres's tzdata doesn't can never fail the read. A failure to store it is
+ * logged; the calendar still shows it as past (`soonCalendar`).
+ */
+async function markPast(stored: StoredPlan[], now: Date): Promise<void> {
+  const past = stored
+    .filter(
+      (p) =>
+        (p.status === 'planned' || p.status === 'accepted') && p.date < localDate(now, p.timeZone)
+    )
+    .map((p) => p.id);
+  if (past.length === 0) return;
+  try {
+    await db.update(plans).set({ status: 'past' }).where(inArray(plans.id, past));
+  } catch (error) {
+    console.warn(
+      JSON.stringify({ event: 'soon_plans_failed', stage: 'past', as: failureCode(error) })
     );
+  }
 }
 
 async function readPlans(userId: string): Promise<StoredPlan[]> {

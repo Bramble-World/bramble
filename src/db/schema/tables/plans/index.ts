@@ -82,6 +82,9 @@ export const plans = pgTable(
   (table) => [
     index('idx_plans_user_date').on(table.userId, table.localDate),
     index('idx_plans_session').on(table.sessionId),
+    // The cascades' lookups: deleting a story or a beat finds its plans.
+    index('idx_plans_storyline').on(table.storylineId),
+    index('idx_plans_turn').on(table.turnId),
     // One answer to an invite: answering is in the answer's transaction, and a
     // turn is answered once, but a second write would show the plan twice.
     uniqueIndex('idx_plans_invite_turn')
@@ -101,5 +104,9 @@ export const planPeople = pgTable(
       .notNull()
       .references(() => persons.id, { onDelete: 'cascade' }),
   },
-  (table) => [primaryKey({ columns: [table.planId, table.personId] })]
+  (table) => [
+    primaryKey({ columns: [table.planId, table.personId] }),
+    // Deleting a person finds the plans they're on.
+    index('idx_plan_people_person').on(table.personId),
+  ]
 );

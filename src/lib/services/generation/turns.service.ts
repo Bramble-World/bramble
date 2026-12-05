@@ -640,7 +640,11 @@ async function workOutConsequences(
   const [standings, youRead, planGate] = await Promise.all([
     lifeStandings(userId, storyline),
     yourLife.youForConsequence(userId),
-    consequencePlanGate(userId, storyline),
+    // Never on a beat with an invite: its answer is the plan (the choice's
+    // act), and asking again would put it on the calendar twice.
+    turn.surfaces.some((surface) => surface.type === CALENDAR_INVITE_TYPE)
+      ? Promise.resolve(null)
+      : consequencePlanGate(userId, storyline),
   ]);
   const you = standings ? youRead : undefined;
 

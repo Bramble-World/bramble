@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   addDays,
+  canonicalTimeZone,
   cleanTime,
   isMonth,
   isTimeZone,
@@ -48,6 +49,14 @@ describe('time zones', () => {
     ]) {
       expect(isTimeZone(zone), zone).toBe(false);
     }
+  });
+});
+
+describe('canonicalTimeZone', () => {
+  it('stores the canonical spelling, and nothing for a non-zone', () => {
+    expect(canonicalTimeZone('america/new_york')).toBe('America/New_York');
+    expect(canonicalTimeZone('Europe/London')).toBe('Europe/London');
+    expect(canonicalTimeZone('+05:00')).toBeNull();
   });
 });
 

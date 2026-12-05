@@ -29,8 +29,11 @@ CREATE TABLE "plans" (
 --> statement-breakpoint
 ALTER TABLE "turn_choices" ADD COLUMN "act" jsonb;--> statement-breakpoint
 ALTER TABLE "users" ADD COLUMN "time_zone" text;--> statement-breakpoint
+CREATE INDEX "idx_plan_people_person" ON "plan_people" ("person_id");--> statement-breakpoint
 CREATE INDEX "idx_plans_user_date" ON "plans" ("user_id","local_date");--> statement-breakpoint
 CREATE INDEX "idx_plans_session" ON "plans" ("session_id");--> statement-breakpoint
+CREATE INDEX "idx_plans_storyline" ON "plans" ("storyline_id");--> statement-breakpoint
+CREATE INDEX "idx_plans_turn" ON "plans" ("turn_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "idx_plans_invite_turn" ON "plans" ("turn_id") WHERE "source" = 'invite';--> statement-breakpoint
 ALTER TABLE "plan_people" ADD CONSTRAINT "plan_people_plan_id_plans_id_fkey" FOREIGN KEY ("plan_id") REFERENCES "plans"("id") ON DELETE CASCADE;--> statement-breakpoint
 ALTER TABLE "plan_people" ADD CONSTRAINT "plan_people_person_id_persons_id_fkey" FOREIGN KEY ("person_id") REFERENCES "persons"("id") ON DELETE CASCADE;--> statement-breakpoint

@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "415a807b-dd36-4955-bac6-c22783047e8c",
+  "id": "eacf6be6-a6cd-4660-97ca-6d460ecaf27f",
   "prevIds": [
     "77c0371b-12a7-4db3-adf0-c441738dadce"
   ],
@@ -6547,6 +6547,27 @@
       "nameExplicit": true,
       "columns": [
         {
+          "value": "person_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "idx_plan_people_person",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "plan_people"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
           "value": "user_id",
           "isExpression": false,
           "asc": true,
@@ -6588,6 +6609,48 @@
       "method": "btree",
       "concurrently": false,
       "name": "idx_plans_session",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "plans"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "storyline_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "idx_plans_storyline",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "plans"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "turn_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "idx_plans_turn",
       "entityType": "indexes",
       "schema": "public",
       "table": "plans"

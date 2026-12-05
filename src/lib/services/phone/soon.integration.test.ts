@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 
 /**
  * soon, the phone's calendar (phone apps, phase 3), through the real handlers
@@ -390,6 +390,9 @@ describe('the time zone header', () => {
     // Any route through `withUser` keeps it too, and a change replaces it.
     await soonRoute.GET(request('/api/v1/me/phone/soon', { zone: 'Asia/Tokyo' }), ctx({}));
     expect(await zoneOf(id)).toBe('Asia/Tokyo');
+    // Kept in its canonical spelling.
+    await meRoute.GET(request('/api/me', { zone: 'america/chicago' }));
+    expect(await zoneOf(id)).toBe('America/Chicago');
   });
 
   it('is ignored, never refused, when it is missing or not a zone', async () => {
@@ -548,6 +551,31 @@ describe('a calendar invite in a beat', () => {
     expect(await storedPlans(admin)).toEqual([]);
   });
 
+  /** Rewrites one field of a beat's stored invite, as if it had been written so. */
+  const setInvite = (turnId: string, field: string, value: string) =>
+    db.execute(
+      sql`update turn_surfaces set payload = jsonb_set(payload, ${`{${field}}`}::text[], to_jsonb(${value}::text)) where turn_id = ${turnId}`
+    );
+
+  it('adds nothing for an invite answered after its day has gone by', async () => {
+    const story = await seedStory(admin);
+    const turn = await writeBeat(story, NEW_APP);
+    await setInvite(turn.id, 'date', '2020-01-04');
+    await answer(story, turn, 0, NEW_APP);
+    expect(await storedPlans(admin)).toEqual([]);
+  });
+
+  it('keeps the answer when the act fails: it costs only the plan', async () => {
+    const story = await seedStory(admin);
+    const turn = await writeBeat(story, NEW_APP);
+    // A zone the date maths refuses makes the act throw.
+    await setInvite(turn.id, 'timeZone', 'Mars/Olympus');
+    await answer(story, turn, 0, NEW_APP);
+    const [answered] = await db.select().from(storyTurns).where(eq(storyTurns.id, turn.id));
+    expect(answered.selectedChoiceId).toBe(turn.choices[0].id);
+    expect(await storedPlans(admin)).toEqual([]);
+  });
+
   it('applies the act whichever app answers, and only once', async () => {
     const story = await seedStory(admin);
     const turn = await writeBeat(story, NEW_APP);
@@ -654,6 +682,19 @@ describe('plans from the consequence step', () => {
     await decide(story);
     expect(fake.calls.at(-1)!.promptName).toBe('consequence.life');
     expect(await storedPlans(admin)).toEqual([]);
+  });
+
+  it('never asks for plans on an invite’s beat: its answer is the plan, once', async () => {
+    planned = [plan({ title: "party at maya's", day: 'weekday', weekday: 'saturday' })];
+    const story = await seedStory(admin);
+    writesInvite = true;
+    const turn = await generateTurn(admin, story.sessionId, { generator: fake, phoneApps: true });
+    await sessions.answerTurn(admin, turn.id, turn.choices[0].id);
+    await generateConsequences(admin, turn.id, { generator: fake });
+    expect(fake.calls.at(-1)!.promptName).toBe('consequence.life');
+    expect((await storedPlans(admin)).map((p) => [p.source, p.status])).toEqual([
+      ['invite', 'accepted'],
+    ]);
   });
 
   it('never stores the same plan twice in one story', async () => {
