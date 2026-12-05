@@ -24,7 +24,11 @@ export type DmBeat = {
   isEnding: boolean;
   /** The words the player sent with the choice they picked, or null (an action, or not answered). */
   reply: string | null;
-  surface: ResolvedDmMessages;
+  /**
+   * One person's messages on the beat. A DM surface as it is; the texts app
+   * (`texts.ts`) reads each sender's texts on a beat as one of these.
+   */
+  surface: Pick<ResolvedDmMessages, 'clockTime' | 'dateLabel' | 'sender' | 'messages'>;
 };
 
 export type DmMessage = {

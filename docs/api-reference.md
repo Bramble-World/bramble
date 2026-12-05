@@ -1910,7 +1910,7 @@ The iPhone build that ships the phone must declare a build of at least 60; if it
 ships under another number, the server's constant moves with it, in the same
 change.
 
-Every route is under `/api/v1/me/phone/<app>`: `dms`, `tab` and `soon`. Bodies
+Every route is under `/api/v1/me/phone/<app>`: `texts`, `dms`, `tab` and `soon`. Bodies
 are objects (`{ "threads": [...] }`), so each can grow.
 
 ### `GET /api/v1/me/phone/dms`
@@ -1999,6 +1999,91 @@ What a thread holds, and why:
 - **Only people the reader has met.** Every sender was met when the beat was
   written; a message naming someone the reader hasn't met yet in that story is
   left out, as on People.
+
+### `GET /api/v1/me/phone/texts`
+
+The texts app's inbox: everyone the reader has texted with, in any story,
+newest first. The DM app's design (`GET /api/v1/me/phone/dms`), read from the
+beats' texts (`imessage_notifications`) instead of their DMs, with the title of
+the story the last message is in:
+
+```json
+{
+  "threads": [
+    {
+      "person": { "id": "uuid", "name": "Maya", "isSelf": false },
+      "lastMessage": {
+        "from": "you",
+        "text": "lol yes",
+        "at": "2026-12-04T01:48:02.000Z",
+        "clockTime": "1:47",
+        "dateLabel": "Saturday, June 14",
+        "storylineId": "uuid",
+        "turnId": "uuid"
+      },
+      "unread": false,
+      "storyTitle": "The spare key"
+    }
+  ]
+}
+```
+
+- **`lastMessage`** is their last text, or the reader's own last reply.
+- **`unread`**: their newest text is on a beat the reader hasn't answered yet
+  (not an ending), as in the DM app. A beat with texts from two people leaves
+  both unread until it's answered.
+- **`storyTitle`**: the story `lastMessage` is in.
+- `[]` for a guest, or a reader `PHONE_APPS` doesn't cover. Read-only and free,
+  and gated by `PHONE_APPS` alone, like the DM app's: the app asks only when
+  `GET /api/me`'s `phoneApps` is true. An older server answers **404**; treat
+  that as "no earlier texts".
+
+### `GET /api/v1/me/phone/texts/{personId}`
+
+One person's texts across every story, oldest first: the DM thread's shape
+(`messages`, `truncated`, the newest 200), plus `storyTitle`:
+
+```json
+{
+  "thread": {
+    "person": { "id": "uuid", "name": "Maya", "isSelf": false },
+    "lastMessage": { "from": "you", "text": "lol yes", "…": "…" },
+    "unread": false,
+    "storyTitle": "The wedding",
+    "messages": [
+      { "from": "them", "text": "hiii", "storylineId": "story-1", "turnId": "uuid", "…": "…" },
+      { "from": "you", "text": "lol yes", "storylineId": "story-1", "turnId": "uuid", "…": "…" },
+      {
+        "from": "them",
+        "text": "new story who dis",
+        "storylineId": "story-2",
+        "turnId": "uuid",
+        "…": "…"
+      }
+    ],
+    "truncated": false
+  }
+}
+```
+
+- **Grouped by story** the way the DM thread is: `storylineId` changes where
+  the thread moves to another story; show a break there. Each beat's texts
+  read oldest first, then the reply.
+- **Whose thread a reply is in.** A beat can carry texts from more than one
+  person; each person's texts go in their own thread, and the reply the reader
+  sent from the beat (`choice.reply`) goes only in the thread of whoever sent
+  its newest text, as the phone's thread shows it.
+- The open beat is included: the app already has it from the session, and can
+  drop its own beats by `turnId`.
+- **404** for a person who isn't the reader's, has never texted them, or when
+  the reader has no phone (a guest, or not covered). Never 403.
+
+What a thread holds, and why: the same as the DM app's. Built from the reader's
+own beats and never stored again, so deleting a story (a ChatGPT story deleted
+in ChatGPT) or the account deletes its texts; only the reader's own side of a
+story for two; only beats already written (never past the playhead) and only
+people the reader has met, a text naming someone not met yet in that story left
+out; never the reader themselves.
 
 ### `GET /api/v1/me/phone/tab`
 
