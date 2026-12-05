@@ -376,6 +376,21 @@ export type PhoneDmThreadView = PhoneDmThreadSummaryView & {
 };
 
 /**
+ * A thread as the texts app's inbox lists it (`GET /api/v1/me/phone/texts`):
+ * the DM app's shape, and the story its last message is in.
+ */
+export type PhoneTextThreadSummaryView = PhoneDmThreadSummaryView & {
+  /** The title of the story the last message is in. */
+  storyTitle: string;
+};
+
+/** One person's texts, across every story: the DM thread's shape. */
+export type PhoneTextThreadView = PhoneDmThreadView & {
+  /** The title of the story the last message is in. */
+  storyTitle: string;
+};
+
+/**
  * A plan on soon, the phone's calendar (and the desk's wall calendar), from
  * `GET /api/v1/me/phone/soon`. Generated fiction placed on the reader's real
  * calendar: the date is a real local date in their time zone.
