@@ -3,6 +3,7 @@ import type { CharacterRole, PublicStoryline } from '@/lib/services/storylines/s
 import type { TurnWithChoices } from '@/lib/services/sessions/sessions.types';
 import type { BeatDraft } from '@/lib/services/generation/beat-draft';
 import { withoutPhoneApps, type ResolvedSurface } from '@/lib/surfaces';
+import { readAct, type ChoiceAct } from '@/lib/phone/act-types';
 import type { PublicImport } from '@/lib/services/imports/imports.types';
 import type { Energy } from '@/lib/services/sessions/energy.service';
 import type { WorldEvent } from '@/lib/services/world/world.types';
@@ -12,6 +13,7 @@ import type {
   BeatDraftView,
   ArcView,
   ChoiceView,
+  ChoiceActView,
   EnergyView,
   CurrentPlaythroughView,
   ImportView,
@@ -34,6 +36,8 @@ import type {
   PhoneDmMessageView,
   PhoneDmThreadSummaryView,
   PhoneDmThreadView,
+  PhonePlanView,
+  PhoneSoonView,
   LifePersonView,
   LifeView,
   YourLifeView,
@@ -41,6 +45,9 @@ import type {
   EpisodeView,
 } from './views.types';
 import type { DmMessage, DmThread } from '@/lib/phone/dms';
+import type { CalendarPlan } from '@/lib/phone/soon/calendar';
+import type { SoonMonth } from '@/lib/services/phone/soon.service';
+import { timeLabel } from '@/lib/phone/soon/dates';
 import type { YourLife } from '@/lib/services/life/your-life.service';
 import { EPISODES_PER_STORY } from '@/lib/services/generation/story-phase';
 import type { StoredEnding } from '@/lib/endings/ending';
@@ -72,18 +79,29 @@ export function personView(person: PublicPerson): PersonView {
   // them.
 }
 
-export function choiceView(choice: TurnWithChoices['choices'][number]): ChoiceView {
+export function choiceView(
+  choice: TurnWithChoices['choices'][number],
+  surfaces: readonly ResolvedSurface[] = [],
+  client?: ClientSurfaces
+): ChoiceView {
+  // An act reaches only an app that can show phone apps, and only one whose
+  // surface is on the same beat; to any other the choice is its label and
+  // reply alone. `surfaces` are the turn's own, so `surface` indexes them.
+  const act = client?.phoneApps ? readAct(choice.act, surfaces) : null;
   return {
     id: choice.id,
     label: choice.label,
     description: choice.description,
     reply: choice.reply,
-    // Nothing acts in an app yet: the bank (phase 2) and the calendar (phase 3)
-    // fill it. See `ChoiceActView`.
-    act: null,
+    act: act ? choiceActView(act) : null,
   };
   // orderIndex is absent: the array order IS the order. Shipping both invites a
   // client that sorts by one and renders the other.
+}
+
+/** The act a client sees: its type and the surface it's on. Only types this build knows reach here. */
+function choiceActView(act: ChoiceAct): ChoiceActView {
+  return { type: act.type as ChoiceActView['type'], surface: act.surface };
 }
 
 export function surfaceView(surface: ResolvedSurface): SurfaceView {
@@ -136,6 +154,23 @@ export function surfaceView(surface: ResolvedSurface): SurfaceView {
         flight: surface.flight,
         whenLabel: surface.whenLabel,
       };
+    case 'calendar_invite':
+      return {
+        type: surface.type,
+        from: { id: surface.from.id, name: surface.from.name, isSelf: surface.from.isSelf },
+        title: surface.title,
+        date: surface.date,
+        time: surface.time,
+        timeLabel: surface.timeLabel,
+        place: surface.place,
+        note: surface.note,
+        going: surface.going.map((person) => ({
+          id: person.id,
+          name: person.name,
+          isSelf: person.isSelf,
+        })),
+        clockTime: surface.clockTime,
+      };
   }
   // No version and no character ids: the version is a storage concern, and a
   // character id is a per-storyline casting the client has no use for.
@@ -159,10 +194,19 @@ function surfacesFor(surfaces: ResolvedSurface[], client?: ClientSurfaces): Surf
   return (client?.phoneApps ? surfaces : withoutPhoneApps(surfaces)).map(surfaceView);
 }
 
+/**
+ * A draft's kind for an app that can't show phone apps, as its surfaces are
+ * sent (`withoutPhoneApps`): DMs as texts, an invite as a plain beat.
+ */
+function withoutPhoneAppsKind(kind: BeatDraft['kind']): BeatDraftView['kind'] {
+  if (kind === 'dm_messages') return 'imessage_notifications';
+  if (kind === 'calendar_invite') return 'none';
+  return kind;
+}
+
 export function beatDraftView(draft: BeatDraft, client?: ClientSurfaces): BeatDraftView {
   return {
-    kind:
-      draft.kind === 'dm_messages' && !client?.phoneApps ? 'imessage_notifications' : draft.kind,
+    kind: client?.phoneApps ? draft.kind : withoutPhoneAppsKind(draft.kind),
     headline: draft.headline,
     surfaces: surfacesFor(draft.surfaces, client),
     narrative: draft.narrative,
@@ -179,7 +223,7 @@ export function turnView(
     headline: turn.headline,
     narrative: turn.narrativeContent,
     isEnding: turn.isEnding,
-    choices: turn.choices.map(choiceView),
+    choices: turn.choices.map((choice) => choiceView(choice, turn.surfaces, client)),
     surfaces: surfacesFor(turn.surfaces, client),
     episode: episodeView(turn),
   };
@@ -603,4 +647,47 @@ export function yourLifeView(life: YourLife): YourLifeView {
       endedAt: story.endedAt.toISOString(),
     })),
   };
+}
+
+/** soon's month (`GET /api/v1/me/phone/soon`). */
+export function phoneSoonView(month: SoonMonth): PhoneSoonView {
+  return {
+    month: month.month,
+    today: month.today,
+    timeZone: month.timeZone,
+    plans: month.plans.map(phonePlanView),
+    comingUp: month.comingUp.map(phonePlanView),
+    earlier: month.earlier.map(phonePlanView),
+  };
+}
+
+export function phonePlanView(plan: CalendarPlan): PhonePlanView {
+  const person = (p: { id: string; name: string; isSelf: boolean }): PersonView => ({
+    id: p.id,
+    name: p.name,
+    isSelf: p.isSelf,
+  });
+  return {
+    id: plan.id,
+    title: plan.title,
+    date: plan.date,
+    time: plan.time,
+    timeLabel: timeLabel(plan.time),
+    place: plan.place,
+    note: plan.note,
+    status: plan.status,
+    source: plan.source,
+    from: plan.from ? person(plan.from) : null,
+    people: plan.people.map(person),
+    approximate: plan.approximate,
+    story: {
+      storylineId: plan.storylineId,
+      sessionId: plan.sessionId,
+      title: plan.storyTitle,
+      ended: plan.storyEnded,
+    },
+    faded: plan.faded,
+  };
+  // No time zone per plan and no `startsAt`: the calendar is in the reader's
+  // zone (`PhoneSoonView.timeZone`), and the instant is for the server.
 }

@@ -1,3 +1,4 @@
+import type { ChoiceAct } from '@/lib/phone/act-types';
 import type { NewTurnSurface, ResolvedSurface } from '@/lib/surfaces';
 
 export type PublicSession = {
@@ -25,6 +26,11 @@ export type PublicChoice = {
   description: string | null;
   /** The text the reader sends by picking it. Null for an action. */
   reply: string | null;
+  /**
+   * What picking it does in a phone app, as stored (`{ type, surface }`), or
+   * null. Read through `readAct` (src/lib/phone/act-types.ts), never trusted.
+   */
+  act: unknown;
   orderIndex: number;
 };
 
@@ -83,4 +89,6 @@ export type NewChoice = {
   description?: string;
   /** The text the reader sends by picking it. Absent for an action. */
   reply?: string;
+  /** What picking it does in a phone app (`actFromModel`). Absent for nearly every choice. */
+  act?: ChoiceAct;
 };

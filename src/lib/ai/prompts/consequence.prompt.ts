@@ -9,6 +9,7 @@ import { relationshipToReader } from './relationship';
 import { renderStandings, type PromptStanding } from './standings';
 import { renderYou } from './you';
 import type { LifeStats } from '@/lib/life/your-life';
+import { PLAN_DAYS, WEEKDAYS } from '@/lib/phone/soon/dates';
 
 export type { PromptStanding } from './standings';
 
@@ -436,4 +437,167 @@ export const lifeDuetYouConsequencePrompt: PromptSpec<
 
 function nameOf(storyline: StorylineContext, characterId: string): string {
   return storyline.characters.find((c) => c.id === characterId)?.name ?? 'someone';
+}
+
+/**
+ * soon, the phone's calendar (phone apps): a decision can make a plan, and
+ * the life consequence step says so. A plan is what, which day in the words
+ * the story used (the server works out the real date in the player's time
+ * zone: src/lib/phone/soon/dates.ts), what time, where, and who with.
+ *
+ * Only for a player with phone apps, outside the first story
+ * (`writesConsequencePlans`): every other decision is sent exactly the prompt
+ * it was. The rules go at the end of the user section, after the decision,
+ * so the system prompt and every cache break are the life prompt's own.
+ */
+const planSchema = z.object({
+  title: z
+    .string()
+    .describe(
+      'What it is, lowercase, under 40 characters, as a calendar shows it: "party at maya\'s".'
+    ),
+  day: z
+    .enum(PLAN_DAYS)
+    .describe(
+      'The words that said which day: today (or tonight), tomorrow, weekday ("saturday"), in_days ("in three days"), date ("the 14th").'
+    ),
+  weekday: z.enum(WEEKDAYS).nullable().describe('With weekday: which one. Null otherwise.'),
+  inDays: z
+    .number()
+    .int()
+    .nullable()
+    .describe('With in_days: how many days away, 1 to 60. Null otherwise.'),
+  month: z
+    .number()
+    .int()
+    .nullable()
+    .describe('With date: the month, 1 to 12, only if it was said. Null otherwise.'),
+  dayOfMonth: z
+    .number()
+    .int()
+    .nullable()
+    .describe('With date: the day of the month. Null otherwise.'),
+  time: z
+    .string()
+    .nullable()
+    .describe('When it starts, 24-hour: "21:00". Null if no time was said.'),
+  place: z
+    .string()
+    .nullable()
+    .describe('Where, lowercase, as they would put it. Null if not said.'),
+  peopleCharacterIds: z
+    .array(z.string())
+    .describe(
+      'The character ids of who it is with, from the cast, never the reader. May be empty.'
+    ),
+});
+
+const planFields = {
+  plans: z
+    .array(planSchema)
+    .max(2)
+    .describe(
+      'Plans this choice made for a particular day: something agreed or set up to happen. Empty for nearly every choice.'
+    ),
+};
+
+export type ConsequencePlan = z.infer<typeof planSchema>;
+
+const PLAN_RULES = [
+  '',
+  '## Plans',
+  "The reader's phone has a calendar. Also record any plan this choice made",
+  '(plans): something now set to happen on a particular day, with a when the',
+  'story actually said: "party at maya\'s saturday", "study session tomorrow at 4".',
+  '- Only a plan made by this choice or in the narration of this decision: agreed,',
+  '  accepted or set up. Not a vague "we should hang out", not a plan someone',
+  '  turned down, and nothing already recorded before.',
+  '- Say which day in the words the story used, and never work out a date: day is',
+  '  today (tonight too), tomorrow, weekday with weekday ("saturday" means the',
+  '  coming one), in_days with inDays, or date with dayOfMonth (and month only if',
+  '  it was said). time is when it starts in 24-hour time ("21:00"), or null.',
+  '- The title is short and lowercase, as a calendar shows it. Only names of',
+  '  people the reader has met, in the title and the place.',
+  '- peopleCharacterIds are who it is with, from the cast, never the reader.',
+  '- Most choices make no plan: leave plans empty.',
+  '',
+];
+
+/** Adds the plans part to a life consequence prompt: the same prompt, the rules at the end. */
+function withPlans<Output>(
+  spec: PromptSpec<ConsequenceVars, Output>,
+  name: string,
+  schema: z.ZodType
+): PromptSpec<ConsequenceVars, Output & { plans: ConsequencePlan[] }> {
+  return {
+    ...(spec as unknown as PromptSpec<ConsequenceVars, Output & { plans: ConsequencePlan[] }>),
+    name,
+    schema: schema as z.ZodType<Output & { plans: ConsequencePlan[] }>,
+    render: (vars) => {
+      const rendered = spec.render(vars);
+      const last = 'Record what changed.';
+      if (!rendered.prompt.endsWith(last)) {
+        throw new Error('The consequence prompt no longer ends where its plans part goes');
+      }
+      return {
+        ...rendered,
+        prompt: `${rendered.prompt.slice(0, -last.length)}${PLAN_RULES.join('\n')}\n${last}`,
+      };
+    },
+  };
+}
+
+export const lifePlansConsequenceOutputSchema = lifeConsequenceOutputSchema.extend(planFields);
+export const lifeDuetPlansConsequenceOutputSchema =
+  lifeDuetConsequenceOutputSchema.extend(planFields);
+export const lifeYouPlansConsequenceOutputSchema =
+  lifeYouConsequenceOutputSchema.extend(planFields);
+export const lifeDuetYouPlansConsequenceOutputSchema =
+  lifeDuetYouConsequenceOutputSchema.extend(planFields);
+
+/** `consequence.life` with plans. */
+export const lifePlansConsequencePrompt = withPlans(
+  lifeConsequencePrompt,
+  'consequence.life.plans',
+  lifePlansConsequenceOutputSchema
+);
+/** `consequence.duet.life` with plans: the player's own side only. */
+export const lifeDuetPlansConsequencePrompt = withPlans(
+  lifeDuetConsequencePrompt,
+  'consequence.duet.life.plans',
+  lifeDuetPlansConsequenceOutputSchema
+);
+/** `consequence.life.you` with plans. */
+export const lifeYouPlansConsequencePrompt = withPlans(
+  lifeYouConsequencePrompt,
+  'consequence.life.you.plans',
+  lifeYouPlansConsequenceOutputSchema
+);
+/** `consequence.duet.life.you` with plans. */
+export const lifeDuetYouPlansConsequencePrompt = withPlans(
+  lifeDuetYouConsequencePrompt,
+  'consequence.duet.life.you.plans',
+  lifeDuetYouPlansConsequenceOutputSchema
+);
+
+/** The life consequence prompt for these parts: a story for two, "your life", and plans. */
+export function lifeConsequencePromptFor(parts: {
+  duet: boolean;
+  you: boolean;
+  plans: boolean;
+}): PromptSpec<ConsequenceVars, LifeConsequenceOutput & Partial<{ plans: ConsequencePlan[] }>> {
+  const table = {
+    'false.false.false': lifeConsequencePrompt,
+    'true.false.false': lifeDuetConsequencePrompt,
+    'false.true.false': lifeYouConsequencePrompt,
+    'true.true.false': lifeDuetYouConsequencePrompt,
+    'false.false.true': lifePlansConsequencePrompt,
+    'true.false.true': lifeDuetPlansConsequencePrompt,
+    'false.true.true': lifeYouPlansConsequencePrompt,
+    'true.true.true': lifeDuetYouPlansConsequencePrompt,
+  } as const;
+  return table[`${parts.duet}.${parts.you}.${parts.plans}`] as unknown as PromptSpec<
+    ConsequenceVars,
+    LifeConsequenceOutput & Partial<{ plans: ConsequencePlan[] }>
+  >;
 }

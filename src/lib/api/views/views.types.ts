@@ -171,8 +171,9 @@ export type ChoiceView = {
    */
   reply: string | null;
   /**
-   * What picking this choice does inside a phone app, or null: always null
-   * until the bank (phase 2) and the calendar (phase 3). See `ChoiceActView`.
+   * What picking this choice does inside a phone app, or null. Only sent to an
+   * app that can show phone apps (`clientShowsPhoneApps`); null for any other.
+   * See `ChoiceActView`.
    */
   act: ChoiceActView | null;
 };
@@ -183,21 +184,24 @@ export type ChoiceView = {
  * (`surface` is its index in `TurnView.surfaces`), so the amounts, names and
  * dates live on the surface alone and never twice.
  *
- * **No act exists yet**, so this type has no members and every choice's `act`
- * is null. Each phase adds its own, without a version bump; a client skips an
- * act whose `type` it doesn't know and shows the choice as it would anyway
- * (its `label`, and `reply` if any):
+ * Each phone app adds its own, without a version bump; a client skips an act
+ * whose `type` it doesn't know and shows the choice as it would anyway (its
+ * `label`, and `reply` if any):
  *
- * - Phase 2, the bank (`bank_request` surface): `{ type: 'bank_pay', surface }`
- *   and `{ type: 'bank_decline', surface }`.
- * - Phase 3, the calendar (`calendar_invite` surface): `{ type:
- *   'calendar_accept', surface }` and `{ type: 'calendar_decline', surface }`.
+ * - soon, the calendar (`calendar_invite` surface): `{ type:
+ *   'calendar_accept', surface }` (accepting puts it on the calendar) and
+ *   `{ type: 'calendar_decline', surface }`.
+ * - Next, the bank (`bank_request` surface): `bank_pay` and `bank_decline`.
  *
  * The act is applied by `POST .../answer`, in the same transaction as the
  * answer, so the bank's history or the calendar can never disagree with the
  * story. See docs/api-reference.md, "Choices that act in an app".
  */
-export type ChoiceActView = never;
+export type ChoiceActView = {
+  type: 'calendar_accept' | 'calendar_decline';
+  /** The index, in this turn's `surfaces`, of what it acts on. */
+  surface: number;
+};
 
 /**
  * A beat while it is still being written, streamed from `POST .../turn` when
@@ -213,7 +217,14 @@ export type BeatDraftView = {
    * otherwise. An email or a boarding pass is only ever written for an app
    * that can show it (`MIN_IOS_BUILD_FOR_MORE_SURFACES`).
    */
-  kind: 'imessage_notifications' | 'dm_messages' | 'email' | 'boarding_pass' | 'none' | null;
+  kind:
+    | 'imessage_notifications'
+    | 'dm_messages'
+    | 'email'
+    | 'boarding_pass'
+    | 'calendar_invite'
+    | 'none'
+    | null;
   headline: string | null;
   /**
    * Finished surfaces only, in the order they will be in the finished beat:
@@ -360,6 +371,60 @@ export type PhoneDmThreadView = PhoneDmThreadSummaryView & {
 };
 
 /**
+ * A plan on soon, the phone's calendar (and the desk's wall calendar), from
+ * `GET /api/v1/me/phone/soon`. Generated fiction placed on the reader's real
+ * calendar: the date is a real local date in their time zone.
+ */
+export type PhonePlanView = {
+  id: string;
+  /** Lowercase, short: "party at maya's". */
+  title: string;
+  /** The real local date, `YYYY-MM-DD`. */
+  date: string;
+  /** 24-hour `HH:MM`, or null when no time was said. */
+  time: string | null;
+  /** "9:00 pm", or null. */
+  timeLabel: string | null;
+  place: string | null;
+  /** An invite's note, or null. */
+  note: string | null;
+  /**
+   * `planned` (the story made it), `accepted` (the reader said yes to an
+   * invite) or `past` (its day has gone by: kept, for life). A plan the reader
+   * said no to is never listed.
+   */
+  status: 'planned' | 'accepted' | 'past';
+  /** `invite` (a calendar invite, answered) or `consequence` (a decision made it). */
+  source: 'invite' | 'consequence';
+  /** Who invited the reader, or null. Someone they have met. */
+  from: PersonView | null;
+  /** Who it's with (an invite's sender first): people the reader has met, never the reader. */
+  people: PersonView[];
+  /** Dated in UTC because the reader's time zone wasn't known yet: the day may be off by one. */
+  approximate: boolean;
+  /** The story it's from. */
+  story: { storylineId: string; sessionId: string; title: string; ended: boolean };
+  /** Past, from a story that has ended: show it faded, naming its story. */
+  faded: boolean;
+};
+
+/** soon's month: `GET /api/v1/me/phone/soon?month=YYYY-MM`. */
+export type PhoneSoonView = {
+  /** The month shown, `YYYY-MM`: the one asked for, or the reader's current month. */
+  month: string;
+  /** The reader's local date now, `YYYY-MM-DD`: the calendar's red square. */
+  today: string;
+  /** The reader's IANA time zone as last sent, or null (then everything is in UTC). */
+  timeZone: string | null;
+  /** The month's plans, by date and time. */
+  plans: PhonePlanView[];
+  /** From today on, soonest first, at most 20, whatever the month. */
+  comingUp: PhonePlanView[];
+  /** Past, newest first, at most 20, whatever the month. */
+  earlier: PhonePlanView[];
+};
+
+/**
  * An email on the reader's laptop. Generated fiction, like a text. `from` is
  * the name of someone the reader has met, or a place ("study abroad office"):
  * never a person they haven't met, so it is a string rather than a `PersonView`.
@@ -393,8 +458,41 @@ export type BoardingPassView = {
   whenLabel: string | null;
 };
 
+/**
+ * An invite in soon, the phone's calendar: someone the reader has met invites
+ * them to something on a real date. The beat's choices answer it (a choice's
+ * `act`: `calendar_accept`, `calendar_decline`); accepting puts it on the
+ * calendar. Only sent to an app that can show phone apps; any other app is
+ * sent the beat without it.
+ */
+export type CalendarInviteView = {
+  type: 'calendar_invite';
+  /** Who invited the reader: someone they have met, never the reader. */
+  from: PersonView;
+  /** Lowercase, short: "party at maya's". */
+  title: string;
+  /** The real date, `YYYY-MM-DD`, in the reader's time zone, so the calendar can place it. */
+  date: string;
+  /** 24-hour `HH:MM` ("21:00"), or null when no time was said. */
+  time: string | null;
+  /** "9:00 pm", or null. */
+  timeLabel: string | null;
+  place: string | null;
+  /** "bring snacks or bring vibes", or null. */
+  note: string | null;
+  /** Who else is going: people the reader has met. Never the reader or `from`. */
+  going: PersonView[];
+  /** The lock screen's clock when it arrived, e.g. "1:47", or null. */
+  clockTime: string | null;
+};
+
 /** Every surface the API serves. Grows one member per surface type. */
-export type SurfaceView = ImessageNotificationsView | DmMessagesView | EmailView | BoardingPassView;
+export type SurfaceView =
+  | ImessageNotificationsView
+  | DmMessagesView
+  | EmailView
+  | BoardingPassView
+  | CalendarInviteView;
 
 /**
  * Where a playthrough is, as three states with one remedy each.

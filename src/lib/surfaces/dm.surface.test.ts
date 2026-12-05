@@ -38,7 +38,10 @@ const dms = (
 describe('the kinds the writer may choose', () => {
   it('leaves the usual list exactly as it was, and adds DMs only as the phone apps group', () => {
     expect(SURFACE_KINDS).toEqual(['none', 'imessage_notifications']);
-    expect(SURFACE_GROUPS.find((g) => g.name === 'phone_apps')?.kinds).toEqual(['dm_messages']);
+    expect(SURFACE_GROUPS.find((g) => g.name === 'phone_apps')?.kinds).toEqual([
+      'dm_messages',
+      'calendar_invite',
+    ]);
     expect(ALL_SURFACE_KINDS).toContain('dm_messages');
   });
 });

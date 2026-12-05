@@ -7,6 +7,7 @@ import { joinLines, PromptLine, steppedBreaks, withBreaks } from './cache';
 import { relationshipToReader } from './relationship';
 import {
   BOARDING_PASS_TYPE,
+  CALENDAR_INVITE_TYPE,
   DM_TYPE,
   EMAIL_TYPE,
   SURFACE_GROUPS,
@@ -16,6 +17,8 @@ import {
 } from '@/lib/surfaces';
 import { MAX_NOTIFICATION_CHARS, MAX_NOTIFICATIONS } from '@/lib/surfaces/imessage.surface';
 import { EMAIL_BODY_CHARS } from '@/lib/surfaces/email.surface';
+import { PLAN_DAYS, WEEKDAYS } from '@/lib/phone/soon/dates';
+import { actsFor } from '@/lib/phone/act-types';
 import type { EpisodePlan, StoryPhase } from '@/lib/services/generation/story-phase';
 import { renderStandings, type PromptStanding } from './standings';
 import { renderYou } from './you';
@@ -230,6 +233,76 @@ const boardingPassFields = {
     .describe('How far off the trip is in the story: "six days from now". Null to leave it out.'),
 };
 
+/**
+ * A calendar invite in soon (phone apps), flattened as the texts are. Only in
+ * the schema of a writer that offers it. When it is, never a date: the words
+ * that say when, which the server resolves to a real date
+ * (`src/lib/phone/soon/dates.ts`).
+ */
+const calendarInviteFields = {
+  inviteFromCharacterId: z
+    .string()
+    .nullable()
+    .describe(
+      'The id of the cast member inviting you. Null unless surfaceKind is calendar_invite.'
+    ),
+  inviteTitle: z
+    .string()
+    .nullable()
+    .describe('What it is, lowercase, under 40 characters: "party at maya\'s".'),
+  inviteDay: z
+    .enum(PLAN_DAYS)
+    .nullable()
+    .describe(
+      'The words that say which day: today (or tonight), tomorrow, weekday ("saturday"), in_days ("in three days"), date ("the 14th").'
+    ),
+  inviteWeekday: z.enum(WEEKDAYS).nullable().describe('With weekday: which one. Null otherwise.'),
+  inviteInDays: z
+    .number()
+    .int()
+    .nullable()
+    .describe('With in_days: how many days away, 1 to 60. Null otherwise.'),
+  inviteMonth: z
+    .number()
+    .int()
+    .nullable()
+    .describe('With date: the month, 1 to 12, only if it was said. Null otherwise.'),
+  inviteDayOfMonth: z
+    .number()
+    .int()
+    .nullable()
+    .describe('With date: the day of the month. Null otherwise.'),
+  inviteTime: z
+    .string()
+    .nullable()
+    .describe('When it starts, 24-hour: "21:00". Null if no time was said.'),
+  invitePlace: z
+    .string()
+    .nullable()
+    .describe('Where, lowercase, as they would put it: "maya\'s place". Null if not said.'),
+  inviteNote: z
+    .string()
+    .nullable()
+    .describe('One short line from them on the invite, lowercase: "bring snacks". Null for none.'),
+  inviteGoingCharacterIds: z
+    .array(z.string())
+    .describe('The ids of anyone else in the cast who is going. Empty unless calendar_invite.'),
+};
+
+/**
+ * A choice on a writer that offers a surface with acts (a calendar invite):
+ * the usual choice, then what picking it does in that app.
+ */
+function choiceWithAct(acts: readonly string[]) {
+  return choiceSchema.extend({
+    act: z
+      .enum(['none', ...acts] as [string, ...string[]])
+      .describe(
+        "What picking this does to this beat's calendar invite: calendar_accept for yes, calendar_decline for no. none for every other choice, and on any beat without an invite."
+      ),
+  });
+}
+
 /** What `endsEpisode` and `episodeHook` are, in a story told in episodes. */
 const episodeFields = {
   endsEpisode: z
@@ -310,7 +383,7 @@ const GROUP_PROMPTS: Record<
   // rules are in the user section, so the system prompt and every cache break
   // are the same with or without it.
   phone_apps: {
-    arrives: ['DMs on your phone'],
+    arrives: ['DMs on your phone', 'a calendar invite on your phone'],
     places: [],
     examples: [],
     inUserSection: true,
@@ -330,6 +403,30 @@ const GROUP_PROMPTS: Record<
       '- Someone the reader texts keeps texting them. Move a person between texts and',
       '  DMs only for a reason in the story. Most beats are still neither.',
       '- A beat that pauses (replyLater not none) is texts, never DMs.',
+      '',
+      '## Calendar invites',
+      "The reader's phone also has a calendar. Someone in the cast can invite them",
+      'to something on a day: a party, a dinner, a gig, a study session, a game.',
+      '- When this beat is one of them inviting the reader to something, set',
+      '  surfaceKind to calendar_invite and fill the invite fields:',
+      '  inviteFromCharacterId is who is inviting (never you), inviteTitle what it is,',
+      '  lowercase and short ("party at maya\'s"), invitePlace where, or null,',
+      '  inviteNote one short line from them, or null, and inviteGoingCharacterIds',
+      "  anyone else in the cast who is going. clockTime is the lock screen's time;",
+      '  dateLabel is null and notifications is empty.',
+      '- Say when in the words people use, and never work out a date: inviteDay is',
+      '  today (tonight too), tomorrow, weekday with inviteWeekday ("saturday" means',
+      '  the coming one), in_days with inviteInDays, or date with inviteDayOfMonth',
+      '  (and inviteMonth only if it was said). inviteTime is when it starts, in',
+      '  24-hour time ("21:00"), or null.',
+      '- The choices answer it: a choice that says yes has act calendar_accept, one',
+      '  that says no has act calendar_decline, and offer one of each. Anything else',
+      '  (asking who is going, a maybe) has act none. On every beat without an',
+      '  invite, every act is none.',
+      '- Only names from the cast, in the title, the place and the note. Nothing the',
+      '  reader, who may be 16, should not be invited to: no drinking or drugs as the',
+      '  point of it. An invite is rare: only when the story really has one.',
+      '- A beat that pauses (replyLater not none) is never an invite.',
       '',
     ],
   },
@@ -401,10 +498,17 @@ function composedSchema(episode: boolean, kinds: readonly SurfaceKind[]) {
       : base.notifications,
     ...(kinds.includes(EMAIL_TYPE) ? emailFields : {}),
     ...(kinds.includes(BOARDING_PASS_TYPE) ? boardingPassFields : {}),
+    ...(kinds.includes(CALENDAR_INVITE_TYPE) ? calendarInviteFields : {}),
     narrative: base.narrative,
     ...(episode ? { episodeHook: episodeFields.episodeHook } : {}),
     replyLater: base.replyLater,
-    choices: base.choices,
+    // A choice says what it does in an app only when a surface with acts is on offer.
+    choices: actsFor(kinds).length
+      ? z
+          .array(choiceWithAct(actsFor(kinds)))
+          .max(4)
+          .describe(base.choices.description ?? '')
+      : base.choices,
   });
 }
 
@@ -412,10 +516,13 @@ function composedSchema(episode: boolean, kinds: readonly SurfaceKind[]) {
  * Every field any writer's schema has. A part's own fields are optional here:
  * they exist only when the writer has that part.
  */
-export type TurnOutput = Omit<z.infer<typeof turnOutputSchema>, 'surfaceKind'> & {
+export type TurnOutput = Omit<z.infer<typeof turnOutputSchema>, 'surfaceKind' | 'choices'> & {
   surfaceKind: SurfaceKind;
+  /** With a surface that has acts on offer, each choice says what it does (`act`). */
+  choices: Array<z.infer<typeof choiceSchema> & { act?: string | null }>;
 } & Partial<{ [K in keyof typeof emailFields]: string | null }> &
   Partial<{ [K in keyof typeof boardingPassFields]: string | null }> &
+  Partial<z.infer<z.ZodObject<typeof calendarInviteFields>>> &
   Partial<{ endsEpisode: boolean; episodeHook: string | null }>;
 
 /** A beat in a story told in episodes, with only texts offered. */
@@ -728,10 +835,10 @@ export const episodeMoreSurfacesTurnPrompt = turnPromptFor({
   kinds: [...SURFACE_KINDS, EMAIL_TYPE, BOARDING_PASS_TYPE],
 });
 
-/** With DMs (`PHONE_APPS`): `turn.generate.phone_apps`. */
+/** With phone apps (`PHONE_APPS`: DMs and calendar invites): `turn.generate.phone_apps`. */
 export const turnPhoneAppsPrompt = turnPromptFor({
   episode: false,
-  kinds: [...SURFACE_KINDS, DM_TYPE],
+  kinds: [...SURFACE_KINDS, DM_TYPE, CALENDAR_INVITE_TYPE],
 });
 
 /**

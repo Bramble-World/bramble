@@ -21,7 +21,9 @@ import {
   beatDraftView,
   phoneDmThreadSummaryView,
   phoneDmThreadView,
+  phoneSoonView,
 } from './index';
+import type { SoonMonth } from '@/lib/services/phone/soon.service';
 import type { DmThread } from '@/lib/phone/dms';
 
 /**
@@ -117,6 +119,92 @@ const dmTurn: TurnWithChoices = {
     },
   ],
 };
+
+/** A calendar invite (soon), answered by its choices' acts. */
+const inviteTurn: TurnWithChoices = {
+  ...turn,
+  id: 't4',
+  headline: 'Maya just invited you to something.',
+  surfaces: [
+    {
+      type: 'calendar_invite',
+      from: { id: 'p1', name: 'Maya', isSelf: false },
+      title: "party at maya's",
+      date: '2026-12-12',
+      time: '21:00',
+      timeLabel: '9:00 pm',
+      timeZone: 'America/New_York',
+      approximate: false,
+      place: "maya's place",
+      note: null,
+      going: [{ id: 'p2', name: 'Nessa', isSelf: false }],
+      clockTime: '1:47',
+    },
+  ],
+  choices: [
+    {
+      id: 'c1',
+      turnId: 't4',
+      label: "I'm in",
+      description: null,
+      reply: null,
+      act: { type: 'calendar_accept', surface: 0 },
+      orderIndex: 0,
+    },
+    {
+      id: 'c2',
+      turnId: 't4',
+      label: "Can't make it",
+      description: null,
+      reply: null,
+      act: { type: 'calendar_decline', surface: 0 },
+      orderIndex: 1,
+    },
+    {
+      id: 'c3',
+      turnId: 't4',
+      label: "Ask who's going",
+      description: null,
+      reply: "who's going?",
+      act: null,
+      orderIndex: 2,
+    },
+  ],
+};
+
+/** soon's month, with a row's internals riding along on a plan. */
+const soonMonth = {
+  month: '2026-12',
+  today: '2026-12-05',
+  timeZone: 'America/New_York',
+  plans: [],
+  comingUp: [
+    {
+      id: 'plan1',
+      sessionId: 'sess1',
+      storylineId: 's1',
+      storyTitle: 'the wedding',
+      storyEnded: false,
+      source: 'invite',
+      status: 'accepted',
+      title: "party at maya's",
+      place: "maya's place",
+      note: null,
+      date: '2026-12-12',
+      time: '21:00',
+      timeZone: 'America/New_York',
+      approximate: false,
+      from: { id: 'p1', name: 'Maya', isSelf: false },
+      people: [{ id: 'p1', name: 'Maya', isSelf: false }],
+      createdAt: new Date(),
+      faded: false,
+      userId: 'u1',
+      turnId: 't4',
+      startsAt: new Date(),
+    },
+  ],
+  earlier: [],
+} as unknown as SoonMonth;
 
 const dmThread: DmThread = {
   person: { id: 'p1', name: 'Maya', isSelf: false },
@@ -495,6 +583,84 @@ describe('views', () => {
  * `clerkId` is the sharpest of these: `PublicUser` carries it, and the only
  * thing stopping it shipping today is that one route hand-picks two fields.
  */
+describe('soon: calendar invites and acts', () => {
+  it('sends an app that shows phone apps the invite and each choice’s act', () => {
+    const view = turnView(inviteTurn, undefined, { phoneApps: true });
+    expect(view.surfaces).toEqual([
+      {
+        type: 'calendar_invite',
+        from: { id: 'p1', name: 'Maya', isSelf: false },
+        title: "party at maya's",
+        date: '2026-12-12',
+        time: '21:00',
+        timeLabel: '9:00 pm',
+        place: "maya's place",
+        note: null,
+        going: [{ id: 'p2', name: 'Nessa', isSelf: false }],
+        clockTime: '1:47',
+      },
+    ]);
+    expect(view.choices.map((c) => c.act)).toEqual([
+      { type: 'calendar_accept', surface: 0 },
+      { type: 'calendar_decline', surface: 0 },
+      null,
+    ]);
+  });
+
+  it('sends any other app the beat without the invite, and no acts', () => {
+    for (const client of [undefined, { phoneApps: false }]) {
+      const view = turnView(inviteTurn, undefined, client);
+      expect(view.surfaces).toEqual([]);
+      expect(view.choices.map((c) => c.act)).toEqual([null, null, null]);
+      expect(view.choices.map((c) => c.label)).toEqual([
+        "I'm in",
+        "Can't make it",
+        "Ask who's going",
+      ]);
+    }
+    const draft = {
+      kind: 'calendar_invite' as const,
+      headline: 'Maya just invited you.',
+      surfaces: inviteTurn.surfaces,
+      narrative: null,
+    };
+    expect(beatDraftView(draft)).toMatchObject({ kind: 'none', surfaces: [] });
+    expect(beatDraftView(draft, { phoneApps: true })).toMatchObject({
+      kind: 'calendar_invite',
+      surfaces: [{ type: 'calendar_invite' }],
+    });
+  });
+
+  it('never sends an act whose surface is not on the beat', () => {
+    const orphan = { ...inviteTurn, surfaces: [] };
+    expect(turnView(orphan, undefined, { phoneApps: true }).choices.map((c) => c.act)).toEqual([
+      null,
+      null,
+      null,
+    ]);
+  });
+
+  it('shows a plan with its story, never the row behind it', () => {
+    const [plan] = phoneSoonView(soonMonth).comingUp;
+    expect(plan).toEqual({
+      id: 'plan1',
+      title: "party at maya's",
+      date: '2026-12-12',
+      time: '21:00',
+      timeLabel: '9:00 pm',
+      place: "maya's place",
+      note: null,
+      status: 'accepted',
+      source: 'invite',
+      from: { id: 'p1', name: 'Maya', isSelf: false },
+      people: [{ id: 'p1', name: 'Maya', isSelf: false }],
+      approximate: false,
+      story: { storylineId: 's1', sessionId: 'sess1', title: 'the wedding', ended: false },
+      faded: false,
+    });
+  });
+});
+
 describe('nothing internal escapes any view', () => {
   const FORBIDDEN = [
     'clerkId',
@@ -522,6 +688,9 @@ describe('nothing internal escapes any view', () => {
     // Cast tiers are shown only as sections in the reader's words.
     'castTier',
     'tier',
+    // A plan's row: the instant is the server's, the owner is the reader.
+    'startsAt',
+    'createdAt',
   ];
 
   const everyView = () => [
@@ -530,6 +699,9 @@ describe('nothing internal escapes any view', () => {
     turnView(phoneTurn),
     turnView(dmTurn, undefined, { phoneApps: true }),
     turnView(dmTurn),
+    turnView(inviteTurn, undefined, { phoneApps: true }),
+    turnView(inviteTurn),
+    phoneSoonView(soonMonth),
     phoneDmThreadView(dmThread, false),
     arcView(storyline, 'supporting', new Date()),
     storylineDetailView(storyline, [person]),

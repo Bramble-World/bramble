@@ -9,6 +9,10 @@ import {
   lifeDuetConsequencePrompt,
   lifeDuetYouConsequencePrompt,
   lifeYouConsequencePrompt,
+  lifeDuetPlansConsequencePrompt,
+  lifeDuetYouPlansConsequencePrompt,
+  lifePlansConsequencePrompt,
+  lifeYouPlansConsequencePrompt,
   type ConsequenceVars,
 } from './prompts/consequence.prompt';
 import { shortId } from './prompts/short-ids';
@@ -70,13 +74,74 @@ export function registerFixtures(fake: FakeGenerator): void {
     ) => Omit<ReturnType<typeof turnFixture>, 'surfaceKind'> & { surfaceKind: SurfaceKind }
   > = {
     more_surfaces: (args, beat) => moreSurfacesFixture(args, beat),
-    // With DMs on offer (PHONE_APPS): every third beat of texts is the same
-    // messages as DMs, so that path is played too.
-    phone_apps: (args, beat) =>
-      beat.surfaceKind === 'imessage_notifications' && args.seed % 3 === 0
-        ? { ...beat, surfaceKind: 'dm_messages' as const }
-        : beat,
+    // With phone apps on offer (PHONE_APPS): every third beat of texts is the
+    // same messages as DMs, and every third plain beat a calendar invite from
+    // someone met, with a yes and a no, so both paths are played too.
+    phone_apps: (args, beat) => phoneAppsFixture(args, beat),
   };
+
+  function phoneAppsFixture(
+    args: { vars: TurnVars; seed: number },
+    beat: Omit<ReturnType<typeof turnFixture>, 'surfaceKind'> & { surfaceKind: SurfaceKind }
+  ) {
+    const none = {
+      inviteFromCharacterId: null,
+      inviteTitle: null,
+      inviteDay: null,
+      inviteWeekday: null,
+      inviteInDays: null,
+      inviteMonth: null,
+      inviteDayOfMonth: null,
+      inviteTime: null,
+      invitePlace: null,
+      inviteNote: null,
+      inviteGoingCharacterIds: [] as string[],
+    };
+    const withActs = (choices: typeof beat.choices, act: (i: number) => string = () => 'none') =>
+      choices.map((choice, i) => ({ ...choice, act: act(i) }));
+    if (beat.surfaceKind === 'imessage_notifications' && args.seed % 3 === 0) {
+      return {
+        ...beat,
+        ...none,
+        surfaceKind: 'dm_messages' as const,
+        choices: withActs(beat.choices),
+      };
+    }
+    const others = args.vars.storyline.characters.filter((c) => !c.isSelf);
+    if (beat.surfaceKind === 'none' && args.seed % 3 === 1 && others[0] && !beat.isEnding) {
+      const host = others[0];
+      return {
+        ...beat,
+        ...none,
+        headline: `${host.name} just invited you to something.`,
+        surfaceKind: 'calendar_invite' as const,
+        clockTime: '1:47',
+        dateLabel: null,
+        notifications: [],
+        inviteFromCharacterId: shortId(host.id),
+        inviteTitle: `party at ${host.name.toLowerCase()}'s`,
+        inviteDay: 'weekday' as const,
+        inviteWeekday: 'saturday' as const,
+        inviteTime: '21:00',
+        invitePlace: `${host.name.toLowerCase()}'s place`,
+        inviteNote: 'bring snacks or bring vibes',
+        inviteGoingCharacterIds: others.slice(1, 3).map((c) => shortId(c.id)),
+        // A pause is never an invite.
+        replyLater: 'none' as const,
+        choices: [
+          { label: "I'm in", description: null, reply: null, act: 'calendar_accept' },
+          {
+            label: "Can't make it",
+            description: 'They will notice.',
+            reply: null,
+            act: 'calendar_decline',
+          },
+          { label: "Ask who's going", description: null, reply: "who's going?", act: 'none' },
+        ].slice(0, 2 + (args.seed % 2)),
+      };
+    }
+    return { ...beat, ...none, choices: withActs(beat.choices) };
+  }
 
   function episodeFixture({ vars }: { vars: TurnVars }) {
     const plan = vars.episode;
@@ -238,6 +303,59 @@ export function registerFixtures(fake: FakeGenerator): void {
       ...youFixture(args.seed),
     };
   });
+
+  // With plans on offer (soon, phone apps): the same, and every third
+  // decision that changes something makes a plan with whoever is in it.
+  fake.register(lifePlansConsequencePrompt, (args) => ({
+    ...consequenceFixture(args),
+    standing: standingFixture(args),
+    plans: plansFixture(args),
+  }));
+  fake.register(lifeYouPlansConsequencePrompt, (args) => ({
+    ...consequenceFixture(args),
+    standing: standingFixture(args),
+    ...youFixture(args.seed),
+    plans: plansFixture(args),
+  }));
+  fake.register(lifeDuetPlansConsequencePrompt, (args) => {
+    const value = consequenceFixture(args);
+    const crosses = !args.vars.decision.chosenLabel.startsWith('Say nothing');
+    return {
+      ...value,
+      events: value.events.map((event) => ({ ...event, partnerKnows: crosses })),
+      standing: standingFixture(args),
+      plans: plansFixture(args),
+    };
+  });
+  fake.register(lifeDuetYouPlansConsequencePrompt, (args) => {
+    const value = consequenceFixture(args);
+    const crosses = !args.vars.decision.chosenLabel.startsWith('Say nothing');
+    return {
+      ...value,
+      events: value.events.map((event) => ({ ...event, partnerKnows: crosses })),
+      standing: standingFixture(args),
+      ...youFixture(args.seed),
+      plans: plansFixture(args),
+    };
+  });
+
+  function plansFixture({ vars, seed }: { vars: ConsequenceVars; seed: number }) {
+    if (seed % 3 !== 2) return [];
+    const other = vars.storyline.characters.find((c) => !c.isSelf);
+    return [
+      {
+        title: 'study session',
+        day: 'tomorrow' as const,
+        weekday: null,
+        inDays: null,
+        month: null,
+        dayOfMonth: null,
+        time: '16:00',
+        place: 'the library',
+        peopleCharacterIds: other ? [shortId(other.id)] : [],
+      },
+    ];
+  }
 
   function youFixture(seed: number) {
     if (seed % 3 === 0) return { moodStep: null, socialStep: null };

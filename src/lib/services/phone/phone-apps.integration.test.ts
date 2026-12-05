@@ -179,11 +179,23 @@ fake.register(turnPhoneAppsPrompt, ({ vars }) => {
     clockTime: '1:47',
     dateLabel: 'Saturday, June 14',
     notifications: dm.texts.map((text) => ({ senderCharacterId: shortId(maya.id), text })),
+    // The phone-apps writer has soon's invite too: none on a DM beat.
+    inviteFromCharacterId: null,
+    inviteTitle: null,
+    inviteDay: null,
+    inviteWeekday: null,
+    inviteInDays: null,
+    inviteMonth: null,
+    inviteDayOfMonth: null,
+    inviteTime: null,
+    invitePlace: null,
+    inviteNote: null,
+    inviteGoingCharacterIds: [],
     narrative: 'You look at it for a long time.',
     replyLater: 'none' as const,
     choices: [
-      { label: 'DM her back', description: null, reply: dm.reply },
-      { label: 'Leave it on read', description: null, reply: null },
+      { label: 'DM her back', description: null, reply: dm.reply, act: 'none' },
+      { label: 'Leave it on read', description: null, reply: null, act: 'none' },
     ],
   };
 });

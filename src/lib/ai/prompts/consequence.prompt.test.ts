@@ -5,6 +5,7 @@ import {
   lifeConsequenceOutputSchema,
   lifeConsequencePrompt,
   lifeDuetConsequenceOutputSchema,
+  lifeConsequencePromptFor,
   type ConsequenceVars,
   type PromptStanding,
 } from './consequence.prompt';
@@ -182,5 +183,81 @@ describe('the life output schemas', () => {
       standing: [],
     });
     expect(parsed.events[0].partnerKnows).toBe(true);
+  });
+});
+
+describe('the life consequence step with plans (soon)', () => {
+  const life = {
+    ...vars,
+    standings: [
+      {
+        characterId: MAYA.id,
+        name: 'Maya',
+        standing: { closeness: 60, trust: 50, tension: 20 },
+        line: null,
+        memory: null,
+        facts: [],
+      },
+    ],
+  };
+  const parts = [
+    { duet: false, you: false },
+    { duet: true, you: false },
+    { duet: false, you: true },
+    { duet: true, you: true },
+  ];
+
+  it('is the life prompt it extends, with the plan rules at the very end', () => {
+    for (const { duet, you } of parts) {
+      const given = {
+        ...life,
+        ...(duet ? { partnerCharacterId: MAYA.id } : {}),
+        ...(you ? { you: { mood: 40, social: 60 } } : {}),
+      };
+      const without = lifeConsequencePromptFor({ duet, you, plans: false });
+      const withPlans = lifeConsequencePromptFor({ duet, you, plans: true });
+      expect(withPlans.name).toBe(`${without.name}.plans`);
+      const a = without.render(given);
+      const b = withPlans.render(given);
+      expect(b.system).toBe(a.system);
+      expect(b.cacheBreaks).toEqual(a.cacheBreaks);
+      const end = 'Record what changed.';
+      expect(a.prompt.endsWith(end)).toBe(true);
+      expect(b.prompt.startsWith(a.prompt.slice(0, -end.length))).toBe(true);
+      expect(b.prompt.endsWith(end)).toBe(true);
+      expect(b.prompt).toContain('## Plans');
+      expect(b.prompt).toContain('never work out a date');
+      // The schema: the life one's fields, then plans.
+      const keys = (spec: typeof without) =>
+        Object.keys((spec.schema as unknown as { shape: object }).shape);
+      expect(keys(withPlans)).toEqual([...keys(without), 'plans']);
+    }
+  });
+
+  it('asks for the words that say when, never a date', () => {
+    const schema = lifeConsequencePromptFor({ duet: false, you: false, plans: true }).schema;
+    const plan = {
+      title: 'study session',
+      day: 'weekday',
+      weekday: 'saturday',
+      inDays: null,
+      month: null,
+      dayOfMonth: null,
+      time: '16:00',
+      place: null,
+      peopleCharacterIds: [],
+    };
+    const output = {
+      events: [],
+      contextEntries: [],
+      relationshipStates: [],
+      standing: [],
+      plans: [plan],
+    };
+    expect(schema.safeParse(output).success).toBe(true);
+    expect(schema.safeParse({ ...output, plans: [{ ...plan, day: '2026-12-12' }] }).success).toBe(
+      false
+    );
+    expect(schema.safeParse({ ...output, plans: [plan, plan, plan] }).success).toBe(false);
   });
 });

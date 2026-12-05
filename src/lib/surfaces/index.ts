@@ -37,6 +37,17 @@ import {
   dmPersonIds,
   resolveDm,
 } from './dm.surface';
+import {
+  CALENDAR_INVITE_TYPE,
+  CALENDAR_INVITE_VERSION,
+  calendarInviteFromModel,
+  calendarInviteHistoryLine,
+  calendarInvitePayloadSchema,
+  calendarInvitePersonIds,
+  resolveCalendarInvite,
+  type CalendarInviteModelFields,
+  type PlanClock,
+} from './calendar-invite.surface';
 import type {
   NewTurnSurface,
   ResolvedSurface,
@@ -102,6 +113,12 @@ const REGISTRY: Record<string, ReturnType<typeof define>> = {
     personIds: dmPersonIds,
     resolve: resolveDm,
   }),
+  [CALENDAR_INVITE_TYPE]: define({
+    version: CALENDAR_INVITE_VERSION,
+    schema: calendarInvitePayloadSchema,
+    personIds: calendarInvitePersonIds,
+    resolve: resolveCalendarInvite,
+  }),
 };
 
 /**
@@ -125,8 +142,10 @@ export const SURFACE_KINDS = ['none', IMESSAGE_TYPE] as const;
  */
 export const SURFACE_GROUPS = [
   { name: 'more_surfaces', kinds: [EMAIL_TYPE, BOARDING_PASS_TYPE] },
-  // Phone apps: DMs (gleam). Gated by `PHONE_APPS` and the app's build.
-  { name: 'phone_apps', kinds: [DM_TYPE] },
+  // Phone apps: DMs (gleam), then calendar invites (soon). Gated by
+  // `PHONE_APPS`, the app's build and an account; every app of the phone
+  // comes and goes together.
+  { name: 'phone_apps', kinds: [DM_TYPE, CALENDAR_INVITE_TYPE] },
 ] as const;
 export type SurfaceGroupName = (typeof SURFACE_GROUPS)[number]['name'];
 
@@ -140,14 +159,17 @@ export const ALL_SURFACE_KINDS = [
 ] as const;
 export type SurfaceKind = (typeof ALL_SURFACE_KINDS)[number];
 
-export { EMAIL_TYPE, BOARDING_PASS_TYPE, DM_TYPE };
+export { EMAIL_TYPE, BOARDING_PASS_TYPE, DM_TYPE, CALENDAR_INVITE_TYPE };
+export type { PlanClock };
 
 /**
  * The flattened surface fields of the turn output. A kind's own fields are
  * optional: the writer has them only when that kind was offered.
  */
 export type SurfaceModelFields = ImessageModelFields &
-  Partial<EmailModelFields & BoardingPassModelFields> & { surfaceKind: SurfaceKind };
+  Partial<EmailModelFields & BoardingPassModelFields & CalendarInviteModelFields> & {
+    surfaceKind: SurfaceKind;
+  };
 
 /**
  * What the model asked to show, validated, ready to store.
@@ -158,7 +180,12 @@ export type SurfaceModelFields = ImessageModelFields &
  */
 export function surfacesFromModel(
   fields: SurfaceModelFields,
-  cast: SurfaceCastMember[]
+  cast: SurfaceCastMember[],
+  /**
+   * When and where the beat is being written, for an invite's real date.
+   * Without it an invite can't be dated, and is dropped.
+   */
+  clock?: PlanClock
 ): NewTurnSurface[] {
   switch (fields.surfaceKind) {
     case 'none':
@@ -197,6 +224,27 @@ export function surfacesFromModel(
     }
     case DM_TYPE: {
       const surface = dmFromModel(fields, cast);
+      return surface ? [surface] : [];
+    }
+    case CALENDAR_INVITE_TYPE: {
+      const surface = calendarInviteFromModel(
+        {
+          inviteFromCharacterId: fields.inviteFromCharacterId ?? null,
+          inviteTitle: fields.inviteTitle ?? null,
+          inviteDay: fields.inviteDay ?? null,
+          inviteWeekday: fields.inviteWeekday ?? null,
+          inviteInDays: fields.inviteInDays ?? null,
+          inviteMonth: fields.inviteMonth ?? null,
+          inviteDayOfMonth: fields.inviteDayOfMonth ?? null,
+          inviteTime: fields.inviteTime ?? null,
+          invitePlace: fields.invitePlace ?? null,
+          inviteNote: fields.inviteNote ?? null,
+          inviteGoingCharacterIds: fields.inviteGoingCharacterIds ?? [],
+        },
+        cast,
+        fields.clockTime,
+        clock
+      );
       return surface ? [surface] : [];
     }
   }
@@ -239,24 +287,33 @@ export function surfaceHistoryLine(surface: ResolvedSurface): string {
       return boardingPassHistoryLine(surface);
     case DM_TYPE:
       return dmHistoryLine(surface);
+    case CALENDAR_INVITE_TYPE:
+      return calendarInviteHistoryLine(surface);
   }
 }
 
 /**
- * What an app that can't show phone apps is sent instead: a DM as the same
- * person's texts, so the beat still reads, and never a type it doesn't know.
- * Only a reader whose app was gated (`clientShowsPhoneApps`) is written a DM,
- * so this is for that reader opening the same story on an older app.
+ * What an app that can't show phone apps is sent instead, so it never gets a
+ * type it doesn't know: a DM as the same person's texts, so the beat still
+ * reads; a calendar invite not at all (the beat's narrative and its choices
+ * still say what it is, and an app that can't show the calendar has nowhere to
+ * put it). Only a reader whose app was gated (`clientShowsPhoneApps`) is
+ * written either, so this is for that reader opening the same story on an
+ * older app.
  */
 export function withoutPhoneApps(surfaces: ResolvedSurface[]): ResolvedSurface[] {
-  return surfaces.map((surface) =>
-    surface.type === DM_TYPE
-      ? {
+  return surfaces.flatMap((surface): ResolvedSurface[] => {
+    if (surface.type === DM_TYPE) {
+      return [
+        {
           type: IMESSAGE_TYPE,
           clockTime: surface.clockTime,
           dateLabel: surface.dateLabel,
           notifications: surface.messages.map((m) => ({ sender: surface.sender, text: m.text })),
-        }
-      : surface
-  );
+        },
+      ];
+    }
+    if (surface.type === CALENDAR_INVITE_TYPE) return [];
+    return [surface];
+  });
 }

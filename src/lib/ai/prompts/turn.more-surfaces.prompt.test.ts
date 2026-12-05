@@ -216,6 +216,6 @@ describe('the beat writer with an email and a boarding pass', () => {
     expect(schema.shape.surfaceKind.options).toStrictEqual([...MORE]);
     expect(turnMoreSurfacesPrompt.schema).toBeDefined();
     // Every group's kinds after the base: then DMs (phone apps).
-    expect(ALL_SURFACE_KINDS).toStrictEqual([...MORE, 'dm_messages']);
+    expect(ALL_SURFACE_KINDS).toStrictEqual([...MORE, 'dm_messages', 'calendar_invite']);
   });
 });

@@ -1,3 +1,4 @@
+import { applyChoiceAct } from '@/lib/phone/acts';
 import { db } from '@/index';
 import {
   ConflictError,
@@ -315,6 +316,14 @@ export async function answerTurn(
 
     const turn = await reader.getTurn(tx, turnId);
     if (!turn) throw new NotFoundError('Turn', turnId);
+
+    // What the choice does in a phone app (accept an invite), in this same
+    // transaction, so the calendar can never disagree with the story. Only on
+    // the answer that made the turn answered, as the pause below.
+    if (turn.choices.some((choice) => choice.id === choiceId && choice.act != null)) {
+      const storylineId = await reader.storylineIdOfSession(tx, answered.sessionId);
+      if (storylineId) await applyChoiceAct(tx, userId, turn, storylineId, choiceId);
+    }
 
     // The story pauses here: the next beat is someone replying later, in real
     // time, so none is written until it's due (pauses.ts). Only on the answer

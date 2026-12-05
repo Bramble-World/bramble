@@ -2,6 +2,7 @@ import type { DeepPartial } from '@/lib/ai/prompt';
 import type { TurnOutput } from '@/lib/ai/prompts/turn.prompt';
 import {
   BOARDING_PASS_TYPE,
+  CALENDAR_INVITE_TYPE,
   DM_TYPE,
   EMAIL_TYPE,
   resolveSurfaces,
@@ -11,6 +12,7 @@ import {
   type SurfaceKind,
   type SurfaceModelFields,
   type SurfacePerson,
+  type PlanClock,
 } from '@/lib/surfaces';
 
 /**
@@ -66,6 +68,17 @@ const ORDER = [
   'tripSeat',
   'tripFlight',
   'tripWhenLabel',
+  'inviteFromCharacterId',
+  'inviteTitle',
+  'inviteDay',
+  'inviteWeekday',
+  'inviteInDays',
+  'inviteMonth',
+  'inviteDayOfMonth',
+  'inviteTime',
+  'invitePlace',
+  'inviteNote',
+  'inviteGoingCharacterIds',
   'narrative',
   'episodeHook',
   'replyLater',
@@ -81,7 +94,9 @@ export type DraftCastMember = SurfaceCastMember & { name: string };
 
 export function beatDraft(
   partial: DeepPartial<TurnOutput>,
-  cast: readonly DraftCastMember[]
+  cast: readonly DraftCastMember[],
+  /** When and where the beat is written, for an invite's real date (as the saved one). */
+  clock?: PlanClock
 ): BeatDraft {
   const kind = finished(partial, 'surfaceKind') ? (partial.surfaceKind ?? null) : null;
   const headline = finished(partial, 'headline') ? partial.headline?.trim() || null : null;
@@ -97,6 +112,12 @@ export function beatDraft(
     surfaces = whole(partial, cast, people());
   } else if (partial.surfaceKind === BOARDING_PASS_TYPE && finished(partial, 'tripWhenLabel')) {
     surfaces = whole(partial, cast, people());
+  } else if (
+    partial.surfaceKind === CALENDAR_INVITE_TYPE &&
+    finished(partial, 'inviteGoingCharacterIds')
+  ) {
+    // An invite, likewise, only once its last field (who's going) is done.
+    surfaces = whole(partial, cast, people(), clock);
   } else if (
     (partial.surfaceKind === 'imessage_notifications' || partial.surfaceKind === DM_TYPE) &&
     finished(partial, 'dateLabel')
@@ -128,11 +149,13 @@ export function beatDraft(
 function whole(
   partial: DeepPartial<TurnOutput>,
   cast: readonly DraftCastMember[],
-  people: ReadonlyMap<string, SurfacePerson>
+  people: ReadonlyMap<string, SurfacePerson>,
+  clock?: PlanClock
 ): ResolvedSurface[] {
   const fields: SurfaceModelFields = {
     surfaceKind: partial.surfaceKind!,
-    clockTime: null,
+    // Only an invite shows the lock screen's clock; an email and a pass carry their own.
+    clockTime: partial.surfaceKind === CALENDAR_INVITE_TYPE ? (partial.clockTime ?? null) : null,
     dateLabel: null,
     notifications: [],
     emailFromCharacterId: partial.emailFromCharacterId ?? null,
@@ -150,8 +173,21 @@ function whole(
     tripSeat: partial.tripSeat ?? null,
     tripFlight: partial.tripFlight ?? null,
     tripWhenLabel: partial.tripWhenLabel ?? null,
+    inviteFromCharacterId: partial.inviteFromCharacterId ?? null,
+    inviteTitle: partial.inviteTitle ?? null,
+    inviteDay: partial.inviteDay ?? null,
+    inviteWeekday: partial.inviteWeekday ?? null,
+    inviteInDays: partial.inviteInDays ?? null,
+    inviteMonth: partial.inviteMonth ?? null,
+    inviteDayOfMonth: partial.inviteDayOfMonth ?? null,
+    inviteTime: partial.inviteTime ?? null,
+    invitePlace: partial.invitePlace ?? null,
+    inviteNote: partial.inviteNote ?? null,
+    inviteGoingCharacterIds: (partial.inviteGoingCharacterIds ?? []).filter(
+      (id): id is string => typeof id === 'string'
+    ),
   };
-  return resolveSurfaces(surfacesFromModel(fields, [...cast]), people);
+  return resolveSurfaces(surfacesFromModel(fields, [...cast], clock), people);
 }
 
 /** Nothing finished yet: not worth sending. */

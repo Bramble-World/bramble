@@ -80,6 +80,7 @@ export async function insertTurn(
         label: choice.label,
         description: choice.description,
         reply: choice.reply,
+        act: choice.act ?? null,
         orderIndex,
       }))
     );

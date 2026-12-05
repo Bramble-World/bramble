@@ -66,9 +66,9 @@ says, so the share of beats that arrive through the phone or the desk can be
 compared before and after the switch. `more_surfaces` says whether an email and
 a boarding pass were on offer for that beat (`MORE_SURFACES` covers the player,
 an iPhone asked, and it isn't the first story). `surface` is `dm_messages` for a
-beat of DMs, and `phone_apps` says whether DMs were on offer (`PHONE_APPS` covers
-the player, their app is iOS build 60 or later, an account, and it isn't the
-first story).
+beat of DMs and `calendar_invite` for one of soon's invites, and `phone_apps`
+says whether DMs and invites were on offer (`PHONE_APPS` covers the player,
+their app is iOS build 60 or later, an account, and it isn't the first story).
 
 - **Share of beats with a surface:** `beat_played` where `surface != 'none'`
   over all `beat_played`, by week. Before `MORE_SURFACES`, nearly all of them
@@ -433,6 +433,36 @@ line) and `life.backfill` (one per player, once). A failure anywhere logs
 `storyteller`, `backfill`), ids and the error's code; nothing else is lost. The
 backfill prints one `backfill_life` line of counts (`owed`, `queued`,
 `written`, `skipped`, `failed`, `lines`, `stats`).
+
+## soon, the calendar (PostHog)
+
+Two server events, kinds and counts only: never a plan's title, place, date or
+anyone's name.
+
+- **`plan_added`**: a plan was stored. `source` (`consequence`: a decision made
+  it; `invite`: an invite was answered), `status` (`planned`, `accepted`,
+  `declined`), `has_time`, `approximate` (dated in UTC because the player's time
+  zone wasn't known yet) and `people` (how many it's with).
+- **`calendar_invite_answered`**: a beat's invite was answered through a
+  choice's act. `outcome`: `accepted` or `declined`.
+
+Questions it answers:
+
+- **How often stories make plans:** `plan_added` by `source` per week, against
+  `beat_played` with `phone_apps = true`.
+- **Whether invites land:** `calendar_invite_answered` by `outcome`, against
+  `beat_played` with `surface = 'calendar_invite'` (an invite answered with a
+  choice that has no act, like "who's going?", counts in neither outcome).
+- **Whether the time zone arrives:** the share of `plan_added` with
+  `approximate = true`. It should fall to nearly nothing once the app sends
+  `X-Bramble-Timezone`.
+
+The consequence step's prompt names carry `.plans` when plans were on offer
+(`consequence.life.plans`, `consequence.duet.life.plans`,
+`consequence.life.you.plans`, `consequence.duet.life.you.plans`), so their share
+and cost read off the `generation` log lines. A failure to store a decision's
+plans logs `soon_plans_failed` with `stage` (`gate`, `record`) and the error's
+code; nothing else is lost.
 
 ## What is deliberately not here
 

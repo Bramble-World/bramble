@@ -126,6 +126,19 @@ export async function getOpenTurn(
   return resolved;
 }
 
+/** The storyline a playthrough is of, or null. */
+export async function storylineIdOfSession(
+  tx: Executor,
+  sessionId: string
+): Promise<string | null> {
+  const [row] = await tx
+    .select({ storylineId: storylineSessions.storylineId })
+    .from(storylineSessions)
+    .where(eq(storylineSessions.id, sessionId))
+    .limit(1);
+  return row?.storylineId ?? null;
+}
+
 /**
  * Whether this playthrough is the next story some ended one went on to — the
  * case whose first beat is free.
