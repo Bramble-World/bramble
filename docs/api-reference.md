@@ -277,6 +277,11 @@ something this player's side will open with; or `invite_accepted`, sent once to
 the inviter when their friend accepts: "your friend said yes. / your story for
 two is next."), so the app can tell which was opened. A `duet_moved` tap should open the desk like any other; the next beat
 of that story is the one that opens with the other player's texts. It never carries a name or a line of story.
+A player at the break between two episodes (see "Stories in episodes") is sent
+`story_waiting` with "your next episode's waiting. / pick up where you left
+off.": the same kind, rules and timing, so a tap opens the desk, where the
+session's `episodeBreak` shows the break. No new `kind`; nothing for the app
+to add.
 
 ### `DELETE /api/v1/me`
 

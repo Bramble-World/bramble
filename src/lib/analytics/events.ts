@@ -350,7 +350,7 @@ export type AnalyticsEvent =
           | 'duet_moved'
           | 'invite_accepted';
         /** For story_waiting: which wording went (push.policy.ts). Never the words or a count. */
-        copy?: 'today' | 'texts' | 'choice';
+        copy?: 'today' | 'texts' | 'choice' | 'episode';
       };
     };
 
