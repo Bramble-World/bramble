@@ -1,4 +1,4 @@
-import { index, integer, pgTable, text, uuid } from 'drizzle-orm/pg-core';
+import { index, integer, jsonb, pgTable, text, uuid } from 'drizzle-orm/pg-core';
 import { storyTurns } from './storyTurns';
 import { timestamps } from '../../../util/timestamps';
 
@@ -18,6 +18,14 @@ export const turnChoices = pgTable(
      * putting the phone down), and on every choice written before replies.
      */
     reply: text(),
+    /**
+     * What picking it does in a phone app, beside its words: `{ type, surface }`
+     * (`src/lib/phone/acts.ts`), where `surface` is the position among this
+     * turn's surfaces of what it acts on (tab's `bank_pay` and `bank_decline`
+     * on a request). Null for nearly every choice. Applied by answering: tab's
+     * history reads the picked choice's act, so it is never written twice.
+     */
+    act: jsonb().$type<unknown>(),
     orderIndex: integer('order_index').notNull(),
 
     ...timestamps,

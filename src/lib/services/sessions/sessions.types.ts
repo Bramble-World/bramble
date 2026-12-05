@@ -1,4 +1,5 @@
 import type { NewTurnSurface, ResolvedSurface } from '@/lib/surfaces';
+import type { ChoiceAct } from '@/lib/phone/acts';
 
 export type PublicSession = {
   id: string;
@@ -25,6 +26,12 @@ export type PublicChoice = {
   description: string | null;
   /** The text the reader sends by picking it. Null for an action. */
   reply: string | null;
+  /**
+   * What picking it does in a phone app, with `surface` as an index into the
+   * turn's resolved `surfaces`; null when it does nothing there, or when what
+   * it acts on can't be shown.
+   */
+  act: ChoiceAct | null;
   orderIndex: number;
 };
 
@@ -83,4 +90,6 @@ export type NewChoice = {
   description?: string;
   /** The text the reader sends by picking it. Absent for an action. */
   reply?: string;
+  /** What picking it does in a phone app, by the position of its surface in `surfaces`. */
+  act?: ChoiceAct;
 };

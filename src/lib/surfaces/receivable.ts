@@ -35,7 +35,7 @@ export type SurfaceAudience = {
    * sweep and every caller but the turn route leave it unset.
    */
   phoneApps?: boolean;
-  /** A guest (`assertMayPlay`): never written DMs, as they have no phone history. */
+  /** A guest (`assertMayPlay`): never written DMs or money, as they have no phone history. */
   isGuest?: boolean;
 };
 
@@ -73,7 +73,7 @@ const GATES: Record<
   (audience: SurfaceAudience, rollout: MoreSurfacesRollout) => boolean
 > = {
   more_surfaces: offersMoreSurfaces,
-  // DMs: `PHONE_APPS` covers the player, the app can show them, an account
+  // DMs and tab: `PHONE_APPS` covers the player, the app can show them, an account
   // (`writesPhoneApps`, the same decision as `/api/me`'s `phoneApps`), and
   // not the first story, which onboarding plays on the phone as texts, nor
   // the next story's held first beat, which the app's transition lands as texts.

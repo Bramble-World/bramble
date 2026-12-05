@@ -1,0 +1,205 @@
+import { and, asc, eq, inArray, lte } from 'drizzle-orm';
+import { db } from '@/index';
+import {
+  characters,
+  eventParticipants,
+  events,
+  persons,
+  storylineSessions,
+  storyTurns,
+  turnChoices,
+  turnSurfaces,
+} from '@/db/schema/tables';
+import { firstName, names, unmetNames } from '@/lib/life/shown';
+import { phoneAppsCovers } from '@/lib/phone/rollout';
+import { tabLedger, type TabBeat, type TabEntry } from '@/lib/phone/tab/ledger';
+import { BANK_TYPE } from '@/lib/surfaces/bank.surface';
+import {
+  resolveSurfaces,
+  surfacePersonIds,
+  type ResolvedBankTransaction,
+  type SurfacePerson,
+} from '@/lib/surfaces';
+import type { PublicUser } from '../users/users.types';
+
+/**
+ * tab, the phone's bank (`GET /api/v1/me/phone/tab`): the player's balance and
+ * every transaction, across every story. Read-only, and worked out from the
+ * story itself (`src/lib/phone/tab/ledger.ts`): the `bank_transaction`
+ * surfaces on the player's beats, and the act of the choice they picked on
+ * each. Nothing about money is stored twice.
+ *
+ * - Only the player's own sessions, so a story for two is only ever their
+ *   own side, and a deleted story (or the whole account) takes its money with
+ *   it, through the cascades every beat already has.
+ * - Only people the player has met: everyone tab names was met when the beat
+ *   was written, and a transaction whose words name someone they haven't met
+ *   yet in that story is left out of the activity (its money still counts).
+ * - A guest, or a player `PHONE_APPS` doesn't cover, has no tab.
+ */
+
+/**
+ * The bank beats a read takes: the oldest, as the balance is folded from the
+ * start. Far above anyone's real count.
+ */
+const MAX_BEATS = 5000;
+/** The newest transactions the activity returns. */
+export const MAX_TAB_ACTIVITY = 200;
+
+export type TabHistory = {
+  /** Null when the player has no phone. */
+  balanceCents: number | null;
+  /** Newest first. */
+  activity: TabEntry[];
+  truncated: boolean;
+};
+
+function hasPhone(user: PublicUser): boolean {
+  return !user.isGuest && phoneAppsCovers(user.role === 'admin');
+}
+
+/** The balance and the newest activity. Empty for a guest or a player not covered. */
+export async function tabHistory(user: PublicUser): Promise<TabHistory> {
+  if (!hasPhone(user)) return { balanceCents: null, activity: [], truncated: false };
+  const beats = await tabBeats(user.id);
+  const { balanceCents, entries } = tabLedger(beats);
+  const unmet = await unmetBySession(user.id, beats);
+  const shown = entries.filter((entry) => namesNoOneUnmet(entry, unmet)).reverse();
+  return {
+    balanceCents,
+    activity: shown.slice(0, MAX_TAB_ACTIVITY),
+    truncated: shown.length > MAX_TAB_ACTIVITY,
+  };
+}
+
+/**
+ * The balance the next beat is written against (`generateTurn`, for a writer
+ * that offers tab). Whoever is asking already has the phone.
+ */
+export async function tabBalanceCents(userId: string): Promise<number> {
+  return tabLedger(await tabBeats(userId)).balanceCents;
+}
+
+/** Whether none of an entry's words name someone unmet in its story (its own person is met). */
+function namesNoOneUnmet(entry: TabEntry, unmetIn: ReadonlyMap<string, readonly string[]>) {
+  const own = entry.person ? firstName(entry.person.name).toLowerCase() : null;
+  const unmet = (unmetIn.get(entry.sessionId) ?? []).filter((n) => n.toLowerCase() !== own);
+  const words = [entry.note, entry.merchant, entry.what, entry.eventLabel].filter(
+    (w): w is string => w !== null
+  );
+  return !words.some((text) => unmet.some((name) => names(text, name)));
+}
+
+/** The player's bank surfaces, oldest first, with what was picked on each beat. */
+async function tabBeats(userId: string): Promise<TabBeat[]> {
+  const rows = await db
+    .select({
+      surfaceId: turnSurfaces.id,
+      position: turnSurfaces.position,
+      turnId: storyTurns.id,
+      sessionId: storylineSessions.id,
+      storylineId: storylineSessions.storylineId,
+      turnOrder: storyTurns.turnOrder,
+      writtenAt: storyTurns.createdAt,
+      answeredAt: storyTurns.respondedAt,
+      pickedAct: turnChoices.act,
+      type: turnSurfaces.type,
+      version: turnSurfaces.version,
+      payload: turnSurfaces.payload,
+    })
+    .from(turnSurfaces)
+    .innerJoin(storyTurns, eq(storyTurns.id, turnSurfaces.turnId))
+    .innerJoin(storylineSessions, eq(storylineSessions.id, storyTurns.sessionId))
+    .leftJoin(turnChoices, eq(turnChoices.id, storyTurns.selectedChoiceId))
+    .where(and(eq(storylineSessions.userId, userId), eq(turnSurfaces.type, BANK_TYPE)))
+    .orderBy(asc(storyTurns.createdAt), asc(storyTurns.turnOrder), asc(turnSurfaces.position))
+    .limit(MAX_BEATS);
+
+  // People are looked up among the player's own only.
+  const ids = surfacePersonIds(rows);
+  const people = new Map<string, SurfacePerson>();
+  if (ids.length) {
+    const found = await db
+      .select({ id: persons.id, name: persons.name, isSelf: persons.isSelf })
+      .from(persons)
+      .where(and(eq(persons.userId, userId), inArray(persons.id, ids)));
+    for (const person of found) people.set(person.id, person);
+  }
+
+  return rows.flatMap((row) => {
+    // A row this build can't read, or whose person is gone, is skipped, money
+    // and all. A person is deleted only with every story they're in
+    // (`chatgpt.service.ts`), so in practice this is the story going.
+    const [surface] = resolveSurfaces([row], people);
+    if (surface?.type !== BANK_TYPE) return [];
+    return [
+      {
+        surfaceId: row.surfaceId,
+        position: row.position,
+        turnId: row.turnId,
+        sessionId: row.sessionId,
+        storylineId: row.storylineId,
+        turnOrder: row.turnOrder,
+        writtenAt: new Date(row.writtenAt),
+        answeredAt: row.answeredAt ? new Date(row.answeredAt) : null,
+        pickedAct: row.pickedAct,
+        surface: surface as ResolvedBankTransaction,
+      },
+    ];
+  });
+}
+
+/**
+ * Per session, the first names of people in its story the player hasn't met
+ * by where they are in it (`unmetNames`), from the timeline alone, as the DM
+ * app reads them (`dms.service.ts`).
+ */
+async function unmetBySession(
+  userId: string,
+  beats: readonly TabBeat[]
+): Promise<Map<string, string[]>> {
+  const sessionIds = [...new Set(beats.map((b) => b.sessionId))];
+  if (sessionIds.length === 0) return new Map();
+  const storylineIds = [...new Set(beats.map((b) => b.storylineId))];
+
+  const [cast, metRows] = await Promise.all([
+    db
+      .select({
+        storylineId: characters.storylineId,
+        characterId: characters.id,
+        name: persons.name,
+        isSelf: persons.isSelf,
+      })
+      .from(characters)
+      .innerJoin(persons, eq(persons.id, characters.personId))
+      .where(and(inArray(characters.storylineId, storylineIds), eq(persons.userId, userId))),
+    db
+      .selectDistinct({
+        sessionId: storylineSessions.id,
+        characterId: eventParticipants.characterId,
+      })
+      .from(storylineSessions)
+      .innerJoin(
+        events,
+        and(
+          eq(events.storylineId, storylineSessions.storylineId),
+          lte(events.narrativeOrder, storylineSessions.playheadOrder)
+        )
+      )
+      .innerJoin(eventParticipants, eq(eventParticipants.eventId, events.id))
+      .where(and(inArray(storylineSessions.id, sessionIds), eq(storylineSessions.userId, userId)))
+      .orderBy(asc(storylineSessions.id)),
+  ]);
+
+  const unmet = new Map<string, string[]>();
+  for (const sessionId of sessionIds) {
+    const storylineId = beats.find((b) => b.sessionId === sessionId)!.storylineId;
+    const everyone = cast.filter((c) => c.storylineId === storylineId);
+    const metIds = new Set(
+      metRows.filter((r) => r.sessionId === sessionId).map((r) => r.characterId)
+    );
+    const met = everyone.filter((c) => c.isSelf || metIds.has(c.characterId));
+    unmet.set(sessionId, unmetNames(everyone, met));
+  }
+  return unmet;
+}

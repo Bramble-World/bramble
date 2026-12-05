@@ -5,6 +5,7 @@ import { ForbiddenError, SignupRequiredError } from '@/lib/utils/errors';
 import { withRequestClient } from '@/lib/analytics/client-context';
 import { assertClientSupported } from './client-version';
 import { withRequestLog } from './request-log';
+import { rememberTimeZone } from '@/lib/services/users/time-zone';
 
 /**
  * The authenticate-then-handle wrapper every protected route uses.
@@ -34,9 +35,13 @@ export function withUser<Context = unknown>(
       // web, curl, a build from before the header existed — passes through.
       assertClientSupported(request);
 
-      return await withRequestClient(request, async () =>
-        handler(await requireCurrentUser(request), request, context)
-      );
+      return await withRequestClient(request, async () => {
+        const user = await requireCurrentUser(request);
+        // The app's time zone (`X-Bramble-Timezone`), kept for soon's real
+        // dates when it's valid and new. Never refuses or fails the request.
+        await rememberTimeZone(user, request);
+        return handler(user, request, context);
+      });
     } catch (error) {
       return handleError(error);
     }

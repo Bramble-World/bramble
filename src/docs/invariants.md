@@ -91,6 +91,13 @@ product's central claim, not an implementation detail.
   `review-reports show` is the one place the team reads a player's story, and
   only that reporter's copy of the story they reported (the privacy policy says
   so).
+- **tab's money is the player's alone, and never leaves as numbers or words.**
+  tab's balance and transactions (`bank_transaction` surfaces and the acts of
+  the choices picked on them) are read only from the player's own sessions, so
+  a story for two never shows one side's money to the other, and never for a
+  guest. Analytics carry the transaction's kind, whether the balance fitted it,
+  how many choices act, and how a request was answered: never an amount, a
+  note, a merchant or a name. `tab.integration.test.ts` holds the reads.
 
 **Fails:** silently, and as a privacy breach rather than a bug. Nothing detects
 it. Worth an explicit check in code review of anything touching the generation
@@ -249,11 +256,33 @@ the same check (`fromCharacterId`), or a place named in `fromName`, never both;
 an email naming a sender the reader can't get one from is dropped, not turned
 into a place.
 
+**A choice's act is applied by being picked, and only there.** tab has no
+ledger: a request is paid when the choice whose `act` is `bank_pay` (pointing at
+that request's position) is the turn's `selectedChoiceId`, and the balance is
+folded from the surfaces and those picks (`tabLedger`). So the answer's guarded
+UPDATE is the whole application, atomic with it and idempotent on a retry.
+**Never write money anywhere else** (a balance column, a second table updated
+on answer): it would be a second copy that can disagree with the story, double
+on a retried answer, and outlive a deleted story. An act is stored only by
+`tabActsFor`, against the surfaces actually stored (a request that survived its
+checks and the balance), and read only through `readAct`, which re-points it at
+the surface's index as resolved or drops it.
+
+**tab's balance never goes below $0.** What the reader pays is written no
+bigger than the balance when the beat is written (`fitToBalance`, for the
+stored beat and its drafts alike), and the fold clamps every debit again, for
+two stories written at once or a story deleted under later spending. A request
+is never written on an ending, which is never answered.
+
 **An email or a boarding pass only reaches an app that can show it.** The
 writer is offered them only through `receivableSurfaceKinds` (both
 `MORE_SURFACES` and `clientShowsMoreSurfaces`, never the first story), and its
 schema then has the kinds; every other caller gets `turnPrompt`, whose schema
-can't express them. A new gated kind goes through the same function.
+can't express them. A new gated kind goes through the same function. DMs and
+tab (the `phone_apps` group) likewise, and on the way out too: an app that
+can't show phone apps is sent a DM as texts, a `bank_transaction` not at all,
+and every choice's `act` as null (`withoutPhoneApps`, `choiceView`), so it is
+never offered an act it can't show.
 
 **Every user needs exactly one `isSelf` person.** The partial unique index stops
 a _second_ one, but nothing creates the first. Provision it when the user is
@@ -317,6 +346,28 @@ consequence or an ending. With `LIFE_SCREEN=off` every prompt is exactly the
 one before it existed and no response carries it. The 0–100 numbers never
 reach a response or a prompt: the screen gets 10 cells and a fixed word, the
 models get the word. Only ever the player's own rows (§3).
+
+**A plan never costs a story anything, and the calendar never disagrees with
+it.** soon's plans (`plans`, `plan_people`) are the player's alone, like every
+story row (§3): written only on their own playthroughs, read only for them,
+never the other side of a story for two, and deleted with the story or the
+account (every key cascades). An invite's answer is applied in the answer's own
+transaction (`applyChoiceAct`, in a savepoint: a failing act is logged as
+`choice_act_failed` and costs only the plan, never the answer), once, so a plan
+exists exactly when the story says yes. A decision's plans are written after the story's consequences commit,
+by the claim's winner, in their own transaction; a failure is logged as
+`soon_plans_failed` (stage and code only) and dropped. Dates are always worked
+out in code (`resolveWhen`), never taken from the model. Only people the player
+had met are ever on a plan, and a plan naming anyone else in its story is never
+shown. When the other player in a story for two deletes their
+account, `forgetDuetPartner` renames them in that side's plans too. Nothing about a plan reaches analytics but its kind and counts
+(`plan_added`, `calendar_invite_answered`). A reader without phone apps gets
+every prompt and schema byte for byte as before (`unchanged.prompt.test.ts`).
+
+**The player's time zone is never a reason to fail.** `X-Bramble-Timezone` is
+kept on the account only when it is a valid IANA zone (`isTimeZone`) and
+differs from the stored one; anything else is ignored, and a failure to store
+it is logged and the request served.
 
 **A cast judgment never costs a story anything.** Cast tiers
 (`persons.cast_tier`) are judged after a story has ended and its ending is

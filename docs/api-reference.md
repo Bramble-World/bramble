@@ -87,6 +87,23 @@ needs build 40 (`MIN_IOS_BUILD_FOR_PAUSES`, "Replies later"), and phone apps
 (DMs) build 60 (`MIN_IOS_BUILD_FOR_PHONE_APPS`, "The phone"). Below those, or
 without the header, the feature is simply never given; nothing is refused.
 
+### The player's time zone
+
+The iPhone app sends its time zone, an IANA name, on every request:
+
+```
+X-Bramble-Timezone: America/New_York
+```
+
+soon, the phone's calendar, puts a plan the story makes ("party at maya's
+saturday") on the real coming date in this zone (see "The phone"). The server
+keeps the last valid one on the account (`users.time_zone`) and uses it for
+every date it works out, including after the app has gone (the consequence
+step). It is **never refused**: a missing header, an empty one, or a name that
+isn't a known IANA zone (`+05:00`, `GMT+5`, `Mars/Olympus`) is ignored, the
+stored one stays, and the request is served as usual. A guest's is never kept.
+Until one has been sent, dates are worked out in UTC and marked `approximate`.
+
 **Only a client that identifies itself can be refused.** A missing header, an
 unparseable one, or a platform other than `macos` is served normally — the web
 app sends no header, nor does curl, nor does any Mac build from before the header
@@ -1062,19 +1079,25 @@ Every turn has three parts, whatever it is shown on:
 
 **A choice** is `{ id, label, description, reply, act }`:
 
-| Field         | What it is                                                                                                                                                        |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `label`       | What the choice is, in a few words: `Text back: "tell me."`, `Call Jordan right now`.                                                                             |
-| `description` | One clause on what it risks. Often null.                                                                                                                          |
-| `reply`       | **The exact words the reader sends as a text by picking it**, lowercase and casual like the story's texts — or **null** when the choice is an action, not a text. |
-| `act`         | What picking it does in a phone app (pay a request, accept an invite), or null. **Always null for now**: see "Choices that act in an app".                        |
+| Field         | What it is                                                                                                                                                                                                 |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `label`       | What the choice is, in a few words: `Text back: "tell me."`, `Call Jordan right now`.                                                                                                                      |
+| `description` | One clause on what it risks. Often null.                                                                                                                                                                   |
+| `reply`       | **The exact words the reader sends as a text by picking it** (or, on an email beat, as their answer to the email), lowercase and casual like the story's texts — or **null** when the choice is an action. |
+| `act`         | What picking it does in a phone app (pay a request in tab, accept an invite in soon), or null. Only ever non-null for an app that can show phone apps: see "Choices that act in an app".                   |
 
 `reply` is always present. Show a choice with a reply as a message ready to send
 in the thread, and one without as an action button; never parse the words out of
 `label`. It is non-null only when the choice is literally sending a text to someone
 in the scene: a call, putting the phone down, waiting, or saying something in
 person is null; on a DM beat (`dm_messages`) it is the DM the reader sends back.
-**Choices written before replies existed are all null**, so an
+On an email beat (`email`, below) a choice that writes back to the email
+carries the reply, a line or two in the reader's own voice, lowercase like
+their texts, and on such a beat a `reply` is only ever that answer: show it in
+post as sent ("you · just now", then the words) once it's picked. A choice
+that doesn't answer the email (leaving it, calling, texting someone about it)
+is null. Email beats from before email replies (2026-12-04, admins only) may
+hold a text reply instead. **Choices written before replies existed are all null**, so an
 old turn shows every option as an action.
 
 **Stories end.** Each storyline has a soft length of about 20 beats. From four
@@ -1178,12 +1201,13 @@ and the narrative never repeats the words on a surface.
 **Skip any `type` you do not recognise** and render the rest of the turn. New
 types are added without a version bump.
 
-| `type`                   | Fields                                                                                                                                                                                                                                                                  |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `imessage_notifications` | `clockTime` (`"1:47"` or null — show the real clock), `dateLabel` (`"Saturday, June 14"` or null), `notifications`: 1–3 `{ sender: PersonView, text }`, **newest first**, never empty                                                                                   |
-| `email`                  | `from` (who it's from, as an inbox shows it: `"study abroad office"`, or the name of someone met), `timeLabel` (`"1:31 am"` or null), `subject`, `body`                                                                                                                 |
-| `boarding_pass`          | `fromCode`, `fromCity`, `toCode`, `toCity` (`"JFK"`, `"new york"` → `"LIS"`, `"lisbon"`), `dateLabel` (`"FRI 10/03"`), `boardsLabel` (`"9:40 PM"`), `gate`, `seat`, `flight` (`"BR 214"`), `whenLabel` (how far off it is in the story: `"six days from now"`, or null) |
-| `dm_messages`            | DMs (gleam) from **one** person: `clockTime`, `dateLabel` (as on texts), `sender: PersonView`, `messages`: 1–3 `{ text }`, **newest first**, never empty. Only to an app that can show DMs (below)                                                                      |
+| `type`                   | Fields                                                                                                                                                                                                                                                                                                                                |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `imessage_notifications` | `clockTime` (`"1:47"` or null — show the real clock), `dateLabel` (`"Saturday, June 14"` or null), `notifications`: 1–3 `{ sender: PersonView, text }`, **newest first**, never empty                                                                                                                                                 |
+| `email`                  | `from` (who it's from, as an inbox shows it: `"study abroad office"`, or the name of someone met), `fromPerson` (that person as a `PersonView` when someone in the cast sent it, **null for a place**; below), `timeLabel` (`"1:31 am"` or null), `subject`, `body`                                                                   |
+| `boarding_pass`          | `fromCode`, `fromCity`, `toCode`, `toCity` (`"JFK"`, `"new york"` → `"LIS"`, `"lisbon"`), `dateLabel` (`"FRI 10/03"`), `boardsLabel` (`"9:40 PM"`), `gate`, `seat`, `flight` (`"BR 214"`), `whenLabel` (how far off it is in the story: `"six days from now"`, or null)                                                               |
+| `dm_messages`            | DMs (gleam) from **one** person: `clockTime`, `dateLabel` (as on texts), `sender: PersonView`, `messages`: 1–3 `{ text }`, **newest first**, never empty. Only to an app that can show DMs (below)                                                                                                                                    |
+| `bank_transaction`       | Money in tab, the bank: `kind` (`received`, `sent`, `request`, `purchase`), `person: PersonView` (null for a purchase), `merchant` (a purchase's place, else null), `amount: { cents, label }`, `note`, `what` and `eventLabel` (tickets, else null), `clockTime`, `dateLabel`. Only to an app that can show phone apps ("The phone") |
 
 Senders are always people the reader has already met in this playthrough, and
 never the reader. A sender whose person has since been deleted is dropped, and a
@@ -1210,13 +1234,65 @@ older app meets one only when the same reader played the beat on a newer one.
 `messages` are objects so a message can later carry more than its text (a
 photo, a reaction) without a version bump.
 
+**`calendar_invite`** (soon, the phone's calendar; phone apps, phase 3): someone
+the reader has met invites them to something on a real date. It arrives on the
+lock screen like a text, and the beat's choices answer it (a choice's `act`,
+below); accepting puts it on the calendar.
+
+```json
+{
+  "type": "calendar_invite",
+  "from": { "id": "uuid", "name": "Maya", "isSelf": false },
+  "title": "party at maya's",
+  "date": "2026-12-12",
+  "time": "21:00",
+  "timeLabel": "9:00 pm",
+  "place": "maya's place",
+  "note": "bring snacks or bring vibes",
+  "going": [{ "id": "uuid", "name": "Nessa", "isSelf": false }],
+  "clockTime": "1:47"
+}
+```
+
+- `date` is a real `YYYY-MM-DD` in the reader's time zone (`X-Bramble-Timezone`),
+  so the calendar and the wall calendar can place it. The model only says which
+  words were used ("saturday", "in three days", "the 14th"); the server works the
+  date out when the beat is written. "saturday", said on a saturday, is the next
+  one, a week away.
+- `time` is 24-hour (`"21:00"`) and `timeLabel` the same for display, both null
+  when no time was said. `place` and `note` may be null.
+- `from` and everyone in `going` are people the reader had met when it was
+  written, never the reader; `going` may be empty.
+- Written only for the same readers and apps as DMs (see "The phone"), and never
+  on a beat that pauses. Streamed (`text/event-stream`), it appears in a draft
+  only once it is whole.
+- **An older app never sees one**: any request from an app below
+  `MIN_IOS_BUILD_FOR_PHONE_APPS` (60) is sent the beat **without** it (dropped,
+  not turned into texts: its choices and narrative still say what it is, and
+  there is nowhere to put it), a streamed draft of it as `kind: "none"`, and
+  every choice's `act` as null.
+
 An email is from someone the reader has met (`from` is their name, as it is
 now, so a rename flows through) or from a place, never from a person they
 haven't met: the sender is checked, and the writer is told to name no one
 else in a place's name, the subject or the body; an email whose sender has since been deleted is dropped. A
 boarding pass names no one. Labels arrive formatted, as `clockTime` does on
 texts. An email's `from` is a string, not a `PersonView`, because a place has
-no person.
+no person: **`fromPerson`** says which it is, so the app can draw a person's
+circle (their initial, their colour) or a place's grey letter from the beat
+itself, on the turn, the session, its history and every streamed draft. It is
+the person the email was stored with (always someone met in this playthrough
+when it was written, and never the reader: an email from anyone else is never
+shown), looked up when read, so a rename flows through, and `from` is then
+their name. In a story for two it is the person on the reader's own side, as
+a text's sender is. Older apps ignore it.
+
+**Answering an email.** Only a reader offered an email is told that a choice
+can answer one, so on their email beats a choice that writes back carries a
+`reply` (see "A choice"), checked and stored as a text's is. Every other
+reader's beat writer is exactly what it was. An email beat never pauses for a
+reply later. The reader's past emails, across stories, are post's inbox
+(`GET /api/v1/me/post`, "The laptop: post").
 
 **Only for an app that can show them.** `email` and `boarding_pass` are written
 only for a beat asked for by an iPhone (`X-Bramble-Client: ios/… (1)` or later,
@@ -1227,15 +1303,42 @@ alone). A story told in episodes gets them too, on any beat including one that e
 reply that comes later, the next story's first beat) never get either. Their
 shapes are the ones the iPhone was built against, unchanged.
 
-The phone's next apps (phases 2 and 3, "The phone") are proposed the same way.
-Unlike the email and the boarding pass, their senders are people the reader has
-met, so they are `PersonView`s, and like DMs they reach only an app that can
-show them:
+**`bank_transaction`** (tab, phase 2 of the phone; see "The phone") is money
+moving on this beat, shown as tab's notification on the lock screen:
 
-| `type`            | Fields                                                                                                                                                                                                                   |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `bank_request`    | A Venmo-like request or payment: `from: PersonView`, `direction` (`request`: they ask the reader; `payment`: they paid the reader), `amountLabel` (`"$40.00"`), `amountCents` (4000), `note` (`"pizza 🍕"`), `clockTime` |
-| `calendar_invite` | `from: PersonView`, `title` (`"maya's birthday dinner"`), `date` (a real `YYYY-MM-DD`, so the wall calendar can place it), `timeLabel` (`"8:00 pm"` or null), `place` (or null), `clockTime`                             |
+```json
+{
+  "type": "bank_transaction",
+  "kind": "request",
+  "person": { "id": "uuid", "name": "Nessa", "isSelf": false },
+  "merchant": null,
+  "amount": { "cents": 1800, "label": "$18.00" },
+  "note": "🍕 pizza night",
+  "what": null,
+  "eventLabel": null,
+  "clockTime": "1:41",
+  "dateLabel": null
+}
+```
+
+- **`kind`**: `received` (`person` paid the reader), `sent` (the reader paid
+  `person`), `request` (`person` asks the reader to pay them back: the beat's
+  choices pay or decline it, through their `act`), `purchase` (the reader
+  bought something at `merchant`; `person` is null). Show the amount with the
+  sign `kind` gives it.
+- **`amount`** is always positive; `label` is exactly what to show. Small
+  everyday amounts only, never over $100, and what the reader pays is never
+  more than their balance when the beat was written.
+- **`note`**: an emoji and a few words, as friends write them. **`what`** and
+  **`eventLabel`**: for tickets, what they are (`"2 tickets · ferry hall"`) and
+  when the event is (`"tue, dec 15, 8 pm"`); null otherwise.
+- `person` is always someone the reader has met, never the reader. A surface
+  whose person has since been deleted is dropped.
+- **Reaches only an app that can show phone apps** (build 60 or later, as DMs).
+  Any other app is sent the beat **without it** (there are no words of
+  anyone's to show as texts, and a purchase has no one), and every choice's
+  `act` as null; the headline and narrative carry the beat. In a stream, such
+  an app's draft `kind` is `none`.
 
 ### `POST /api/v1/sessions/{sessionId}/turn`
 
@@ -1301,13 +1404,13 @@ header nothing changes (older builds and the Mac app keep the JSON above).
 
 Server-sent events, each `event: <name>` and one `data: <json>` line:
 
-| Event        | Data                                                       | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| ------------ | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `draft`      | `BeatDraftView`: `{ kind, headline, surfaces, narrative }` | The beat so far, **finished pieces only**, growing with each event: the headline, then each text (a whole one, never half), then the narrative. `surfaces` has the same shape as on `TurnView`. Show it as it grows; play a text's arrival when a new one appears. `kind` is `imessage_notifications`, `dm_messages`, `email`, `boarding_pass` (each only for an app that can show it) or `none` once the model has written it (null before): show a plain beat (`none`) from its headline, a texts or DMs beat from its first message. An email or a boarding pass is in `surfaces` only whole, once every field of it is written, never half. No choices yet. |
-| `restart`    | `{}`                                                       | The beat sent so far is being written again (it broke a rule only the finished beat shows, or the provider failed mid-way). Clear the draft; new `draft`s follow.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `done`       | `{ turn: TurnView, energy }`                               | The finished beat, exactly the JSON response above. It replaces the draft and brings the choices.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `error`      | `{ status, error: { code, message, … } }`                  | What the JSON response's error would have been, with its HTTP status.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `remembered` | `{ remembered: [RememberedView] }`                         | **After `done`, optional.** "{name} will remember that" for the choice this beat led on from, sent as soon as that choice's consequences settle, at most about 15 s after `done`; then the stream closes. Never on a beat whose `done` already carries a note, never on an ending, never for a reader standing isn't shown to. The beat is complete at `done`: show it then and don't wait for this. Drop it if the reader has already answered the beat. A choice told here is never told again with a later beat.                                                                                                                                             |
+| Event        | Data                                                       | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ------------ | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `draft`      | `BeatDraftView`: `{ kind, headline, surfaces, narrative }` | The beat so far, **finished pieces only**, growing with each event: the headline, then each text (a whole one, never half), then the narrative. `surfaces` has the same shape as on `TurnView`. Show it as it grows; play a text's arrival when a new one appears. `kind` is `imessage_notifications`, `dm_messages`, `bank_transaction`, `email`, `boarding_pass` (each only for an app that can show it) or `none` once the model has written it (null before): show a plain beat (`none`) from its headline, a texts or DMs beat from its first message. An email, a boarding pass or money in tab is in `surfaces` only whole, once every field of it is written, never half (tab's amount is already the one that will be kept; money that fails its checks turns the draft's `kind` to `none` once it's whole). No choices yet. |
+| `restart`    | `{}`                                                       | The beat sent so far is being written again (it broke a rule only the finished beat shows, or the provider failed mid-way). Clear the draft; new `draft`s follow.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `done`       | `{ turn: TurnView, energy }`                               | The finished beat, exactly the JSON response above. It replaces the draft and brings the choices.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `error`      | `{ status, error: { code, message, … } }`                  | What the JSON response's error would have been, with its HTTP status.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `remembered` | `{ remembered: [RememberedView] }`                         | **After `done`, optional.** "{name} will remember that" for the choice this beat led on from, sent as soon as that choice's consequences settle, at most about 15 s after `done`; then the stream closes. Never on a beat whose `done` already carries a note, never on an ending, never for a reader standing isn't shown to. The beat is complete at `done`: show it then and don't wait for this. Drop it if the reader has already answered the beat. A choice told here is never told again with a later beat.                                                                                                                                                                                                                                                                                                                   |
 
 A refusal decided before anything is written (`429 RATE_LIMITED`,
 `403 SIGNUP_REQUIRED`, `404`, …) is an ordinary JSON error response with its
@@ -1728,7 +1831,7 @@ nothing else.
 
 ## The phone
 
-The phone is a phone with apps: texts, DMs, and next a bank and a calendar.
+The phone is a phone with apps: texts, DMs, tab (the bank) and soon (the calendar).
 Beats arrive on the lock screen as notifications from any app (each beat's
 `surfaces`), and the apps keep the reader's whole life across stories: their DM
 threads, bank history and plans carry over from story to story, as the people
@@ -1742,29 +1845,41 @@ in them do. Browsing the apps is free (no battery) and read-only.
 - **The app can show them**: iOS build 60 or later
   (`X-Bramble-Client: ios/… (60)`, `MIN_IOS_BUILD_FOR_PHONE_APPS`). Only a
   `POST .../turn` from such a build, for a covered reader with an account (never
-  a guest), may be written as DMs: the writer is offered `dm_messages` beside
-  texts (and beside an email and a boarding pass when those are on offer, in
-  any story, episodes too) then and only then. Never in the first story, which
+  a guest), may be written as DMs, money in tab or a calendar invite: the
+  writer is offered `dm_messages`, `bank_transaction` and `calendar_invite`
+  beside texts (and beside an email and a boarding pass when those are on
+  offer, in any story, episodes too) then and only then. Never in the first story, which
   onboarding plays as texts, nor the next story's free first beat (the app's
   transition lands it as texts), and a beat of DMs never pauses. A reply that comes later (written by the server,
   with no request in hand) is texts, even from someone who DMed. A DM already
   written is sent to any older app as texts (see "TurnView and story
   surfaces").
 - `GET /api/me`'s **`phoneApps`** is the same decision for this request: show
-  the home screen and the apps (gleam for DMs; then tab, the bank, and soon,
-  the calendar) only when it's true.
+  the home screen and the apps (gleam for DMs, soon for the calendar; then tab,
+  the bank) only when it's true.
+- **Plans from decisions** (soon) are written by the consequence step, which
+  runs after the beat with no request in hand: for a reader `PHONE_APPS` covers
+  and life state records, with an account, outside the first story, whatever
+  app they last used. They show once an app that has the calendar asks.
 
-Turning `PHONE_APPS` off stops new DMs and empties the histories below; DMs
-already written stay in their stories and are still shown on their beats (as
-texts to an older app).
+Turning `PHONE_APPS` off stops new DMs, money, invites and plans and empties the
+histories and the calendar below; what was already written stays in its
+stories and is still shown on its beats (DMs as texts to an older app, money
+and invites left out), and plans already made are kept and come back with it.
+
+**The phone's apps ship in one gate.** tab and soon are part of the same
+`phone_apps` group as DMs, with no switch of their own, so any build at or
+above `MIN_IOS_BUILD_FOR_PHONE_APPS` may be written money and invites. A build
+that has DMs but not tab or soon would skip the surface (an unknown type) and
+the act (an unknown type), so the constant must be the first build with all
+three before `PHONE_APPS` covers anyone beyond the team.
 
 The iPhone build that ships the phone must declare a build of at least 60; if it
 ships under another number, the server's constant moves with it, in the same
 change.
 
-Every route is under `/api/v1/me/phone/<app>`: `dms` now, `bank` (phase 2) and
-`calendar` (phase 3) next, each with its own list and detail. Bodies are objects
-(`{ "threads": [...] }`), so each can grow.
+Every route is under `/api/v1/me/phone/<app>`: `dms`, `tab` and `soon`. Bodies
+are objects (`{ "threads": [...] }`), so each can grow.
 
 ### `GET /api/v1/me/phone/dms`
 
@@ -1853,28 +1968,269 @@ What a thread holds, and why:
   written; a message naming someone the reader hasn't met yet in that story is
   left out, as on People.
 
+### `GET /api/v1/me/phone/tab`
+
+tab, the bank: the reader's balance, then every transaction in any story,
+newest first, each with everything its detail screen shows.
+
+```json
+{
+  "balance": { "cents": 21240, "label": "$212.40" },
+  "activity": [
+    {
+      "id": "uuid",
+      "kind": "request",
+      "status": "open",
+      "person": { "id": "uuid", "name": "Nessa", "isSelf": false },
+      "merchant": null,
+      "note": "🍕 pizza night",
+      "what": null,
+      "eventLabel": null,
+      "amount": { "cents": 1800, "label": "$18.00" },
+      "change": null,
+      "at": "2026-12-04T01:41:00.000Z",
+      "settledAt": null,
+      "clockTime": "1:41",
+      "dateLabel": null,
+      "plan": null,
+      "storylineId": "uuid",
+      "turnId": "uuid"
+    },
+    {
+      "id": "uuid",
+      "kind": "purchase",
+      "status": "paid",
+      "person": null,
+      "merchant": "the paper moons",
+      "note": "🎟️ finally!!",
+      "what": "2 tickets · ferry hall",
+      "eventLabel": "tue, dec 15, 8 pm",
+      "amount": { "cents": 4800, "label": "$48.00" },
+      "change": { "cents": -4800, "label": "−$48.00" },
+      "at": "…",
+      "settledAt": "…",
+      "clockTime": "11:02",
+      "dateLabel": null,
+      "plan": null,
+      "storylineId": "uuid",
+      "turnId": "uuid"
+    }
+  ],
+  "truncated": false
+}
+```
+
+- **`balance`**: every player starts with the same $241.60, once, and it never
+  goes below $0. It moves only in a beat: money on its surface, or a choice
+  that pays a request. **null** (and `activity` empty) for a guest or a reader
+  `PHONE_APPS` doesn't cover.
+- **`status`**: a request is `open` until its beat is answered, then `paid`
+  (by the choice whose act is `bank_pay`) or `declined` (by `bank_decline`, or
+  any other choice). Every other kind is `paid`.
+- **`change`** is what it did to the balance, signed, with its `label` ready
+  to show (`"+$20.00"`, `"−$12.00"`, with a real minus sign); null for a
+  request still open or declined. It is `amount` with its sign, except where
+  the balance was too low (two stories written at once, or a story deleted
+  from under later spending): then less.
+- **`at`** is real time, when it arrived; **`settledAt`** when a request was
+  paid or declined (for anything else, `at`). `clockTime` and `dateLabel` are
+  the story's clock on that beat, as on its surface.
+- **`plan`**: a ticket's plan in soon (phase 3), `{ "id" }`. Always null for now.
+- The newest 200; `truncated` says older ones were left out of `activity`
+  (never out of `balance`).
+- There is **no detail route**: each entry already carries everything the
+  detail screen shows (what, when, "paid from tab balance", bought at `at`),
+  and a request opened from its notification is its beat (`turnId`), whose
+  choices pay or decline it.
+
+What tab holds, and why:
+
+- **Worked out from the story, never stored again.** A transaction is a
+  `bank_transaction` surface on one of the reader's own beats, and a request is
+  paid or declined by the choice picked on its beat. So answering twice can't
+  pay twice, the bank can never disagree with the story, deleting a story
+  takes its money with it (and gives the balance back), and deleting the
+  account deletes it all.
+- **Only the reader's own side** of a story for two.
+- **Only people the reader has met**: everyone was met when the beat was
+  written, and a transaction whose words name someone the reader hasn't met yet
+  in that story is left out of `activity` (its money still counts).
+- Small everyday money only, for a reader who may be 16: no alcohol, gambling,
+  bets, loans, debt, rent or bills. A surface naming them is never written.
+
 ### Choices that act in an app
 
 A choice can carry an **`act`**: what picking it does in a phone app, beside
-its `reply` (the words sent) or instead of it. **None exists yet**: every
-choice's `act` is null, and DMs need only `reply`. The shape each phase adds:
+its `reply` (the words sent) or instead of it. Most choices' `act` is null, and
+DMs need only `reply`.
 
 ```json
-"act": { "type": "bank_pay", "surface": 0 }
+"act": { "type": "calendar_accept", "surface": 0 }
 ```
 
-- **`type`** is per surface, prefixed by its app: phase 2 adds `bank_pay` and
-  `bank_decline` (on a `bank_request`), phase 3 `calendar_accept` and
-  `calendar_decline` (on a `calendar_invite`). New types arrive without a
-  version bump; **skip an `act` whose type you don't know** and show the choice
-  as you would anyway (its `label`, its `reply` if any).
+- **`type`** is per surface, prefixed by its app: tab's `bank_pay` and
+  `bank_decline`, on a `bank_transaction` whose `kind` is `request` (one
+  choice pays it, one doesn't); soon's `calendar_accept` and
+  `calendar_decline`, on a `calendar_invite` (one says yes, one says no). New
+  types arrive without a version bump; **skip an `act` whose type you don't
+  know** and show the choice as you would anyway (its `label`, its `reply` if
+  any).
 - **`surface`** is the index, in this turn's `surfaces`, of what it acts on.
   The amount, the person and the date live on the surface only, never twice.
 - `POST .../answer` applies it, in the same transaction as the answer, so the
-  bank's history and the calendar can never disagree with the story. A client
-  shows the act happening (the payment going through) as the choice is sent.
-- Like DMs, an act reaches only an app that can show it: to an older app the
-  choice is just its label and reply.
+  bank's history and the calendar can never disagree with the story, and a
+  retried answer (the same choice again) changes nothing. For tab, picking the
+  choice _is_ paying, as tab reads the pick back; read `GET
+/api/v1/me/phone/tab` for the new balance. For soon, `calendar_accept` puts
+  the invite on the calendar (`accepted`) and `calendar_decline` keeps the
+  answer without showing it; an invite answered after its day has gone by adds
+  nothing, and a failure storing the plan never fails the answer. The answer's
+  response is the turn, as always. A client shows the act happening (the
+  payment going through, the invite going on the calendar) as the choice is
+  sent.
+- Like DMs, an act reaches only an app that can show it: to an older app every
+  `act` is null and the choice is just its label and reply. Picked there, it
+  still acts: the story says it did.
+
+### `GET /api/v1/me/phone/soon`
+
+soon, the phone's calendar, for one month. The desk's wall calendar reads the
+same route. `?month=YYYY-MM` picks the month; without it, the reader's current
+month in their time zone. Anything else is a 400 (`VALIDATION_ERROR`, `fields.month`).
+
+```json
+{
+  "month": "2026-12",
+  "today": "2026-12-05",
+  "timeZone": "America/New_York",
+  "plans": [PlanView],
+  "comingUp": [PlanView],
+  "earlier": [PlanView]
+}
+```
+
+- **`today`** is the reader's local date: the calendar's red square.
+  **`timeZone`** is their zone as last sent, or null (then every date is in UTC).
+- **`plans`**: the month's plans, by date and time. **`comingUp`**: from today on,
+  soonest first; **`earlier`**: past ones, newest first; each at most 20,
+  whatever the month.
+
+A **`PlanView`**:
+
+```json
+{
+  "id": "uuid",
+  "title": "party at maya's",
+  "date": "2026-12-12",
+  "time": "21:00",
+  "timeLabel": "9:00 pm",
+  "place": "maya's place",
+  "note": "bring snacks or bring vibes",
+  "status": "accepted",
+  "source": "invite",
+  "from": { "id": "uuid", "name": "Maya", "isSelf": false },
+  "people": [
+    { "id": "uuid", "name": "Maya", "isSelf": false },
+    { "id": "uuid", "name": "Nessa", "isSelf": false }
+  ],
+  "approximate": false,
+  "story": { "storylineId": "uuid", "sessionId": "uuid", "title": "the wedding", "ended": false },
+  "faded": false
+}
+```
+
+- **`source`**: `invite` (a calendar invite the reader accepted) or
+  `consequence` (a decision made it: "see you saturday"). **`status`**:
+  `accepted`, `planned`, or `past` once its day has gone by. A past plan is kept
+  for life. An invite the reader declined is never listed.
+- **`faded`**: past, from a story that has ended: show it faded, naming its
+  story (`story.title`).
+- **`from`** is who invited the reader (null for a plan a decision made);
+  **`people`** everyone it's with, the inviter first: people the reader had met,
+  never the reader.
+- **`approximate`**: dated in UTC because the reader's zone wasn't known yet;
+  the day may be off by one.
+- Plans run across stories: the calendar is the reader's whole life, like DMs.
+- Free: it never spends battery or changes the story. (Reading it does store a
+  plan whose day has gone by as `past`.) Empty lists for a guest, or a reader
+  `PHONE_APPS` doesn't cover.
+
+What the calendar holds, and why:
+
+- **Stored, because the story makes it.** A plan is written when a decision
+  makes one (the consequence step) or an invite is answered, with its exact
+  local date and time and the zone, so a later version can start a story beat
+  on its day. Deleting the story deletes its plans, and deleting the account
+  deletes them all.
+- **Only the reader's own side** of a story for two.
+- **Only people the reader has met**: a plan whose words name someone in its
+  story the reader hasn't met yet is left out, as on DMs and People.
+
+---
+
+## The laptop: post
+
+The laptop's mail app is **post**. The email on the beat being played is that
+beat's `email` surface; post's inbox adds the reader's own past emails from
+their stories ("from earlier stories"). Free (no battery) and read-only.
+
+### `GET /api/v1/me/post`
+
+The reader's emails across every story, **newest first, at most 50**:
+
+```json
+{
+  "emails": [
+    {
+      "from": "Maya",
+      "fromPerson": { "id": "uuid", "name": "Maya", "isSelf": false },
+      "subject": "about the key",
+      "preview": "i kept it because i thought you would ask for it back in person.",
+      "timeLabel": "1:31 am",
+      "storylineId": "uuid",
+      "turnId": "uuid",
+      "at": "2026-12-04T01:31:12.000Z",
+      "replied": true
+    },
+    {
+      "from": "housing office",
+      "fromPerson": null,
+      "subject": "your room for next term",
+      "preview": "hi, we need your answer about next term by friday. reply to keep your room.",
+      "timeLabel": null,
+      "storylineId": "uuid",
+      "turnId": "uuid",
+      "at": "…",
+      "replied": false
+    }
+  ]
+}
+```
+
+- **`from`** is who it's from as the inbox shows it (as on the surface);
+  **`fromPerson`** is the person when someone in the cast sent it (a circle
+  with their initial), **null** for a place (a grey letter badge).
+- **`preview`**: the body on one line, at most 120 characters, cut at a word
+  with "…". The whole body is on the beat (`turnId`) in `history`.
+- **`timeLabel`**: the story's time it came, or null. **`at`**: when it really
+  arrived (the beat was written), which orders the list.
+- **`replied`**: the reader picked a choice with a `reply` on that beat. The
+  words aren't repeated here: a past email shows as answered, and the words
+  are the chosen choice's `reply` on that beat (`history`).
+- It includes the email on the beat being played, if there is one: leave out
+  the row whose `turnId` is the open beat's.
+- `[]` for a guest, or a reader `MORE_SURFACES` doesn't cover.
+
+What it holds, and why (the same rules as the DM app's history):
+
+- **Built from the story, never stored again.** An email is the `email`
+  surface of one of the reader's own beats, and `replied` is the choice they
+  picked. Deleting a story deletes its emails, and deleting the account
+  deletes them all.
+- **Only the reader's own side** of a story for two.
+- **Only people the reader has met.** An email naming someone the reader
+  hasn't met yet in that story (in who it's from, its subject or its body) is
+  left out; naming its own sender never is.
 
 ---
 

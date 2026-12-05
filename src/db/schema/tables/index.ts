@@ -44,3 +44,4 @@ export {
 } from './personStandings';
 export { storyRecasts, recastStatusEnum, recastReasonEnum } from './storyRecasts';
 export { playerLife, playerLifeChanges, lifeStoryLines, lifeSourceEnum } from './playerLife';
+export { plans, planPeople, planSourceEnum, planStatusEnum } from './plans';

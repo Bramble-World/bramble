@@ -33,9 +33,12 @@ const {
   events,
   invites,
   persons,
+  plans,
   pushDevices,
   storylines,
+  storylineSessions,
   storyTemplates,
+  storyTurns,
   users,
 } = await import('@/db/schema/tables');
 const apns = vi.mocked(await import('../push/apns'));
@@ -394,6 +397,29 @@ describe('when a player leaves', () => {
     const { duetId } = await acceptInvite(sam, code, 'Sam');
     const ended = await finishAStory(maya);
     await startNextStory(maya, ended, { how: 'begin_now' });
+    // A plan on Maya's calendar (soon) that names Sam.
+    const [mine] = await db.select().from(duets).where(eq(duets.id, duetId));
+    const [session] = await db
+      .select({ id: storylineSessions.id })
+      .from(storylineSessions)
+      .where(eq(storylineSessions.storylineId, mine.sideAStorylineId!));
+    const [beat] = await db
+      .insert(storyTurns)
+      .values({ sessionId: session.id, turnOrder: 99, narrativeContent: 'x', isEnding: true })
+      .returning({ id: storyTurns.id });
+    await db.insert(plans).values({
+      userId: maya,
+      storylineId: mine.sideAStorylineId!,
+      sessionId: session.id,
+      turnId: beat.id,
+      source: 'invite',
+      status: 'accepted',
+      title: "movie night at Sam's",
+      place: "Sam's place",
+      note: 'Sam says bring snacks',
+      localDate: '2026-12-12',
+      timeZone: 'UTC',
+    });
 
     await purgeUsersByEmail('sam@invites.local');
 
@@ -411,6 +437,9 @@ describe('when a player leaves', () => {
       await db.select().from(events).where(eq(events.storylineId, duet.sideAStorylineId!))
     );
     expect(text).not.toMatch(/\bSam\b/);
+    const [plan] = await db.select().from(plans).where(eq(plans.userId, maya));
+    expect(JSON.stringify(plan)).not.toMatch(/\bSam\b/);
+    expect(plan.title).toBe(`movie night at ${duet.sideBName}'s`);
     expect(
       await db
         .select()

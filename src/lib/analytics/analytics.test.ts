@@ -60,6 +60,17 @@ const EVERY_EVENT: AnalyticsEvent[] = [
   },
   { name: 'episode_ended', properties: { episode: 2, of: 4, beats: 5, origin: 'reborn' } },
   { name: 'episode_started', properties: { episode: 3, how: 'countdown', origin: 'chatgpt' } },
+  {
+    name: 'plan_added',
+    properties: {
+      source: 'invite',
+      status: 'accepted',
+      has_time: true,
+      approximate: false,
+      people: 2,
+    },
+  },
+  { name: 'calendar_invite_answered', properties: { outcome: 'declined' } },
 ];
 
 describe('what a property may be', () => {

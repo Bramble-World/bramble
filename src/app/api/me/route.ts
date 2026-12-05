@@ -5,6 +5,7 @@ import { handleError } from '@/lib/utils/api.handler-errors';
 import { chatgptStatus } from '@/lib/services/chatgpt/chatgpt.service';
 import { clientShowsPhoneApps } from '@/lib/api/client-version';
 import { writesPhoneApps } from '@/lib/phone/rollout';
+import { rememberTimeZone } from '@/lib/services/users/time-zone';
 
 // The reference shape for every protected handler: call requireCurrentUser with
 // the Request, and let the thrown AppError fall through to handleError. The auth
@@ -12,6 +13,9 @@ import { writesPhoneApps } from '@/lib/phone/rollout';
 async function handleGET(request: Request) {
   try {
     const user = await requireCurrentUser(request);
+    // The app's time zone (`X-Bramble-Timezone`), as on every other route
+    // (`withUser`): kept when valid and new, never a reason to fail.
+    await rememberTimeZone(user, request);
     // clerkId is an internal join key and is deliberately not returned.
     // shareUsage rides along so the Mac's settings toggle has a value to render
     // without a second request. Changed through PUT /api/v1/me/preferences.

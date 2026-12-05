@@ -6,7 +6,9 @@ import { renderTimeline, STAKES_WINDOW } from './timeline';
 import { joinLines, PromptLine, steppedBreaks, withBreaks } from './cache';
 import { relationshipToReader } from './relationship';
 import {
+  BANK_TYPE,
   BOARDING_PASS_TYPE,
+  CALENDAR_INVITE_TYPE,
   DM_TYPE,
   EMAIL_TYPE,
   SURFACE_GROUPS,
@@ -16,6 +18,9 @@ import {
 } from '@/lib/surfaces';
 import { MAX_NOTIFICATION_CHARS, MAX_NOTIFICATIONS } from '@/lib/surfaces/imessage.surface';
 import { EMAIL_BODY_CHARS } from '@/lib/surfaces/email.surface';
+import { BANK_KINDS, MAX_AMOUNT_CENTS, dollars } from '@/lib/surfaces/bank.surface';
+import { MODEL_ACTS, type ModelAct } from '@/lib/phone/acts';
+import { PLAN_DAYS, WEEKDAYS } from '@/lib/phone/soon/dates';
 import type { EpisodePlan, StoryPhase } from '@/lib/services/generation/story-phase';
 import { renderStandings, type PromptStanding } from './standings';
 import { renderYou } from './you';
@@ -69,6 +74,12 @@ export type TurnVars = {
    * Set by the writer `turnPromptFor` builds, not by callers.
    */
   surfaceKinds?: readonly SurfaceKind[];
+  /**
+   * The reader's balance in tab, the phone's bank (`tab.service.ts`), in
+   * cents. Read only for a writer that offers it (phone apps), and told to
+   * the model in tab's rules, in the user section, so amounts fit it.
+   */
+  tabBalanceCents?: number;
   /**
    * "Your life": how the reader is doing lately, in words (`your-life.ts`).
    * Absent, and the prompt is exactly the usual one; present, it adds one
@@ -177,6 +188,14 @@ export const turnOutputSchema = z.object({
 });
 
 /**
+ * `reply` on a writer offered an email: also the answer to an email
+ * (EMAIL_REPLY_RULES). Every other writer's is `choiceSchema`'s.
+ */
+const emailReply = choiceSchema.shape.reply.describe(
+  'The exact words you send if you pick this, in your own voice: a text, or on an email beat your answer to the email and nothing else. Null unless the choice is sending a text to someone in the scene, or on an email beat answering the email.'
+);
+
+/**
  * An email on the laptop and a boarding pass by the passport, flattened as the
  * texts are. Only in the schema of a writer that offers them
  * (`turnOutputSchemaFor`), so every other reader's schema, and its cache, is
@@ -230,6 +249,134 @@ const boardingPassFields = {
     .describe('How far off the trip is in the story: "six days from now". Null to leave it out.'),
 };
 
+/**
+ * A calendar invite in soon (phone apps), flattened as the texts are. Only in
+ * the schema of a writer that offers it. When it is, never a date: the words
+ * that say when, which the server resolves to a real date
+ * (`src/lib/phone/soon/dates.ts`).
+ */
+const calendarInviteFields = {
+  inviteFromCharacterId: z
+    .string()
+    .nullable()
+    .describe(
+      'The id of the cast member inviting you. Null unless surfaceKind is calendar_invite.'
+    ),
+  inviteTitle: z
+    .string()
+    .nullable()
+    .describe('What it is, lowercase, under 40 characters: "party at maya\'s".'),
+  inviteDay: z
+    .enum(PLAN_DAYS)
+    .nullable()
+    .describe(
+      'The words that say which day: today (or tonight), tomorrow, weekday ("saturday"), in_days ("in three days"), date ("the 14th").'
+    ),
+  inviteWeekday: z.enum(WEEKDAYS).nullable().describe('With weekday: which one. Null otherwise.'),
+  inviteInDays: z
+    .number()
+    .int()
+    .nullable()
+    .describe('With in_days: how many days away, 1 to 60. Null otherwise.'),
+  inviteMonth: z
+    .number()
+    .int()
+    .nullable()
+    .describe('With date: the month, 1 to 12, only if it was said. Null otherwise.'),
+  inviteDayOfMonth: z
+    .number()
+    .int()
+    .nullable()
+    .describe('With date: the day of the month. Null otherwise.'),
+  inviteTime: z
+    .string()
+    .nullable()
+    .describe('When it starts, 24-hour: "21:00". Null if no time was said.'),
+  invitePlace: z
+    .string()
+    .nullable()
+    .describe('Where, lowercase, as they would put it: "maya\'s place". Null if not said.'),
+  inviteNote: z
+    .string()
+    .nullable()
+    .describe('One short line from them on the invite, lowercase: "bring snacks". Null for none.'),
+  inviteGoingCharacterIds: z
+    .array(z.string())
+    .describe('The ids of anyone else in the cast who is going. Empty unless calendar_invite.'),
+};
+
+/**
+ * Money in tab, the phone's bank (phone apps), flattened as the texts are.
+ * Only in the schema of a writer that offers it, after every other surface's
+ * fields and before the narrative (beat-draft.ts reads this order).
+ */
+const bankFields = {
+  bankKind: z
+    .enum(BANK_KINDS)
+    .nullable()
+    .describe(
+      'received: someone paid you; sent: you paid them; request: they ask you to pay them back; purchase: you bought something. Null unless surfaceKind is bank_transaction.'
+    ),
+  bankCharacterId: z
+    .string()
+    .nullable()
+    .describe('The id of the cast member it is with. Null for a purchase.'),
+  bankMerchant: z
+    .string()
+    .nullable()
+    .describe(
+      'For a purchase, where, lowercase, as a bank app shows it: "corner deli". Null otherwise.'
+    ),
+  bankAmount: z
+    .number()
+    .nullable()
+    .describe(
+      `In dollars, like 18 or 6.5. Small and everyday, never over ${MAX_AMOUNT_CENTS / 100}.`
+    ),
+  bankNote: z
+    .string()
+    .nullable()
+    .describe('One emoji and a few lowercase words, as friends write them: "🍕 pizza night".'),
+  bankWhat: z
+    .string()
+    .nullable()
+    .describe('Tickets only: what they are, "2 tickets · ferry hall". Null otherwise.'),
+  bankWhen: z
+    .string()
+    .nullable()
+    .describe('Tickets only: when the event is, "tue, dec 15, 8 pm". Null otherwise.'),
+};
+
+/**
+ * A choice on the phone-apps writer: what picking it does in tab or soon,
+ * beside its words. Every app's acts are offered together, as the group is.
+ */
+const choiceWithActSchema = choiceSchema.extend({
+  act: z
+    .enum(MODEL_ACTS)
+    .describe(
+      'On a tab request, bank_pay for the choice that pays it and bank_decline for the one that does not. On a calendar invite, calendar_accept for the choice that says yes and calendar_decline for the one that says no. none on every other choice.'
+    ),
+});
+
+/**
+ * The choices for these kinds: the base choices with neither an email nor the
+ * phone's apps, so every other writer's schema is exactly what it was; with
+ * the phone's apps each choice also says what it does in tab or soon (`act`),
+ * and with an email its `reply` can answer the email.
+ */
+function choicesFor(kinds: readonly SurfaceKind[]) {
+  const email = kinds.includes(EMAIL_TYPE);
+  // The phone's apps with acts (tab, soon) come and go together, as one group.
+  const acts = kinds.includes(BANK_TYPE) || kinds.includes(CALENDAR_INVITE_TYPE);
+  if (!email && !acts) return turnOutputSchema.shape.choices;
+  const choice = acts ? choiceWithActSchema : choiceSchema;
+  return z
+    .array(email ? choice.extend({ reply: emailReply }) : choice)
+    .max(4)
+    .describe(turnOutputSchema.shape.choices.description ?? '');
+}
+
 /** What `endsEpisode` and `episodeHook` are, in a story told in episodes. */
 const episodeFields = {
   endsEpisode: z
@@ -258,6 +405,21 @@ export type TurnParts = {
 };
 
 /**
+ * Answering an email (post, the laptop's mail app): the one reply that is not
+ * a text. Only in the email group's rules, so a reader who is never written
+ * an email keeps the base rule ("never write a reply for a choice that is not
+ * literally sending a text") and the base prompt, word for word.
+ */
+const EMAIL_REPLY_RULES = [
+  '- Answering an email: on an email beat, a choice that writes back to it carries',
+  '  reply too, the one reply that is not a text: the words you send, in your own',
+  '  voice, lowercase like your texts, short (a line or two, under',
+  `  ${MAX_NOTIFICATION_CHARS} characters). The label still says what the choice is. On an email`,
+  '  beat reply is only ever the answer to the email: any other choice, texting',
+  '  someone about it included, has reply null.',
+];
+
+/**
  * What each gated group adds to the prompt: how its kinds are described where
  * a beat may arrive (`arrives`, in the schema), where they are in the reader's
  * world and an example of each (`places`, `examples`, in the rules' opening
@@ -276,6 +438,11 @@ const GROUP_PROMPTS: Record<
      * what it is without the group. Only its kind and `arrives` reach the schema.
      */
     inUserSection?: boolean;
+    /**
+     * More of the group's rules that depend on the beat (tab's balance), after
+     * `rules` in the user section. Only with `inUserSection`.
+     */
+    userSection?: (vars: Pick<TurnVars, 'tabBalanceCents'>) => string[];
   }
 > = {
   more_surfaces: {
@@ -293,6 +460,7 @@ const GROUP_PROMPTS: Record<
       '  it, lowercase: "study abroad office". emailSubject is its subject line,',
       `  emailBody the email in the sender's own voice, under ${EMAIL_BODY_CHARS} characters,`,
       '  emailTimeLabel when it came, like "1:31 am", or null.',
+      ...EMAIL_REPLY_RULES,
       '- Boarding pass: when the beat is a trip coming up (a flight just booked, a',
       '  ticket someone sent, the day of leaving), set surfaceKind to boarding_pass and',
       '  fill every trip field: airport codes as 3 capital letters, cities lowercase,',
@@ -310,7 +478,7 @@ const GROUP_PROMPTS: Record<
   // rules are in the user section, so the system prompt and every cache break
   // are the same with or without it.
   phone_apps: {
-    arrives: ['DMs on your phone'],
+    arrives: ['DMs on your phone', 'money in tab on your phone', 'a calendar invite on your phone'],
     places: [],
     examples: [],
     inUserSection: true,
@@ -332,14 +500,92 @@ const GROUP_PROMPTS: Record<
       '- A beat that pauses (replyLater not none) is texts, never DMs.',
       '',
     ],
+    // tab, the bank: after the DMs, with the balance the beat is written
+    // against; then soon, the calendar.
+    userSection: (vars) => [...tabRules(vars.tabBalanceCents), ...SOON_RULES],
   },
 };
 
+/**
+ * soon's rules: a calendar invite from someone in the cast, said in the words
+ * people use (the server works out the real date: src/lib/phone/soon/dates.ts),
+ * answered by the beat's choices.
+ */
+const SOON_RULES = [
+  '## Calendar invites',
+  "The reader's phone also has a calendar. Someone in the cast can invite them",
+  'to something on a day: a party, a dinner, a gig, a study session, a game.',
+  '- When this beat is one of them inviting the reader to something, set',
+  '  surfaceKind to calendar_invite and fill the invite fields:',
+  '  inviteFromCharacterId is who is inviting (never you), inviteTitle what it is,',
+  '  lowercase and short ("party at maya\'s"), invitePlace where, or null,',
+  '  inviteNote one short line from them, or null, and inviteGoingCharacterIds',
+  "  anyone else in the cast who is going. clockTime is the lock screen's time;",
+  '  dateLabel is null and notifications is empty.',
+  '- Say when in the words people use, and never work out a date: inviteDay is',
+  '  today (tonight too), tomorrow, weekday with inviteWeekday ("saturday" means',
+  '  the coming one), in_days with inviteInDays, or date with inviteDayOfMonth',
+  '  (and inviteMonth only if it was said). inviteTime is when it starts, in',
+  '  24-hour time ("21:00"), or null.',
+  '- The choices answer it: a choice that says yes has act calendar_accept, one',
+  '  that says no has act calendar_decline, and offer one of each. Anything else',
+  '  (asking who is going, a maybe) has act none. On every beat without an',
+  '  invite, every act is none.',
+  '- Only names from the cast, in the title, the place and the note. Nothing the',
+  '  reader, who may be 16, should not be invited to: no drinking or drugs as the',
+  '  point of it. An invite is rare: only when the story really has one.',
+  '- A beat that pauses (replyLater not none) is never an invite.',
+  '',
+];
+
+/**
+ * tab's rules: money moving between the reader and someone they know, or the
+ * reader buying something, with the balance it has to fit. For readers who
+ * may be 16: small everyday amounts, never drinking, gambling or debt.
+ */
+function tabRules(balanceCents: number | undefined): string[] {
+  return [
+    '## tab',
+    "The reader's phone also has tab, a bank app for paying friends back and",
+    'buying things.' +
+      (balanceCents === undefined ? '' : ` Their balance is ${dollars(balanceCents)}.`),
+    '- When this beat is money moving, set surfaceKind to bank_transaction and fill',
+    '  the bank fields; notifications is empty and every other surface field is null.',
+    "  clockTime and dateLabel are the lock screen's, as for texts.",
+    '  - bankKind: received (someone paid the reader), sent (the reader paid them),',
+    '    request (someone asks the reader to pay them back), or purchase (the reader',
+    '    bought something: lunch, a cab, tickets).',
+    '  - bankCharacterId: the id in brackets of who it is with. Null for a purchase.',
+    '  - bankMerchant: for a purchase, where, lowercase, as a bank app shows it:',
+    '    "corner deli". Never a person, never a real company. Null otherwise.',
+    '  - bankAmount: in dollars, like 18 or 6.5. Small everyday amounts: a coffee, a',
+    `    share of a pizza, a cab, concert tickets. Never over $${MAX_AMOUNT_CENTS / 100}, and never more`,
+    '    than the balance for anything the reader pays.',
+    '  - bankNote: one emoji and a few lowercase words, the way friends write them:',
+    '    "🍕 pizza night".',
+    '  - bankWhat and bankWhen: for tickets only, what they are ("2 tickets · ferry',
+    '    hall") and when it is ("tue, dec 15, 8 pm"). Null otherwise.',
+    '- On a request, one choice pays it (act bank_pay) and one does not, for now',
+    '  (act bank_decline). Every other choice, and every choice on any other beat,',
+    '  has act none.',
+    '- Money is part of the story, never the point of it: nothing with alcohol,',
+    '  gambling or bets, no loans, debt, rent or bills, and nobody stressed about',
+    '  money.',
+    '- Money moves when the story gives it a reason; most beats are not money. A',
+    '  beat that pauses is never tab, and an ending is never a request.',
+    '',
+  ];
+}
+
 /** The rules of the groups offered whose rules travel in the user section. */
-function userRules(kinds: readonly SurfaceKind[]): string[] {
-  return groupsOf(kinds).flatMap((g) =>
-    GROUP_PROMPTS[g.name].inUserSection ? GROUP_PROMPTS[g.name].rules : []
-  );
+function userRules(
+  kinds: readonly SurfaceKind[],
+  vars: Pick<TurnVars, 'tabBalanceCents'>
+): string[] {
+  return groupsOf(kinds).flatMap((g) => {
+    const group = GROUP_PROMPTS[g.name];
+    return group.inUserSection ? [...group.rules, ...(group.userSection?.(vars) ?? [])] : [];
+  });
 }
 
 /** The groups `kinds` holds, in `SURFACE_GROUPS` order; throws on a partial group or a stray kind. */
@@ -401,10 +647,12 @@ function composedSchema(episode: boolean, kinds: readonly SurfaceKind[]) {
       : base.notifications,
     ...(kinds.includes(EMAIL_TYPE) ? emailFields : {}),
     ...(kinds.includes(BOARDING_PASS_TYPE) ? boardingPassFields : {}),
+    ...(kinds.includes(BANK_TYPE) ? bankFields : {}),
+    ...(kinds.includes(CALENDAR_INVITE_TYPE) ? calendarInviteFields : {}),
     narrative: base.narrative,
     ...(episode ? { episodeHook: episodeFields.episodeHook } : {}),
     replyLater: base.replyLater,
-    choices: base.choices,
+    choices: choicesFor(kinds),
   });
 }
 
@@ -412,10 +660,14 @@ function composedSchema(episode: boolean, kinds: readonly SurfaceKind[]) {
  * Every field any writer's schema has. A part's own fields are optional here:
  * they exist only when the writer has that part.
  */
-export type TurnOutput = Omit<z.infer<typeof turnOutputSchema>, 'surfaceKind'> & {
+export type TurnOutput = Omit<z.infer<typeof turnOutputSchema>, 'surfaceKind' | 'choices'> & {
   surfaceKind: SurfaceKind;
+  /** `act` only on the phone-apps writer (tab, soon). */
+  choices: Array<z.infer<typeof choiceSchema> & { act?: ModelAct }>;
 } & Partial<{ [K in keyof typeof emailFields]: string | null }> &
   Partial<{ [K in keyof typeof boardingPassFields]: string | null }> &
+  Partial<z.infer<z.ZodObject<typeof bankFields>>> &
+  Partial<z.infer<z.ZodObject<typeof calendarInviteFields>>> &
   Partial<{ endsEpisode: boolean; episodeHook: string | null }>;
 
 /** A beat in a story told in episodes, with only texts offered. */
@@ -450,6 +702,7 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
     crossing,
     standings,
     surfaceKinds,
+    tabBalanceCents,
     you,
     episode,
   }) => {
@@ -621,7 +874,11 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
                   // The words themselves, because the reply on screen is what the
                   // other person read, and the next beat answers it.
                   ...(turn.selectedChoiceReply
-                    ? [`  You texted: ${turn.selectedChoiceReply}`]
+                    ? [
+                        turn.repliedByEmail
+                          ? `  You wrote back to the email: ${turn.selectedChoiceReply}`
+                          : `  You texted: ${turn.selectedChoiceReply}`,
+                      ]
                     : []),
                   // Only in a story told in episodes, so every other prompt is unchanged.
                   ...(turn.endsEpisode
@@ -643,7 +900,8 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
         ...(you ? youLines(you) : []),
         // DMs (phone apps): after everything that changes beat to beat, so the
         // system prompt and every cache break are the usual ones.
-        ...userRules(surfaceKinds ?? SURFACE_KINDS),
+        // DMs and tab (phone apps) the same way.
+        ...userRules(surfaceKinds ?? SURFACE_KINDS, { tabBalanceCents }),
         '## Where the story is',
         ...(episode ? episodeRules(episode) : []),
         ...PHASE_RULES[phase],
@@ -728,10 +986,10 @@ export const episodeMoreSurfacesTurnPrompt = turnPromptFor({
   kinds: [...SURFACE_KINDS, EMAIL_TYPE, BOARDING_PASS_TYPE],
 });
 
-/** With DMs (`PHONE_APPS`): `turn.generate.phone_apps`. */
+/** With phone apps (`PHONE_APPS`: DMs, tab and soon): `turn.generate.phone_apps`. */
 export const turnPhoneAppsPrompt = turnPromptFor({
   episode: false,
-  kinds: [...SURFACE_KINDS, DM_TYPE],
+  kinds: [...SURFACE_KINDS, DM_TYPE, BANK_TYPE, CALENDAR_INVITE_TYPE],
 });
 
 /**
