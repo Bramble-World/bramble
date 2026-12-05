@@ -1,4 +1,5 @@
-import { and, eq, ne, sql } from 'drizzle-orm';
+import { and, asc, eq, ne, sql } from 'drizzle-orm';
+import { failureCode } from '@/lib/life/shown';
 import { planPeople, plans, storyTurns, turnSurfaces } from '@/db/schema/tables';
 import type { NewTurnSurface } from '@/lib/surfaces';
 import { BANK_TYPE, bankPayloadSchema } from '@/lib/surfaces/bank.surface';
@@ -205,6 +206,18 @@ async function ticketPlans(tx: Executor, userId: string, sessionId: string): Pro
  * after the tickets were bought. In the plans' own transaction.
  */
 export async function linkTickets(tx: Executor, userId: string, sessionId: string): Promise<void> {
+  // In a savepoint of its own: a link is a nicety, and a failure here must
+  // never cost the answer or the plans it's stored with. Ids and codes only.
+  try {
+    await tx.transaction((inner) => linkTicketsNow(inner, userId, sessionId));
+  } catch (error) {
+    console.warn(
+      JSON.stringify({ event: 'tab_ticket_link_failed', sessionId, as: failureCode(error) })
+    );
+  }
+}
+
+async function linkTicketsNow(tx: Executor, userId: string, sessionId: string): Promise<void> {
   const rows = await tx
     .select({
       id: turnSurfaces.id,
@@ -214,7 +227,9 @@ export async function linkTickets(tx: Executor, userId: string, sessionId: strin
     })
     .from(turnSurfaces)
     .innerJoin(storyTurns, eq(storyTurns.id, turnSurfaces.turnId))
-    .where(and(eq(storyTurns.sessionId, sessionId), eq(turnSurfaces.type, BANK_TYPE)));
+    .where(and(eq(storyTurns.sessionId, sessionId), eq(turnSurfaces.type, BANK_TYPE)))
+    // In one order, so two transactions linking at once never deadlock.
+    .orderBy(asc(turnSurfaces.id));
   const tickets = rows.flatMap((row) => {
     const parsed = bankPayloadSchema.safeParse(row.payload);
     return parsed.success && isTicket(parsed.data) && parsed.data.planId === null
@@ -232,7 +247,8 @@ export async function linkTickets(tx: Executor, userId: string, sessionId: strin
       .set({
         payload: sql`jsonb_set(${turnSurfaces.payload}, '{planId}', to_jsonb(${planId}::text))`,
       })
-      .where(eq(turnSurfaces.id, row.id));
+      // Only while still unlinked: a link another transaction made first stands.
+      .where(and(eq(turnSurfaces.id, row.id), sql`${turnSurfaces.payload}->>'planId' IS NULL`));
   }
 }
 

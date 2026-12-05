@@ -49,6 +49,13 @@ describe('the day an event label says', () => {
     expect(eventDay('sat 9 pm')).toMatchObject({ day: 'weekday', weekday: 'saturday' });
   });
 
+  it('never reads a word that only starts like a day', () => {
+    expect(eventDay('sunset hike, sat')).toMatchObject({ day: 'weekday', weekday: 'saturday' });
+    expect(eventDay('the wedding')).toBeNull();
+    expect(eventDay('marathon 5k')).toBeNull();
+    expect(eventDay('thurs 7 pm')).toMatchObject({ weekday: 'thursday' });
+  });
+
   it('is nothing without a day', () => {
     expect(eventDay(null)).toBeNull();
     expect(eventDay('8 pm')).toBeNull();
@@ -86,6 +93,20 @@ describe('the plan a ticket is for', () => {
     const sameDayNamed = plan({ id: 'p2', title: 'ferry hall' });
     expect(planForTicket(ticket(), [sameDay, sameDayNamed])).toBe('p2');
     expect(planForTicket(ticket(), [sameDay, plan({ id: 'p3' })])).toBeNull();
+  });
+
+  it('links "tonight" to the plan its beat made, answered after midnight', () => {
+    // Written at 23:50 in New York; the decision, answered at 00:10, dated the plan the next day.
+    const late = ticket({ eventLabel: 'tonight', writtenAt: new Date('2026-12-05T04:50:00Z') });
+    const made = plan({ date: '2026-12-05', turnId: 't-ticket', title: 'see the band' });
+    expect(planForTicket(late, [made])).toBe('p1');
+    // Any other plan on another day is still ruled out.
+    expect(ticketFit(late, plan({ date: '2026-12-05' }))).toBeNull();
+  });
+
+  it('never links a date it cannot place', () => {
+    // The 31st of November isn't a day.
+    expect(ticketFit(ticket({ eventLabel: 'nov 31' }), plan({ turnId: 't-ticket' }))).toBeNull();
   });
 
   it('matches a weekday by its weekday, today included', () => {

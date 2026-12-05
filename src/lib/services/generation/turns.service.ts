@@ -279,8 +279,10 @@ export async function generateTurn(
   // would hear about opens this beat, as texts from their character. One per
   // beat, oldest first; never on an ending (crossings.service.ts).
   const duet = await crossings.duetSideOf(db, session.storylineId);
+  // Never on a reply owed since a pause, which opens with the one who went
+  // quiet: the crossing waits for the next beat.
   const pending =
-    duet?.partnerCharacterId && duet.otherUserId && phase !== 'must_end'
+    duet?.partnerCharacterId && duet.otherUserId && phase !== 'must_end' && !owed
       ? await crossings.nextCrossing(session.storylineId)
       : null;
   const partner = pending
@@ -410,6 +412,21 @@ export async function generateTurn(
     if (!turnIsUsable(value, phase)) {
       throw new GenerationUnusableError('The model broke the story-length rules twice');
     }
+  }
+  // A reply owed since a pause comes from the one who went quiet, in the
+  // conversation's app: asked once more if it isn't their messages at all,
+  // and moved into that app if it's theirs in the other one.
+  if (reply) {
+    if (!isReplyFrom(value, reply.fromCharacterId, sender)) {
+      const again = await write();
+      if (
+        turnIsUsable(again.value, phase) &&
+        isReplyFrom(again.value, reply.fromCharacterId, sender)
+      ) {
+        ({ value, meta } = again);
+      }
+    }
+    value = inReplyApp(value, reply.channel);
   }
 
   // Senders are checked against the same cut the model was shown, so a text can
@@ -1289,4 +1306,24 @@ function assertNoReplyPending(session: { replyDueAt: Date | null }): void {
   if (!session.replyDueAt) return;
   const left = session.replyDueAt.getTime() - Date.now();
   if (left > 0) throw new ReplyPendingError(Math.max(1, Math.ceil(left / 1000)));
+}
+
+/** Whether a beat is someone's messages, texts or DMs, the newest from them. */
+function isReplyFrom(
+  value: { surfaceKind?: string | null; notifications?: Array<{ senderCharacterId: string }> },
+  characterId: string,
+  sender: (handle: string) => string | undefined
+): boolean {
+  if (value.surfaceKind !== IMESSAGE_TYPE && value.surfaceKind !== DM_TYPE) return false;
+  const newest = value.notifications?.[0]?.senderCharacterId;
+  return newest !== undefined && (sender(newest) ?? newest) === characterId;
+}
+
+/** Texts and DMs are written alike: a reply's are moved into the app it's owed in. */
+function inReplyApp<T extends { surfaceKind?: string | null }>(
+  value: T,
+  channel: 'texts' | 'dms'
+): T {
+  if (value.surfaceKind !== IMESSAGE_TYPE && value.surfaceKind !== DM_TYPE) return value;
+  return { ...value, surfaceKind: channel === 'dms' ? DM_TYPE : IMESSAGE_TYPE };
 }

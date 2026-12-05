@@ -336,6 +336,36 @@ describe('a reply in the app the conversation was in', () => {
     expect(apns.sendPush.mock.calls[0][1].title).toMatch(/^\d+ new messages? in your story\.$/);
   });
 
+  it('keeps the reply in DMs, from them, when the model strays', async () => {
+    const { sessionId } = await pauseOn('dms');
+    const handle = shortId(await maya());
+    let calls = 0;
+    // First a plain beat (asked again), then Maya's messages, but as texts.
+    const stray: Generator['run'] = async (spec, vars, opts) => {
+      const result = await fake.run(spec, vars, opts);
+      if (!(vars as { reply?: unknown }).reply) return result;
+      calls += 1;
+      const beat = result.value as unknown as Beat;
+      if (calls === 1) {
+        beat.surfaceKind = 'none';
+        beat.notifications = [];
+        beat.clockTime = null;
+      } else {
+        beat.surfaceKind = 'imessage_notifications';
+        beat.notifications = [{ senderCharacterId: handle, text: 'ok i’m back' }];
+        beat.clockTime = '9:12';
+      }
+      return result;
+    };
+    expect(
+      await sweepReplies({ generator: { ...fake, run: stray } as Generator, now: AFTERNOON })
+    ).toMatchObject({ written: 1 });
+    expect(calls).toBe(2);
+    const reply = (await sessions.getOpenTurn(adminId, sessionId))!.surfaces[0];
+    expect(reply?.type).toBe('dm_messages');
+    expect(senderName(reply)).toBe('Maya');
+  });
+
   it('answers a beat of texts with texts', async () => {
     const { sessionId, type } = await pauseOn('texts');
     expect(type).toBe('imessage_notifications');

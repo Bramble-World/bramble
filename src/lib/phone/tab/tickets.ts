@@ -51,12 +51,13 @@ export function isTicket(payload: {
 }
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-const MONTH_DAY = new RegExp(
-  `\\b(${MONTHS.join('|')})[a-z]*\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b`,
-  'i'
-);
+// Each month and weekday spelled out, so "marathon", "sunset" or "wedding"
+// never reads as one.
+const MONTH_DAY =
+  /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b/i;
 const NUMERIC = /\b(\d{1,2})\/(\d{1,2})\b/;
-const WEEKDAY = /\b(sun|mon|tue|wed|thu|fri|sat)[a-z]*\b/i;
+const WEEKDAY =
+  /\b(sun(?:day)?|mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:rs?|rsday)?|fri(?:day)?|sat(?:urday)?)\b/i;
 
 /**
  * The day an event label says, in the words people use, as soon reads a
@@ -84,7 +85,7 @@ export function eventDay(label: string | null): PlanWhen | null {
   if (/\btomorrow\b/.test(text)) return { ...none, day: 'tomorrow' };
   const weekday = WEEKDAY.exec(text);
   if (weekday) {
-    const found = WEEKDAYS.find((d) => d.startsWith(weekday[1].toLowerCase()));
+    const found = WEEKDAYS.find((d) => d.startsWith(weekday[1].toLowerCase().slice(0, 3)));
     if (found) return { ...none, day: 'weekday', weekday: found as Weekday };
   }
   return null;
@@ -122,19 +123,28 @@ function words(...texts: Array<string | null>): Set<string> {
  */
 export function ticketFit(ticket: Ticket, plan: TicketPlan): number | null {
   const when = eventDay(ticket.eventLabel);
+  const sameBeat = plan.turnId === ticket.turnId;
   let sameDay = false;
   if (when?.day === 'weekday') {
     // Only the weekday: "friday" bought on a friday may be tonight's.
     if (WEEKDAYS[weekdayOf(plan.date)] !== when.weekday) return null;
     sameDay = true;
-  } else if (when) {
+  } else if (when?.day === 'date') {
+    // A date said outright: never a plan on another day, nor one it can't be.
     const day = resolveWhen(when, ticket.writtenAt, plan.timeZone)?.date;
-    if (day && day !== plan.date) return null;
+    if (day !== plan.date) return null;
+    sameDay = true;
+  } else if (when) {
+    // "tonight", "tomorrow": counted from when the ticket's beat was written,
+    // while a plan its decision made counts from the answer, which may be
+    // after midnight. So it rules out another day only for any other plan.
+    const day = resolveWhen(when, ticket.writtenAt, plan.timeZone)?.date;
+    if (day !== plan.date && !sameBeat) return null;
     sameDay = day === plan.date;
   }
   const ticketWords = words(ticket.merchant, ticket.what);
   const shared = [...words(plan.title, plan.place)].some((w) => ticketWords.has(w));
-  return (sameDay ? 4 : 0) + (plan.turnId === ticket.turnId ? 2 : 0) + (shared ? 1 : 0);
+  return (sameDay ? 4 : 0) + (sameBeat ? 2 : 0) + (shared ? 1 : 0);
 }
 
 /** The one plan a ticket is for, or null: nothing fits, or two fit as well. */
