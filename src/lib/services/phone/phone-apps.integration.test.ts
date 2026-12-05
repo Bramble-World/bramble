@@ -77,7 +77,7 @@ const EVERYONE = [ADMIN, PLAYER, PARTNER];
 const GUEST_EMAILLESS: string[] = [];
 
 /** The build that ships the phone, and the newest one before it. */
-const NEW_APP = 'ios/1.2 (60)';
+const NEW_APP = 'ios/1.2 (49)';
 const OLD_APP = 'ios/1.1 (48)';
 
 const request = (
@@ -342,7 +342,7 @@ describe('who the beat writer offers DMs to', () => {
   it('never offers them to an older app, or one that does not say, whatever the switch', async () => {
     env.PHONE_APPS = 'on';
     const story = await seedStory(admin);
-    for (const app of [OLD_APP, undefined, 'web/1.0 (60)']) {
+    for (const app of [OLD_APP, undefined, 'web/1.0 (49)']) {
       const turn = await writeBeat(story, app);
       expect(lastPrompt().promptName).toBe('turn.generate');
       expect(lastPrompt().prompt).not.toContain('dm_messages');
