@@ -75,9 +75,11 @@ const GATES: Record<
   more_surfaces: offersMoreSurfaces,
   // DMs: `PHONE_APPS` covers the player, the app can show them, an account
   // (`writesPhoneApps`, the same decision as `/api/me`'s `phoneApps`), and
-  // not the first story, which onboarding plays on the phone as texts.
+  // not the first story, which onboarding plays on the phone as texts, nor
+  // the next story's held first beat, which the app's transition lands as texts.
   phone_apps: (audience) =>
     !audience.firstStory &&
+    audience.nextStoryOpening !== true &&
     writesPhoneApps(
       { isAdmin: audience.isAdmin, isGuest: audience.isGuest === true },
       audience.phoneApps

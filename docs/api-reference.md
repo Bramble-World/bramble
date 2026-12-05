@@ -1745,7 +1745,8 @@ in them do. Browsing the apps is free (no battery) and read-only.
   a guest), may be written as DMs: the writer is offered `dm_messages` beside
   texts (and beside an email and a boarding pass when those are on offer, in
   any story, episodes too) then and only then. Never in the first story, which
-  onboarding plays as texts, and a beat of DMs never pauses. A reply that comes later (written by the server,
+  onboarding plays as texts, nor the next story's free first beat (the app's
+  transition lands it as texts), and a beat of DMs never pauses. A reply that comes later (written by the server,
   with no request in hand) is texts, even from someone who DMed. A DM already
   written is sent to any older app as texts (see "TurnView and story
   surfaces").

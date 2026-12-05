@@ -18,6 +18,8 @@ vi.mock('@/env', async (importOriginal) => {
       STANDING_ON_SCREEN: 'off',
       SETTLE_ALONGSIDE: 'off',
       PAUSES_ROLLOUT: 'off',
+      // DMs alone, unless a test composes them with an email and a boarding pass.
+      MORE_SURFACES: 'off',
     },
   };
 });
@@ -33,7 +35,10 @@ vi.mock('next/server', async (importOriginal) => ({
 
 const { env: realEnv } = await import('@/env');
 /** The mocked env, which the switch is read from on every call. */
-const env = realEnv as { PHONE_APPS: 'admins' | 'on' | 'off' };
+const env = realEnv as {
+  PHONE_APPS: 'admins' | 'on' | 'off';
+  MORE_SURFACES: 'admins' | 'on' | 'off';
+};
 const { db } = await import('@/index');
 const {
   duets,
@@ -341,6 +346,19 @@ describe('who the beat writer offers DMs to', () => {
     await writeBeat(mine, NEW_APP);
     expect(lastPrompt().promptName).toBe('turn.generate');
     expect(lastPrompt().prompt).not.toContain('## DMs');
+  });
+
+  it('composes with an email and a boarding pass, in any story', async () => {
+    env.MORE_SURFACES = 'admins';
+    try {
+      const story = await seedStory(admin);
+      await writeBeat(story, NEW_APP);
+      expect(lastPrompt().promptName).toBe('turn.generate.more_surfaces.phone_apps');
+      expect(lastPrompt().system).toContain('set surfaceKind to email');
+      expect(lastPrompt().prompt).toContain('## DMs');
+    } finally {
+      env.MORE_SURFACES = 'off';
+    }
   });
 
   it('is never asked for by a caller that does not say the app can show them', async () => {
