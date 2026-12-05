@@ -122,13 +122,39 @@ export type ResolvedBoardingPass = {
   whenLabel: string | null;
 };
 
+/** An invite in soon, the phone's calendar (`calendar-invite.surface.ts`). */
+export type ResolvedCalendarInvite = {
+  type: 'calendar_invite';
+  /** Who invited the reader: someone they have met, never the reader. */
+  from: SurfacePerson;
+  /** Lowercase, short: "party at maya's". */
+  title: string;
+  /** The real date, `YYYY-MM-DD`, in `timeZone`. */
+  date: string;
+  /** 24-hour `HH:MM`, or null when no time was said. */
+  time: string | null;
+  /** "9:00 pm", or null. */
+  timeLabel: string | null;
+  /** The zone the date was worked out in: the reader's, or `UTC`. */
+  timeZone: string;
+  /** Worked out in UTC: the reader's zone wasn't known. */
+  approximate: boolean;
+  place: string | null;
+  note: string | null;
+  /** Who else is going: people the reader has met. Never the reader or the sender. */
+  going: SurfacePerson[];
+  /** The lock screen's clock when it arrived, e.g. "1:47", or null. */
+  clockTime: string | null;
+};
+
 /** Every surface type the backend can serve. Grows by one member per new type. */
 export type ResolvedSurface =
   | ResolvedImessageNotifications
   | ResolvedDmMessages
   | ResolvedBankTransaction
   | ResolvedEmail
-  | ResolvedBoardingPass;
+  | ResolvedBoardingPass
+  | ResolvedCalendarInvite;
 
 /** A cast member the model may name on a surface. A subset of `CharacterContext`. */
 export type SurfaceCastMember = {

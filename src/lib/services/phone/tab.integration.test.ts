@@ -200,6 +200,18 @@ fake.register(turnPhoneAppsPrompt, ({ vars }) => {
     bankNote: money ? (money.note ?? '🍕 pizza night') : null,
     bankWhat: money?.what ?? null,
     bankWhen: money?.when ?? null,
+    // soon's fields, which the phone-apps writer has too: no invite here.
+    inviteFromCharacterId: null,
+    inviteTitle: null,
+    inviteDay: null,
+    inviteWeekday: null,
+    inviteInDays: null,
+    inviteMonth: null,
+    inviteDayOfMonth: null,
+    inviteTime: null,
+    invitePlace: null,
+    inviteNote: null,
+    inviteGoingCharacterIds: [],
     narrative: 'You look at it for a second.',
     replyLater: 'none' as const,
     choices: [

@@ -87,6 +87,23 @@ needs build 40 (`MIN_IOS_BUILD_FOR_PAUSES`, "Replies later"), and phone apps
 (DMs) build 60 (`MIN_IOS_BUILD_FOR_PHONE_APPS`, "The phone"). Below those, or
 without the header, the feature is simply never given; nothing is refused.
 
+### The player's time zone
+
+The iPhone app sends its time zone, an IANA name, on every request:
+
+```
+X-Bramble-Timezone: America/New_York
+```
+
+soon, the phone's calendar, puts a plan the story makes ("party at maya's
+saturday") on the real coming date in this zone (see "The phone"). The server
+keeps the last valid one on the account (`users.time_zone`) and uses it for
+every date it works out, including after the app has gone (the consequence
+step). It is **never refused**: a missing header, an empty one, or a name that
+isn't a known IANA zone (`+05:00`, `GMT+5`, `Mars/Olympus`) is ignored, the
+stored one stays, and the request is served as usual. A guest's is never kept.
+Until one has been sent, dates are worked out in UTC and marked `approximate`.
+
 **Only a client that identifies itself can be refused.** A missing header, an
 unparseable one, or a platform other than `macos` is served normally — the web
 app sends no header, nor does curl, nor does any Mac build from before the header
@@ -1067,7 +1084,7 @@ Every turn has three parts, whatever it is shown on:
 | `label`       | What the choice is, in a few words: `Text back: "tell me."`, `Call Jordan right now`.                                                                                                                      |
 | `description` | One clause on what it risks. Often null.                                                                                                                                                                   |
 | `reply`       | **The exact words the reader sends as a text by picking it** (or, on an email beat, as their answer to the email), lowercase and casual like the story's texts — or **null** when the choice is an action. |
-| `act`         | What picking it does in a phone app (pay a request in tab), or null. Only ever non-null for an app that can show phone apps: see "Choices that act in an app".                                             |
+| `act`         | What picking it does in a phone app (pay a request in tab, accept an invite in soon), or null. Only ever non-null for an app that can show phone apps: see "Choices that act in an app".                   |
 
 `reply` is always present. Show a choice with a reply as a message ready to send
 in the thread, and one without as an action button; never parse the words out of
@@ -1217,6 +1234,44 @@ older app meets one only when the same reader played the beat on a newer one.
 `messages` are objects so a message can later carry more than its text (a
 photo, a reaction) without a version bump.
 
+**`calendar_invite`** (soon, the phone's calendar; phone apps, phase 3): someone
+the reader has met invites them to something on a real date. It arrives on the
+lock screen like a text, and the beat's choices answer it (a choice's `act`,
+below); accepting puts it on the calendar.
+
+```json
+{
+  "type": "calendar_invite",
+  "from": { "id": "uuid", "name": "Maya", "isSelf": false },
+  "title": "party at maya's",
+  "date": "2026-12-12",
+  "time": "21:00",
+  "timeLabel": "9:00 pm",
+  "place": "maya's place",
+  "note": "bring snacks or bring vibes",
+  "going": [{ "id": "uuid", "name": "Nessa", "isSelf": false }],
+  "clockTime": "1:47"
+}
+```
+
+- `date` is a real `YYYY-MM-DD` in the reader's time zone (`X-Bramble-Timezone`),
+  so the calendar and the wall calendar can place it. The model only says which
+  words were used ("saturday", "in three days", "the 14th"); the server works the
+  date out when the beat is written. "saturday", said on a saturday, is the next
+  one, a week away.
+- `time` is 24-hour (`"21:00"`) and `timeLabel` the same for display, both null
+  when no time was said. `place` and `note` may be null.
+- `from` and everyone in `going` are people the reader had met when it was
+  written, never the reader; `going` may be empty.
+- Written only for the same readers and apps as DMs (see "The phone"), and never
+  on a beat that pauses. Streamed (`text/event-stream`), it appears in a draft
+  only once it is whole.
+- **An older app never sees one**: any request from an app below
+  `MIN_IOS_BUILD_FOR_PHONE_APPS` (60) is sent the beat **without** it (dropped,
+  not turned into texts: its choices and narrative still say what it is, and
+  there is nowhere to put it), a streamed draft of it as `kind: "none"`, and
+  every choice's `act` as null.
+
 An email is from someone the reader has met (`from` is their name, as it is
 now, so a rename flows through) or from a place, never from a person they
 haven't met: the sender is checked, and the writer is told to name no one
@@ -1284,14 +1339,6 @@ moving on this beat, shown as tab's notification on the lock screen:
   anyone's to show as texts, and a purchase has no one), and every choice's
   `act` as null; the headline and narrative carry the beat. In a stream, such
   an app's draft `kind` is `none`.
-
-The phone's next app (phase 3, "The phone") is proposed the same way. Its
-senders are people the reader has met, so they are `PersonView`s, and like DMs
-it reaches only an app that can show it:
-
-| `type`            | Fields                                                                                                                                                                                       |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `calendar_invite` | `from: PersonView`, `title` (`"maya's birthday dinner"`), `date` (a real `YYYY-MM-DD`, so the wall calendar can place it), `timeLabel` (`"8:00 pm"` or null), `place` (or null), `clockTime` |
 
 ### `POST /api/v1/sessions/{sessionId}/turn`
 
@@ -1784,7 +1831,7 @@ nothing else.
 
 ## The phone
 
-The phone is a phone with apps: texts, DMs, tab (the bank), and next a calendar.
+The phone is a phone with apps: texts, DMs, tab (the bank) and soon (the calendar).
 Beats arrive on the lock screen as notifications from any app (each beat's
 `surfaces`), and the apps keep the reader's whole life across stories: their DM
 threads, bank history and plans carry over from story to story, as the people
@@ -1798,35 +1845,41 @@ in them do. Browsing the apps is free (no battery) and read-only.
 - **The app can show them**: iOS build 60 or later
   (`X-Bramble-Client: ios/… (60)`, `MIN_IOS_BUILD_FOR_PHONE_APPS`). Only a
   `POST .../turn` from such a build, for a covered reader with an account (never
-  a guest), may be written as DMs or money in tab: the writer is offered `dm_messages` and `bank_transaction` beside
-  texts (and beside an email and a boarding pass when those are on offer, in
-  any story, episodes too) then and only then. Never in the first story, which
+  a guest), may be written as DMs, money in tab or a calendar invite: the
+  writer is offered `dm_messages`, `bank_transaction` and `calendar_invite`
+  beside texts (and beside an email and a boarding pass when those are on
+  offer, in any story, episodes too) then and only then. Never in the first story, which
   onboarding plays as texts, nor the next story's free first beat (the app's
   transition lands it as texts), and a beat of DMs never pauses. A reply that comes later (written by the server,
   with no request in hand) is texts, even from someone who DMed. A DM already
   written is sent to any older app as texts (see "TurnView and story
   surfaces").
 - `GET /api/me`'s **`phoneApps`** is the same decision for this request: show
-  the home screen and the apps (gleam for DMs; then tab, the bank, and soon,
-  the calendar) only when it's true.
+  the home screen and the apps (gleam for DMs, soon for the calendar; then tab,
+  the bank) only when it's true.
+- **Plans from decisions** (soon) are written by the consequence step, which
+  runs after the beat with no request in hand: for a reader `PHONE_APPS` covers
+  and life state records, with an account, outside the first story, whatever
+  app they last used. They show once an app that has the calendar asks.
 
-Turning `PHONE_APPS` off stops new DMs and money and empties the histories
-below; what was already written stays in its stories and is still shown on its
-beats (DMs as texts to an older app, money left out).
+Turning `PHONE_APPS` off stops new DMs, money, invites and plans and empties the
+histories and the calendar below; what was already written stays in its
+stories and is still shown on its beats (DMs as texts to an older app, money
+and invites left out), and plans already made are kept and come back with it.
 
-**Tab and the DM app ship in one gate.** tab is part of the same `phone_apps`
-group as DMs, with no switch of its own, so any build at or above
-`MIN_IOS_BUILD_FOR_PHONE_APPS` may be written money. A build that has DMs but
-not tab would skip the surface (an unknown type) and the act (an unknown
-type), so the constant must be the first build with tab before `PHONE_APPS`
-covers anyone beyond the team.
+**The phone's apps ship in one gate.** tab and soon are part of the same
+`phone_apps` group as DMs, with no switch of their own, so any build at or
+above `MIN_IOS_BUILD_FOR_PHONE_APPS` may be written money and invites. A build
+that has DMs but not tab or soon would skip the surface (an unknown type) and
+the act (an unknown type), so the constant must be the first build with all
+three before `PHONE_APPS` covers anyone beyond the team.
 
 The iPhone build that ships the phone must declare a build of at least 60; if it
 ships under another number, the server's constant moves with it, in the same
 change.
 
-Every route is under `/api/v1/me/phone/<app>`: `dms` and `tab` now, `calendar`
-(phase 3) next. Bodies are objects (`{ "threads": [...] }`), so each can grow.
+Every route is under `/api/v1/me/phone/<app>`: `dms`, `tab` and `soon`. Bodies
+are objects (`{ "threads": [...] }`), so each can grow.
 
 ### `GET /api/v1/me/phone/dms`
 
@@ -2008,30 +2061,110 @@ What tab holds, and why:
 ### Choices that act in an app
 
 A choice can carry an **`act`**: what picking it does in a phone app, beside
-its `reply` (the words sent) or instead of it. DMs need only `reply`; tab adds
-the first acts.
+its `reply` (the words sent) or instead of it. Most choices' `act` is null, and
+DMs need only `reply`.
 
 ```json
-"act": { "type": "bank_pay", "surface": 0 }
+"act": { "type": "calendar_accept", "surface": 0 }
 ```
 
-- **`type`** is per surface, prefixed by its app: `bank_pay` and
+- **`type`** is per surface, prefixed by its app: tab's `bank_pay` and
   `bank_decline`, on a `bank_transaction` whose `kind` is `request` (one
-  choice pays it, one doesn't); phase 3 adds `calendar_accept` and
-  `calendar_decline` (on a `calendar_invite`). New types arrive without a
-  version bump; **skip an `act` whose type you don't know** and show the choice
-  as you would anyway (its `label`, its `reply` if any).
+  choice pays it, one doesn't); soon's `calendar_accept` and
+  `calendar_decline`, on a `calendar_invite` (one says yes, one says no). New
+  types arrive without a version bump; **skip an `act` whose type you don't
+  know** and show the choice as you would anyway (its `label`, its `reply` if
+  any).
 - **`surface`** is the index, in this turn's `surfaces`, of what it acts on.
   The amount, the person and the date live on the surface only, never twice.
-- `POST .../answer` applies it, in the same transaction as the answer: picking
-  the choice _is_ paying, as tab reads the pick back, so the bank's history
-  and the calendar can never disagree with the story, and a retried answer
-  (the same choice again) changes nothing. The answer's response is the turn,
-  as always; read `GET /api/v1/me/phone/tab` for the new balance. A client
-  shows the act happening (the payment going through) as the choice is sent.
+- `POST .../answer` applies it, in the same transaction as the answer, so the
+  bank's history and the calendar can never disagree with the story, and a
+  retried answer (the same choice again) changes nothing. For tab, picking the
+  choice _is_ paying, as tab reads the pick back; read `GET
+/api/v1/me/phone/tab` for the new balance. For soon, `calendar_accept` puts
+  the invite on the calendar (`accepted`) and `calendar_decline` keeps the
+  answer without showing it; an invite answered after its day has gone by adds
+  nothing, and a failure storing the plan never fails the answer. The answer's
+  response is the turn, as always. A client shows the act happening (the
+  payment going through, the invite going on the calendar) as the choice is
+  sent.
 - Like DMs, an act reaches only an app that can show it: to an older app every
   `act` is null and the choice is just its label and reply. Picked there, it
-  still pays: the story says it did.
+  still acts: the story says it did.
+
+### `GET /api/v1/me/phone/soon`
+
+soon, the phone's calendar, for one month. The desk's wall calendar reads the
+same route. `?month=YYYY-MM` picks the month; without it, the reader's current
+month in their time zone. Anything else is a 400 (`VALIDATION_ERROR`, `fields.month`).
+
+```json
+{
+  "month": "2026-12",
+  "today": "2026-12-05",
+  "timeZone": "America/New_York",
+  "plans": [PlanView],
+  "comingUp": [PlanView],
+  "earlier": [PlanView]
+}
+```
+
+- **`today`** is the reader's local date: the calendar's red square.
+  **`timeZone`** is their zone as last sent, or null (then every date is in UTC).
+- **`plans`**: the month's plans, by date and time. **`comingUp`**: from today on,
+  soonest first; **`earlier`**: past ones, newest first; each at most 20,
+  whatever the month.
+
+A **`PlanView`**:
+
+```json
+{
+  "id": "uuid",
+  "title": "party at maya's",
+  "date": "2026-12-12",
+  "time": "21:00",
+  "timeLabel": "9:00 pm",
+  "place": "maya's place",
+  "note": "bring snacks or bring vibes",
+  "status": "accepted",
+  "source": "invite",
+  "from": { "id": "uuid", "name": "Maya", "isSelf": false },
+  "people": [
+    { "id": "uuid", "name": "Maya", "isSelf": false },
+    { "id": "uuid", "name": "Nessa", "isSelf": false }
+  ],
+  "approximate": false,
+  "story": { "storylineId": "uuid", "sessionId": "uuid", "title": "the wedding", "ended": false },
+  "faded": false
+}
+```
+
+- **`source`**: `invite` (a calendar invite the reader accepted) or
+  `consequence` (a decision made it: "see you saturday"). **`status`**:
+  `accepted`, `planned`, or `past` once its day has gone by. A past plan is kept
+  for life. An invite the reader declined is never listed.
+- **`faded`**: past, from a story that has ended: show it faded, naming its
+  story (`story.title`).
+- **`from`** is who invited the reader (null for a plan a decision made);
+  **`people`** everyone it's with, the inviter first: people the reader had met,
+  never the reader.
+- **`approximate`**: dated in UTC because the reader's zone wasn't known yet;
+  the day may be off by one.
+- Plans run across stories: the calendar is the reader's whole life, like DMs.
+- Free: it never spends battery or changes the story. (Reading it does store a
+  plan whose day has gone by as `past`.) Empty lists for a guest, or a reader
+  `PHONE_APPS` doesn't cover.
+
+What the calendar holds, and why:
+
+- **Stored, because the story makes it.** A plan is written when a decision
+  makes one (the consequence step) or an invite is answered, with its exact
+  local date and time and the zone, so a later version can start a story beat
+  on its day. Deleting the story deletes its plans, and deleting the account
+  deletes them all.
+- **Only the reader's own side** of a story for two.
+- **Only people the reader has met**: a plan whose words name someone in its
+  story the reader hasn't met yet is left out, as on DMs and People.
 
 ---
 

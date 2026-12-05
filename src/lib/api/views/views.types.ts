@@ -172,8 +172,8 @@ export type ChoiceView = {
   reply: string | null;
   /**
    * What picking this choice does inside a phone app (pay or decline a request
-   * in tab), or null. Always null for an app that can't show phone apps. See
-   * `ChoiceActView`.
+   * in tab, accept or decline an invite in soon), or null. Always null for an
+   * app that can't show phone apps. See `ChoiceActView`.
    */
   act: ChoiceActView | null;
 };
@@ -192,15 +192,16 @@ export type ChoiceView = {
  * - Phase 2, tab (on a `bank_transaction` whose `kind` is `request`):
  *   `{ type: 'bank_pay', surface }` pays it, `{ type: 'bank_decline', surface }`
  *   turns it down.
- * - Phase 3, the calendar (`calendar_invite` surface): `{ type:
- *   'calendar_accept', surface }` and `{ type: 'calendar_decline', surface }`.
+ * - Phase 3, soon (`calendar_invite` surface): `{ type: 'calendar_accept',
+ *   surface }` puts it on the calendar, `{ type: 'calendar_decline', surface }`
+ *   says no.
  *
  * The act is applied by `POST .../answer`, in the same transaction as the
  * answer, so the bank's history or the calendar can never disagree with the
  * story. See docs/api-reference.md, "Choices that act in an app".
  */
 export type ChoiceActView = {
-  type: 'bank_pay' | 'bank_decline';
+  type: 'bank_pay' | 'bank_decline' | 'calendar_accept' | 'calendar_decline';
   /** The index in this turn's `surfaces` of what it acts on. */
   surface: number;
 };
@@ -226,6 +227,7 @@ export type BeatDraftView = {
     | 'bank_transaction'
     | 'email'
     | 'boarding_pass'
+    | 'calendar_invite'
     | 'none'
     | null;
   headline: string | null;
@@ -374,6 +376,60 @@ export type PhoneDmThreadView = PhoneDmThreadSummaryView & {
 };
 
 /**
+ * A plan on soon, the phone's calendar (and the desk's wall calendar), from
+ * `GET /api/v1/me/phone/soon`. Generated fiction placed on the reader's real
+ * calendar: the date is a real local date in their time zone.
+ */
+export type PhonePlanView = {
+  id: string;
+  /** Lowercase, short: "party at maya's". */
+  title: string;
+  /** The real local date, `YYYY-MM-DD`. */
+  date: string;
+  /** 24-hour `HH:MM`, or null when no time was said. */
+  time: string | null;
+  /** "9:00 pm", or null. */
+  timeLabel: string | null;
+  place: string | null;
+  /** An invite's note, or null. */
+  note: string | null;
+  /**
+   * `planned` (the story made it), `accepted` (the reader said yes to an
+   * invite) or `past` (its day has gone by: kept, for life). A plan the reader
+   * said no to is never listed.
+   */
+  status: 'planned' | 'accepted' | 'past';
+  /** `invite` (a calendar invite, answered) or `consequence` (a decision made it). */
+  source: 'invite' | 'consequence';
+  /** Who invited the reader, or null. Someone they have met. */
+  from: PersonView | null;
+  /** Who it's with (an invite's sender first): people the reader has met, never the reader. */
+  people: PersonView[];
+  /** Dated in UTC because the reader's time zone wasn't known yet: the day may be off by one. */
+  approximate: boolean;
+  /** The story it's from. */
+  story: { storylineId: string; sessionId: string; title: string; ended: boolean };
+  /** Past, from a story that has ended: show it faded, naming its story. */
+  faded: boolean;
+};
+
+/** soon's month: `GET /api/v1/me/phone/soon?month=YYYY-MM`. */
+export type PhoneSoonView = {
+  /** The month shown, `YYYY-MM`: the one asked for, or the reader's current month. */
+  month: string;
+  /** The reader's local date now, `YYYY-MM-DD`: the calendar's red square. */
+  today: string;
+  /** The reader's IANA time zone as last sent, or null (then everything is in UTC). */
+  timeZone: string | null;
+  /** The month's plans, by date and time. */
+  plans: PhonePlanView[];
+  /** From today on, soonest first, at most 20, whatever the month. */
+  comingUp: PhonePlanView[];
+  /** Past, newest first, at most 20, whatever the month. */
+  earlier: PhonePlanView[];
+};
+
+/**
  * One of the player's past emails in post, the laptop's mail app
  * (`GET /api/v1/me/post`): an email surface on one of their own beats.
  */
@@ -472,13 +528,42 @@ export type MoneyView = {
   label: string;
 };
 
+/**
+ * An invite in soon, the phone's calendar: someone the reader has met invites
+ * them to something on a real date. The beat's choices answer it (a choice's
+ * `act`: `calendar_accept`, `calendar_decline`); accepting puts it on the
+ * calendar. Only sent to an app that can show phone apps; any other app is
+ * sent the beat without it.
+ */
+export type CalendarInviteView = {
+  type: 'calendar_invite';
+  /** Who invited the reader: someone they have met, never the reader. */
+  from: PersonView;
+  /** Lowercase, short: "party at maya's". */
+  title: string;
+  /** The real date, `YYYY-MM-DD`, in the reader's time zone, so the calendar can place it. */
+  date: string;
+  /** 24-hour `HH:MM` ("21:00"), or null when no time was said. */
+  time: string | null;
+  /** "9:00 pm", or null. */
+  timeLabel: string | null;
+  place: string | null;
+  /** "bring snacks or bring vibes", or null. */
+  note: string | null;
+  /** Who else is going: people the reader has met. Never the reader or `from`. */
+  going: PersonView[];
+  /** The lock screen's clock when it arrived, e.g. "1:47", or null. */
+  clockTime: string | null;
+};
+
 /** Every surface the API serves. Grows one member per surface type. */
 export type SurfaceView =
   | ImessageNotificationsView
   | DmMessagesView
   | BankTransactionView
   | EmailView
-  | BoardingPassView;
+  | BoardingPassView
+  | CalendarInviteView;
 
 /** tab, the phone's bank (`GET /api/v1/me/phone/tab`): the balance and every transaction. */
 export type PhoneTabView = {

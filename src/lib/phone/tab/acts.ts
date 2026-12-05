@@ -17,10 +17,6 @@ export type TabActType = (typeof TAB_ACT_TYPES)[number];
 /** `{ type: 'bank_pay', surface: 0 }`: stored on `turn_choices.act`, by the surface's position. */
 export type TabAct = { type: TabActType; surface: number };
 
-/** What the model may write as a choice's act on the phone-apps writer: none, or a tab act. */
-export const MODEL_ACTS = ['none', ...TAB_ACT_TYPES] as const;
-export type ModelAct = (typeof MODEL_ACTS)[number];
-
 export function isTabActType(type: unknown): type is TabActType {
   return typeof type === 'string' && (TAB_ACT_TYPES as readonly string[]).includes(type);
 }

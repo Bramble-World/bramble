@@ -16,11 +16,9 @@ import {
 import {
   consequencePrompt,
   duetConsequencePrompt,
-  lifeConsequencePrompt,
-  lifeDuetConsequencePrompt,
-  lifeDuetYouConsequencePrompt,
-  lifeYouConsequencePrompt,
+  lifeConsequencePromptFor,
   type ConsequenceOutput,
+  type ConsequencePlan,
   type ConsequenceVars,
   type LifeConsequenceOutput,
   type LifeYouConsequenceOutput,
@@ -52,6 +50,7 @@ import { TURN_DEADLINE_MS, withDeadline } from '@/lib/ai/deadline';
 import {
   BANK_TYPE,
   BOARDING_PASS_TYPE,
+  CALENDAR_INVITE_TYPE,
   DM_TYPE,
   EMAIL_TYPE,
   surfaceHistoryLine,
@@ -67,8 +66,10 @@ import type { DeepPartial } from '@/lib/ai/prompt';
 import * as storylineReader from '../storylines/storylines.reader';
 import * as tab from '../phone/tab.service';
 import { fitToBalance } from '@/lib/phone/tab/ledger';
-import { tabActsFor } from '@/lib/phone/tab/acts';
+import { actsFor } from '@/lib/phone/acts';
 import { bankPayloadSchema } from '@/lib/surfaces/bank.surface';
+import { storedTimeZone } from '../users/time-zone';
+import { consequencePlanGate, recordConsequencePlans } from '@/lib/phone/soon/consequence';
 
 /** Injected so a test can supply the fake without touching process env. */
 /**
@@ -341,7 +342,15 @@ export async function generateTurn(
   // has met them, as the crossing's own texts; an email, and money in tab,
   // only ever come from someone met on the page.
   const castFor = (kind: SurfaceKind | null | undefined) =>
-    kind === EMAIL_TYPE || kind === BANK_TYPE ? visible.characters : cast.characters;
+    kind === EMAIL_TYPE || kind === BANK_TYPE || kind === CALENDAR_INVITE_TYPE
+      ? visible.characters
+      : cast.characters;
+  // A calendar invite's date is real: worked out from now, in the player's
+  // time zone (soon, src/lib/phone/soon/dates.ts). Read only when an invite
+  // is on offer.
+  const clock = surfaceKinds.includes(CALENDAR_INVITE_TYPE)
+    ? { now: new Date(), timeZone: await storedTimeZone(userId) }
+    : undefined;
   // The model names senders by the short handle it was shown (short-ids.ts).
   const sender = idResolver(cast.characters.map((c) => c.id));
   let sent = '';
@@ -359,7 +368,8 @@ export async function generateTurn(
         const draft = beatDraft(
           withSenders(partial, sender),
           castFor(partial.surfaceKind),
-          (written) => fit(written, partial.isEnding === true).surfaces
+          (written) => fit(written, partial.isEnding === true).surfaces,
+          clock
         );
         const key = JSON.stringify(draft);
         if (isEmptyDraft(draft) || key === sent) return;
@@ -385,17 +395,18 @@ export async function generateTurn(
   // Money the reader pays is written no bigger than their balance, and a
   // request never on an ending (`fitToBalance`).
   const { surfaces, fitted, dropped } = fit(
-    surfacesFromModel(withSenders(value, sender), castFor(value.surfaceKind)),
+    surfacesFromModel(withSenders(value, sender), castFor(value.surfaceKind), clock),
     value.isEnding
   );
-  // What each choice does in tab: kept only on a beat whose request was stored.
-  const acts =
-    tabBalance === undefined
-      ? []
-      : tabActsFor(
-          value.choices.map((c) => c.act),
-          surfaces
-        );
+  // What each choice does in a phone app (tab, soon): kept only on a beat
+  // whose request or invite was stored (`actsFor`). Phone apps only: the
+  // same gate that offers them.
+  const acts = surfaceKinds.includes(BANK_TYPE)
+    ? actsFor(
+        value.choices.map((c) => c.act),
+        surfaces
+      )
+    : [];
   // Reached them only if the beat really opens with that character's texts
   // (or DMs); otherwise it waits for the next beat. Read from what is stored,
   // so a text the surface dropped (a DM keeps one sender; an email or a
@@ -435,7 +446,9 @@ export async function generateTurn(
         // Nor on DMs: the reply comes later, written as texts by the sweep.
         value.surfaceKind !== DM_TYPE &&
         // Nor on money in tab.
-        value.surfaceKind !== BANK_TYPE
+        value.surfaceKind !== BANK_TYPE &&
+        // Nor on an invite: its answer is the choice, not a reply.
+        value.surfaceKind !== CALENDAR_INVITE_TYPE
           ? value.replyLater
           : undefined,
       choices: value.choices.map((choice, i) => ({
@@ -681,9 +694,16 @@ async function workOutConsequences(
   // "Your life": the reader's own scales ride along with the standings, in
   // the same call, for players `LIFE_SCREEN` covers. Read alongside them, so
   // the settle reaches its model call no later; never throws.
-  const [standings, youRead] = await Promise.all([
+  // soon (phone apps): whether this decision may make plans for the
+  // calendar, read alongside too; never throws.
+  const [standings, youRead, planGate] = await Promise.all([
     lifeStandings(userId, storyline),
     yourLife.youForConsequence(userId),
+    // Never on a beat with an invite: its answer is the plan (the choice's
+    // act), and asking again would put it on the calendar twice.
+    turn.surfaces.some((surface) => surface.type === CALENDAR_INVITE_TYPE)
+      ? Promise.resolve(null)
+      : consequencePlanGate(userId, storyline),
   ]);
   const you = standings ? youRead : undefined;
 
@@ -720,17 +740,20 @@ async function workOutConsequences(
   let value: ConsequenceOutput | LifeConsequenceOutput | LifeYouConsequenceOutput;
   if (standings) {
     try {
-      ({ value } = you
-        ? await generator.run<ConsequenceVars, LifeYouConsequenceOutput>(
-            partnerCharacterId ? lifeDuetYouConsequencePrompt : lifeYouConsequencePrompt,
-            { ...vars, standings, you },
-            options
-          )
-        : await generator.run<ConsequenceVars, LifeConsequenceOutput>(
-            partnerCharacterId ? lifeDuetConsequencePrompt : lifeConsequencePrompt,
-            { ...vars, standings },
-            options
-          ));
+      // One life prompt, by its parts: a story for two, "your life", and
+      // plans (soon). Without plans it is exactly the life prompt it was.
+      ({ value } = await generator.run<
+        ConsequenceVars,
+        LifeConsequenceOutput & Partial<LifeYouConsequenceOutput> & { plans?: ConsequencePlan[] }
+      >(
+        lifeConsequencePromptFor({
+          duet: partnerCharacterId !== undefined,
+          you: you !== undefined,
+          plans: planGate !== null,
+        }),
+        { ...vars, standings, ...(you ? { you } : {}) },
+        options
+      ));
     } catch (error) {
       if (deps.signal?.aborted) throw error;
       life.logLifeStateFailure(turnId, error);
@@ -866,6 +889,23 @@ async function workOutConsequences(
     } catch (error) {
       life.logLifeStateFailure(turnId, error);
     }
+  }
+
+  // soon's plans, the same way: after the story's consequences, by the
+  // claim's winner, in a transaction of their own; never throws.
+  if (planGate && claimed && 'plans' in value && Array.isArray(value.plans)) {
+    await recordConsequencePlans({
+      userId,
+      storylineId: session.storylineId,
+      sessionId: session.id,
+      turnId,
+      storyline,
+      playheadOrder: session.playheadOrder,
+      answeredAt: turn.respondedAt ?? new Date(),
+      gate: planGate,
+      written: value.plans,
+      character,
+    });
   }
 
   // The reader's own scales, the same way: after the story's consequences,
@@ -1188,6 +1228,17 @@ function withSenders<T extends DeepPartial<TurnOutput> | TurnOutput>(
   // Likewise who money in tab is with: someone unknown drops the surface.
   if (output.bankCharacterId) {
     resolved.bankCharacterId = sender(output.bankCharacterId) ?? output.bankCharacterId;
+  }
+  // An invite's host and guests, the same way: a handle nobody has stays as
+  // written, and so matches no one and is dropped (`calendarInviteFromModel`).
+  if (output.inviteFromCharacterId) {
+    resolved.inviteFromCharacterId =
+      sender(output.inviteFromCharacterId) ?? output.inviteFromCharacterId;
+  }
+  if (output.inviteGoingCharacterIds) {
+    resolved.inviteGoingCharacterIds = output.inviteGoingCharacterIds.map((id) =>
+      id ? (sender(id) ?? id) : id
+    ) as typeof output.inviteGoingCharacterIds;
   }
   return resolved;
 }
