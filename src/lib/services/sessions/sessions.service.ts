@@ -1,3 +1,4 @@
+import { applyChoiceAct, writesOnAnswer } from '@/lib/phone/apply-act';
 import { db } from '@/index';
 import {
   ConflictError,
@@ -328,6 +329,15 @@ export async function answerTurn(
         act?.surface === request ? (act.type === 'bank_pay' ? 'paid' : 'declined') : 'other';
       await track(userId, { name: 'tab_request_answered', properties: { outcome } });
     }
+
+    // What the choice writes in a phone app (accepting an invite puts it on
+    // soon's calendar), in this same transaction, so the calendar can never
+    // disagree with the story. Only on the answer that made the turn answered.
+    if (writesOnAnswer(turn.choices.find((c) => c.id === choiceId)?.act)) {
+      const storylineId = await reader.storylineIdOfSession(tx, answered.sessionId);
+      if (storylineId) await applyChoiceAct(tx, userId, turn, storylineId, choiceId);
+    }
+
     // The story pauses here: the next beat is someone replying later, in real
     // time, so none is written until it's due (pauses.ts). Only on the answer
     // that made the turn answered: a repeat of the same choice returned above.

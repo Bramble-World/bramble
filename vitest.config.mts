@@ -28,8 +28,9 @@ export default defineConfig({
           environment: 'node',
           // Stories don't pause for a reply in the general suites, whoever
           // plays: pauses.integration.test.ts turns them on for itself. Nor
-          // do they carry "your life": the suites that test it turn it on.
-          env: { PAUSES_ROLLOUT: 'off', LIFE_SCREEN: 'off' },
+          // do they carry "your life", or the phone's apps (DMs, soon's
+          // invites and plans): the suites that test them turn them on.
+          env: { PAUSES_ROLLOUT: 'off', LIFE_SCREEN: 'off', PHONE_APPS: 'off' },
           globals: true,
           include: ['src/**/*.integration.test.ts'],
           pool: 'forks',

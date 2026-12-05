@@ -90,6 +90,14 @@ export const users = pgTable(
      */
     role: userRoleEnum().notNull().default('player'),
 
+    /**
+     * The player's IANA time zone ("America/New_York"), as their app last sent
+     * it (`X-Bramble-Timezone`, validated). soon, the phone's calendar, puts a
+     * plan the story makes on the real coming date in it. Null until an app
+     * has sent one; never for a guest.
+     */
+    timeZone: text('time_zone'),
+
     ...timestamps,
     ...softDelete,
   },

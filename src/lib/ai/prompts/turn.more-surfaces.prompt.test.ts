@@ -217,8 +217,13 @@ describe('the beat writer with an email and a boarding pass', () => {
     ]);
     expect(schema.shape.surfaceKind.options).toStrictEqual([...MORE]);
     expect(turnMoreSurfacesPrompt.schema).toBeDefined();
-    // Every group's kinds after the base: then DMs and tab (phone apps).
-    expect(ALL_SURFACE_KINDS).toStrictEqual([...MORE, 'dm_messages', 'bank_transaction']);
+    // Every group's kinds after the base: then DMs, tab and soon (phone apps).
+    expect(ALL_SURFACE_KINDS).toStrictEqual([
+      ...MORE,
+      'dm_messages',
+      'bank_transaction',
+      'calendar_invite',
+    ]);
   });
 });
 

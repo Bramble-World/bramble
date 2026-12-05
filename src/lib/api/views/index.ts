@@ -38,6 +38,8 @@ import type {
   MoneyView,
   PhoneTabView,
   PhoneTabEntryView,
+  PhonePlanView,
+  PhoneSoonView,
   LifePersonView,
   LifeView,
   YourLifeView,
@@ -49,6 +51,9 @@ import type { PostEmail } from '@/lib/post/post';
 import type { TabEntry } from '@/lib/phone/tab/ledger';
 import type { TabHistory } from '@/lib/services/phone/tab.service';
 import { dollars } from '@/lib/surfaces/bank.surface';
+import type { CalendarPlan } from '@/lib/phone/soon/calendar';
+import type { SoonMonth } from '@/lib/services/phone/soon.service';
+import { timeLabel } from '@/lib/phone/soon/dates';
 import type { YourLife } from '@/lib/services/life/your-life.service';
 import { EPISODES_PER_STORY } from '@/lib/services/generation/story-phase';
 import type { StoredEnding } from '@/lib/endings/ending';
@@ -175,6 +180,23 @@ export function surfaceView(surface: ResolvedSurface): SurfaceView {
         flight: surface.flight,
         whenLabel: surface.whenLabel,
       };
+    case 'calendar_invite':
+      return {
+        type: surface.type,
+        from: { id: surface.from.id, name: surface.from.name, isSelf: surface.from.isSelf },
+        title: surface.title,
+        date: surface.date,
+        time: surface.time,
+        timeLabel: surface.timeLabel,
+        place: surface.place,
+        note: surface.note,
+        going: surface.going.map((person) => ({
+          id: person.id,
+          name: person.name,
+          isSelf: person.isSelf,
+        })),
+        clockTime: surface.clockTime,
+      };
   }
   // No version and no character ids: the version is a storage concern, and a
   // character id is a per-storyline casting the client has no use for.
@@ -198,16 +220,20 @@ function surfacesFor(surfaces: ResolvedSurface[], client?: ClientSurfaces): Surf
   return (client?.phoneApps ? surfaces : withoutPhoneApps(surfaces)).map(surfaceView);
 }
 
+/**
+ * A draft's kind for an app that can't show phone apps, as its surfaces are
+ * sent (`withoutPhoneApps`): DMs as texts, money and an invite as a plain beat.
+ */
+function withoutPhoneAppsKind(kind: BeatDraft['kind']): BeatDraftView['kind'] {
+  if (kind === 'dm_messages') return 'imessage_notifications';
+  // Sent without its surface: the beat reads from its headline, as a plain one.
+  if (kind === 'bank_transaction' || kind === 'calendar_invite') return 'none';
+  return kind;
+}
+
 export function beatDraftView(draft: BeatDraft, client?: ClientSurfaces): BeatDraftView {
   return {
-    kind: client?.phoneApps
-      ? draft.kind
-      : draft.kind === 'dm_messages'
-        ? 'imessage_notifications'
-        : // Sent without its surface: the beat reads from its headline, as a plain one.
-          draft.kind === 'bank_transaction'
-          ? 'none'
-          : draft.kind,
+    kind: client?.phoneApps ? draft.kind : withoutPhoneAppsKind(draft.kind),
     headline: draft.headline,
     surfaces: surfacesFor(draft.surfaces, client),
     narrative: draft.narrative,
@@ -705,4 +731,47 @@ export function yourLifeView(life: YourLife): YourLifeView {
       endedAt: story.endedAt.toISOString(),
     })),
   };
+}
+
+/** soon's month (`GET /api/v1/me/phone/soon`). */
+export function phoneSoonView(month: SoonMonth): PhoneSoonView {
+  return {
+    month: month.month,
+    today: month.today,
+    timeZone: month.timeZone,
+    plans: month.plans.map(phonePlanView),
+    comingUp: month.comingUp.map(phonePlanView),
+    earlier: month.earlier.map(phonePlanView),
+  };
+}
+
+export function phonePlanView(plan: CalendarPlan): PhonePlanView {
+  const person = (p: { id: string; name: string; isSelf: boolean }): PersonView => ({
+    id: p.id,
+    name: p.name,
+    isSelf: p.isSelf,
+  });
+  return {
+    id: plan.id,
+    title: plan.title,
+    date: plan.date,
+    time: plan.time,
+    timeLabel: timeLabel(plan.time),
+    place: plan.place,
+    note: plan.note,
+    status: plan.status,
+    source: plan.source,
+    from: plan.from ? person(plan.from) : null,
+    people: plan.people.map(person),
+    approximate: plan.approximate,
+    story: {
+      storylineId: plan.storylineId,
+      sessionId: plan.sessionId,
+      title: plan.storyTitle,
+      ended: plan.storyEnded,
+    },
+    faded: plan.faded,
+  };
+  // No time zone per plan and no `startsAt`: the calendar is in the reader's
+  // zone (`PhoneSoonView.timeZone`), and the instant is for the server.
 }

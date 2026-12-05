@@ -356,6 +356,22 @@ export default function Privacy() {
         amount, a note or a name.
       </p>
 
+      <h3>Your time zone and your phone&rsquo;s calendar (iPhone)</h3>
+      <p>
+        The iPhone app tells our server your time zone (for example, America/New_York) with each
+        request, and we keep the latest one with your account. We use it to put plans your stories
+        make on the right real dates: when a story makes a plan (&ldquo;party at maya&rsquo;s
+        saturday&rdquo;) or someone in it invites you to something and you say yes, we store that
+        plan with its date, time and time zone, where it is, who in the story it&rsquo;s with, and
+        which story and scene it came from, so it shows on the calendar in the app and on the
+        calendar on your desk. If you say no to an invite we keep that answer too, without showing
+        it. These plans are part of your stories: only you can see them (never the other player in a
+        story for two), they name only people you&rsquo;ve met in the story, and they&rsquo;re
+        deleted with the story or your account. Our usage data records only that a plan was added or
+        an invite answered, and how many people it&rsquo;s with, never what it is, when, or who. A
+        guest&rsquo;s time zone isn&rsquo;t kept.
+      </p>
+
       <h3>Usage data and crash reports</h3>
       <p>
         Unless you turn it off, the app sends usage events (for example, which step of signing in or
@@ -499,8 +515,8 @@ export default function Privacy() {
           never kept.
         </li>
         <li>
-          Your account and stories, including your story phone&rsquo;s balance and transactions:
-          until you delete them, or ask us to.
+          Your account and stories, including your story phone&rsquo;s balance and transactions, the
+          plans on its calendar, and your time zone: until you delete them, or ask us to.
         </li>
         <li>Your story reports: until you delete your account.</li>
         <li>Download-page IP addresses: 15 minutes.</li>

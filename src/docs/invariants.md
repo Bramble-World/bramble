@@ -347,6 +347,28 @@ one before it existed and no response carries it. The 0–100 numbers never
 reach a response or a prompt: the screen gets 10 cells and a fixed word, the
 models get the word. Only ever the player's own rows (§3).
 
+**A plan never costs a story anything, and the calendar never disagrees with
+it.** soon's plans (`plans`, `plan_people`) are the player's alone, like every
+story row (§3): written only on their own playthroughs, read only for them,
+never the other side of a story for two, and deleted with the story or the
+account (every key cascades). An invite's answer is applied in the answer's own
+transaction (`applyChoiceAct`, in a savepoint: a failing act is logged as
+`choice_act_failed` and costs only the plan, never the answer), once, so a plan
+exists exactly when the story says yes. A decision's plans are written after the story's consequences commit,
+by the claim's winner, in their own transaction; a failure is logged as
+`soon_plans_failed` (stage and code only) and dropped. Dates are always worked
+out in code (`resolveWhen`), never taken from the model. Only people the player
+had met are ever on a plan, and a plan naming anyone else in its story is never
+shown. When the other player in a story for two deletes their
+account, `forgetDuetPartner` renames them in that side's plans too. Nothing about a plan reaches analytics but its kind and counts
+(`plan_added`, `calendar_invite_answered`). A reader without phone apps gets
+every prompt and schema byte for byte as before (`unchanged.prompt.test.ts`).
+
+**The player's time zone is never a reason to fail.** `X-Bramble-Timezone` is
+kept on the account only when it is a valid IANA zone (`isTimeZone`) and
+differs from the stored one; anything else is ignored, and a failure to store
+it is logged and the request served.
+
 **A cast judgment never costs a story anything.** Cast tiers
 (`persons.cast_tier`) are judged after a story has ended and its ending is
 written, by the cast sweep, or once for a current story by

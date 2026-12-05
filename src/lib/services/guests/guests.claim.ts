@@ -22,6 +22,7 @@ import {
   storyRecasts,
   playerLife,
   playerLifeChanges,
+  plans,
   lifeStoryLines,
 } from '@/db/schema/tables';
 import { ConflictError, ForbiddenError, UnauthorizedError } from '@/lib/utils/errors';
@@ -80,6 +81,8 @@ export const USER_OWNED_TABLES = [
   playerLife,
   playerLifeChanges,
   lifeStoryLines,
+  // soon's plans: a guest never has any (no phone apps), but one would move.
+  plans,
 ] as const;
 
 export type ClaimMethod = 'apple' | 'passkey' | 'email';

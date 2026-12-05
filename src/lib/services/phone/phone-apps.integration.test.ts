@@ -187,6 +187,18 @@ fake.register(turnPhoneAppsPrompt, ({ vars }) => {
     bankNote: null,
     bankWhat: null,
     bankWhen: null,
+    // soon's, likewise.
+    inviteFromCharacterId: null,
+    inviteTitle: null,
+    inviteDay: null,
+    inviteWeekday: null,
+    inviteInDays: null,
+    inviteMonth: null,
+    inviteDayOfMonth: null,
+    inviteTime: null,
+    invitePlace: null,
+    inviteNote: null,
+    inviteGoingCharacterIds: [],
     narrative: 'You look at it for a long time.',
     replyLater: 'none' as const,
     choices: [

@@ -98,6 +98,30 @@ export type AnalyticsEvent =
       properties: { outcome: 'paid' | 'declined' | 'other' };
     }
   | {
+      /**
+       * soon, the phone's calendar: a plan was stored. Kinds and counts only,
+       * never its title, place, date or anyone's name.
+       */
+      name: 'plan_added';
+      properties: {
+        /** A decision made it (the consequence step), or answering a calendar invite. */
+        source: 'consequence' | 'invite';
+        /** `planned` (a decision's), `accepted` or `declined` (an invite's answer). */
+        status: 'planned' | 'accepted' | 'declined';
+        /** Whether a time was said, not which. */
+        has_time: boolean;
+        /** Dated in UTC because the player's time zone wasn't known. */
+        approximate: boolean;
+        /** How many people it's with, never who. */
+        people: number;
+      };
+    }
+  | {
+      /** A beat's calendar invite was answered through a choice's act (`calendar_accept` or `calendar_decline`). */
+      name: 'calendar_invite_answered';
+      properties: { outcome: 'accepted' | 'declined' };
+    }
+  | {
       /** A beat that pauses was answered: its reply comes later, in real time (pauses.ts). */
       name: 'reply_paused';
       properties: { delay: 'soon' | 'tonight' | 'tomorrow' };
@@ -379,4 +403,8 @@ export const ALLOWED_PROPERTY_KEYS = [
   'episodic',
   'fitted',
   'acts',
+  'source',
+  'has_time',
+  'approximate',
+  'people',
 ] as const;

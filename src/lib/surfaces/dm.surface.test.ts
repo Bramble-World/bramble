@@ -41,6 +41,7 @@ describe('the kinds the writer may choose', () => {
     expect(SURFACE_GROUPS.find((g) => g.name === 'phone_apps')?.kinds).toEqual([
       'dm_messages',
       'bank_transaction',
+      'calendar_invite',
     ]);
     expect(ALL_SURFACE_KINDS).toContain('dm_messages');
   });

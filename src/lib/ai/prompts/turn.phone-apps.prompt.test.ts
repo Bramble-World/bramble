@@ -8,16 +8,23 @@ import {
   turnPromptFor,
   type TurnVars,
 } from './turn.prompt';
-import { BANK_TYPE, BOARDING_PASS_TYPE, DM_TYPE, EMAIL_TYPE, SURFACE_KINDS } from '@/lib/surfaces';
+import {
+  BANK_TYPE,
+  BOARDING_PASS_TYPE,
+  CALENDAR_INVITE_TYPE,
+  DM_TYPE,
+  EMAIL_TYPE,
+  SURFACE_KINDS,
+} from '@/lib/surfaces';
 
-const PHONE = [DM_TYPE, BANK_TYPE] as const;
+const PHONE = [DM_TYPE, BANK_TYPE, CALENDAR_INVITE_TYPE] as const;
 const turnPhoneAppsOutputSchema = turnOutputSchemaFor({
   episode: false,
   kinds: [...SURFACE_KINDS, ...PHONE],
 });
 
-/** The phone-apps rules in the user section: DMs, then tab, each ending on a blank line. */
-const PHONE_RULES = /## DMs[\s\S]*?\n\n## tab[\s\S]*?\n\n/;
+/** The phone-apps rules in the user section: DMs, then tab, then soon, each ending on a blank line. */
+const PHONE_RULES = /## DMs[\s\S]*?\n\n## tab[\s\S]*?\n\n## Calendar invites[\s\S]*?\n\n/;
 import type { PromptStanding } from './standings';
 
 /**
@@ -194,6 +201,7 @@ describe('the turn schemas', () => {
       { label: 'Leave it on read', description: null, reply: null },
     ],
   };
+  // Every phone app's fields, null: tab's, then soon's.
   const noBank = {
     bankKind: null,
     bankCharacterId: null,
@@ -202,6 +210,17 @@ describe('the turn schemas', () => {
     bankNote: null,
     bankWhat: null,
     bankWhen: null,
+    inviteFromCharacterId: null,
+    inviteTitle: null,
+    inviteDay: null,
+    inviteWeekday: null,
+    inviteInDays: null,
+    inviteMonth: null,
+    inviteDayOfMonth: null,
+    inviteTime: null,
+    invitePlace: null,
+    inviteNote: null,
+    inviteGoingCharacterIds: [],
   };
   /** The same beat as the phone-apps writer writes it: tab's fields, and an act on each choice. */
   const phoneBeat = {
@@ -234,8 +253,32 @@ describe('the turn schemas', () => {
     expect(
       turnPhoneAppsOutputSchema.safeParse({
         ...request,
-        choices: request.choices.map((c) => ({ ...c, act: 'calendar_accept' })),
+        choices: request.choices.map((c) => ({ ...c, act: 'bank_refund' })),
       }).success
+    ).toBe(false);
+  });
+
+  it('lets only the phone-apps writer write a calendar invite, with acts on its choices', () => {
+    const invite = {
+      ...phoneBeat,
+      surfaceKind: 'calendar_invite',
+      inviteFromCharacterId: 'k1',
+      inviteTitle: "party at maya's",
+      inviteDay: 'weekday',
+      inviteWeekday: 'saturday',
+      inviteTime: '21:00',
+      choices: [
+        { label: "i'm in", description: null, reply: null, act: 'calendar_accept' },
+        { label: "can't make it", description: null, reply: null, act: 'calendar_decline' },
+      ],
+    };
+    expect(turnPhoneAppsOutputSchema.safeParse(invite).success).toBe(true);
+    expect(turnOutputSchema.safeParse({ ...beat, surfaceKind: 'calendar_invite' }).success).toBe(
+      false
+    );
+    // A day as a date is the model's arithmetic, which the schema refuses.
+    expect(
+      turnPhoneAppsOutputSchema.safeParse({ ...invite, inviteDay: '2026-12-12' }).success
     ).toBe(false);
   });
 
@@ -274,6 +317,17 @@ const noBankFields = {
   bankNote: null,
   bankWhat: null,
   bankWhen: null,
+  inviteFromCharacterId: null,
+  inviteTitle: null,
+  inviteDay: null,
+  inviteWeekday: null,
+  inviteInDays: null,
+  inviteMonth: null,
+  inviteDayOfMonth: null,
+  inviteTime: null,
+  invitePlace: null,
+  inviteNote: null,
+  inviteGoingCharacterIds: [],
 };
 
 describe('composed with the other parts', () => {
@@ -291,9 +345,12 @@ describe('composed with the other parts', () => {
     );
   });
 
-  it('is one group: DMs without tab, or tab without DMs, is no writer', () => {
+  it('is one group: any of DMs, tab and soon without the others is no writer', () => {
     expect(() => turnPromptFor({ episode: false, kinds: [...SURFACE_KINDS, DM_TYPE] })).toThrow();
     expect(() => turnPromptFor({ episode: false, kinds: [...SURFACE_KINDS, BANK_TYPE] })).toThrow();
+    expect(() =>
+      turnPromptFor({ episode: false, kinds: [...SURFACE_KINDS, DM_TYPE, BANK_TYPE] })
+    ).toThrow();
   });
 
   it('adds only its user-section rules and its kind to any writer', () => {
@@ -318,10 +375,11 @@ describe('composed with the other parts', () => {
     }
   });
 
-  it('lets an episodic writer write DMs and tab', () => {
+  it('lets an episodic writer write DMs, tab and soon', () => {
     const schema = turnOutputSchemaFor({ episode: true, kinds: [...SURFACE_KINDS, ...PHONE] });
     const options = (schema.shape.surfaceKind as unknown as { options: string[] }).options;
     expect(options).toContain('dm_messages');
     expect(options).toContain('bank_transaction');
+    expect(options).toContain('calendar_invite');
   });
 });

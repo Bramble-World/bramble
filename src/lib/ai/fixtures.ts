@@ -9,6 +9,10 @@ import {
   lifeDuetConsequencePrompt,
   lifeDuetYouConsequencePrompt,
   lifeYouConsequencePrompt,
+  lifeDuetPlansConsequencePrompt,
+  lifeDuetYouPlansConsequencePrompt,
+  lifePlansConsequencePrompt,
+  lifeYouPlansConsequencePrompt,
   type ConsequenceVars,
 } from './prompts/consequence.prompt';
 import { shortId } from './prompts/short-ids';
@@ -25,6 +29,7 @@ import { cardPrompt } from './prompts/card.prompt';
 import { relationshipKind } from '@/lib/life/standing';
 import { MAX_LINK_SITUATIONS, situationsPrompt } from './prompts/situations.prompt';
 import { SEED_STORIES } from '@/lib/pool/seeds';
+import type { ModelAct } from '@/lib/phone/acts';
 import { SURFACE_GROUPS, type SurfaceGroupName, type SurfaceKind } from '@/lib/surfaces';
 
 /**
@@ -71,9 +76,10 @@ export function registerFixtures(fake: FakeGenerator): void {
   > = {
     more_surfaces: (args, beat) => moreSurfacesFixture(args, beat),
     // With phone apps on offer (PHONE_APPS): every third beat of texts is
-    // the same messages as DMs, and every third plain beat is someone asking
-    // in tab to be paid back, with a choice that pays and one that declines,
-    // so both paths are played too.
+    // the same messages as DMs; of the plain beats, every third is someone
+    // asking in tab to be paid back (a choice that pays, one that declines),
+    // and another third an invite in soon (a yes and a no), so every path is
+    // played too.
     phone_apps: (args, beat) => phoneAppsFixture(args, beat),
   };
 
@@ -89,38 +95,76 @@ export function registerFixtures(fake: FakeGenerator): void {
       bankNote: null,
       bankWhat: null,
       bankWhen: null,
+      inviteFromCharacterId: null,
+      inviteTitle: null,
+      inviteDay: null,
+      inviteWeekday: null,
+      inviteInDays: null,
+      inviteMonth: null,
+      inviteDayOfMonth: null,
+      inviteTime: null,
+      invitePlace: null,
+      inviteNote: null,
+      inviteGoingCharacterIds: [] as string[],
     };
-    const acts = (written: string[]) =>
-      beat.choices.map((choice, i) => ({
-        ...choice,
-        act: (written[i] ?? 'none') as 'none' | 'bank_pay' | 'bank_decline',
-      }));
+    const acts = (written: ModelAct[]) =>
+      beat.choices.map((choice, i) => ({ ...choice, act: written[i] ?? ('none' as const) }));
     if (beat.surfaceKind === 'imessage_notifications' && args.seed % 3 === 0) {
       return { ...beat, ...none, surfaceKind: 'dm_messages' as const, choices: acts([]) };
     }
-    const asker = args.vars.storyline.characters.find((c) => !c.isSelf);
-    if (beat.surfaceKind !== 'none' || beat.isEnding || !asker || args.seed % 3 !== 1) {
+    const others = args.vars.storyline.characters.filter((c) => !c.isSelf);
+    const asker = others[0];
+    if (beat.surfaceKind !== 'none' || beat.isEnding || !asker || args.seed % 3 === 0) {
       return { ...beat, ...none, choices: acts([]) };
+    }
+    if (args.seed % 3 === 1) {
+      return {
+        ...beat,
+        ...none,
+        headline: `${asker.name} asked for the pizza money.`,
+        surfaceKind: 'bank_transaction' as const,
+        clockTime: '1:41',
+        dateLabel: null,
+        bankKind: 'request' as const,
+        bankCharacterId: shortId(asker.id),
+        bankAmount: 18,
+        bankNote: '🍕 pizza night',
+        choices: [
+          {
+            label: `Pay ${asker.name} back`,
+            description: null,
+            reply: null,
+            act: 'bank_pay' as const,
+          },
+          { label: 'Not right now', description: null, reply: null, act: 'bank_decline' as const },
+        ],
+      };
     }
     return {
       ...beat,
       ...none,
-      headline: `${asker.name} asked for the pizza money.`,
-      surfaceKind: 'bank_transaction' as const,
-      clockTime: '1:41',
+      headline: `${asker.name} just invited you to something.`,
+      surfaceKind: 'calendar_invite' as const,
+      clockTime: '1:47',
       dateLabel: null,
-      bankKind: 'request' as const,
-      bankCharacterId: shortId(asker.id),
-      bankAmount: 18,
-      bankNote: '🍕 pizza night',
+      inviteFromCharacterId: shortId(asker.id),
+      inviteTitle: `party at ${asker.name.toLowerCase()}'s`,
+      inviteDay: 'weekday' as const,
+      inviteWeekday: 'saturday' as const,
+      inviteTime: '21:00',
+      invitePlace: `${asker.name.toLowerCase()}'s place`,
+      inviteNote: 'bring snacks or bring vibes',
+      inviteGoingCharacterIds: others.slice(1, 3).map((c) => shortId(c.id)),
+      // A pause is never an invite.
+      replyLater: 'none' as const,
       choices: [
+        { label: "I'm in", description: null, reply: null, act: 'calendar_accept' as const },
         {
-          label: `Pay ${asker.name} back`,
-          description: null,
+          label: "Can't make it",
+          description: 'They will notice.',
           reply: null,
-          act: 'bank_pay' as const,
+          act: 'calendar_decline' as const,
         },
-        { label: 'Not right now', description: null, reply: null, act: 'bank_decline' as const },
       ],
     };
   }
@@ -295,6 +339,59 @@ export function registerFixtures(fake: FakeGenerator): void {
       ...youFixture(args.seed),
     };
   });
+
+  // With plans on offer (soon, phone apps): the same, and every third
+  // decision that changes something makes a plan with whoever is in it.
+  fake.register(lifePlansConsequencePrompt, (args) => ({
+    ...consequenceFixture(args),
+    standing: standingFixture(args),
+    plans: plansFixture(args),
+  }));
+  fake.register(lifeYouPlansConsequencePrompt, (args) => ({
+    ...consequenceFixture(args),
+    standing: standingFixture(args),
+    ...youFixture(args.seed),
+    plans: plansFixture(args),
+  }));
+  fake.register(lifeDuetPlansConsequencePrompt, (args) => {
+    const value = consequenceFixture(args);
+    const crosses = !args.vars.decision.chosenLabel.startsWith('Say nothing');
+    return {
+      ...value,
+      events: value.events.map((event) => ({ ...event, partnerKnows: crosses })),
+      standing: standingFixture(args),
+      plans: plansFixture(args),
+    };
+  });
+  fake.register(lifeDuetYouPlansConsequencePrompt, (args) => {
+    const value = consequenceFixture(args);
+    const crosses = !args.vars.decision.chosenLabel.startsWith('Say nothing');
+    return {
+      ...value,
+      events: value.events.map((event) => ({ ...event, partnerKnows: crosses })),
+      standing: standingFixture(args),
+      ...youFixture(args.seed),
+      plans: plansFixture(args),
+    };
+  });
+
+  function plansFixture({ vars, seed }: { vars: ConsequenceVars; seed: number }) {
+    if (seed % 3 !== 2) return [];
+    const other = vars.storyline.characters.find((c) => !c.isSelf);
+    return [
+      {
+        title: 'study session',
+        day: 'tomorrow' as const,
+        weekday: null,
+        inDays: null,
+        month: null,
+        dayOfMonth: null,
+        time: '16:00',
+        place: 'the library',
+        peopleCharacterIds: other ? [shortId(other.id)] : [],
+      },
+    ];
+  }
 
   function youFixture(seed: number) {
     if (seed % 3 === 0) return { moodStep: null, socialStep: null };
