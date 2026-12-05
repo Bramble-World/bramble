@@ -47,6 +47,7 @@ const env = realEnv as { PHONE_APPS: 'admins' | 'on' | 'off' };
 const { db } = await import('@/index');
 const {
   duets,
+  plans,
   storyTemplates,
   storylines: storylinesTable,
   storyTurns,
@@ -68,6 +69,8 @@ const { purgeUsersByEmail } = await import('@/lib/services/users/users.writer');
 const { deleteStory } = await import('@/lib/services/chatgpt/chatgpt.service');
 const { SEED_STORIES } = await import('@/lib/pool/seeds');
 const { STARTING_BALANCE_CENTS } = await import('@/lib/phone/tab/ledger');
+const { insertPlan } = await import('@/lib/phone/soon/plans');
+const { addDays, localDate } = await import('@/lib/phone/soon/dates');
 
 const turnRoute = await import('@/app/api/v1/sessions/[sessionId]/turn/route');
 const answerRoute = await import('@/app/api/v1/sessions/[sessionId]/answer/route');
@@ -575,6 +578,141 @@ describe('choices that act in tab, through /answer', () => {
       eventLabel: 'tue, dec 15, 8 pm',
       plan: null,
     });
+  });
+});
+
+describe('a ticket and its plan in soon', () => {
+  const MONTHS = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ');
+  /** A day `ahead` days on (UTC), as a plan stores it and a ticket's label says it. */
+  const day = (ahead: number) => {
+    const date = addDays(localDate(new Date(), 'UTC'), ahead);
+    const [, m, d] = date.split('-').map(Number);
+    return { date, label: `${MONTHS[m - 1]} ${d}, 8 pm` };
+  };
+  const ticket = (label: string | undefined): Money => ({
+    kind: 'purchase',
+    amount: 48,
+    merchant: 'the paper moons',
+    note: '🎟️ finally!!',
+    what: '2 tickets · ferry hall',
+    when: label,
+  });
+  const plan = (
+    story: Story,
+    turnId: string,
+    over: { date: string; title: string; status?: 'accepted' | 'planned' | 'declined' }
+  ) =>
+    insertPlan(db, {
+      userId: story.userId,
+      storylineId: story.storylineId,
+      sessionId: story.sessionId,
+      turnId,
+      source: over.status === 'planned' ? 'consequence' : 'invite',
+      status: over.status ?? 'accepted',
+      title: over.title,
+      place: null,
+      note: null,
+      fromPersonId: null,
+      date: over.date,
+      time: '20:00',
+      timeZone: 'UTC',
+      approximate: false,
+      personIds: [story.nessa.personId],
+    });
+
+  it('links a ticket bought for a plan already in the story', async () => {
+    const story = await seedStory(admin);
+    money = null;
+    const invite = await play(story);
+    const gig = day(10);
+    const planId = await plan(story, invite.id, { date: gig.date, title: 'gig with nessa' });
+
+    money = ticket(gig.label);
+    await play(story);
+    expect((await tab(admin)).activity[0].plan).toEqual({
+      id: planId,
+      title: 'gig with nessa',
+      date: gig.date,
+    });
+  });
+
+  it('links the plan the decision on the ticket’s beat made', async () => {
+    const story = await seedStory(admin);
+    // No day on the ticket, and nothing in common but the beat.
+    money = ticket(undefined);
+    const bought = await play(story);
+    expect((await tab(admin)).activity[0].plan).toBeNull();
+
+    const planId = await plan(story, bought.id, {
+      date: day(3).date,
+      title: 'night out',
+      status: 'planned',
+    });
+    expect((await tab(admin)).activity[0].plan).toMatchObject({ id: planId, title: 'night out' });
+  });
+
+  it('links an invite accepted after the tickets were bought, for their day', async () => {
+    const story = await seedStory(admin);
+    const gig = day(12);
+    money = ticket(gig.label);
+    await play(story);
+    money = null;
+    const invite = await play(story);
+    const planId = await plan(story, invite.id, { date: gig.date, title: 'gig with nessa' });
+    expect((await tab(admin)).activity.find((a) => a.kind === 'purchase')!.plan).toMatchObject({
+      id: planId,
+    });
+  });
+
+  it('is null with no plan for it: none, another day, or an invite said no to', async () => {
+    const story = await seedStory(admin);
+    money = null;
+    const invite = await play(story);
+    await plan(story, invite.id, { date: day(11).date, title: 'gig with nessa' });
+    await plan(story, invite.id, { date: day(10).date, title: 'gig', status: 'declined' });
+
+    money = ticket(day(10).label);
+    await play(story);
+    expect((await tab(admin)).activity[0].plan).toBeNull();
+    const stored = await db
+      .select({ payload: turnSurfaces.payload })
+      .from(turnSurfaces)
+      .innerJoin(storyTurns, eq(storyTurns.id, turnSurfaces.turnId))
+      .where(eq(storyTurns.sessionId, story.sessionId));
+    expect(stored.length).toBeGreaterThan(0);
+    expect(stored.every((row) => (row.payload as { planId?: unknown }).planId == null)).toBe(true);
+  });
+
+  it('is null once the plan is gone, and goes with its story', async () => {
+    const story = await seedStory(admin);
+    money = null;
+    const invite = await play(story);
+    const gig = day(10);
+    const planId = await plan(story, invite.id, { date: gig.date, title: 'gig with nessa' });
+    money = ticket(gig.label);
+    await play(story);
+    expect((await tab(admin)).activity[0].plan).toMatchObject({ id: planId });
+
+    // The plan deleted (its beat, or its story, going).
+    await db.delete(plans).where(eq(plans.id, planId!));
+    expect((await tab(admin)).activity[0]).toMatchObject({ kind: 'purchase', plan: null });
+
+    // The story deleted takes the ticket too.
+    await db.delete(storylinesTable).where(eq(storylinesTable.id, story.storylineId));
+    expect((await tab(admin)).activity).toEqual([]);
+  });
+
+  it('is never another player’s plan', async () => {
+    env.PHONE_APPS = 'on';
+    const mine = await seedStory(admin);
+    const theirs = await seedStory(player);
+    money = null;
+    const theirBeat = await play(theirs);
+    const gig = day(10);
+    await plan(theirs, theirBeat.id, { date: gig.date, title: 'gig with nessa' });
+    money = ticket(gig.label);
+    await play(mine);
+    expect((await tab(admin)).activity[0].plan).toBeNull();
   });
 });
 

@@ -609,8 +609,11 @@ export type PhoneTabEntryView = {
   /** The story's clock and date on that beat, as on the surface (null when it had none). */
   clockTime: string | null;
   dateLabel: string | null;
-  /** The plan in soon a ticket is for (phase 3): `{ id }`, or null. Always null for now. */
-  plan: { id: string } | null;
+  /**
+   * The plan in soon a ticket is for: its id, title and local date
+   * (`YYYY-MM-DD`), or null. The player's own, and only one the calendar lists.
+   */
+  plan: { id: string; title: string; date: string } | null;
   /** Which story, and which beat: the request is that beat's surface. */
   storylineId: string;
   turnId: string;

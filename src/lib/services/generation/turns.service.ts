@@ -61,6 +61,7 @@ import {
 import { IMESSAGE_TYPE } from '@/lib/surfaces/imessage.surface';
 import { beatDraft, isEmptyDraft, type BeatDraft } from './beat-draft';
 import { idResolver } from '@/lib/ai/prompts/short-ids';
+import { withTicketPlans } from '@/lib/phone/soon/plans';
 import { pauseFactsFor, pausedConversation, pausesAllowed, pausesArmProperty } from './pauses';
 import type { DeepPartial } from '@/lib/ai/prompt';
 import * as storylineReader from '../storylines/storylines.reader';
@@ -415,10 +416,16 @@ export async function generateTurn(
   // only come from someone the reader has already met.
   // Money the reader pays is written no bigger than their balance, and a
   // request never on an ending (`fitToBalance`).
-  const { surfaces, fitted, dropped } = fit(
+  const fitting = fit(
     surfacesFromModel(withSenders(value, sender), castFor(value.surfaceKind), clock),
     value.isEnding
   );
+  const { fitted, dropped } = fitting;
+  // A ticket in tab is linked to the plan in soon it's for, if the story
+  // already has one (src/lib/phone/tab/tickets.ts). Read only for a ticket.
+  const surfaces = surfaceKinds.includes(BANK_TYPE)
+    ? await withTicketPlans(db, userId, sessionId, fitting.surfaces, new Date())
+    : fitting.surfaces;
   // What each choice does in a phone app (tab, soon): kept only on a beat
   // whose request or invite was stored (`actsFor`). Phone apps only: the
   // same gate that offers them.
