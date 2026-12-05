@@ -44,6 +44,14 @@ describe('the recast prompt', () => {
     expect(system).toContain('Teaser:');
   });
 
+  it('says what the story is for: a repair by default, or someone reaching out', () => {
+    const focus = vars.people[0].personId;
+    expect(recastPrompt.render({ ...vars, focus }).system).toContain('chance to mend it');
+    const reconnect = recastPrompt.render({ ...vars, focus, focusWhy: 'reconnect' }).system;
+    expect(reconnect).toContain('them reaching out');
+    expect(reconnect).not.toContain('chance to mend it');
+  });
+
   it('marks a role nobody may recast', () => {
     const { prompt } = recastPrompt.render({ ...vars, fixed: [1] });
     expect(prompt).toMatch(/2\. .*FIXED: never recast/);

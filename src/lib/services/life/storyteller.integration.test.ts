@@ -321,6 +321,21 @@ describe("the player's life (unit 7)", () => {
     const { outcome, vars } = await recastOnce();
     expect(outcome).toBe('ready');
     expect(vars!.focus).toBe(me.ivo);
+    expect(vars!.focusWhy).toBe('reconnect');
+  });
+
+  it('lets a reconnect go once "your life" stops covering them', async () => {
+    flags.LIFE_SCREEN = 'admins';
+    const me = await player('reconnect-then-off');
+    await lonely(me.userId);
+    await deckOf(me.userId, ['two-tickets', 'soft-launch']);
+    await nextStoryFor(me.userId, me.sessionId);
+    expect((await pickOf(me.sessionId)).reason).toBe('reconnect');
+
+    flags.LIFE_SCREEN = 'off';
+    const { vars } = await recastOnce();
+    expect(vars!.focus).toBeNull();
+    expect(vars!.focusWhy).toBeUndefined();
   });
 
   it('reads nothing of their life where "your life" does not cover them', async () => {

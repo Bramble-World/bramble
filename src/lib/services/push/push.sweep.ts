@@ -132,6 +132,7 @@ async function atEpisodeBreak(turnId: string): Promise<boolean> {
       and(
         eq(storyTurns.id, turnId),
         isNotNull(storyTurns.selectedChoiceId),
+        isNotNull(storyTurns.episode),
         eq(storyTurns.endsEpisode, true),
         eq(storyTurns.isEnding, false)
       )

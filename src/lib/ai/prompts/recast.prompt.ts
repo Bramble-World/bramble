@@ -34,10 +34,13 @@ export type RecastVars = {
   /** Cast members nobody may replace (in a story for two, the other player's character), by index. */
   fixed: number[];
   /**
-   * The person this story was picked for (the storyteller's repair arc): hurt
-   * or drifting, and the story is their chance to mend it. Cast them.
+   * The person this story was picked for. Cast them. For a repair arc
+   * (`focusWhy` `repair`, the default) they're hurt or drifting, and the story
+   * is their chance to mend it; for a reconnect (`reconnect`, the player's
+   * social standing is low) they reach out after a while apart.
    */
   focus?: string | null;
+  focusWhy?: 'repair' | 'reconnect';
   /** What was wrong with the last version, when this is the second try. */
   problems?: string[];
   /** The last version itself, as written (JSON), when this is the second try. */
@@ -104,7 +107,7 @@ export const recastPrompt: PromptSpec<RecastVars, RecastOutput> = {
   stage: 'pool',
   schema: recastOutputSchema,
 
-  render: ({ story, people, fixed, focus, problems, previous }) => ({
+  render: ({ story, people, fixed, focus, focusWhy, problems, previous }) => ({
     system: [
       "The reader's stories are episodes of one ongoing life, cast like a TV show:",
       'the people they care about come back. Recast this next story with them.',
@@ -134,9 +137,17 @@ export const recastPrompt: PromptSpec<RecastVars, RecastOutput> = {
       '  of at most 40 characters each that give nothing away past the first beat.',
       '- Never put numbers on feelings; never mention this recasting.',
       '',
-      'If someone in "## Your people" is marked THIS STORY IS FOR THEM, things are',
-      'unresolved between them and the reader: cast them in the role that fits, and',
-      'let the story be their chance to mend it, or to break it for good.',
+      ...(focusWhy === 'reconnect'
+        ? [
+            'If someone in "## Your people" is marked THIS STORY IS FOR THEM, they and the',
+            "reader haven't been close lately: cast them in the role that fits, and let the",
+            'story be them reaching out, and the two of them finding their way back, or not.',
+          ]
+        : [
+            'If someone in "## Your people" is marked THIS STORY IS FOR THEM, things are',
+            'unresolved between them and the reader: cast them in the role that fits, and',
+            'let the story be their chance to mend it, or to break it for good.',
+          ]),
       '',
       `Teaser: one short line for the card before the story starts, lowercase, at most ${TEASER_MAX_CHARS}`,
       `characters, like "ivo hasn't forgotten the wedding.". About someone you cast and`,
