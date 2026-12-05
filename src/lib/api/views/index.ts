@@ -49,7 +49,7 @@ import type {
 import type { DmMessage, DmThread } from '@/lib/phone/dms';
 import type { PostEmail } from '@/lib/post/post';
 import type { TabEntry } from '@/lib/phone/tab/ledger';
-import type { TabHistory } from '@/lib/services/phone/tab.service';
+import type { TabHistory, TabPlan } from '@/lib/services/phone/tab.service';
 import { dollars } from '@/lib/surfaces/bank.surface';
 import type { CalendarPlan } from '@/lib/phone/soon/calendar';
 import type { SoonMonth } from '@/lib/services/phone/soon.service';
@@ -654,7 +654,7 @@ export function phoneTabView(tab: TabHistory): PhoneTabView {
   };
 }
 
-export function phoneTabEntryView(entry: TabEntry): PhoneTabEntryView {
+export function phoneTabEntryView(entry: TabEntry & { plan: TabPlan | null }): PhoneTabEntryView {
   return {
     id: entry.id,
     kind: entry.kind,
@@ -672,7 +672,7 @@ export function phoneTabEntryView(entry: TabEntry): PhoneTabEntryView {
     settledAt: iso(entry.settledAt),
     clockTime: entry.clockTime,
     dateLabel: entry.dateLabel,
-    plan: entry.planId ? { id: entry.planId } : null,
+    plan: entry.plan ? { id: entry.plan.id, title: entry.plan.title, date: entry.plan.date } : null,
     storylineId: entry.storylineId,
     turnId: entry.turnId,
   };

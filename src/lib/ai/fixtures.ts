@@ -109,12 +109,17 @@ export function registerFixtures(fake: FakeGenerator): void {
     };
     const acts = (written: ModelAct[]) =>
       beat.choices.map((choice, i) => ({ ...choice, act: written[i] ?? ('none' as const) }));
-    if (beat.surfaceKind === 'imessage_notifications' && args.seed % 3 === 0) {
+    // A reply owed since a pause comes in the app the conversation was in.
+    const reply = args.vars.reply;
+    if (
+      beat.surfaceKind === 'imessage_notifications' &&
+      (reply ? reply.channel === 'dms' : args.seed % 3 === 0)
+    ) {
       return { ...beat, ...none, surfaceKind: 'dm_messages' as const, choices: acts([]) };
     }
     const others = args.vars.storyline.characters.filter((c) => !c.isSelf);
     const asker = others[0];
-    if (beat.surfaceKind !== 'none' || beat.isEnding || !asker || args.seed % 3 === 0) {
+    if (beat.surfaceKind !== 'none' || beat.isEnding || !asker || reply || args.seed % 3 === 0) {
       return { ...beat, ...none, choices: acts([]) };
     }
     if (args.seed % 3 === 1) {
@@ -192,8 +197,10 @@ export function registerFixtures(fake: FakeGenerator): void {
     // Every other turn arrives as texts, from a met character other than you,
     // so the surface path is exercised end to end. No one to text you, no phone.
     // A story for two's crossing opens the beat with the other player's texts.
-    const partner = vars.crossing
-      ? vars.storyline.characters.find((c) => c.id === vars.crossing!.partnerCharacterId)
+    // A reply owed since a pause opens with them, as the prompt says.
+    const partnerId = vars.crossing?.partnerCharacterId ?? vars.reply?.fromCharacterId;
+    const partner = partnerId
+      ? vars.storyline.characters.find((c) => c.id === partnerId)
       : undefined;
     const texter = partner ?? others[seed % Math.max(others.length, 1)];
     const onPhone = texter !== undefined && (partner !== undefined || seed % 2 === 0);
