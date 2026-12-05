@@ -50,6 +50,7 @@ import {
 import { failureFields } from '@/lib/ai/failure';
 import { TURN_DEADLINE_MS, withDeadline } from '@/lib/ai/deadline';
 import {
+  BANK_TYPE,
   BOARDING_PASS_TYPE,
   DM_TYPE,
   EMAIL_TYPE,
@@ -64,6 +65,10 @@ import { idResolver } from '@/lib/ai/prompts/short-ids';
 import { pauseFactsFor, pausesAllowed, pausesArmProperty } from './pauses';
 import type { DeepPartial } from '@/lib/ai/prompt';
 import * as storylineReader from '../storylines/storylines.reader';
+import * as tab from '../phone/tab.service';
+import { fitToBalance } from '@/lib/phone/tab/ledger';
+import { tabActsFor } from '@/lib/phone/tab/acts';
+import { bankPayloadSchema } from '@/lib/surfaces/bank.surface';
 
 /** Injected so a test can supply the fake without touching process env. */
 /**
@@ -321,11 +326,22 @@ export async function generateTurn(
   // story is told in episodes, and those surfaces. Neither, and it is exactly
   // the usual writer; episodes alone, exactly the episodes writer.
   const spec = turnPromptFor({ episode: episode !== null, kinds: surfaceKinds });
+  // tab (phone apps): the balance this beat is written against, told to the
+  // model and held to when it's stored (`fitToBalance`). Read only when tab
+  // is on offer, so every other beat costs nothing more.
+  const tabBalance = surfaceKinds.includes(BANK_TYPE)
+    ? await tab.tabBalanceCents(userId)
+    : undefined;
+  const beatVars = tabBalance === undefined ? vars : { ...vars, tabBalanceCents: tabBalance };
+  const fit = (written: NewTurnSurface[], ending: boolean) =>
+    tabBalance === undefined
+      ? { surfaces: written, fitted: false }
+      : fitToBalance(written, tabBalance, { ending });
   // Who a surface may come from. A crossing partner can text before this side
-  // has met them, as the crossing's own texts; an email only ever comes from
-  // someone met on the page.
+  // has met them, as the crossing's own texts; an email, and money in tab,
+  // only ever come from someone met on the page.
   const castFor = (kind: SurfaceKind | null | undefined) =>
-    kind === EMAIL_TYPE ? visible.characters : cast.characters;
+    kind === EMAIL_TYPE || kind === BANK_TYPE ? visible.characters : cast.characters;
   // The model names senders by the short handle it was shown (short-ids.ts).
   const sender = idResolver(cast.characters.map((c) => c.id));
   let sent = '';
@@ -336,11 +352,15 @@ export async function generateTurn(
       deps.onRestart?.();
     }
     const onDraft = deps.onDraft;
-    if (!onDraft) return generator.run(spec, vars, options);
-    return generator.stream(spec, vars, {
+    if (!onDraft) return generator.run(spec, beatVars, options);
+    return generator.stream(spec, beatVars, {
       ...options,
       onPartial: (partial) => {
-        const draft = beatDraft(withSenders(partial, sender), castFor(partial.surfaceKind));
+        const draft = beatDraft(
+          withSenders(partial, sender),
+          castFor(partial.surfaceKind),
+          (written) => fit(written, partial.isEnding === true).surfaces
+        );
         const key = JSON.stringify(draft);
         if (isEmptyDraft(draft) || key === sent) return;
         sent = key;
@@ -362,7 +382,20 @@ export async function generateTurn(
 
   // Senders are checked against the same cut the model was shown, so a text can
   // only come from someone the reader has already met.
-  const surfaces = surfacesFromModel(withSenders(value, sender), castFor(value.surfaceKind));
+  // Money the reader pays is written no bigger than their balance, and a
+  // request never on an ending (`fitToBalance`).
+  const { surfaces, fitted } = fit(
+    surfacesFromModel(withSenders(value, sender), castFor(value.surfaceKind)),
+    value.isEnding
+  );
+  // What each choice does in tab: kept only on a beat whose request was stored.
+  const acts =
+    tabBalance === undefined
+      ? []
+      : tabActsFor(
+          value.choices.map((c) => c.act),
+          surfaces
+        );
   // Reached them only if the beat really opens with that character's texts
   // (or DMs); otherwise it waits for the next beat. Read from what is stored,
   // so a text the surface dropped (a DM keeps one sender; an email or a
@@ -400,15 +433,18 @@ export async function generateTurn(
         value.surfaceKind !== EMAIL_TYPE &&
         value.surfaceKind !== BOARDING_PASS_TYPE &&
         // Nor on DMs: the reply comes later, written as texts by the sweep.
-        value.surfaceKind !== DM_TYPE
+        value.surfaceKind !== DM_TYPE &&
+        // Nor on money in tab.
+        value.surfaceKind !== BANK_TYPE
           ? value.replyLater
           : undefined,
-      choices: value.choices.map((choice) => ({
+      choices: value.choices.map((choice, i) => ({
         label: choice.label,
         // The schema says nullable because structured output has no absent; the
         // column wants undefined.
         description: choice.description ?? undefined,
         reply: choice.reply?.trim() || undefined,
+        act: acts[i] ?? undefined,
       })),
       surfaces,
     },
@@ -465,6 +501,21 @@ export async function generateTurn(
           await track(userId, {
             name: 'episode_ended',
             properties: { episode: episode.number, of: episode.of, beats: episode.beat, origin },
+          });
+        }
+        // tab: what kind of money moved, and whether the balance changed what
+        // was written. Kinds and flags only: never an amount, a note or a name.
+        for (const surface of surfaces) {
+          if (surface.type !== BANK_TYPE) continue;
+          const bank = bankPayloadSchema.safeParse(surface.payload);
+          if (!bank.success) continue;
+          await track(userId, {
+            name: 'tab_transaction_written',
+            properties: {
+              kind: bank.data.kind,
+              fitted,
+              acts: acts.filter((a) => a !== null).length,
+            },
           });
         }
         // The onboarding funnel's own count, beside the general one: which of a
@@ -1125,6 +1176,10 @@ function withSenders<T extends DeepPartial<TurnOutput> | TurnOutput>(
   if (output.emailFromCharacterId) {
     resolved.emailFromCharacterId =
       sender(output.emailFromCharacterId) ?? output.emailFromCharacterId;
+  }
+  // Likewise who money in tab is with: someone unknown drops the surface.
+  if (output.bankCharacterId) {
+    resolved.bankCharacterId = sender(output.bankCharacterId) ?? output.bankCharacterId;
   }
   return resolved;
 }

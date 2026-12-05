@@ -21,7 +21,10 @@ import {
   beatDraftView,
   phoneDmThreadSummaryView,
   phoneDmThreadView,
+  phoneTabView,
+  moneyView,
 } from './index';
+import type { TabEntry } from '@/lib/phone/tab/ledger';
 import type { DmThread } from '@/lib/phone/dms';
 
 /**
@@ -116,6 +119,69 @@ const dmTurn: TurnWithChoices = {
       messages: [{ text: 'saw your post' }, { text: 'hiii' }],
     },
   ],
+};
+
+/** A beat with a request in tab (phone apps), and the two choices that answer it. */
+const tabTurn: TurnWithChoices = {
+  ...turn,
+  id: 't4',
+  headline: 'Nessa asked for the pizza money.',
+  surfaces: [
+    {
+      type: 'bank_transaction',
+      kind: 'request',
+      person: { id: 'p2', name: 'Nessa', isSelf: false },
+      merchant: null,
+      amountCents: 1800,
+      note: '🍕 pizza night',
+      what: null,
+      eventLabel: null,
+      planId: null,
+      clockTime: '1:41',
+      dateLabel: null,
+    },
+  ],
+  choices: [
+    {
+      id: 'c1',
+      turnId: 't4',
+      label: 'Pay Nessa back',
+      description: null,
+      reply: null,
+      act: { type: 'bank_pay', surface: 0 },
+      orderIndex: 0,
+    },
+    {
+      id: 'c2',
+      turnId: 't4',
+      label: 'Not right now',
+      description: null,
+      reply: null,
+      act: { type: 'bank_decline', surface: 0 },
+      orderIndex: 1,
+    },
+  ],
+};
+
+const tabEntry: TabEntry = {
+  id: 'ts1',
+  kind: 'purchase',
+  status: 'paid',
+  person: null,
+  merchant: 'the paper moons',
+  note: '🎟️ finally!!',
+  what: '2 tickets · ferry hall',
+  eventLabel: 'tue, dec 15, 8 pm',
+  planId: null,
+  amountCents: 4800,
+  changeCents: -4800,
+  at: new Date('2026-12-01T23:02:00.000Z'),
+  settledAt: new Date('2026-12-01T23:02:00.000Z'),
+  clockTime: '11:02',
+  dateLabel: null,
+  storylineId: 's1',
+  sessionId: 'sess1',
+  turnId: 't4',
 };
 
 const dmThread: DmThread = {
@@ -531,6 +597,9 @@ describe('nothing internal escapes any view', () => {
     turnView(dmTurn, undefined, { phoneApps: true }),
     turnView(dmTurn),
     phoneDmThreadView(dmThread, false),
+    turnView(tabTurn, undefined, { phoneApps: true }),
+    turnView(tabTurn),
+    phoneTabView({ balanceCents: 19_360, activity: [tabEntry], truncated: false }),
     arcView(storyline, 'supporting', new Date()),
     storylineDetailView(storyline, [person]),
     worldEventView(worldEvent, 1),
@@ -844,5 +913,93 @@ describe('episodes', () => {
         replyDueKind: null,
       }).episodeBreak
     ).toBeNull();
+  });
+});
+
+describe('tab', () => {
+  it('sends an app that shows phone apps the request and the acts that answer it', () => {
+    const view = turnView(tabTurn, undefined, { phoneApps: true });
+    expect(view.surfaces).toEqual([
+      {
+        type: 'bank_transaction',
+        kind: 'request',
+        person: { id: 'p2', name: 'Nessa', isSelf: false },
+        merchant: null,
+        amount: { cents: 1800, label: '$18.00' },
+        note: '🍕 pizza night',
+        what: null,
+        eventLabel: null,
+        clockTime: '1:41',
+        dateLabel: null,
+      },
+    ]);
+    expect(view.choices.map((c) => c.act)).toEqual([
+      { type: 'bank_pay', surface: 0 },
+      { type: 'bank_decline', surface: 0 },
+    ]);
+  });
+
+  it('sends any other app the beat without it, and never an act', () => {
+    for (const client of [undefined, { phoneApps: false }]) {
+      const view = turnView(tabTurn, undefined, client);
+      expect(view.surfaces).toEqual([]);
+      expect(view.choices.map((c) => [c.label, c.act])).toEqual([
+        ['Pay Nessa back', null],
+        ['Not right now', null],
+      ]);
+      expect(JSON.stringify(view)).not.toContain('bank_');
+    }
+  });
+
+  it("calls a draft of it a plain beat for an app that can't show it", () => {
+    const draft = {
+      kind: 'bank_transaction' as const,
+      headline: 'Nessa asked for the pizza money.',
+      surfaces: tabTurn.surfaces,
+      narrative: null,
+    };
+    expect(beatDraftView(draft).kind).toBe('none');
+    expect(beatDraftView(draft).surfaces).toEqual([]);
+    expect(beatDraftView(draft, { phoneApps: true }).kind).toBe('bank_transaction');
+  });
+
+  it('shows money as tab does, with a sign only on a change', () => {
+    expect(moneyView(1800)).toEqual({ cents: 1800, label: '$18.00' });
+    expect(moneyView(-1200, true)).toEqual({ cents: -1200, label: '\u2212$12.00' });
+    expect(moneyView(2000, true)).toEqual({ cents: 2000, label: '+$20.00' });
+    expect(moneyView(0, true)).toEqual({ cents: 0, label: '$0.00' });
+  });
+
+  it('lists the balance and every transaction with what its detail shows', () => {
+    expect(phoneTabView({ balanceCents: 19_360, activity: [tabEntry], truncated: false })).toEqual({
+      balance: { cents: 19_360, label: '$193.60' },
+      activity: [
+        {
+          id: 'ts1',
+          kind: 'purchase',
+          status: 'paid',
+          person: null,
+          merchant: 'the paper moons',
+          note: '🎟️ finally!!',
+          what: '2 tickets · ferry hall',
+          eventLabel: 'tue, dec 15, 8 pm',
+          amount: { cents: 4800, label: '$48.00' },
+          change: { cents: -4800, label: '\u2212$48.00' },
+          at: '2026-12-01T23:02:00.000Z',
+          settledAt: '2026-12-01T23:02:00.000Z',
+          clockTime: '11:02',
+          dateLabel: null,
+          plan: null,
+          storylineId: 's1',
+          turnId: 't4',
+        },
+      ],
+      truncated: false,
+    });
+    expect(phoneTabView({ balanceCents: null, activity: [], truncated: false })).toEqual({
+      balance: null,
+      activity: [],
+      truncated: false,
+    });
   });
 });
