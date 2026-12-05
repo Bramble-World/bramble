@@ -120,6 +120,22 @@ export function clientShowsPhoneApps(request: Request): boolean {
   return client?.platform === 'ios' && client.build >= MIN_IOS_BUILD_FOR_PHONE_APPS;
 }
 
+/**
+ * The first iPhone build that shows the break between two episodes (the
+ * episode card): build 49, the first TestFlight build with it. An older app
+ * asks for the next beat straight after an episode ends and plays on with no
+ * break, so a story is told in episodes only when the request that starts it
+ * comes from this build or later (`startsEpisodic`). A story already episodic
+ * stays so, whatever app plays it later.
+ */
+export const MIN_IOS_BUILD_FOR_EPISODES = 49;
+
+/** Whether the requesting app can show an episode break (`MIN_IOS_BUILD_FOR_EPISODES`). */
+export function clientShowsEpisodes(request: Request): boolean {
+  const client = parseClientHeader(request.headers.get(CLIENT_HEADER));
+  return client?.platform === 'ios' && client.build >= MIN_IOS_BUILD_FOR_EPISODES;
+}
+
 export function clientShowsEndings(request: Request): boolean {
   return parseClientHeader(request.headers.get(CLIENT_HEADER))?.platform !== 'macos';
 }
