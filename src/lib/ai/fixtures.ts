@@ -179,6 +179,16 @@ export function registerFixtures(fake: FakeGenerator): void {
         emailTimeLabel: '9:12 am',
         emailSubject: 'your room for next term',
         emailBody: 'hi, we need your answer about next term by friday. reply to keep your room.',
+        // Writing back is a reply, as a text back is, so post's "sent" is played too.
+        choices: usual.choices.map((choice, i) =>
+          i === 1
+            ? {
+                label: 'Write back to keep it',
+                description: null,
+                reply: 'yes, keeping it. thanks',
+              }
+            : choice
+        ),
       };
     }
     return {

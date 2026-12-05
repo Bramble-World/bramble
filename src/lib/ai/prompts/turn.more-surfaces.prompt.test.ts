@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import type { SessionContext, StorylineContext } from '@/lib/services/generation/generation.types';
 import { ALL_SURFACE_KINDS, SURFACE_KINDS } from '@/lib/surfaces';
 import {
+  allTurnParts,
   turnMoreSurfacesPrompt,
   turnOutputSchema,
   turnOutputSchemaFor,
@@ -217,5 +219,82 @@ describe('the beat writer with an email and a boarding pass', () => {
     expect(turnMoreSurfacesPrompt.schema).toBeDefined();
     // Every group's kinds after the base: then DMs (phone apps).
     expect(ALL_SURFACE_KINDS).toStrictEqual([...MORE, 'dm_messages']);
+  });
+});
+
+describe('answering an email (post)', () => {
+  const RULE = [
+    '- Answering an email: on an email beat, a choice that writes back to it carries',
+    '  reply too, the one reply that is not a text: the words you send, in your own',
+    '  voice, lowercase like your texts, short (a line or two, under',
+    '  90 characters). The label still says what the choice is. On an email',
+    '  beat reply is only ever the answer to the email: any other choice, texting',
+    '  someone about it included, has reply null.',
+  ].join('\n');
+
+  const withoutEmail = allTurnParts().filter((parts) => !parts.kinds.includes('email'));
+  const withEmail = allTurnParts().filter((parts) => parts.kinds.includes('email'));
+
+  it('is a rule of the email group, with its other rules', () => {
+    expect(withEmail.length).toBeGreaterThan(0);
+    for (const parts of withEmail) {
+      const system = turnPromptFor(parts).render(vars).system;
+      expect(system).toContain(RULE);
+      // Right after how an email is written.
+      expect(system).toContain(`  emailTimeLabel when it came, like "1:31 am", or null.\n${RULE}`);
+    }
+  });
+
+  it('never reaches a writer without email: its prompt and its schema are as they were', () => {
+    expect(withoutEmail.length).toBeGreaterThan(0);
+    for (const parts of withoutEmail) {
+      const system = turnPromptFor(parts).render(vars).system;
+      expect(system).not.toContain('Answering an email');
+      expect(system).not.toContain('answering the email');
+      // The base rule stands for them: a reply is only ever a text.
+      expect(system).toContain('write a reply for a choice that is not literally sending a text.');
+      const schema = turnOutputSchemaFor(parts);
+      expect(schema.shape.choices).toBe(turnOutputSchema.shape.choices);
+      expect(JSON.stringify(z.toJSONSchema(schema))).not.toContain('email');
+    }
+  });
+
+  it("says in the email writer's schema that a reply can answer the email", () => {
+    for (const parts of withEmail) {
+      const choice = turnOutputSchemaFor(parts).shape.choices.element;
+      expect(choice.shape.reply.description).toContain('your answer to the email');
+      expect(Object.keys(choice.shape)).toStrictEqual(['label', 'description', 'reply']);
+      expect(
+        choice.safeParse({ label: 'Write back', description: null, reply: 'ok' }).success
+      ).toBe(true);
+    }
+  });
+
+  describe('in the playthrough', () => {
+    const turn = {
+      turnOrder: 1,
+      headline: 'Maya wrote you an email.',
+      narrativeContent: 'You read it twice.',
+      surfaceLines: ['In your inbox — from Maya: "about the key" — i kept it.'],
+      choices: [],
+      selectedChoiceLabel: 'Write back',
+      selectedChoiceReply: 'keep it. i mean that.',
+    };
+
+    it('says a reply to an email was written back, not texted', () => {
+      const session = { ...vars.session, turns: [{ ...turn, repliedByEmail: true }] };
+      const { prompt } = turnMoreSurfacesPrompt.render({ ...vars, session });
+      expect(prompt).toContain('  You wrote back to the email: keep it. i mean that.');
+      expect(prompt).not.toContain('You texted');
+    });
+
+    it('keeps "You texted" for every other reply, in every writer', () => {
+      const session = { ...vars.session, turns: [turn] };
+      for (const parts of allTurnParts()) {
+        const { prompt } = turnPromptFor(parts).render({ ...vars, session });
+        expect(prompt).toContain('  You texted: keep it. i mean that.');
+        expect(prompt).not.toContain('wrote back to the email');
+      }
+    });
   });
 });

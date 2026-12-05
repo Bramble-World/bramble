@@ -177,6 +177,21 @@ export const turnOutputSchema = z.object({
 });
 
 /**
+ * The choices of a writer offered an email: `reply` is also the answer to an
+ * email (EMAIL_REPLY_RULES). Every other writer's choices are `choiceSchema`.
+ */
+const emailChoices = z
+  .array(
+    choiceSchema.extend({
+      reply: choiceSchema.shape.reply.describe(
+        'The exact words you send if you pick this, in your own voice: a text, or on an email beat your answer to the email and nothing else. Null unless the choice is sending a text to someone in the scene, or on an email beat answering the email.'
+      ),
+    })
+  )
+  .max(4)
+  .describe(turnOutputSchema.shape.choices.description!);
+
+/**
  * An email on the laptop and a boarding pass by the passport, flattened as the
  * texts are. Only in the schema of a writer that offers them
  * (`turnOutputSchemaFor`), so every other reader's schema, and its cache, is
@@ -258,6 +273,21 @@ export type TurnParts = {
 };
 
 /**
+ * Answering an email (post, the laptop's mail app): the one reply that is not
+ * a text. Only in the email group's rules, so a reader who is never written
+ * an email keeps the base rule ("never write a reply for a choice that is not
+ * literally sending a text") and the base prompt, word for word.
+ */
+const EMAIL_REPLY_RULES = [
+  '- Answering an email: on an email beat, a choice that writes back to it carries',
+  '  reply too, the one reply that is not a text: the words you send, in your own',
+  '  voice, lowercase like your texts, short (a line or two, under',
+  `  ${MAX_NOTIFICATION_CHARS} characters). The label still says what the choice is. On an email`,
+  '  beat reply is only ever the answer to the email: any other choice, texting',
+  '  someone about it included, has reply null.',
+];
+
+/**
  * What each gated group adds to the prompt: how its kinds are described where
  * a beat may arrive (`arrives`, in the schema), where they are in the reader's
  * world and an example of each (`places`, `examples`, in the rules' opening
@@ -293,6 +323,7 @@ const GROUP_PROMPTS: Record<
       '  it, lowercase: "study abroad office". emailSubject is its subject line,',
       `  emailBody the email in the sender's own voice, under ${EMAIL_BODY_CHARS} characters,`,
       '  emailTimeLabel when it came, like "1:31 am", or null.',
+      ...EMAIL_REPLY_RULES,
       '- Boarding pass: when the beat is a trip coming up (a flight just booked, a',
       '  ticket someone sent, the day of leaving), set surfaceKind to boarding_pass and',
       '  fill every trip field: airport codes as 3 capital letters, cities lowercase,',
@@ -404,7 +435,7 @@ function composedSchema(episode: boolean, kinds: readonly SurfaceKind[]) {
     narrative: base.narrative,
     ...(episode ? { episodeHook: episodeFields.episodeHook } : {}),
     replyLater: base.replyLater,
-    choices: base.choices,
+    choices: kinds.includes(EMAIL_TYPE) ? emailChoices : base.choices,
   });
 }
 
@@ -621,7 +652,11 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
                   // The words themselves, because the reply on screen is what the
                   // other person read, and the next beat answers it.
                   ...(turn.selectedChoiceReply
-                    ? [`  You texted: ${turn.selectedChoiceReply}`]
+                    ? [
+                        turn.repliedByEmail
+                          ? `  You wrote back to the email: ${turn.selectedChoiceReply}`
+                          : `  You texted: ${turn.selectedChoiceReply}`,
+                      ]
                     : []),
                   // Only in a story told in episodes, so every other prompt is unchanged.
                   ...(turn.endsEpisode
