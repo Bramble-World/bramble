@@ -1,5 +1,5 @@
 import { after } from 'next/server';
-import { sessionView, type SessionView } from '@/lib/api/views';
+import { sessionView, type ClientSurfaces, type SessionView } from '@/lib/api/views';
 import type { PublicUser } from '@/lib/services/users/users.types';
 import { rememberedFor } from '@/lib/services/life/on-screen.service';
 import * as sessions from '@/lib/services/sessions/sessions.service';
@@ -21,8 +21,15 @@ import {
  * after the response: the app reads the session while it waits for the page,
  * and never calls `POST .../turn` again. The claim inside `writeEnding` keeps
  * the app's every-2 s reads (on any pod) to one model call between them.
+ *
+ * `client` is what the requesting app can show (`ClientSurfaces`); absent, it
+ * is sent what an app without phone apps can show.
  */
-export async function sessionResponse(user: PublicUser, sessionId: string): Promise<SessionView> {
+export async function sessionResponse(
+  user: PublicUser,
+  sessionId: string,
+  client?: ClientSurfaces
+): Promise<SessionView> {
   const userId = user.id;
   const snapshot = await sessions.sessionSnapshot(userId, sessionId);
   const ended = snapshot.state === 'ended';
@@ -50,6 +57,7 @@ export async function sessionResponse(user: PublicUser, sessionId: string): Prom
     replyDueAt: snapshot.session.replyDueAt,
     replyDueKind: snapshot.session.replyDueKind,
     remembered,
+    client,
   });
 }
 

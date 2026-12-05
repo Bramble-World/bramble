@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyDelta,
+  backfillStepLimit,
   baselineFor,
   cleanText,
   clampStep,
   describeStanding,
   isEmptyChange,
+  MAX_BACKFILL_STEP,
   MAX_NEW_FACTS,
   MAX_STEP,
   MAX_TEXT_CHARS,
@@ -84,6 +86,33 @@ describe('applyDelta', () => {
         expect(start + moved.closeness).toBe(after.closeness);
       }
     }
+  });
+});
+
+describe("the backfill's steps", () => {
+  it('may move a scale as far as the choices it read could have, live', () => {
+    expect(backfillStepLimit(0)).toBe(0);
+    expect(backfillStepLimit(1)).toBe(MAX_STEP);
+    expect(backfillStepLimit(2)).toBe(2 * MAX_STEP);
+  });
+
+  it(`never further than ${MAX_BACKFILL_STEP}, however long the story`, () => {
+    expect(backfillStepLimit(3)).toBe(MAX_BACKFILL_STEP);
+    expect(backfillStepLimit(24)).toBe(MAX_BACKFILL_STEP);
+    expect(backfillStepLimit(-2)).toBe(0);
+  });
+
+  it('clamps with that limit and keeps the scale whole', () => {
+    expect(clampStep(25, backfillStepLimit(24))).toBe(25);
+    expect(clampStep(80, backfillStepLimit(24))).toBe(MAX_BACKFILL_STEP);
+    expect(clampStep(-15, backfillStepLimit(1))).toBe(-MAX_STEP);
+    const { after, moved } = applyDelta(
+      { closeness: 90, trust: 50, tension: 20 },
+      { closeness: 25, trust: -40, tension: 7 },
+      backfillStepLimit(5)
+    );
+    expect(after).toEqual({ closeness: 100, trust: 20, tension: 27 });
+    expect(moved).toEqual({ closeness: 10, trust: -30, tension: 7 });
   });
 });
 

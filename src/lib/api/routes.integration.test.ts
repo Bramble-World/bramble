@@ -1289,6 +1289,8 @@ describe('endings and the next story', () => {
       fromPool: false,
       fromChatGPT: false,
       withPartner: null,
+      // Not an admin: the storyteller doesn't cover them, so the old hand-off.
+      teaser: null,
     });
   });
 

@@ -22,7 +22,8 @@ product's central claim, not an implementation detail.
   reasoning_, never quoted source text. The consequence stage stopped writing it
   (2026-11-25); older generated events keep theirs.
 - **Surface text is generated, never imported.** A `turn_surfaces` notification
-  is a line the turn model wrote for the story, in a met character's voice — it
+  or email is a line the turn model wrote for the story, in a met character's
+  voice or a place's — it
   is shown to the reader, so it must never be a message lifted from the
   transcript. The turn model never sees the transcript, which is what keeps this
   true; anything that ever gave it raw messages would make it false silently.
@@ -243,7 +244,16 @@ its surfaces reads as a reaction to nothing, so surfaces go through
 **A surface sender must be a met, non-self character.** The column holds any
 id; `surfacesFromModel` is what checks the model's sender against the cut cast
 the model was shown. Skip it and a text can arrive from someone the reader has
-not met yet — the same leak the playhead exists to stop.
+not met yet — the same leak the playhead exists to stop. An email's sender is
+the same check (`fromCharacterId`), or a place named in `fromName`, never both;
+an email naming a sender the reader can't get one from is dropped, not turned
+into a place.
+
+**An email or a boarding pass only reaches an app that can show it.** The
+writer is offered them only through `receivableSurfaceKinds` (both
+`MORE_SURFACES` and `clientShowsMoreSurfaces`, never the first story), and its
+schema then has the kinds; every other caller gets `turnPrompt`, whose schema
+can't express them. A new gated kind goes through the same function.
 
 **Every user needs exactly one `isSelf` person.** The partial unique index stops
 a _second_ one, but nothing creates the first. Provision it when the user is
@@ -278,12 +288,35 @@ reader hasn't met (`withoutUnmet`): standings are written by a step that sees
 the whole timeline, and the beat writer must not get ahead of the playhead.
 Like every story row, life state is the player's alone (§3): it is never read
 into another player's story and never reaches analytics.
+The standings backfill (`backfill-standings`, run by hand) only reads the
+player's ChatGPT stories and writes life state: never a story, its turns or its
+playhead, and never any other story. It never touches a standing the live
+consequence step has changed (checked again under the row's lock), writes only
+the player's own people, and writes everything for a story in one transaction
+with the mark that it ran, so a failure leaves nothing.
 What the player is shown of it (`standing`, `remembered`;
 `src/lib/services/life/on-screen.service.ts`) is closeness as a 10-cell bar, the
 `line` and the `memory`, only for people met in their current story, and only
 words that name nobody they haven't met. Trust, tension, the 0–100 numbers and
 facts never reach a response (the views test forbids the keys). A failure
 reading it is logged and the field left off, so it never costs a response.
+
+**"Your life" never costs a story anything.** `player_life`,
+`player_life_changes` and `life_story_lines` (the player's own mood and social
+standing, and a line per finished story) are written only for players
+`LIFE_SCREEN` and `LIFE_STATE` both cover. The scales move in the consequence
+step's one call (`consequence.life.you`), after the story's own consequences
+and standings have committed, in a transaction of their own, only by the
+caller that won `claimConsequences`; a step is clamped to `MAX_STAT_STEP` and
+applied to the value as drifted to now, and every change is logged with its
+beat. A timeline line is written after the ending page, in the same call
+(`ending.summarise.life`), and dropped if it names anyone in the story the
+player never met. A failure anywhere is logged as `your_life_failed` (stage,
+ids and codes only) and read or written as nothing: never a beat, a
+consequence or an ending. With `LIFE_SCREEN=off` every prompt is exactly the
+one before it existed and no response carries it. The 0–100 numbers never
+reach a response or a prompt: the screen gets 10 cells and a fixed word, the
+models get the word. Only ever the player's own rows (§3).
 
 **A cast judgment never costs a story anything.** Cast tiers
 (`persons.cast_tier`) are judged after a story has ended and its ending is
@@ -320,6 +353,21 @@ recast (every shared role and the other player's character are fixed), and a
 beat naming a person this side was recast with never crosses to the other side:
 one player's real people never reach the other's story. Logs carry ids, codes
 and counts only.
+
+**The storyteller never costs a player their next story, and never overrides
+their own.** For players `STORYTELLER` covers, the next story is picked by
+`pickNext` (`src/lib/life/storyteller.ts`, pure) from the same deck, after the
+same exclusions, as before: their own story from ChatGPT or for two still comes
+first, and the 90 s wait for one being written runs before anything is picked.
+A thin deck always yields a story when one exists (weights only reorder;
+nothing is dropped). `storyline_sessions.next_focus_person_id` and
+`next_avoid_person_ids` only ever hold the player's own persons, read under
+their id, and only steer that session's recast of that template (`steerFor`
+checks `next_template_id` still matches). The teaser on `next` names only people
+the player has met: the recast's line is checked against every role that stays
+and every person of theirs left out (`cleanTeaser`), a story's own line names
+nobody, and the hook is used only when it names nobody unmet. Logs carry ids
+and reason codes only (`repair:<person id>`).
 
 ---
 

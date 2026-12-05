@@ -1,12 +1,14 @@
 import { duetCheckPrompt, duetWritePrompt } from './prompts/duet.prompt';
 import { DUET_PREMISES } from '@/lib/duets/seeds';
 import { FakeGenerator } from './generator.fake';
-import { turnPrompt, type TurnVars } from './prompts/turn.prompt';
+import { allTurnParts, turnPrompt, turnPromptFor, type TurnVars } from './prompts/turn.prompt';
 import {
   consequencePrompt,
   duetConsequencePrompt,
   lifeConsequencePrompt,
   lifeDuetConsequencePrompt,
+  lifeDuetYouConsequencePrompt,
+  lifeYouConsequencePrompt,
   type ConsequenceVars,
 } from './prompts/consequence.prompt';
 import { shortId } from './prompts/short-ids';
@@ -14,12 +16,16 @@ import { extractionPrompt } from './prompts/extraction.prompt';
 import { arcPrompt } from './prompts/arc.prompt';
 import { checkPrompt, rewritePrompt } from './prompts/pool.prompt';
 import { personalCheckPrompt, personalRewritePrompt } from './prompts/personal.prompt';
-import { endingPrompt } from './prompts/ending.prompt';
+import { endingLifePrompt, endingPrompt, type EndingVars } from './prompts/ending.prompt';
+import { lifeBackfillPrompt } from './prompts/life-backfill.prompt';
 import { castPrompt } from './prompts/cast.prompt';
+import { standingsBackfillPrompt } from './prompts/standings-backfill.prompt';
 import { recastPrompt, type RecastVars } from './prompts/recast.prompt';
+import { cardPrompt } from './prompts/card.prompt';
 import { relationshipKind } from '@/lib/life/standing';
 import { MAX_LINK_SITUATIONS, situationsPrompt } from './prompts/situations.prompt';
 import { SEED_STORIES } from '@/lib/pool/seeds';
+import { SURFACE_GROUPS, type SurfaceGroupName, type SurfaceKind } from '@/lib/surfaces';
 
 /**
  * Canned output for every prompt, so the loop runs with no key and no spend.
@@ -36,6 +42,50 @@ import { SEED_STORIES } from '@/lib/pool/seeds';
  */
 export function registerFixtures(fake: FakeGenerator): void {
   fake.register(turnPrompt, turnFixture);
+  // Every other writer (turnPromptFor): the same beat, with each part's own.
+  // In episodes: ends each episode as soon as it may, on a hook, so a test
+  // reaches a break in the fewest beats the window allows. With an email and
+  // a boarding pass on offer (MORE_SURFACES): the beats that aren't texts
+  // arrive on the laptop or by the passport in turn, so both paths are played.
+  for (const parts of allTurnParts()) {
+    const writer = turnPromptFor(parts);
+    if (writer === turnPrompt) continue;
+    // Each group offered has its own fixture (a new group adds its entry).
+    const groups = SURFACE_GROUPS.filter((g) => g.kinds.some((k) => parts.kinds.includes(k)));
+    fake.register(writer, (args) => ({
+      // One group today; a second composes onto the first's beat.
+      ...groups.reduce(
+        (beat, group) => GROUP_FIXTURES[group.name](args, beat as ReturnType<typeof turnFixture>),
+        turnFixture(args) as ReturnType<(typeof GROUP_FIXTURES)[SurfaceGroupName]>
+      ),
+      ...(parts.episode ? episodeFixture(args) : {}),
+    }));
+  }
+
+  const GROUP_FIXTURES: Record<
+    SurfaceGroupName,
+    (
+      args: { vars: TurnVars; seed: number },
+      beat: ReturnType<typeof turnFixture>
+    ) => Omit<ReturnType<typeof turnFixture>, 'surfaceKind'> & { surfaceKind: SurfaceKind }
+  > = {
+    more_surfaces: (args, beat) => moreSurfacesFixture(args, beat),
+    // With DMs on offer (PHONE_APPS): every third beat of texts is the same
+    // messages as DMs, so that path is played too.
+    phone_apps: (args, beat) =>
+      beat.surfaceKind === 'imessage_notifications' && args.seed % 3 === 0
+        ? { ...beat, surfaceKind: 'dm_messages' as const }
+        : beat,
+  };
+
+  function episodeFixture({ vars }: { vars: TurnVars }) {
+    const plan = vars.episode;
+    const endsEpisode = plan !== undefined && !plan.last && plan.phase !== 'open';
+    return {
+      endsEpisode,
+      episodeHook: endsEpisode ? 'Nobody has said who was in the car.' : null,
+    };
+  }
 
   function turnFixture({ vars, seed }: { vars: TurnVars; seed: number }) {
     const others = vars.storyline.characters.filter((c) => !c.isSelf);
@@ -97,6 +147,58 @@ export function registerFixtures(fake: FakeGenerator): void {
     };
   }
 
+  function moreSurfacesFixture(
+    args: { vars: TurnVars; seed: number },
+    usual: ReturnType<typeof turnFixture>
+  ) {
+    const none = {
+      emailFromCharacterId: null,
+      emailFrom: null,
+      emailTimeLabel: null,
+      emailSubject: null,
+      emailBody: null,
+      tripFromCode: null,
+      tripFromCity: null,
+      tripToCode: null,
+      tripToCity: null,
+      tripDateLabel: null,
+      tripBoardsLabel: null,
+      tripGate: null,
+      tripSeat: null,
+      tripFlight: null,
+      tripWhenLabel: null,
+    };
+    if (usual.surfaceKind !== 'none') return { ...usual, ...none };
+    if (args.seed % 4 < 2) {
+      return {
+        ...usual,
+        ...none,
+        headline: 'An email just landed.',
+        surfaceKind: 'email' as const,
+        emailFrom: 'housing office',
+        emailTimeLabel: '9:12 am',
+        emailSubject: 'your room for next term',
+        emailBody: 'hi, we need your answer about next term by friday. reply to keep your room.',
+      };
+    }
+    return {
+      ...usual,
+      ...none,
+      headline: 'Your flight is booked.',
+      surfaceKind: 'boarding_pass' as const,
+      tripFromCode: 'JFK',
+      tripFromCity: 'new york',
+      tripToCode: 'LIS',
+      tripToCity: 'lisbon',
+      tripDateLabel: 'FRI 10/03',
+      tripBoardsLabel: '9:40 PM',
+      tripGate: 'B12',
+      tripSeat: '14A',
+      tripFlight: 'BR 214',
+      tripWhenLabel: 'six days from now',
+    };
+  }
+
   fake.register(consequencePrompt, (args) => consequenceFixture(args));
   // A story for two: everything crosses except keeping quiet.
   fake.register(duetConsequencePrompt, (args) => {
@@ -119,6 +221,28 @@ export function registerFixtures(fake: FakeGenerator): void {
       standing: standingFixture(args),
     };
   });
+
+  // With "your life" too: the reader's own scales move on two decisions in three.
+  fake.register(lifeYouConsequencePrompt, (args) => ({
+    ...consequenceFixture(args),
+    standing: standingFixture(args),
+    ...youFixture(args.seed),
+  }));
+  fake.register(lifeDuetYouConsequencePrompt, (args) => {
+    const value = consequenceFixture(args);
+    const crosses = !args.vars.decision.chosenLabel.startsWith('Say nothing');
+    return {
+      ...value,
+      events: value.events.map((event) => ({ ...event, partnerKnows: crosses })),
+      standing: standingFixture(args),
+      ...youFixture(args.seed),
+    };
+  });
+
+  function youFixture(seed: number) {
+    if (seed % 3 === 0) return { moodStep: null, socialStep: null };
+    return seed % 2 === 0 ? { moodStep: 2, socialStep: 1 } : { moodStep: -3, socialStep: null };
+  }
 
   function standingFixture({ vars, seed }: { vars: ConsequenceVars; seed: number }) {
     const person = vars.standings?.[0];
@@ -297,9 +421,39 @@ export function registerFixtures(fake: FakeGenerator): void {
     })),
   }));
 
+  // The standings backfill: the first person it may record has warmed a
+  // little, by the handle the prompt showed; everyone else is left as they are.
+  fake.register(standingsBackfillPrompt, ({ vars }) => ({
+    people: vars.people.slice(0, 1).map((person) => ({
+      characterId: shortId(person.characterId),
+      closeness: 4,
+      trust: null,
+      tension: null,
+      line: 'warming to you',
+      memory: null,
+      facts: [],
+    })),
+  }));
+
   // Names the beats the reader actually chose on, so the server's check that a
   // key choice is a real answered turn is exercised; plus one beat that isn't.
-  fake.register(endingPrompt, ({ vars }) => {
+  fake.register(endingPrompt, ({ vars }) => endingFixture(vars));
+  // With the life screen's line: one that names the reader's first person met.
+  fake.register(endingLifePrompt, ({ vars }) => ({
+    ...endingFixture(vars),
+    line: vars.people.length ? `you stayed up with ${vars.people[0]}` : 'you saw it through',
+  }));
+
+  // The backfill: a quiet mood and a line for each story that needs one.
+  fake.register(lifeBackfillPrompt, ({ vars }) => ({
+    mood: 'kind of meh',
+    social: 'in the mix',
+    lines: vars.stories
+      .filter((story) => story.needsLine)
+      .map((story) => ({ story: story.key, line: `you saw ${story.title.toLowerCase()} through` })),
+  }));
+
+  function endingFixture(vars: EndingVars) {
     const chosen = vars.session.turns
       .map((turn, i) => ({ beat: i + 1, label: turn.selectedChoiceLabel }))
       .filter((turn) => turn.label !== null)
@@ -316,7 +470,7 @@ export function registerFixtures(fake: FakeGenerator): void {
       ].slice(0, 3),
       storyNights: 1,
     };
-  });
+  }
 
   fake.register(checkPrompt, () => ({
     verdict: 'pass' as const,
@@ -406,6 +560,12 @@ export function registerFixtures(fake: FakeGenerator): void {
   // keeping lowercase where the story is lowercase: what a good recast does,
   // so everything downstream of it (checks, copy, carried standings) runs.
   fake.register(recastPrompt, ({ vars }) => fakeRecast(vars));
+
+  // Every story reads as a twist, with a line naming nobody.
+  fake.register(cardPrompt, () => ({
+    weight: 'twist' as const,
+    teaser: 'something you said is about to come back.',
+  }));
 }
 
 /** The fixture's recast; see `registerFixtures`. Exported for tests that build on it. */
@@ -434,11 +594,15 @@ export function fakeRecast(vars: RecastVars) {
   story.cast = story.cast.map((member, i) =>
     assignments[i]?.pronouns ? { ...member, pronouns: assignments[i]!.pronouns! } : member
   );
+  // About the person the story is for, or the first cast, by name; nobody cast, no line.
+  const about =
+    assignments.find((p) => p && p.personId === vars.focus) ?? assignments.find(Boolean);
   return {
     assignments: assignments.map((person, i) => ({
       role: i + 1,
       person: person ? shortId(person.personId) : null,
     })),
     story,
+    teaser: about ? `${about.name.toLowerCase()} hasn't forgotten.` : null,
   };
 }

@@ -6,7 +6,7 @@ export { characterRelationships } from './characters/characterRelationships';
 export { relationshipStates } from './relationshipStates';
 export { events } from './events';
 export { contextEntries } from './contextEntries';
-export { storylineSessions } from './storylineSessions';
+export { storylineSessions, nextPickReasonEnum } from './storylineSessions';
 export { storyTurns } from './storylineSessions/storyTurns';
 export { turnChoices } from './storylineSessions/turnChoices';
 export { turnSurfaces } from './storylineSessions/turnSurfaces';
@@ -19,6 +19,7 @@ export {
   storyTemplateOriginEnum,
   storyTemplateStatusEnum,
   storyTemplateReasonEnum,
+  storyWeightEnum,
 } from './storyTemplates';
 export { storyReports, storyReportReasonEnum, storyReportStatusEnum } from './storyReports';
 export { duets } from './duets';
@@ -42,3 +43,4 @@ export {
   standingSourceEnum,
 } from './personStandings';
 export { storyRecasts, recastStatusEnum, recastReasonEnum } from './storyRecasts';
+export { playerLife, playerLifeChanges, lifeStoryLines, lifeSourceEnum } from './playerLife';

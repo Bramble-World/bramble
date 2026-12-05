@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 
 /**
@@ -61,43 +61,80 @@ let userId: string;
 let storylineId: string;
 let fake: FakeGenerator;
 
+type Stage = 'turn' | 'consequence';
+
 /** What happened, in order, across the beat and the settle. */
 let log: string[];
 /** Held until released, per prompt: a slow model. */
-let holds: Partial<Record<'turn' | 'consequence', Promise<void>>>;
+let holds: Partial<Record<Stage, Promise<void>>>;
 /** Every call's cache key, by prompt. */
 let cacheKeys: string[];
+/** Opened when a prompt's first model call starts, and when one ends. */
+let started: Record<Stage, Gate>;
+let ended: Record<Stage, Gate>;
 
-const stageOf = (name: string) => (name.startsWith('turn') ? 'turn' : 'consequence');
+/** Every gate this test made, opened in `afterEach` so nothing stays held. */
+let gates: Gate[];
+/** Every piece of `later` work this test was handed, drained in `afterEach`. */
+let pending: Array<() => Promise<unknown>>;
 
-/** The fake, with each prompt held until its gate opens and every call logged. */
+const stageOf = (name: string): Stage => (name.startsWith('turn') ? 'turn' : 'consequence');
+
+/**
+ * The fake, with each prompt held until its gate opens and every call logged.
+ * Bound to this test's recorder when made, so a settle still running from an
+ * earlier test can never write into a later test's log.
+ */
 function gated(inner: FakeGenerator): Generator {
+  const recorder = { log, holds, cacheKeys, started, ended };
+  const around = async <T>(name: string, cacheKey: string | undefined, call: () => Promise<T>) => {
+    const stage = stageOf(name);
+    recorder.log.push(`${stage}:start`);
+    recorder.cacheKeys.push(`${name}|${cacheKey ?? ''}`);
+    recorder.started[stage].open();
+    await recorder.holds[stage];
+    const result = await call();
+    recorder.log.push(`${stage}:end`);
+    recorder.ended[stage].open();
+    return result;
+  };
   return {
-    async run(spec, vars, opts) {
-      const stage = stageOf(spec.name);
-      log.push(`${stage}:start`);
-      cacheKeys.push(`${spec.name}|${opts?.cacheKey ?? ''}`);
-      await holds[stage];
-      const result = await inner.run(spec, vars, opts);
-      log.push(`${stage}:end`);
-      return result;
-    },
-    async stream(spec, vars, opts) {
-      const stage = stageOf(spec.name);
-      log.push(`${stage}:start`);
-      cacheKeys.push(`${spec.name}|${opts?.cacheKey ?? ''}`);
-      await holds[stage];
-      const result = await inner.stream(spec, vars, opts);
-      log.push(`${stage}:end`);
-      return result;
-    },
+    run: (spec, vars, opts) => around(spec.name, opts?.cacheKey, () => inner.run(spec, vars, opts)),
+    stream: (spec, vars, opts) =>
+      around(spec.name, opts?.cacheKey, () => inner.stream(spec, vars, opts)),
   };
 }
 
-function gate() {
+type Gate = { opened: Promise<void>; open: () => void };
+
+function gate(): Gate {
   let open!: () => void;
   const opened = new Promise<void>((resolve) => (open = resolve));
-  return { opened, open };
+  const made = { opened, open };
+  gates.push(made);
+  return made;
+}
+
+/**
+ * `advanceSession`'s `later`, as the route's `after` would be: collects the
+ * work for the test to run, and for `afterEach` to drain if the test didn't.
+ * Each piece runs once, however many times it is awaited.
+ */
+function laterQueue() {
+  const queued: Array<() => Promise<unknown>> = [];
+  const push = (work: () => Promise<unknown>) => {
+    let running: Promise<unknown> | null = null;
+    const once = () => (running ??= work());
+    queued.push(once);
+    pending.push(once);
+  };
+  return { queued, push };
+}
+
+/** A beat the test holds and awaits later: `afterEach` waits it out too, should the test fail first. */
+function inFlight<T>(beat: Promise<T>): Promise<T> {
+  pending.push(() => beat);
+  return beat;
 }
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -156,6 +193,10 @@ beforeEach(async () => {
   log = [];
   holds = {};
   cacheKeys = [];
+  gates = [];
+  pending = [];
+  started = { turn: gate(), consequence: gate() };
+  ended = { turn: gate(), consequence: gate() };
   refuse.onCall = 0;
   refuse.calls = 0;
   await db
@@ -163,6 +204,13 @@ beforeEach(async () => {
     .set({ role: 'admin', isGuest: false, guestExpiresAt: null })
     .where(eq(users.id, userId));
   await db.delete(storylineSessions).where(eq(storylineSessions.userId, userId));
+});
+
+// No settle outlives its test: release every hold, then run or wait out every
+// piece of `later` work, so nothing writes during the next test.
+afterEach(async () => {
+  for (const made of gates) made.open();
+  await Promise.allSettled(pending.map((work) => work()));
 });
 
 /** A session with one beat played and answered: its consequences are owed. */
@@ -198,20 +246,22 @@ describe('settling alongside the beat', () => {
     holds.consequence = slow.opened;
     const beatHeld = gate();
     holds.turn = beatHeld.opened;
-    const later: Array<() => Promise<unknown>> = [];
+    const { queued: later, push } = laterQueue();
 
-    const beat = advanceSession(userId, session.id, {
-      generator: gated(fake),
-      later: (work) => later.push(work),
-    });
+    const beat = inFlight(
+      advanceSession(userId, session.id, {
+        generator: gated(fake),
+        later: push,
+      })
+    );
     // The settle's model call is asked for while the beat's is still going.
-    await vi.waitFor(() => expect(log).toContain('consequence:start'));
+    await started.consequence.opened;
     expect(log).not.toContain('turn:end');
 
-    const started = Date.now();
+    const startedAt = Date.now();
     beatHeld.open();
     const next = await beat;
-    const tookMs = Date.now() - started;
+    const tookMs = Date.now() - startedAt;
 
     // The beat is back while the settle's model call is still held.
     expect(next.id).not.toBe(turn.id);
@@ -233,13 +283,13 @@ describe('settling alongside the beat', () => {
       const { session } = await answered();
       // A settle that takes 1.5 s: the beat must not wait any part of it.
       holds.consequence = wait(1500);
-      const later: Array<() => Promise<unknown>> = [];
-      const started = Date.now();
+      const { queued: later, push } = laterQueue();
+      const startedAt = Date.now();
       await advanceSession(userId, session.id, {
         generator: gated(fake),
-        later: (work) => later.push(work),
+        later: push,
       });
-      const tookMs = Date.now() - started;
+      const tookMs = Date.now() - startedAt;
       await Promise.all(later.map((work) => work()));
       return tookMs;
     };
@@ -270,14 +320,16 @@ describe('settling alongside the beat', () => {
     const { session, turn } = await answered();
     const slowBeat = gate();
     holds.turn = slowBeat.opened;
-    const later: Array<() => Promise<unknown>> = [];
+    const { queued: later, push } = laterQueue();
 
-    const beat = advanceSession(userId, session.id, {
-      generator: gated(fake),
-      later: (work) => later.push(work),
-    });
+    const beat = inFlight(
+      advanceSession(userId, session.id, {
+        generator: gated(fake),
+        later: push,
+      })
+    );
     // The settle's model call has finished while the beat's is still held…
-    await vi.waitFor(() => expect(log).toContain('consequence:end'));
+    await ended.consequence.opened;
     await wait(100);
     // …and nothing of it has been written yet.
     expect(await consequenceEvents(turn.id)).toHaveLength(0);
@@ -328,10 +380,10 @@ describe('settling alongside the beat', () => {
   it('is exactly as before when off: the settle starts once the beat is back', async () => {
     env.SETTLE_ALONGSIDE = 'off';
     const { session, turn } = await answered();
-    const later: Array<() => Promise<unknown>> = [];
+    const { queued: later, push } = laterQueue();
     await advanceSession(userId, session.id, {
       generator: gated(fake),
-      later: (work) => later.push(work),
+      later: push,
     });
     expect(log).toStrictEqual(['turn:start', 'turn:end']);
     await later[0]();
@@ -343,10 +395,10 @@ describe('settling alongside the beat', () => {
   it('is as before for a player the switch doesn’t cover', async () => {
     await db.update(users).set({ role: 'player' }).where(eq(users.id, userId));
     const { session } = await answered();
-    const later: Array<() => Promise<unknown>> = [];
+    const { queued: later, push } = laterQueue();
     await advanceSession(userId, session.id, {
       generator: gated(fake),
-      later: (work) => later.push(work),
+      later: push,
     });
     expect(log).toStrictEqual(['turn:start', 'turn:end']);
     await later[0]();
@@ -359,10 +411,10 @@ describe('settling alongside the beat', () => {
       fake.register(consequencePrompt, () => {
         throw new GenerationFailedError(new Error('Maya said something'));
       });
-      const later: Array<() => Promise<unknown>> = [];
+      const { queued: later, push } = laterQueue();
       const next = await advanceSession(userId, session.id, {
         generator: fake,
-        later: (work) => later.push(work),
+        later: push,
       });
       expect(next.id).not.toBe(turn.id);
       await expect(Promise.all(later.map((work) => work()))).resolves.toBeDefined();
@@ -382,9 +434,9 @@ describe('settling alongside the beat', () => {
     fake.register(turnPrompt, () => {
       throw new GenerationFailedError(new Error('provider down'));
     });
-    const later: Array<() => Promise<unknown>> = [];
+    const { queued: later, push } = laterQueue();
     await expect(
-      advanceSession(userId, session.id, { generator: fake, later: (work) => later.push(work) })
+      advanceSession(userId, session.id, { generator: fake, later: push })
     ).rejects.toBeInstanceOf(GenerationFailedError);
     await Promise.all(later.map((work) => work()));
     expect(await owedIn(session.id)).toStrictEqual([]);
@@ -411,13 +463,13 @@ describe('what is refused before anything is settled', () => {
     }
     await commitChoice(userId, last.id, last.choices[0].id);
     const owed = await owedIn(session.id);
-    const later: Array<() => Promise<unknown>> = [];
+    const { queued: later, push } = laterQueue();
     log = [];
 
     await expect(
       advanceSession(userId, session.id, {
         generator: gated(fake),
-        later: (work) => later.push(work),
+        later: push,
       })
     ).rejects.toBeInstanceOf(SignupRequiredError);
     expect(log).toStrictEqual([]);
@@ -431,12 +483,12 @@ describe('what is refused before anything is settled', () => {
       .update(storylineSessions)
       .set({ replyDueAt: new Date(Date.now() + 3600_000), replyDueKind: 'soon' })
       .where(eq(storylineSessions.id, session.id));
-    const later: Array<() => Promise<unknown>> = [];
+    const { queued: later, push } = laterQueue();
 
     await expect(
       advanceSession(userId, session.id, {
         generator: gated(fake),
-        later: (work) => later.push(work),
+        later: push,
       })
     ).rejects.toBeInstanceOf(ReplyPendingError);
     expect(log).toStrictEqual([]);
@@ -455,15 +507,23 @@ describe('the ending beat', () => {
       .where(eq(storylinesTable.id, storylineId));
     const slow = gate();
     holds.consequence = slow.opened;
-    const later: Array<() => Promise<unknown>> = [];
+    // The ending's model call finishes only once the settle's has started:
+    // started alongside it, the settle reaches its model call while the beat is
+    // still being written. (Settled after it instead, it never would.) Without
+    // this the fake writes the ending faster than the settle reads its context,
+    // and whether the settle had reached its model call by the time the beat
+    // came back was a race.
+    holds.turn = started.consequence.opened;
+    const { queued: later, push } = laterQueue();
 
     try {
       const last = await advanceSession(userId, session.id, {
         generator: gated(fake),
-        later: (work) => later.push(work),
+        later: push,
       });
       expect(last.isEnding).toBe(true);
       expect(log).toContain('consequence:start');
+      expect(log.indexOf('consequence:start')).toBeLessThan(log.indexOf('turn:end'));
 
       slow.open();
       await Promise.all(later.map((work) => work()));
@@ -489,12 +549,12 @@ describe('races and other paths', () => {
     // advanceSession's check passes; generateTurn's, a moment later, refuses.
     refuse.calls = 0;
     refuse.onCall = 2;
-    const later: Array<() => Promise<unknown>> = [];
+    const { queued: later, push } = laterQueue();
 
     await expect(
       advanceSession(userId, session.id, {
         generator: gated(fake),
-        later: (work) => later.push(work),
+        later: push,
       })
     ).rejects.toBeInstanceOf(SignupRequiredError);
     await Promise.all(later.map((work) => work()));
@@ -507,12 +567,12 @@ describe('races and other paths', () => {
     env.SETTLE_ALONGSIDE = 'on';
     const { session, turn } = await answered();
     const open = await generateTurn(userId, session.id, { generator: fake });
-    const later: Array<() => Promise<unknown>> = [];
+    const { queued: later, push } = laterQueue();
     log = [];
 
     const again = await advanceSession(userId, session.id, {
       generator: gated(fake),
-      later: (work) => later.push(work),
+      later: push,
     });
     expect(again.id).toBe(open.id);
     expect(log).toStrictEqual([]);
@@ -526,10 +586,10 @@ describe('races and other paths', () => {
   it('streams the beat as usual while settling alongside', async () => {
     const { session, turn } = await answered();
     const drafts: unknown[] = [];
-    const later: Array<() => Promise<unknown>> = [];
+    const { queued: later, push } = laterQueue();
     const next = await advanceSession(userId, session.id, {
       generator: fake,
-      later: (work) => later.push(work),
+      later: push,
       onDraft: (draft) => drafts.push(draft),
     });
     expect(drafts.length).toBeGreaterThan(0);

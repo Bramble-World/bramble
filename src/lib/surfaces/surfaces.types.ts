@@ -45,8 +45,57 @@ export type ResolvedImessageNotifications = {
   notifications: Array<{ sender: SurfacePerson; text: string }>;
 };
 
+/** DMs in the phone's social app: one person's messages (`dm.surface.ts`). */
+export type ResolvedDmMessages = {
+  type: 'dm_messages';
+  /** As on texts: the lock screen's clock, e.g. "1:47", or null. */
+  clockTime: string | null;
+  /** As on texts: e.g. "Saturday, June 14", or null. */
+  dateLabel: string | null;
+  /** Who it's from: someone the reader has met, never the reader. */
+  sender: SurfacePerson;
+  /** Newest first. Never empty. */
+  messages: Array<{ text: string }>;
+};
+
+/** An email arriving on the reader's laptop (`email.surface.ts`). */
+export type ResolvedEmail = {
+  type: 'email';
+  /**
+   * Who it's from, as an inbox shows it: the name of someone the reader has
+   * met, or a place ("study abroad office"). Never someone they haven't met.
+   */
+  from: string;
+  /** e.g. "1:31 am". Null when the moment has no particular time. */
+  timeLabel: string | null;
+  subject: string;
+  body: string;
+};
+
+/** A boarding pass for a trip coming up, by the passport (`boarding-pass.surface.ts`). */
+export type ResolvedBoardingPass = {
+  type: 'boarding_pass';
+  /** Airport codes and cities: "JFK" "new york" → "LIS" "lisbon". */
+  fromCode: string;
+  fromCity: string;
+  toCode: string;
+  toCity: string;
+  /** As printed: "FRI 10/03", "9:40 PM". */
+  dateLabel: string;
+  boardsLabel: string;
+  gate: string;
+  seat: string;
+  flight: string;
+  /** How far off it is in the story: "six days from now". Null to leave it out. */
+  whenLabel: string | null;
+};
+
 /** Every surface type the backend can serve. Grows by one member per new type. */
-export type ResolvedSurface = ResolvedImessageNotifications;
+export type ResolvedSurface =
+  | ResolvedImessageNotifications
+  | ResolvedDmMessages
+  | ResolvedEmail
+  | ResolvedBoardingPass;
 
 /** A cast member the model may name on a surface. A subset of `CharacterContext`. */
 export type SurfaceCastMember = {
