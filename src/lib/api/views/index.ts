@@ -34,6 +34,7 @@ import type {
   PhoneDmMessageView,
   PhoneDmThreadSummaryView,
   PhoneDmThreadView,
+  PostEmailView,
   LifePersonView,
   LifeView,
   YourLifeView,
@@ -41,6 +42,7 @@ import type {
   EpisodeView,
 } from './views.types';
 import type { DmMessage, DmThread } from '@/lib/phone/dms';
+import type { PostEmail } from '@/lib/post/post';
 import type { YourLife } from '@/lib/services/life/your-life.service';
 import { EPISODES_PER_STORY } from '@/lib/services/generation/story-phase';
 import type { StoredEnding } from '@/lib/endings/ending';
@@ -548,6 +550,23 @@ export function phoneDmThreadView(thread: DmThread, truncated: boolean): PhoneDm
     unread: summary.unread,
     messages: thread.messages.map(phoneDmMessageView),
     truncated,
+  };
+}
+
+/** One past email in post's inbox. */
+export function postEmailView(email: PostEmail): PostEmailView {
+  return {
+    from: email.from,
+    fromPerson: email.fromPerson
+      ? { id: email.fromPerson.id, name: email.fromPerson.name, isSelf: email.fromPerson.isSelf }
+      : null,
+    subject: email.subject,
+    preview: email.preview,
+    timeLabel: email.timeLabel,
+    storylineId: email.storylineId,
+    turnId: email.turnId,
+    at: email.at.toISOString(),
+    replied: email.replied,
   };
 }
 

@@ -21,6 +21,7 @@ import {
   beatDraftView,
   phoneDmThreadSummaryView,
   phoneDmThreadView,
+  postEmailView,
 } from './index';
 import type { DmThread } from '@/lib/phone/dms';
 
@@ -116,6 +117,19 @@ const dmTurn: TurnWithChoices = {
       messages: [{ text: 'saw your post' }, { text: 'hiii' }],
     },
   ],
+};
+
+/** A past email in post (`GET /api/v1/me/post`). */
+const postEmail = {
+  from: 'Maya',
+  fromPerson: { id: 'p1', name: 'Maya', isSelf: false },
+  subject: 'about the key',
+  preview: 'i kept it.',
+  timeLabel: '1:31 am',
+  storylineId: 's1',
+  turnId: 't1',
+  at: new Date('2026-12-01T01:31:00.000Z'),
+  replied: true,
 };
 
 const dmThread: DmThread = {
@@ -282,6 +296,23 @@ describe('views', () => {
       ['them', 'saw your post', '2026-12-02T01:47:00.000Z'],
     ]);
     expect(view.truncated).toBe(true);
+  });
+
+  it("shows a past email in post with its sender's person, or none for a place", () => {
+    expect(postEmailView(postEmail)).toStrictEqual({
+      from: 'Maya',
+      fromPerson: { id: 'p1', name: 'Maya', isSelf: false },
+      subject: 'about the key',
+      preview: 'i kept it.',
+      timeLabel: '1:31 am',
+      storylineId: 's1',
+      turnId: 't1',
+      at: '2026-12-01T01:31:00.000Z',
+      replied: true,
+    });
+    expect(
+      postEmailView({ ...postEmail, from: 'housing office', fromPerson: null }).fromPerson
+    ).toBeNull();
   });
 
   // Nullable, not empty-string — the turn schema's own words are "Null if the
@@ -531,6 +562,7 @@ describe('nothing internal escapes any view', () => {
     turnView(dmTurn, undefined, { phoneApps: true }),
     turnView(dmTurn),
     phoneDmThreadView(dmThread, false),
+    postEmailView(postEmail),
     arcView(storyline, 'supporting', new Date()),
     storylineDetailView(storyline, [person]),
     worldEventView(worldEvent, 1),
