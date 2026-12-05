@@ -722,6 +722,8 @@ export function yourLifeView(life: YourLife): YourLifeView {
       sessionId: life.current.sessionId,
       storylineId: life.current.storylineId,
       title: life.current.title,
+      episode: life.current.episode,
+      episodes: life.current.episodes,
     },
     timeline: life.timeline.map((story) => ({
       sessionId: story.sessionId,
