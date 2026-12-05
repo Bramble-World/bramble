@@ -11,9 +11,17 @@ describe('EPISODES', () => {
 
   it('tells pool and ChatGPT stories in episodes, never a story for two', () => {
     for (const origin of ['seed', 'reborn', 'reddit', 'chatgpt'] as const) {
-      expect(startsEpisodic(origin, false, 'on')).toBe(true);
+      expect(startsEpisodic(origin, false, { clientShowsEpisodes: true }, 'on')).toBe(true);
     }
-    expect(startsEpisodic('duet', true, 'on')).toBe(false);
-    expect(startsEpisodic('chatgpt', false, 'admins')).toBe(false);
+    expect(startsEpisodic('duet', true, { clientShowsEpisodes: true }, 'on')).toBe(false);
+    expect(startsEpisodic('chatgpt', false, { clientShowsEpisodes: true }, 'admins')).toBe(false);
+  });
+
+  // An app before the episode card (or the Mac, or no app at all: a sweep or
+  // a worker) would play straight through a break, so it never starts one.
+  it('never starts episodes for an app that cannot show the break', () => {
+    for (const origin of ['seed', 'reborn', 'reddit', 'chatgpt'] as const) {
+      expect(startsEpisodic(origin, true, { clientShowsEpisodes: false }, 'on')).toBe(false);
+    }
   });
 });

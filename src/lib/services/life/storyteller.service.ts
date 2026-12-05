@@ -20,9 +20,11 @@ import {
   type StoryWeight,
 } from '@/lib/life/storyteller';
 import type { CastPerson } from '@/lib/life/recast';
+import { moodIsLow } from '@/lib/life/your-life';
 import type { Executor } from '../executor';
 import * as userReader from '../users/users.reader';
 import { lifeStateCovers, type LifeStateRollout } from './life.service';
+import { lifeStatsFor } from './your-life.service';
 
 /**
  * The storyteller's reads (unit 6 of the life build): everything the pure
@@ -30,7 +32,10 @@ import { lifeStateCovers, type LifeStateRollout } from './life.service';
  * story ends and its next one is chosen (`choose` in `next.service.ts`).
  * Covered by `STORYTELLER` (`admins` by default, `on`, `off`) and only where
  * `LIFE_STATE` covers the player too, because it reads their standings. Off,
- * the next story is chosen exactly as before.
+ * the next story is chosen exactly as before. Where `LIFE_SCREEN` covers them
+ * as well, it also reads their mood and social standing (`lifeStatsFor`, unit
+ * 7): low social standing favours a reconnect, low mood something light.
+ * Without it, or when those can't be read, it picks as it did before.
  */
 
 /** Whether the storyteller picks this player's next stories. */
@@ -165,9 +170,12 @@ export async function storytellerPick(
       kinds: parsed.data.cast.map((m) => relationshipKind(m.relationshipType)),
     });
   }
-  const [last, cast] = await Promise.all([
+  const [last, cast, stats] = await Promise.all([
     lastStory(tx, userId, ended),
     mainCastOf(tx, userId, recasts ? mainCast : []),
+    // Null unless "your life" covers them too; never throws.
+    lifeStatsFor(userId),
   ]);
-  return pickNext({ own: null, last, mainCast: cast, recasts, deck });
+  const life = stats ? { reconnect: stats.favoursReconnect, lowMood: moodIsLow(stats) } : null;
+  return pickNext({ own: null, last, mainCast: cast, recasts, deck, life });
 }

@@ -5,7 +5,7 @@ import { phoneAppsCovers } from '@/lib/phone/rollout';
 import type { StorylineContext } from '@/lib/services/generation/generation.types';
 import type { ConsequencePlan } from '@/lib/ai/prompts/consequence.prompt';
 import { failureCode } from '@/lib/life/shown';
-import { insertPlan, plansFromConsequence } from './plans';
+import { insertPlan, linkTickets, plansFromConsequence } from './plans';
 
 /**
  * soon's half of the consequence step: whether a decision may make plans, and
@@ -99,19 +99,26 @@ export async function recordConsequencePlans(input: {
           )
           .limit(1);
         if (already) continue;
-        const id = await insertPlan(tx, {
-          userId: input.userId,
-          storylineId: input.storylineId,
-          sessionId: input.sessionId,
-          turnId: input.turnId,
-          source: 'consequence',
-          status: 'planned',
-          note: null,
-          fromPersonId: null,
-          ...plan,
-        });
+        const id = await insertPlan(
+          tx,
+          {
+            userId: input.userId,
+            storylineId: input.storylineId,
+            sessionId: input.sessionId,
+            turnId: input.turnId,
+            source: 'consequence',
+            status: 'planned',
+            note: null,
+            fromPersonId: null,
+            ...plan,
+          },
+          { linkTickets: false }
+        );
         if (id) added += 1;
       }
+      // A ticket in tab bought on this beat, or before, is linked to the plan
+      // it's for, once every plan this decision made is in.
+      if (added > 0) await linkTickets(tx, input.userId, input.sessionId);
     });
     return added;
   } catch (error) {

@@ -111,6 +111,34 @@ describe('sweepPush', () => {
     expect(apns.sendPush.mock.calls[0][1]).toEqual(expected);
   });
 
+  it('says "your next episode\'s waiting." at an episode break, as story_waiting', async () => {
+    await addTurn(new Date(NOW.getTime() - 30 * HOUR), 1);
+    await db
+      .update(storyTurns)
+      .set({ episode: 2, endsEpisode: true })
+      .where(eq(storyTurns.sessionId, sessionId));
+
+    expect(await sweepPush(NOW)).toMatchObject({ delivered: 1 });
+    expect(apns.sendPush.mock.calls[0][1]).toEqual({
+      title: 'your next episode’s waiting.',
+      body: 'pick up where you left off.',
+    });
+    expect(await sent()).toMatchObject([{ kind: 'story_waiting', ordinal: 0 }]);
+  });
+
+  it('keeps the usual words when the latest beat ends no episode', async () => {
+    await addTurn(new Date(NOW.getTime() - 30 * HOUR), 1);
+    await db
+      .update(storyTurns)
+      .set({ episode: 2, endsEpisode: false })
+      .where(eq(storyTurns.sessionId, sessionId));
+
+    await sweepPush(NOW);
+    expect(apns.sendPush.mock.calls[0][1]).toEqual(
+      storyWaitingMessage(storyWaitingArm(userId), 0).message
+    );
+  });
+
   it('holds "story waiting" back while a reply in the story is owed', async () => {
     await addTurn(new Date(NOW.getTime() - 30 * HOUR), 1);
     await db

@@ -34,11 +34,13 @@ import {
   expireRecast,
   markRecastUsed,
   matchablePeople,
+  pickStands,
   readyRecast,
   recastFor,
   type RecastRow,
   type RecastSteer,
   recastsFor,
+  storedSteer,
   worthWaitingFor,
 } from '../life/recast.service';
 
@@ -120,21 +122,17 @@ async function ownFromChatGPT(
   return row ? { id: row.id, origin: row.origin === 'duet' ? 'duet' : 'chatgpt' } : null;
 }
 
-/** A session's stored steer, as `readyRecast` takes it. */
-function steerFrom(row: { focus: string | null; avoid: string[] | null }): RecastSteer {
-  return { focus: row.focus, avoid: row.avoid ?? [] };
-}
-
-/** The steer the storyteller stored on a session with its pick. */
-async function steerOf(sessionId: string): Promise<RecastSteer> {
+/** The steer the storyteller stored on a session with its pick, as it stands now. */
+async function steerOf(userId: string, sessionId: string): Promise<RecastSteer> {
   const [row] = await db
     .select({
+      pick: storylineSessions.nextPickReason,
       focus: storylineSessions.nextFocusPersonId,
       avoid: storylineSessions.nextAvoidPersonIds,
     })
     .from(storylineSessions)
     .where(eq(storylineSessions.id, sessionId));
-  return steerFrom(row ?? { focus: null, avoid: null });
+  return storedSteer(userId, row ?? { pick: null, focus: null, avoid: null });
 }
 
 /** What `choose` chose: the story, and the storyteller's pick when it picked it. */
@@ -438,7 +436,7 @@ async function offer(
     // A recast of this story for them that's ready, from any ending (another
     // story's swap brought it here): what the card shows, and what starts.
     // The storyteller's steer for this session, read after any pick above.
-    const steer = storyteller ? await steerOf(sessionId) : null;
+    const steer = storyteller ? await steerOf(userId, sessionId) : null;
     let shown = await readyRecast(db, userId, sessionId, template.id, steer);
     if (!shown) {
       let recast = waitForOwn
@@ -558,11 +556,18 @@ export async function nextStoryAndStatus(
  * Idempotent per ended session: the new session is remembered, and asking
  * again returns it, so a retried request or a second tap starts one story.
  * Free — the first beat is an ordinary `/turn`.
+ *
+ * `clientShowsEpisodes`: whether the app asking can show an episode break
+ * (`clientShowsEpisodes(request)`, iOS build 49 and later). Every start today
+ * comes from `POST /sessions/{id}/next` (the card's "begin now", the
+ * countdown's autoplay, "later" from the next story's page, and a recast that
+ * is ready by then), which passes it. A caller with no request (a sweep or a
+ * worker) leaves it out, and the story isn't told in episodes.
  */
 export async function startNextStory(
   userId: string,
   sessionId: string,
-  { how }: { how: NextStoryHow }
+  { how, clientShowsEpisodes = false }: { how: NextStoryHow; clientShowsEpisodes?: boolean }
 ): Promise<{ sessionId: string }> {
   const session = await sessions.getSession(userId, sessionId);
   if (!session.endedAt) throw new ConflictError('This story has not ended');
@@ -608,7 +613,10 @@ export async function startNextStory(
     // The recast the card showed, if it's ready; otherwise the plain story
     // (any recast still being written was given up when the card went plain).
     // A ChatGPT story's people are matched to the reader's own by name.
-    const steered = storyteller && locked?.pick ? steerFrom(locked) : null;
+    const steered =
+      storyteller && locked?.pick
+        ? await storedSteer(userId, { pick: locked.pick, focus: locked.focus, avoid: locked.avoid })
+        : null;
     const recast =
       template.origin === 'chatgpt'
         ? null
@@ -618,9 +626,10 @@ export async function startNextStory(
       (template.origin === 'chatgpt' && (await recastsFor(userId))
         ? matchByName(template.content.cast, await matchablePeople(tx, userId))
         : undefined);
-    // Told in episodes if `EPISODES` covers the reader now; kept on the
-    // playthrough, so the switch never changes it mid-way (story-phase.ts).
-    const episodic = startsEpisodic(template.origin, isAdmin);
+    // Told in episodes if `EPISODES` covers the reader now and their app can
+    // show the break; kept on the playthrough, so neither the switch nor a
+    // different app later changes it mid-way (story-phase.ts).
+    const episodic = startsEpisodic(template.origin, isAdmin, { clientShowsEpisodes });
     const copied = await copyTemplate(
       tx,
       userId,
@@ -647,7 +656,9 @@ export async function startNextStory(
       .where(eq(storylineSessions.id, sessionId));
     // Why the storyteller picked it, when it did and the card is still its
     // pick (a ChatGPT story written since takes its place, picked as such).
-    const pick = storyteller ? (locked?.pick ?? null) : null;
+    // Unless `LIFE_SCREEN` has since stopped covering a reconnect (`pickStands`).
+    const pick =
+      storyteller && locked?.pick && (await pickStands(userId, locked.pick)) ? locked.pick : null;
     return { sessionId: next, origin: template.origin, recast: recast !== null, pick, episodic };
   });
 

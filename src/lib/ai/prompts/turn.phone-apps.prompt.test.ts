@@ -179,6 +179,28 @@ describe('the beat writer with phone apps', () => {
     expect(other.prompt.replace('$6.50', '$212.40')).toBe(prompt);
   });
 
+  it('lets a beat of DMs pause, its reply coming in DMs', () => {
+    const { prompt } = turnPhoneAppsPrompt.render(vars);
+    expect(prompt).toContain('A beat of DMs can pause too (replyLater not none)');
+    expect(prompt).not.toContain('is texts, never DMs');
+  });
+
+  it("opens a reply owed since a pause with them, in the conversation's app", () => {
+    const dms = turnPhoneAppsPrompt.render({
+      ...vars,
+      reply: { channel: 'dms', fromCharacterId: MAYA.id },
+    }).prompt;
+    expect(dms).toContain("## Maya's reply");
+    expect(dms).toContain('as DMs from\nMaya: surfaceKind dm_messages');
+    const texts = turnPhoneAppsPrompt.render({
+      ...vars,
+      reply: { channel: 'texts', fromCharacterId: MAYA.id },
+    }).prompt;
+    expect(texts).toContain('as texts from\nMaya: surfaceKind imessage_notifications');
+    // Absent, the prompt is exactly the usual one.
+    expect(turnPhoneAppsPrompt.render(vars).prompt).not.toContain("'s reply");
+  });
+
   it('is the usual prompt in every other way: pauses, crossings and endings still apply', () => {
     const paused = turnPhoneAppsPrompt.render({ ...vars, pausesAllowed: true }).prompt;
     expect(paused).toContain('This beat pauses the story.');

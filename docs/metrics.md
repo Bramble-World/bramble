@@ -185,7 +185,10 @@ share with `how = countdown` is the autoplay rate. The app sends
 For players the storyteller covers (`STORYTELLER`), it also carries `storyteller`,
 why the story was picked: `chatgpt` or `duet` (their own, first as always),
 `repair` (a story for someone in their main cast who is hurt or drifting; never
-who), `relief` (lighter after a heavy story), `twist` (after a light one), `fit`
+who), `reconnect` (someone in their main cast reaches out while the player's
+social standing is low, for players "your life" covers too; never who),
+`relief` (lighter after a heavy story, or while the player's mood is low),
+`twist` (after a light one), `fit`
 (the best fit for their cast) or `deck` (the usual order). Absent for everyone
 else, so `storyteller is set` splits the two groups when comparing how often
 players go on.
@@ -370,7 +373,10 @@ arm for good (`storyWaitingArm` in `push.policy.ts`, a hash of their id).
 says "2 new texts in your story. / they're waiting on your answer." when the
 beat waiting for an answer has texts (a count only, never who sent them), and
 "your story's waiting on your choice." when it has none. `push_sent` carries
-`copy` (`today`, `texts` or `choice`). Compare per person: of the players sent a
+`copy` (`today`, `texts` or `choice`; or `episode`, in either arm, for a player
+at the break between two episodes: "your next episode's waiting. / pick up
+where you left off.", from 2026-12-05; leave `copy = episode` out when
+comparing the arms). Compare per person: of the players sent a
 `story_waiting` in each arm, how many have a `notification_opened` with `kind:
 story_waiting` (recorded on cold launches too from iOS build 38) and a
 `beat_played` within an hour of it. Allow a week.

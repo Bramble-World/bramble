@@ -23,13 +23,16 @@ import { persons } from '../persons';
 /**
  * Why the storyteller picked a next story (`src/lib/life/storyteller.ts`, whose
  * `PICK_REASONS` must match): the player's own story from ChatGPT or for two,
- * a repair arc, relief after a heavy story, a twist after a light one, the
- * best fit for their cast, or the deck's usual order.
+ * a repair arc, someone of theirs reaching out while their social standing is
+ * low (reconnect), relief after a heavy story or while their mood is low, a
+ * twist after a light one, the best fit for their cast, or the deck's usual
+ * order.
  */
 export const nextPickReasonEnum = pgEnum('next_pick_reason', [
   'chatgpt',
   'duet',
   'repair',
+  'reconnect',
   'relief',
   'twist',
   'fit',

@@ -3,7 +3,7 @@ import { withUser } from '@/lib/api/with-user';
 import { json } from '@/lib/api/respond';
 import { parseOptionalBody, uuidParam } from '@/lib/api/params';
 import { sessionResponse } from '@/lib/api/session-response';
-import { clientShowsPhoneApps } from '@/lib/api/client-version';
+import { clientShowsEpisodes, clientShowsPhoneApps } from '@/lib/api/client-version';
 import { NEXT_STORY_HOW, startNextStory } from '@/lib/services/pool/next.service';
 
 type Params = { params: Promise<{ sessionId: string }> };
@@ -27,7 +27,11 @@ export const POST = withUser(async (user, request, { params }: Params) => {
   const sessionId = uuidParam((await params).sessionId, 'sessionId');
   const { how = 'begin_now' } = await parseOptionalBody(request, bodySchema);
 
-  const started = await startNextStory(user.id, sessionId, { how });
+  // Told in episodes only for an app that can show the break (build 49+).
+  const started = await startNextStory(user.id, sessionId, {
+    how,
+    clientShowsEpisodes: clientShowsEpisodes(request),
+  });
 
   return json(
     {
