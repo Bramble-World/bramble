@@ -553,6 +553,49 @@ describe('merging a player’s duplicate people', () => {
     expect(run.players).toBe(1);
   });
 
+  it('carries on past players whose duplicates are kept apart, with after', async () => {
+    const stuck = await makePlayer('after-stuck');
+    const self = await selfOf(stuck);
+    const made = await db
+      .insert(persons)
+      .values([
+        { userId: stuck, name: 'Maya', pronouns: 'she' },
+        { userId: stuck, name: 'Maya', pronouns: 'he' },
+      ])
+      .returning({ id: persons.id });
+    expect(made).toHaveLength(2);
+    expect(self).toBeTruthy();
+    const p = await twoOfEach('after-next');
+    const [first, second] = [stuck, p.userId].sort();
+
+    const one = await mergeDuplicatePeople({ limit: 1, dryRun: true });
+    expect(one.lastUserId).not.toBeNull();
+    const rest = await mergeDuplicatePeople({ after: one.lastUserId!, dryRun: true });
+    expect(rest.merges.every((m) => m.userId > one.lastUserId!)).toBe(true);
+    // Between them, both players were looked at.
+    const seen = new Set([
+      one.lastUserId,
+      ...rest.merges.map((m) => m.userId),
+      ...rest.keptApart.map((k) => k.userId),
+    ]);
+    expect(seen.has(first) || seen.has(second)).toBe(true);
+    expect(seen.has(p.userId)).toBe(true);
+  });
+
+  it('only counts a payload naming the person as a whole value', async () => {
+    const p = await twoOfEach('substring');
+    const turn = await generateTurn(p.userId, p.second.sessionId, { generator: fake });
+    await db.insert(turnSurfaces).values({
+      turnId: turn.id,
+      position: 91,
+      type: 'unknown_kind',
+      version: 1,
+      payload: { note: `ref-${p.jayden2}-x` },
+    });
+    const result = await mergePlayerPeople(p.userId);
+    expect(result).toMatchObject({ merged: 2, failed: 0 });
+  });
+
   it('cuts the main cast back to its cap after merging', async () => {
     const p = await twoOfEach('cap');
     // Five other main cast members, plus the two already main.
@@ -800,24 +843,30 @@ describe('new stories', () => {
     expect(cast.find((c) => c.name === 'Priya')!.personId).toBe(s.first.of('Priya').personId);
   });
 
-  it('matches a ChatGPT story’s people to the player’s own by name and relationship', async () => {
+  it('leaves a ChatGPT story to its own match: the people who matter, by name and relationship', async () => {
+    flags.RECAST = 'admins';
     const s = await readyForNext(
       'chatgpt-next',
       { ...SOFT_LAUNCH, title: 'mine' },
-      {
-        origin: 'chatgpt',
-        slug: null,
-      }
+      { origin: 'chatgpt', slug: null }
     );
     await db
       .update(storyTemplates)
       .set({ userId: s.userId })
       .where(eq(storyTemplates.id, s.nextId));
+    // Jayden matters (main cast); Priya was only ever an invented extra.
+    await db
+      .update(persons)
+      .set({ castTier: 'main', castTierAt: day(3) })
+      .where(eq(persons.id, s.first.of('Jayden').personId));
+    await db
+      .update(persons)
+      .set({ castTier: 'extra', castTierAt: day(3) })
+      .where(eq(persons.id, s.first.of('Priya').personId));
     const { sessionId } = await startNextStory(s.userId, s.first.sessionId, { how: 'begin_now' });
     const cast = await castOf(s.userId, sessionId);
-    expect(cast.map((c) => c.personId).sort()).toEqual(
-      [s.first.of('Jayden').personId, s.first.of('Priya').personId].sort()
-    );
+    expect(cast.find((c) => c.name === 'Jayden')!.personId).toBe(s.first.of('Jayden').personId);
+    expect(cast.find((c) => c.name === 'Priya')!.personId).not.toBe(s.first.of('Priya').personId);
   });
 
   it('keeps a recast’s own assignments, and fills the rest by name', async () => {

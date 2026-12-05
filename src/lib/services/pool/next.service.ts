@@ -574,8 +574,9 @@ export async function startNextStory(
   // Off since the pick: no steer, and nothing said about it.
   const storyteller = await storytellerFor(userId);
   // A role whose name the reader already has, as the same person, is them.
-  // Never on their side of a story for two, whose roles are the premise's own
-  // people on both sides (and the other player).
+  // Pool stories only: never their side of a story for two, whose roles are
+  // the premise's own people on both sides (and the other player), and a
+  // ChatGPT story keeps its own, stricter match.
   const sameNameIsSame = await mergesPeopleFor(userId);
 
   const started = await db.transaction(async (tx) => {
@@ -625,7 +626,14 @@ export async function startNextStory(
       userId,
       template.id,
       recast?.content ?? template.content,
-      { reuse, episodic, reuseByName: sameNameIsSame && template.origin !== 'duet' }
+      {
+        reuse,
+        episodic,
+        // A ChatGPT story's people are real people, matched only on a sure
+        // match among those who matter (`matchByName`, above): an invented
+        // extra from a pool story who shares a name is never who it means.
+        reuseByName: sameNameIsSame && template.origin !== 'duet' && template.origin !== 'chatgpt',
+      }
     );
     if (recast) await markRecastUsed(tx, recast.id);
     // Their side of a story for two: say which storyline and character is whose.

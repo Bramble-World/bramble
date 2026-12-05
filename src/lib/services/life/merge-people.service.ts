@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { db } from '@/index';
 import { env } from '@/env';
 import {
@@ -234,7 +234,10 @@ function replaceIds(value: unknown, from: Set<string>, to: string): unknown {
  * deleted only once nothing references it, so the cascades never take
  * anything with it.
  */
-async function mergeGroup(userId: string, group: DuplicateGroup): Promise<MergeCounts> {
+async function mergeGroup(
+  userId: string,
+  group: DuplicateGroup
+): Promise<{ counts: MergeCounts; merged: DuplicateGroup }> {
   return db.transaction(async (tx) => {
     await tx
       .select({ id: persons.id })
@@ -348,7 +351,13 @@ async function mergeGroup(userId: string, group: DuplicateGroup): Promise<MergeC
           await tx
             .select({ text: column })
             .from(personStandingChanges)
-            .where(and(eq(personStandingChanges.personId, survivor.personId), isNotNull(column)))
+            .where(
+              and(
+                eq(personStandingChanges.personId, survivor.personId),
+                isNotNull(column),
+                sql`btrim(${column}) <> ''`
+              )
+            )
             .orderBy(desc(personStandingChanges.createdAt), desc(personStandingChanges.id))
             .limit(1)
         )[0]?.text ?? null;
@@ -495,7 +504,7 @@ async function mergeGroup(userId: string, group: DuplicateGroup): Promise<MergeC
       .where(
         and(
           eq(storylineSessions.userId, userId),
-          or(...dupeIds.map((id) => sql`${turnSurfaces.payload}::text like ${`%${id}%`}`))
+          sql`jsonb_path_exists(${turnSurfaces.payload}, '$.** ? (@ like_regex $ids)', jsonb_build_object('ids', ${idsPattern(dupeIds)}::text))`
         )
       );
     for (const surface of surfaces) {
@@ -535,8 +544,19 @@ async function mergeGroup(userId: string, group: DuplicateGroup): Promise<MergeC
     await tx.delete(persons).where(and(eq(persons.userId, userId), inArray(persons.id, dupeIds)));
 
     counts.steppedDown = (await capPlayerMainCast(tx, userId)).length;
-    return counts;
+    return { counts, merged: { survivorId: survivor.personId, duplicateIds: dupeIds.sort() } };
   });
+}
+
+/**
+ * A `like_regex` matching a JSON string that is exactly one of `ids`: how a
+ * payload names a person (a whole value, never part of a longer string), so
+ * what is found is what `replaceIds` replaces. Ids are uuids, checked here,
+ * so nothing in them is a regex character.
+ */
+function idsPattern(ids: string[]): string {
+  if (!ids.every((id) => /^[0-9a-f-]{36}$/i.test(id))) throw new Error('not a person id');
+  return `^(${ids.join('|')})$`;
 }
 
 /** `ids` as a Postgres `uuid[]`, each a bound parameter. */
@@ -554,10 +574,7 @@ export async function referencesTo(tx: Executor, userId: string, ids: string[]):
     ids.map((id) => sql`${id}::uuid`),
     sql`, `
   );
-  const like = sql.join(
-    ids.map((id) => sql`ts.payload::text like ${`%${id}%`}`),
-    sql` or `
-  );
+  const like = sql`jsonb_path_exists(ts.payload, '$.** ? (@ like_regex $ids)', jsonb_build_object('ids', ${idsPattern(ids)}::text))`;
   const result = await tx.execute<{ n: number }>(sql`
     select (
       (select count(*) from characters where person_id in (${list}))
@@ -631,15 +648,15 @@ export async function mergePlayerPeople(
   }
   for (const group of groups) {
     try {
-      const counts = await mergeGroup(userId, group);
-      result.merged += group.duplicateIds.length;
-      result.merges.push(group);
+      const { counts, merged } = await mergeGroup(userId, group);
+      result.merged += merged.duplicateIds.length;
+      result.merges.push(merged);
       console.log(
         JSON.stringify({
           event: 'people_merged',
           userId,
-          survivorId: group.survivorId,
-          duplicateIds: group.duplicateIds,
+          survivorId: merged.survivorId,
+          duplicateIds: merged.duplicateIds,
           ...counts,
         })
       );
@@ -681,6 +698,8 @@ export type MergeRun = {
   merged: number;
   conflicts: number;
   failed: number;
+  /** The last player looked at: pass it as `after` to carry on from there. */
+  lastUserId: string | null;
   merges: (DuplicateGroup & { userId: string })[];
   keptApart: { userId: string; personIds: string[]; reason: ConflictReason }[];
 };
@@ -688,17 +707,21 @@ export type MergeRun = {
 /**
  * The one-off backfill (`src/scripts/merge-duplicate-people.ts`): every
  * covered player with two people of the same name, in id order, up to
- * `limit` players, or just `userId`. Idempotent: once merged, a player has no
+ * `limit` players after `after` (players whose same-name people are kept
+ * apart stay candidates, so a run carries on past them with `after`), or
+ * just `userId`. Idempotent: once merged, a player has no
  * duplicates left to find.
  */
 export async function mergeDuplicatePeople({
   dryRun = false,
   limit,
   userId,
+  after,
 }: {
   dryRun?: boolean;
   limit?: number;
   userId?: string;
+  after?: string;
 }): Promise<MergeRun> {
   const covered = coveredPlayers();
   const run: MergeRun = {
@@ -708,6 +731,7 @@ export async function mergeDuplicatePeople({
     merged: 0,
     conflicts: 0,
     failed: 0,
+    lastUserId: null,
     merges: [],
     keptApart: [],
   };
@@ -720,7 +744,14 @@ export async function mergeDuplicatePeople({
     .selectDistinct({ userId: persons.userId })
     .from(persons)
     .innerJoin(users, eq(users.id, persons.userId))
-    .where(and(covered, eq(persons.isSelf, false), userId ? eq(persons.userId, userId) : undefined))
+    .where(
+      and(
+        covered,
+        eq(persons.isSelf, false),
+        userId ? eq(persons.userId, userId) : undefined,
+        after ? gt(persons.userId, after) : undefined
+      )
+    )
     .groupBy(persons.userId, sameName)
     .having(sql`count(*) > 1`)
     .orderBy(asc(persons.userId))
@@ -729,6 +760,7 @@ export async function mergeDuplicatePeople({
   for (const candidate of candidates) {
     const player = await mergePlayerPeople(candidate.userId, { dryRun });
     run.players += 1;
+    run.lastUserId = candidate.userId;
     run.groups += player.groups;
     run.duplicates += player.duplicates;
     run.merged += player.merged;

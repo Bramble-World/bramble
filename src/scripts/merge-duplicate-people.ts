@@ -13,8 +13,9 @@
  *   porter app run bramble -- node dist/scripts/merge-duplicate-people.js --limit 50
  *
  * `--dry-run` finds the duplicates and writes nothing. `--limit N` takes the
- * first N players with two people of the same name; `--user <id>` only that
- * player (an admin's, to try it first).
+ * first N players with two people of the same name, in id order; `--after <id>`
+ * starts after that player (the run prints `lastUserId` to carry on from);
+ * `--user <id>` only that player (an admin's, to try it first).
  *
  * Safe to run again: a merged player has no duplicates left, so a second run
  * finds nothing to do.
@@ -33,22 +34,31 @@ async function main() {
   const limitArg = valueOf('--limit');
   const limit = limitArg === undefined ? undefined : Number(limitArg);
   const userId = valueOf('--user');
+  const after = valueOf('--after');
   const values = new Set(
-    ['--limit', '--user'].map((f) => args.indexOf(f) + 1).filter((i) => i > 0)
+    ['--limit', '--user', '--after'].map((f) => args.indexOf(f) + 1).filter((i) => i > 0)
   );
   const known = args.every(
-    (arg, i) => arg === '--dry-run' || arg === '--limit' || arg === '--user' || values.has(i)
+    (arg, i) =>
+      arg === '--dry-run' ||
+      arg === '--limit' ||
+      arg === '--user' ||
+      arg === '--after' ||
+      values.has(i)
   );
   if (
     !known ||
     (args.includes('--limit') && (limit === undefined || !Number.isInteger(limit) || limit < 1)) ||
-    (args.includes('--user') && (!userId || !UUID.test(userId)))
+    (args.includes('--user') && (!userId || !UUID.test(userId))) ||
+    (args.includes('--after') && (!after || !UUID.test(after)))
   ) {
-    console.error('usage: merge-duplicate-people [--dry-run] [--limit N] [--user <id>]');
+    console.error(
+      'usage: merge-duplicate-people [--dry-run] [--limit N] [--after <id>] [--user <id>]'
+    );
     process.exit(2);
   }
 
-  const run = await mergeDuplicatePeople({ dryRun, limit, userId });
+  const run = await mergeDuplicatePeople({ dryRun, limit, userId, after });
   console.log(JSON.stringify({ event: 'merge_duplicate_people', dryRun, ...run }));
   process.exit(run.failed > 0 ? 1 : 0);
 }
