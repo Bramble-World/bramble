@@ -335,7 +335,7 @@ export async function generateTurn(
   const beatVars = tabBalance === undefined ? vars : { ...vars, tabBalanceCents: tabBalance };
   const fit = (written: NewTurnSurface[], ending: boolean) =>
     tabBalance === undefined
-      ? { surfaces: written, fitted: false }
+      ? { surfaces: written, fitted: false, dropped: [] }
       : fitToBalance(written, tabBalance, { ending });
   // Who a surface may come from. A crossing partner can text before this side
   // has met them, as the crossing's own texts; an email, and money in tab,
@@ -384,7 +384,7 @@ export async function generateTurn(
   // only come from someone the reader has already met.
   // Money the reader pays is written no bigger than their balance, and a
   // request never on an ending (`fitToBalance`).
-  const { surfaces, fitted } = fit(
+  const { surfaces, fitted, dropped } = fit(
     surfacesFromModel(withSenders(value, sender), castFor(value.surfaceKind)),
     value.isEnding
   );
@@ -516,6 +516,14 @@ export async function generateTurn(
               fitted,
               acts: acts.filter((a) => a !== null).length,
             },
+          });
+        }
+        // Money the balance (or an ending) left out entirely: still counted,
+        // so `fitted` measures running out.
+        for (const kind of dropped) {
+          await track(userId, {
+            name: 'tab_transaction_written',
+            properties: { kind, fitted: true, acts: 0 },
           });
         }
         // The onboarding funnel's own count, beside the general one: which of a

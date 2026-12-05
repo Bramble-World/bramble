@@ -179,9 +179,12 @@ describe('fitting a beat to the balance', () => {
   });
 
   it('leaves out anything the reader would pay at $0', () => {
-    const { surfaces, fitted } = fitToBalance([stored('request', 1800)], 0, { ending: false });
+    const { surfaces, fitted, dropped } = fitToBalance([stored('request', 1800)], 0, {
+      ending: false,
+    });
     expect(surfaces).toEqual([]);
     expect(fitted).toBe(true);
+    expect(dropped).toEqual(['request']);
   });
 
   it('never puts a request on an ending, which is never answered', () => {
@@ -231,6 +234,7 @@ describe('choices that act in tab', () => {
     expect(readAct({ type: 'bank_pay', surface: 0 }, [0], [surface('purchase', 650)])).toBeNull();
     expect(readAct(null, [0], [request])).toBeNull();
     expect(readAct('garbage', [0], [request])).toBeNull();
-    expect(tabActFits('bank_decline', request)).toBe(true);
+    expect(tabActFits(request)).toBe(true);
+    expect(tabActFits(surface('received', 2000))).toBe(false);
   });
 });

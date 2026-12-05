@@ -133,6 +133,11 @@ describe('a bank surface from the model', () => {
       'casino night',
       'vodka',
       'broke again',
+      '🍻 friday!!',
+      '🎰 lucky',
+      'drinks after',
+      'the raffle',
+      'overdue',
     ]) {
       expect(isEverydayMoney(bankNote)).toBe(false);
       expect(bankFromModel({ ...request, bankNote }, cast)).toBeNull();

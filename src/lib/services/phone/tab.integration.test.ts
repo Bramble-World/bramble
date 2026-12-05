@@ -588,6 +588,10 @@ describe('the balance', () => {
     const fourth = await writeBeat(story, NEW_APP);
     expect(fourth.surfaces).toEqual([]);
     expect(fourth.choices.map((c) => c.act)).toEqual([null, null, null]);
+    expect(tracked).toContainEqual({
+      name: 'tab_transaction_written',
+      properties: { kind: 'request', fitted: true, acts: 0 },
+    });
     await answer(story, fourth.id, fourth.choices[0].id, NEW_APP);
 
     // Money coming in still comes in.

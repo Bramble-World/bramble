@@ -161,24 +161,29 @@ const DEBITS: readonly BankKind[] = ['sent', 'purchase', 'request'];
  * pay) is written no bigger than the balance: smaller if it was bigger, and
  * not at all at $0. A request is never on an ending, which is never answered,
  * so it could never be paid or declined. `fitted` says whether anything was
- * written smaller or left out, for analytics.
+ * written smaller or left out, and `dropped` the kinds left out, for analytics.
  */
 export function fitToBalance(
   surfaces: readonly NewTurnSurface[],
   balanceCents: number,
   { ending }: { ending: boolean }
-): { surfaces: NewTurnSurface[]; fitted: boolean } {
+): { surfaces: NewTurnSurface[]; fitted: boolean; dropped: BankKind[] } {
   let balance = Math.max(0, balanceCents);
   let fitted = false;
+  const dropped: BankKind[] = [];
   const kept = surfaces.flatMap((surface): NewTurnSurface[] => {
     if (surface.type !== BANK_TYPE) return [surface];
     const parsed = bankPayloadSchema.safeParse(surface.payload);
     if (!parsed.success) return [surface];
     const payload = parsed.data;
-    if (ending && payload.kind === 'request') return [];
+    if (ending && payload.kind === 'request') {
+      dropped.push(payload.kind);
+      return [];
+    }
     if (!DEBITS.includes(payload.kind)) return [surface];
     if (balance <= 0) {
       fitted = true;
+      dropped.push(payload.kind);
       return [];
     }
     const amountCents = Math.min(payload.amountCents, balance);
@@ -188,5 +193,5 @@ export function fitToBalance(
     if (payload.kind !== 'request') balance -= amountCents;
     return [{ ...surface, payload: { ...payload, amountCents } }];
   });
-  return { surfaces: kept, fitted };
+  return { surfaces: kept, fitted, dropped };
 }

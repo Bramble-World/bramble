@@ -36,6 +36,6 @@ export function readAct(
   const index = indexOf[parsed.data.surface];
   if (index === null || index === undefined) return null;
   const type = parsed.data.type;
-  if (isTabActType(type) && tabActFits(type, surfaces[index])) return { type, surface: index };
+  if (isTabActType(type) && tabActFits(surfaces[index])) return { type, surface: index };
   return null;
 }

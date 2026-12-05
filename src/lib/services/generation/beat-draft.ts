@@ -139,7 +139,11 @@ export function beatDraft(
     }
   }
 
-  return { kind, headline, surfaces, narrative };
+  // Money that didn't survive its checks (someone unmet, a word that isn't
+  // everyday, the balance): once it's whole and there's nothing to show, the
+  // beat is a plain one, so a client shows it from its headline now.
+  const plain = kind === BANK_TYPE && surfaces.length === 0 && finished(partial, 'bankWhen');
+  return { kind: plain ? 'none' : kind, headline, surfaces, narrative };
 }
 
 /** A finished email or boarding pass, checked as the saved one is; nothing if it fails them. */

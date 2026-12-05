@@ -52,7 +52,7 @@ export function tabActsFor(
   });
 }
 
-/** Whether a tab act of this type can act on this surface, as it is shown. */
-export function tabActFits(type: TabActType, surface: ResolvedSurface | undefined): boolean {
+/** Whether a tab act (pay or decline: both act on a request) can act on this surface, as shown. */
+export function tabActFits(surface: ResolvedSurface | undefined): boolean {
   return surface?.type === BANK_TYPE && surface.kind === 'request';
 }

@@ -65,3 +65,18 @@ describe('a tab beat draft', () => {
     ).toEqual([]);
   });
 });
+
+describe('a tab beat whose money is dropped', () => {
+  it('turns plain once the surface is whole and empty, so it can be shown', () => {
+    const dropped = { ...request, bankCharacterId: 'c-x', bankWhen: null };
+    expect(beatDraft(dropped, cast).kind).toBe('bank_transaction');
+    expect(beatDraft({ ...dropped, narrative: 'You' }, cast).kind).toBe('none');
+    expect(
+      beatDraft(
+        { ...request, bankWhen: null, narrative: 'You' },
+        cast,
+        (s) => fitToBalance(s, 0, { ending: false }).surfaces
+      ).kind
+    ).toBe('none');
+  });
+});

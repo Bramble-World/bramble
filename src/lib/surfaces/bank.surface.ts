@@ -105,12 +105,33 @@ export type BankModelFields = {
  * is the server holding the line when the model doesn't. A surface naming any
  * of them is dropped, and the beat plays without it.
  */
-const NOT_EVERYDAY =
-  /\b(beers?|wine|vodka|tequila|whiske?y|rum|liquor|booze|cocktails?|shots|champagne|margaritas?|keg|bar tab|seltzers?|casino|bets?|betting|gambl\w*|poker|lotto|lottery|slots|blackjack|parlay|sportsbook|loans?|debts?|overdraft|overdrawn|broke|rent|bills?|collections|credit card|payday|interest|weed|vapes?|cigarettes?)\b/iu;
+const NOT_EVERYDAY = new RegExp(
+  '\\b(' +
+    [
+      // Drinking and drugs.
+      'beers?|wine|vodka|tequila|whiske?y|rum|liquor|booze|cocktails?|shots|champagne',
+      'margaritas?|mimosas?|sangria|sake|soju|ipas?|keg|bars?|pubs?|brewery|happy hour',
+      'drinks|seltzers?|white claw|hookah|weed|thc|edibles?|dispensary|vapes?|juul',
+      'nicotine|cigarettes?|cigs',
+      // Gambling.
+      'casino|bets?|betting|wager\\w*|gambl\\w*|poker|lotto|lottery|raffle|slots|blackjack',
+      'parlay|sportsbook|draftkings|fanduel',
+      // Debt and money stress.
+      // Not "owe": "☕ owed you one" is friends evening up, not debt.
+      'loans?|debts?|overdue|overdraft|overdrawn|broke|rent|bills?',
+      'collections|credit card|payday|interest|tuition|afford',
+    ].join('|') +
+    ')\\b',
+  'iu'
+);
+
+/** Emoji for drinking and gambling: a note is "one emoji and a few words". */
+const NOT_EVERYDAY_EMOJI =
+  /[\u{1F37A}\u{1F37B}\u{1F377}\u{1F378}\u{1F379}\u{1F942}\u{1F37E}\u{1F376}\u{1F943}\u{1F3B0}\u{1F3B2}\u{1F0CF}\u{1F6AC}]/u;
 
 /** Whether a line of a bank surface is everyday money, safe for anyone 16+. */
 export function isEverydayMoney(text: string): boolean {
-  return !NOT_EVERYDAY.test(text);
+  return !NOT_EVERYDAY.test(text) && !NOT_EVERYDAY_EMOJI.test(text);
 }
 
 /**

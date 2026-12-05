@@ -38,7 +38,10 @@ import type { PublicUser } from '../users/users.types';
  * - A guest, or a player `PHONE_APPS` doesn't cover, has no tab.
  */
 
-/** The bank beats a read takes, newest first. Far above anyone's real count. */
+/**
+ * The bank beats a read takes: the oldest, as the balance is folded from the
+ * start. Far above anyone's real count.
+ */
 const MAX_BEATS = 5000;
 /** The newest transactions the activity returns. */
 export const MAX_TAB_ACTIVITY = 200;
@@ -124,7 +127,9 @@ async function tabBeats(userId: string): Promise<TabBeat[]> {
   }
 
   return rows.flatMap((row) => {
-    // A row this build can't read, or whose person is gone, is skipped.
+    // A row this build can't read, or whose person is gone, is skipped, money
+    // and all. A person is deleted only with every story they're in
+    // (`chatgpt.service.ts`), so in practice this is the story going.
     const [surface] = resolveSurfaces([row], people);
     if (surface?.type !== BANK_TYPE) return [];
     return [
