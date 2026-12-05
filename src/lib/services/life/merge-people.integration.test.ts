@@ -487,6 +487,84 @@ describe('merging a player’s duplicate people', () => {
     expect(skipped).not.toMatch(/Maya|sister|coworker/);
   });
 
+  it('merges Ivo, your partner in one story and your ex in the next: he is your ex now, with both histories', async () => {
+    const userId = await makePlayer('partner-ex');
+    const asPartner: StoryTemplate = {
+      ...SOFT_LAUNCH,
+      cast: [
+        { ...SOFT_LAUNCH.cast[0], name: 'Ivo', relationshipType: 'your partner' },
+        SOFT_LAUNCH.cast[1],
+      ],
+    };
+    const asEx: StoryTemplate = {
+      ...SOFT_LAUNCH,
+      cast: [
+        { ...SOFT_LAUNCH.cast[0], name: 'Ivo', relationshipType: 'your ex' },
+        SOFT_LAUNCH.cast[1],
+      ],
+    };
+    const first = await copied(userId, await template(asPartner), asPartner, day(3));
+    const second = await copied(userId, await template(asEx), asEx, day(4));
+    await db
+      .update(storylineSessions)
+      .set({ lastActiveAt: day(3) })
+      .where(eq(storylineSessions.id, first.sessionId));
+    await db
+      .update(storylineSessions)
+      .set({ lastActiveAt: day(6) })
+      .where(eq(storylineSessions.id, second.sessionId));
+    const partner = first.of('Ivo').personId;
+    const ex = second.of('Ivo').personId;
+    // The partner has the more recent standing change, so he survives, and
+    // still takes the ex's relationship: it's from the more recently played story.
+    await standing(userId, partner, first.storylineId, {
+      closeness: 70,
+      memory: 'you said it first',
+      at: day(7),
+    });
+    await standing(userId, ex, second.storylineId, { closeness: 25, at: day(5) });
+    await fact(userId, partner, 'you said it first', day(3));
+    await fact(userId, ex, 'you kept his hoodie', day(5));
+
+    const result = await mergePlayerPeople(userId);
+    expect(result.conflicts).toEqual([]);
+    expect(result.merges).toEqual(
+      expect.arrayContaining([{ survivorId: partner, duplicateIds: [ex] }])
+    );
+
+    const people = await peopleOf(userId);
+    expect(people.filter((x) => x.name === 'Ivo').map((x) => x.id)).toEqual([partner]);
+    expect(await relationshipToSelf(userId, partner)).toEqual([{ type: 'your ex' }]);
+    // Both histories, on him.
+    const changes = await db
+      .select({ storylineId: personStandingChanges.storylineId })
+      .from(personStandingChanges)
+      .where(eq(personStandingChanges.personId, partner));
+    expect(changes.map((c) => c.storylineId).sort()).toEqual(
+      [first.storylineId, second.storylineId].sort()
+    );
+    const facts = await db
+      .select({ content: personFacts.content })
+      .from(personFacts)
+      .where(eq(personFacts.personId, partner));
+    expect(facts.map((f) => f.content).sort()).toEqual([
+      'you kept his hoodie',
+      'you said it first',
+    ]);
+    // He is the character in both stories.
+    const cast = await db
+      .select({ personId: characters.personId })
+      .from(characters)
+      .where(
+        and(
+          inArray(characters.storylineId, [first.storylineId, second.storylineId]),
+          inArray(characters.personId, [partner, ex])
+        )
+      );
+    expect(cast.map((c) => c.personId)).toEqual([partner, partner]);
+    expect(await referencesTo(db, userId, [ex])).toBe(0);
+  });
+
   it('never touches another player', async () => {
     const p = await twoOfEach('mine');
     const other = await twoOfEach('theirs');
@@ -877,10 +955,10 @@ describe('new stories', () => {
     expect((await mergePlayerPeople(s.userId, { dryRun: true })).groups).toBe(0);
   });
 
-  it('gives someone new a role whose relationship differs', async () => {
+  it('gives someone new a role whose relationship can’t be the same person', async () => {
     const other: StoryTemplate = {
       ...SOFT_LAUNCH,
-      cast: [{ ...SOFT_LAUNCH.cast[0], relationshipType: 'your coworker' }, SOFT_LAUNCH.cast[1]],
+      cast: [{ ...SOFT_LAUNCH.cast[0], relationshipType: 'your brother' }, SOFT_LAUNCH.cast[1]],
     };
     const s = await readyForNext('differs', other);
     const { sessionId } = await startNextStory(s.userId, s.first.sessionId, { how: 'begin_now' });
@@ -968,6 +1046,21 @@ describe('new stories', () => {
       .where(eq(storylineSessions.id, first.sessionId));
     await startNextStory(userId, first.sessionId, { how: 'begin_now' });
     expect(await peopleOf(userId)).toHaveLength(4);
+  });
+
+  it('gives last story’s ex the role of this story’s partner, and he is your partner now', async () => {
+    const back: StoryTemplate = {
+      ...SOFT_LAUNCH,
+      cast: [{ ...SOFT_LAUNCH.cast[0], relationshipType: 'your boyfriend' }, SOFT_LAUNCH.cast[1]],
+    };
+    const s = await readyForNext('ex-to-partner', back);
+    const jayden = s.first.of('Jayden').personId;
+    const { sessionId } = await startNextStory(s.userId, s.first.sessionId, { how: 'begin_now' });
+    expect((await castOf(s.userId, sessionId)).find((c) => c.name === 'Jayden')!.personId).toBe(
+      jayden
+    );
+    expect(await relationshipToSelf(s.userId, jayden)).toEqual([{ type: 'your boyfriend' }]);
+    expect(await peopleOf(s.userId)).toHaveLength(2);
   });
 
   it('gives an unknown relationship the role’s, when reused', async () => {

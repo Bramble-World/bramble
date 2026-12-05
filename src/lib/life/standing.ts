@@ -136,7 +136,8 @@ function clauseKind(clause: string): string | null {
   const last = words[words.length - 1];
   const lastTwo = words.slice(-2).join('_');
   if (lastTwo === 'best_friend' || lastTwo === 'old_friend') return lastTwo;
-  const kind = HEAD_NOUNS[last];
+  // Own keys only: "constructor" is no kind of relationship.
+  const kind = Object.hasOwn(HEAD_NOUNS, last) ? HEAD_NOUNS[last] : undefined;
   if (!kind) return null;
   if (kind === 'partner' && last === 'partner' && NOT_ROMANTIC.has(words[words.length - 2] ?? '')) {
     return null;
