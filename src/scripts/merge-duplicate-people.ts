@@ -1,0 +1,61 @@
+/**
+ * Merges players' duplicate people: the same person minted once per story
+ * before recasting reused people across stories (two Ivos, each with their own
+ * standing, memory and facts, both holding a main-cast place). For the players
+ * `MERGE_PEOPLE` and `LIFE_STATE` cover. The rules are in
+ * `src/lib/life/duplicates.ts`, the merge in
+ * `src/lib/services/life/merge-people.service.ts`.
+ *
+ * Prints counts and ids only: never a name or anything from anyone's story.
+ *
+ *   porter app run bramble -- node dist/scripts/merge-duplicate-people.js --user <id> --dry-run
+ *   porter app run bramble -- node dist/scripts/merge-duplicate-people.js --user <id>
+ *   porter app run bramble -- node dist/scripts/merge-duplicate-people.js --limit 50
+ *
+ * `--dry-run` finds the duplicates and writes nothing. `--limit N` takes the
+ * first N players with two people of the same name; `--user <id>` only that
+ * player (an admin's, to try it first).
+ *
+ * Safe to run again: a merged player has no duplicates left, so a second run
+ * finds nothing to do.
+ */
+import { mergeDuplicatePeople } from '@/lib/services/life/merge-people.service';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function main() {
+  const args = process.argv.slice(2);
+  const dryRun = args.includes('--dry-run');
+  const valueOf = (flag: string) => {
+    const at = args.indexOf(flag);
+    return at >= 0 ? args[at + 1] : undefined;
+  };
+  const limitArg = valueOf('--limit');
+  const limit = limitArg === undefined ? undefined : Number(limitArg);
+  const userId = valueOf('--user');
+  const values = new Set(
+    ['--limit', '--user'].map((f) => args.indexOf(f) + 1).filter((i) => i > 0)
+  );
+  const known = args.every(
+    (arg, i) => arg === '--dry-run' || arg === '--limit' || arg === '--user' || values.has(i)
+  );
+  if (
+    !known ||
+    (args.includes('--limit') && (limit === undefined || !Number.isInteger(limit) || limit < 1)) ||
+    (args.includes('--user') && (!userId || !UUID.test(userId)))
+  ) {
+    console.error('usage: merge-duplicate-people [--dry-run] [--limit N] [--user <id>]');
+    process.exit(2);
+  }
+
+  const run = await mergeDuplicatePeople({ dryRun, limit, userId });
+  console.log(JSON.stringify({ event: 'merge_duplicate_people', dryRun, ...run }));
+  process.exit(run.failed > 0 ? 1 : 0);
+}
+
+main().catch((error) => {
+  console.error(
+    JSON.stringify({ event: 'merge_duplicate_people_failed', as: error?.code ?? 'unknown' })
+  );
+  process.exit(1);
+});

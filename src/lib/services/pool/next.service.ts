@@ -23,8 +23,10 @@ import { linkDuetSide, partnerNameFor } from '../duets/duets.service';
 import * as userReader from '../users/users.reader';
 import { startsEpisodic } from '../generation/episodes';
 import { fitScore, matchByName, RECAST_WAIT_MS } from '@/lib/life/recast';
+import { findReusable, relationshipKey } from '@/lib/life/duplicates';
 import { chooseTeaser, reasonCode, type PickReason, type StoryPick } from '@/lib/life/storyteller';
 import { storytellerFor, storytellerPick } from '../life/storyteller.service';
+import { mergesPeopleFor, reusablePeople } from '../life/merge-people.service';
 import {
   anotherReadyRecast,
   castPeople,
@@ -571,6 +573,10 @@ export async function startNextStory(
   ]);
   // Off since the pick: no steer, and nothing said about it.
   const storyteller = await storytellerFor(userId);
+  // A role whose name the reader already has, as the same person, is them.
+  // Never on their side of a story for two, whose roles are the premise's own
+  // people on both sides (and the other player).
+  const sameNameIsSame = await mergesPeopleFor(userId);
 
   const started = await db.transaction(async (tx) => {
     // Locks the ended session, so two requests cannot both find no next session.
@@ -619,7 +625,7 @@ export async function startNextStory(
       userId,
       template.id,
       recast?.content ?? template.content,
-      { reuse, episodic }
+      { reuse, episodic, reuseByName: sameNameIsSame && template.origin !== 'duet' }
     );
     if (recast) await markRecastUsed(tx, recast.id);
     // Their side of a story for two: say which storyline and character is whose.
@@ -677,7 +683,11 @@ async function copyTemplate(
   userId: string,
   templateId: string,
   template: StoryTemplate,
-  { reuse, episodic = false }: { reuse?: (string | null)[]; episodic?: boolean } = {}
+  {
+    reuse,
+    episodic = false,
+    reuseByName = false,
+  }: { reuse?: (string | null)[]; episodic?: boolean; reuseByName?: boolean } = {}
 ): Promise<{ sessionId: string; storylineId: string; castCharacterIds: string[] }> {
   const self =
     (
@@ -736,21 +746,38 @@ async function copyTemplate(
       : []
   );
   const used = new Set<string>();
+  // Anyone else of the same name who is surely the same person (a pool
+  // story's Nessa, their best friend, when they already have Nessa, their
+  // best friend) is them too, rather than a second Nessa
+  // (`merge-people.service.ts`). Never someone a recast or a match already
+  // gave a role in this story.
+  const reserved = new Set([...reusable].filter((id) => reuse?.includes(id)));
+  const byName = reuseByName ? await reusablePeople(tx, userId) : [];
 
   for (const [i, member] of template.cast.entries()) {
     const known = reuse?.[i];
+    const sameName =
+      known && reusable.has(known) && !used.has(known)
+        ? null
+        : findReusable(
+            member,
+            byName.filter((p) => !used.has(p.personId) && !reserved.has(p.personId))
+          );
     const person =
       known && reusable.has(known) && !used.has(known)
         ? { id: known }
-        : (
-            await tx
-              .insert(persons)
-              .values({ userId, name: member.name, pronouns: member.pronouns })
-              .returning({ id: persons.id })
-          )[0];
+        : sameName
+          ? { id: sameName }
+          : (
+              await tx
+                .insert(persons)
+                .values({ userId, name: member.name, pronouns: member.pronouns })
+                .returning({ id: persons.id })
+            )[0];
     used.add(person.id);
 
-    // A known person keeps what they already are to the reader.
+    // A known person keeps what they already are to the reader; one found by
+    // name gains it if theirs said nothing.
     const [pa, pb] = [self.id, person.id].sort();
     await tx
       .insert(personRelationships)
@@ -761,6 +788,18 @@ async function copyTemplate(
         relationshipType: member.relationshipType,
       })
       .onConflictDoNothing();
+    if (sameName && relationshipKey(member.relationshipType) !== null) {
+      const [held] = await tx
+        .select({ id: personRelationships.id, type: personRelationships.relationshipType })
+        .from(personRelationships)
+        .where(and(eq(personRelationships.personAId, pa), eq(personRelationships.personBId, pb)));
+      if (held && relationshipKey(held.type) === null) {
+        await tx
+          .update(personRelationships)
+          .set({ relationshipType: member.relationshipType, updatedAt: sql`now()` })
+          .where(eq(personRelationships.id, held.id));
+      }
+    }
 
     const [character] = await tx
       .insert(characters)

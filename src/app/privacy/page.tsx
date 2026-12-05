@@ -29,7 +29,7 @@ export const metadata: Metadata = {
 
 export default function Privacy() {
   return (
-    <LegalPage title="Privacy Policy" effective="December 4, 2026">
+    <LegalPage title="Privacy Policy" effective="December 5, 2026">
       <p>
         Bramble turns conversations you choose, or on iPhone the people you name, into interactive
         stories you can play. That means handling some of the most personal data there is, so this
@@ -69,7 +69,10 @@ export default function Privacy() {
           each person you have met in your stories feels to you, what they will remember and which
           of them matter most in your stories, never anyone you haven&rsquo;t met yet. What they
           know about you is never shown, and none of it is shared with anyone else, including the
-          other player in a story for two. Deleting your account deletes it.
+          other player in a story for two. Someone with the same name and the same relationship to
+          you in two of your stories is treated as one person: what we keep about them is joined,
+          and your later stories give them back their part rather than a new person of the same
+          name. Deleting your account deletes it.
         </li>
         <li>
           We also keep how your own character is doing across your stories (their mood and how well
@@ -230,7 +233,8 @@ export default function Privacy() {
         the story is written, or as soon as we decide we can&rsquo;t write one from it; after that,
         the story is the only copy. We also note when your account first connected. You can delete a
         story in ChatGPT (&ldquo;delete my bramble story&rdquo;), which removes it and the people it
-        added from your account, except anyone who has since appeared in another of your stories:
+        added from your account, except anyone who is also in another of your stories (including
+        someone there with the same name and relationship to you, whom we treat as the same person):
         they stay, with how they feel about you and what they know, until you delete those stories
         or your account. Any rewritten story waiting for you with them in it is deleted. You can
         also disconnect Bramble in ChatGPT&rsquo;s settings; a story made from a link is deleted

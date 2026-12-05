@@ -1,0 +1,741 @@
+import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { db } from '@/index';
+import { env } from '@/env';
+import {
+  characters,
+  motifParticipants,
+  personFacts,
+  personRelationships,
+  personStandingChanges,
+  personStandings,
+  persons,
+  storylineSessions,
+  storylines,
+  storyRecasts,
+  storyTurns,
+  turnSurfaces,
+  users,
+} from '@/db/schema/tables';
+import {
+  conflictBetween,
+  findDuplicates,
+  mergedFacts,
+  mergedRelationshipType,
+  mergedTier,
+  normalizeName,
+  pickSurvivor,
+  type ConflictReason,
+  type DuplicateGroup,
+  type PersonRecord,
+} from '@/lib/life/duplicates';
+import { failureCode } from '@/lib/life/shown';
+import type { Executor } from '../executor';
+import * as userReader from '../users/users.reader';
+import { capPlayerMainCast } from './cast.service';
+import { recordsLifeState, type LifeStateRollout } from './life.service';
+
+/**
+ * Merging a player's duplicate people: the same person minted twice, once per
+ * story, before recasting reused people across stories ("Ivo, Ivo, Nessa,
+ * Nessa", each pair with its own standing, line, memory and facts, and both
+ * holding main-cast places). The rules for who is one person are in
+ * `src/lib/life/duplicates.ts`; this reads a player's people, merges each
+ * group into its survivor in one transaction, and gives new stories the
+ * player's own person rather than a new one (`reusablePeople`).
+ *
+ * Only ever within one player: every read and write is scoped to their
+ * `user_id`, so in a story for two neither side's people are ever merged with
+ * the other's. People in a story for two are left out altogether: the other
+ * player's character is renamed when they leave (`forgetDuetPartner`), and a
+ * person from before the story keeps that side's beats from crossing
+ * (`queueCrossings`), so folding anyone in or out of one would change what the
+ * other side is told.
+ *
+ * Logged as `people_merged` and `people_merge_skipped`, ids and counts only:
+ * never a name or anything from anyone's story.
+ */
+
+/** Whether this player's same-name people are one person: `MERGE_PEOPLE` covers them, and so does `LIFE_STATE`. */
+export async function mergesPeopleFor(
+  userId: string,
+  rollout: LifeStateRollout = env.MERGE_PEOPLE,
+  lifeState: LifeStateRollout = env.LIFE_STATE
+): Promise<boolean> {
+  if (rollout === 'off') return false;
+  if (!(await recordsLifeState(userId, lifeState))) return false;
+  return rollout === 'on' || userReader.isAdmin(userId);
+}
+
+/** The players both switches cover, as a condition on `users`; null when they cover nobody. */
+function coveredPlayers(
+  rollout: LifeStateRollout = env.MERGE_PEOPLE,
+  lifeState: LifeStateRollout = env.LIFE_STATE
+): SQL | null {
+  if (rollout === 'off' || lifeState === 'off') return null;
+  const live = isNull(users.deletedAt);
+  return rollout === 'on' && lifeState === 'on'
+    ? live
+    : (and(live, eq(users.role, 'admin')) as SQL);
+}
+
+// ---------------------------------------------------------------------------
+// Reading a player's people
+
+/** A player's people as the duplicate rules see them, with what the merge carries over. */
+type PersonRow = PersonRecord & {
+  castTier: (typeof persons.$inferSelect)['castTier'];
+  castTierAt: Date | null;
+  voiceProfile: (typeof persons.$inferSelect)['voiceProfile'];
+};
+
+/**
+ * Every non-self person of the player's who may be merged or reused: anyone
+ * cast in a story for two is left out (see above). `ids` narrows it.
+ */
+async function peopleOf(tx: Executor, userId: string, ids?: string[]): Promise<PersonRow[]> {
+  const rows = await tx
+    .select({
+      personId: persons.id,
+      name: persons.name,
+      pronouns: persons.pronouns,
+      sourceContactRef: persons.sourceContactRef,
+      createdAt: persons.createdAt,
+      castTier: persons.castTier,
+      castTierAt: persons.castTierAt,
+      voiceProfile: persons.voiceProfile,
+    })
+    .from(persons)
+    .where(
+      and(
+        eq(persons.userId, userId),
+        eq(persons.isSelf, false),
+        ids ? inArray(persons.id, ids) : undefined
+      )
+    )
+    .orderBy(asc(persons.id));
+  if (!rows.length) return [];
+  const personIds = rows.map((r) => r.personId);
+
+  const [self] = await tx
+    .select({ id: persons.id })
+    .from(persons)
+    .where(and(eq(persons.userId, userId), eq(persons.isSelf, true)));
+  const relations = self
+    ? await tx
+        .select({
+          a: personRelationships.personAId,
+          b: personRelationships.personBId,
+          type: personRelationships.relationshipType,
+        })
+        .from(personRelationships)
+        .where(
+          and(
+            eq(personRelationships.userId, userId),
+            or(
+              eq(personRelationships.personAId, self.id),
+              eq(personRelationships.personBId, self.id)
+            )
+          )
+        )
+    : [];
+  const cast = await tx
+    .select({
+      personId: characters.personId,
+      storylineId: characters.storylineId,
+      duetId: storylines.duetId,
+    })
+    .from(characters)
+    .innerJoin(storylines, eq(storylines.id, characters.storylineId))
+    .where(inArray(characters.personId, personIds));
+  const changes = await tx
+    .select({
+      personId: personStandingChanges.personId,
+      at: sql<Date>`max(${personStandingChanges.createdAt})`.mapWith(
+        (v: string | Date) => new Date(v)
+      ),
+    })
+    .from(personStandingChanges)
+    .where(
+      and(
+        eq(personStandingChanges.userId, userId),
+        inArray(personStandingChanges.personId, personIds)
+      )
+    )
+    .groupBy(personStandingChanges.personId);
+
+  const toSelf = new Map<string, string | null>();
+  for (const r of relations) toSelf.set(r.a === self?.id ? r.b : r.a, r.type);
+  const inDuet = new Set(cast.filter((c) => c.duetId !== null).map((c) => c.personId));
+  const lastChange = new Map(changes.map((c) => [c.personId, c.at]));
+
+  return rows
+    .filter((row) => !inDuet.has(row.personId))
+    .map((row) => ({
+      ...row,
+      relationshipType: toSelf.get(row.personId) ?? null,
+      storylineIds: cast.filter((c) => c.personId === row.personId).map((c) => c.storylineId),
+      lastChangeAt: lastChange.get(row.personId) ?? null,
+    }));
+}
+
+/**
+ * Who a new story's roles may be given (`findReusable`): every non-self person
+ * of the player's outside a story for two. For `copyTemplate`.
+ */
+export async function reusablePeople(tx: Executor, userId: string): Promise<PersonRecord[]> {
+  return peopleOf(tx, userId);
+}
+
+// ---------------------------------------------------------------------------
+// Merging one group
+
+/** What one merge moved, by kind: counts only. */
+export type MergeCounts = {
+  characters: number;
+  changes: number;
+  facts: number;
+  factsRemoved: number;
+  standings: number;
+  relationships: number;
+  motifs: number;
+  sessions: number;
+  recasts: number;
+  surfaces: number;
+  steppedDown: number;
+};
+
+/** Why a group found earlier wasn't merged when its turn came. */
+class GroupChanged extends Error {
+  readonly code = 'group_changed';
+}
+
+/** Every string in `value` that is one of `from`, as `to`; the rest as it was. */
+function replaceIds(value: unknown, from: Set<string>, to: string): unknown {
+  if (typeof value === 'string') return from.has(value) ? to : value;
+  if (Array.isArray(value)) return value.map((item) => replaceIds(item, from, to));
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, replaceIds(item, from, to)])
+    );
+  }
+  return value;
+}
+
+/**
+ * Merges one group of the player's people into its survivor, in one
+ * transaction: every row that points at a duplicate points at the survivor,
+ * then the duplicates are deleted, then the main cast is cut back to its cap.
+ *
+ * The player's persons are locked first (`FOR UPDATE`, in id order, as the
+ * cast judgment locks them), so nothing can be written against a duplicate
+ * meanwhile: a write that references one waits for the merge, then finds it
+ * gone and fails as any write about a deleted person does. The group is read
+ * again under the lock and merged only if it still holds; a duplicate is
+ * deleted only once nothing references it, so the cascades never take
+ * anything with it.
+ */
+async function mergeGroup(userId: string, group: DuplicateGroup): Promise<MergeCounts> {
+  return db.transaction(async (tx) => {
+    await tx
+      .select({ id: persons.id })
+      .from(persons)
+      .where(eq(persons.userId, userId))
+      .orderBy(asc(persons.id))
+      .for('update');
+
+    const ids = [group.survivorId, ...group.duplicateIds];
+    const members = await peopleOf(tx, userId, ids);
+    if (members.length !== ids.length) throw new GroupChanged();
+    const name = normalizeName(members[0].name);
+    for (let i = 0; i < members.length; i++) {
+      if (normalizeName(members[i].name) !== name) throw new GroupChanged();
+      for (let j = i + 1; j < members.length; j++) {
+        if (conflictBetween(members[i], members[j])) throw new GroupChanged();
+      }
+    }
+    const survivor = pickSurvivor(members);
+    const dupes = members.filter((m) => m.personId !== survivor.personId);
+    const dupeIds = dupes.map((m) => m.personId);
+    const dupeSet = new Set(dupeIds);
+    const others = [survivor, ...dupes];
+
+    const counts: MergeCounts = {
+      characters: 0,
+      changes: 0,
+      facts: 0,
+      factsRemoved: 0,
+      standings: 0,
+      relationships: 0,
+      motifs: 0,
+      sessions: 0,
+      recasts: 0,
+      surfaces: 0,
+      steppedDown: 0,
+    };
+
+    // Characters: the same person in each of their stories. No two of the
+    // group share a story (`conflictBetween`), so the one-per-story index holds.
+    counts.characters = (
+      await tx
+        .update(characters)
+        .set({ personId: survivor.personId })
+        .where(inArray(characters.personId, dupeIds))
+        .returning({ id: characters.id })
+    ).length;
+
+    // Both histories, on the survivor.
+    counts.changes = (
+      await tx
+        .update(personStandingChanges)
+        .set({ personId: survivor.personId })
+        .where(
+          and(
+            eq(personStandingChanges.userId, userId),
+            inArray(personStandingChanges.personId, dupeIds)
+          )
+        )
+        .returning({ id: personStandingChanges.id })
+    ).length;
+
+    // Facts: every one, tidied, each kept once, the newest few.
+    counts.facts = (
+      await tx
+        .update(personFacts)
+        .set({ personId: survivor.personId })
+        .where(and(eq(personFacts.userId, userId), inArray(personFacts.personId, dupeIds)))
+        .returning({ id: personFacts.id })
+    ).length;
+    const facts = await tx
+      .select({
+        id: personFacts.id,
+        content: personFacts.content,
+        createdAt: personFacts.createdAt,
+      })
+      .from(personFacts)
+      .where(eq(personFacts.personId, survivor.personId));
+    const { rewrite, remove } = mergedFacts(facts);
+    for (const fact of rewrite) {
+      await tx
+        .update(personFacts)
+        .set({ content: fact.content, updatedAt: sql`now()` })
+        .where(eq(personFacts.id, fact.id));
+    }
+    if (remove.length) await tx.delete(personFacts).where(inArray(personFacts.id, remove));
+    counts.factsRemoved = remove.length;
+
+    // Standing: the survivor's, the most recent. Only if the survivor has none
+    // does the group's newest take its place. Its line and memory are then the
+    // newest anyone in the group was given.
+    const standings = await tx
+      .select({
+        id: personStandings.id,
+        personId: personStandings.personId,
+        line: personStandings.line,
+        memory: personStandings.memory,
+        updatedAt: personStandings.updatedAt,
+      })
+      .from(personStandings)
+      .where(and(eq(personStandings.userId, userId), inArray(personStandings.personId, ids)))
+      .orderBy(desc(personStandings.updatedAt), asc(personStandings.id));
+    const keep = standings.find((s) => s.personId === survivor.personId) ?? standings[0];
+    if (keep) {
+      const dropped = standings.filter((s) => s.id !== keep.id).map((s) => s.id);
+      if (dropped.length)
+        await tx.delete(personStandings).where(inArray(personStandings.id, dropped));
+      counts.standings = dropped.length + (keep.personId === survivor.personId ? 0 : 1);
+      const newest = async (column: typeof personStandingChanges.line) =>
+        (
+          await tx
+            .select({ text: column })
+            .from(personStandingChanges)
+            .where(and(eq(personStandingChanges.personId, survivor.personId), isNotNull(column)))
+            .orderBy(desc(personStandingChanges.createdAt), desc(personStandingChanges.id))
+            .limit(1)
+        )[0]?.text ?? null;
+      const line =
+        (await newest(personStandingChanges.line)) ?? standings.find((s) => s.line)?.line ?? null;
+      const memory =
+        (await newest(personStandingChanges.memory)) ??
+        standings.find((s) => s.memory)?.memory ??
+        null;
+      await tx
+        .update(personStandings)
+        .set({
+          personId: survivor.personId,
+          line: line ?? keep.line,
+          memory: memory ?? keep.memory,
+          updatedAt: sql`now()`,
+        })
+        .where(eq(personStandings.id, keep.id));
+    }
+
+    // Motifs: insert-then-delete, so one shared by two of them is kept once.
+    const motifRows = await tx
+      .select({ motifId: motifParticipants.motifId })
+      .from(motifParticipants)
+      .where(inArray(motifParticipants.personId, dupeIds));
+    if (motifRows.length) {
+      await tx
+        .insert(motifParticipants)
+        .values(motifRows.map((row) => ({ motifId: row.motifId, personId: survivor.personId })))
+        .onConflictDoNothing();
+      await tx.delete(motifParticipants).where(inArray(motifParticipants.personId, dupeIds));
+      counts.motifs = motifRows.length;
+    }
+
+    // Relationships: each re-sorted (the CHECK a < b) and kept once per pair.
+    // With the player, the survivor keeps what they are, unless it says
+    // nothing and a duplicate's does; between the group itself, none.
+    const relations = await tx
+      .select({
+        id: personRelationships.id,
+        a: personRelationships.personAId,
+        b: personRelationships.personBId,
+        type: personRelationships.relationshipType,
+      })
+      .from(personRelationships)
+      .where(
+        and(
+          eq(personRelationships.userId, userId),
+          or(
+            inArray(personRelationships.personAId, dupeIds),
+            inArray(personRelationships.personBId, dupeIds)
+          )
+        )
+      )
+      .orderBy(asc(personRelationships.id));
+    for (const relation of relations) {
+      counts.relationships += 1;
+      const other = dupeSet.has(relation.a) ? relation.b : relation.a;
+      if (other === survivor.personId || dupeSet.has(other)) {
+        await tx.delete(personRelationships).where(eq(personRelationships.id, relation.id));
+        continue;
+      }
+      const [a, b] = [survivor.personId, other].sort();
+      const [existing] = await tx
+        .select({ id: personRelationships.id, type: personRelationships.relationshipType })
+        .from(personRelationships)
+        .where(and(eq(personRelationships.personAId, a), eq(personRelationships.personBId, b)));
+      if (existing) {
+        const type = mergedRelationshipType([existing.type, relation.type]);
+        if (type !== existing.type) {
+          await tx
+            .update(personRelationships)
+            .set({ relationshipType: type, updatedAt: sql`now()` })
+            .where(eq(personRelationships.id, existing.id));
+        }
+        await tx.delete(personRelationships).where(eq(personRelationships.id, relation.id));
+      } else {
+        await tx
+          .update(personRelationships)
+          .set({ personAId: a, personBId: b, updatedAt: sql`now()` })
+          .where(eq(personRelationships.id, relation.id));
+      }
+    }
+
+    // The storyteller's picks: who the next story is for, and who it avoids.
+    counts.sessions += (
+      await tx
+        .update(storylineSessions)
+        .set({ nextFocusPersonId: survivor.personId })
+        .where(
+          and(
+            eq(storylineSessions.userId, userId),
+            inArray(storylineSessions.nextFocusPersonId, dupeIds)
+          )
+        )
+        .returning({ id: storylineSessions.id })
+    ).length;
+    const avoiding = await tx
+      .select({ id: storylineSessions.id, avoid: storylineSessions.nextAvoidPersonIds })
+      .from(storylineSessions)
+      .where(
+        and(
+          eq(storylineSessions.userId, userId),
+          sql`${storylineSessions.nextAvoidPersonIds} && ${uuidArray(dupeIds)}`
+        )
+      );
+    for (const row of avoiding) {
+      const avoid = [
+        ...new Set((row.avoid ?? []).map((id) => (dupeSet.has(id) ? survivor.personId : id))),
+      ];
+      await tx
+        .update(storylineSessions)
+        .set({ nextAvoidPersonIds: avoid })
+        .where(eq(storylineSessions.id, row.id));
+      counts.sessions += 1;
+    }
+
+    // Recasts: who took each role.
+    const recasts = await tx
+      .select({ id: storyRecasts.id, assignments: storyRecasts.assignments })
+      .from(storyRecasts)
+      .where(and(eq(storyRecasts.userId, userId), isNotNull(storyRecasts.assignments)));
+    for (const recast of recasts) {
+      if (!(recast.assignments ?? []).some((id) => id !== null && dupeSet.has(id))) continue;
+      await tx
+        .update(storyRecasts)
+        .set({
+          assignments: (recast.assignments ?? []).map((id) =>
+            id !== null && dupeSet.has(id) ? survivor.personId : id
+          ),
+          updatedAt: sql`now()`,
+        })
+        .where(eq(storyRecasts.id, recast.id));
+      counts.recasts += 1;
+    }
+
+    // Surfaces name their people by id (a text's sender, an email's, a DM's,
+    // a payment's), so the phone's threads and old beats keep resolving.
+    const surfaces = await tx
+      .select({ id: turnSurfaces.id, payload: turnSurfaces.payload })
+      .from(turnSurfaces)
+      .innerJoin(storyTurns, eq(storyTurns.id, turnSurfaces.turnId))
+      .innerJoin(storylineSessions, eq(storylineSessions.id, storyTurns.sessionId))
+      .where(
+        and(
+          eq(storylineSessions.userId, userId),
+          or(...dupeIds.map((id) => sql`${turnSurfaces.payload}::text like ${`%${id}%`}`))
+        )
+      );
+    for (const surface of surfaces) {
+      await tx
+        .update(turnSurfaces)
+        .set({ payload: replaceIds(surface.payload, dupeSet, survivor.personId) })
+        .where(eq(turnSurfaces.id, surface.id));
+      counts.surfaces += 1;
+    }
+
+    // The survivor: the higher tier, and whatever it lacks that a duplicate has.
+    // `created_at` is the group's latest, so a ChatGPT story that brought any of
+    // them in still counts them as its own when it's deleted (`deleteStory`).
+    const firstOf = <T>(pick: (p: PersonRow) => T | null): T | null =>
+      others.map(pick).find((v) => v !== null && v !== undefined) ?? null;
+    const contact = firstOf((p) => p.sourceContactRef);
+    if (contact && !survivor.sourceContactRef) {
+      await tx.update(persons).set({ sourceContactRef: null }).where(inArray(persons.id, dupeIds));
+    }
+    const tierTimes = others.map((p) => p.castTierAt?.getTime() ?? null).filter((t) => t !== null);
+    await tx
+      .update(persons)
+      .set({
+        castTier: mergedTier(others.map((p) => p.castTier)),
+        castTierAt: tierTimes.length ? new Date(Math.max(...tierTimes)) : null,
+        pronouns: firstOf((p) => p.pronouns),
+        voiceProfile: firstOf((p) => p.voiceProfile),
+        sourceContactRef: contact,
+        createdAt: new Date(Math.max(...others.map((p) => p.createdAt.getTime()))),
+        updatedAt: sql`now()`,
+      })
+      .where(eq(persons.id, survivor.personId));
+
+    // Nothing may still point at a duplicate, or deleting it would cascade.
+    const left = await referencesTo(tx, userId, dupeIds);
+    if (left > 0) throw new Error('people_merge_left_references');
+    await tx.delete(persons).where(and(eq(persons.userId, userId), inArray(persons.id, dupeIds)));
+
+    counts.steppedDown = (await capPlayerMainCast(tx, userId)).length;
+    return counts;
+  });
+}
+
+/** `ids` as a Postgres `uuid[]`, each a bound parameter. */
+function uuidArray(ids: string[]): SQL {
+  return sql`array[${sql.join(
+    ids.map((id) => sql`${id}::uuid`),
+    sql`, `
+  )}]::uuid[]`;
+}
+
+/** Rows anywhere that still name one of `ids`: every foreign key to persons, and the ids kept in arrays and payloads. */
+export async function referencesTo(tx: Executor, userId: string, ids: string[]): Promise<number> {
+  if (!ids.length) return 0;
+  const list = sql.join(
+    ids.map((id) => sql`${id}::uuid`),
+    sql`, `
+  );
+  const like = sql.join(
+    ids.map((id) => sql`ts.payload::text like ${`%${id}%`}`),
+    sql` or `
+  );
+  const result = await tx.execute<{ n: number }>(sql`
+    select (
+      (select count(*) from characters where person_id in (${list}))
+      + (select count(*) from motif_participants where person_id in (${list}))
+      + (select count(*) from person_relationships where person_a_id in (${list}) or person_b_id in (${list}))
+      + (select count(*) from person_standings where person_id in (${list}))
+      + (select count(*) from person_standing_changes where person_id in (${list}))
+      + (select count(*) from person_facts where person_id in (${list}))
+      + (select count(*) from storyline_sessions where next_focus_person_id in (${list})
+          or next_avoid_person_ids && ${uuidArray(ids)})
+      + (select count(*) from story_recasts r where r.user_id = ${userId}
+          and exists (select 1 from jsonb_array_elements_text(coalesce(r.assignments, '[]'::jsonb)) a
+                      where a in (${sql.join(
+                        ids.map((id) => sql`${id}`),
+                        sql`, `
+                      )})))
+      + (select count(*) from turn_surfaces ts
+          join story_turns t on t.id = ts.turn_id
+          join storyline_sessions s on s.id = t.session_id
+          where s.user_id = ${userId} and (${like}))
+    )::int as n
+  `);
+  return Number(result.rows[0]?.n ?? 0);
+}
+
+// ---------------------------------------------------------------------------
+// Running it
+
+/** One player's run: what was found, and what was merged. Ids and counts only. */
+export type PlayerMerge = {
+  groups: number;
+  duplicates: number;
+  merged: number;
+  conflicts: { personIds: string[]; reason: ConflictReason }[];
+  merges: DuplicateGroup[];
+  failed: number;
+};
+
+/**
+ * Finds and merges one player's duplicate people. A dry run only finds them.
+ * Never throws for a group: one that fails or changed is logged and left as it
+ * was, and the rest go on.
+ */
+export async function mergePlayerPeople(
+  userId: string,
+  { dryRun = false }: { dryRun?: boolean } = {}
+): Promise<PlayerMerge> {
+  const { groups, conflicts } = findDuplicates(await peopleOf(db, userId));
+  for (const conflict of conflicts) {
+    console.warn(
+      JSON.stringify({
+        event: 'people_merge_skipped',
+        userId,
+        personIds: conflict.personIds,
+        reason: conflict.reason,
+        dryRun,
+      })
+    );
+  }
+  const result: PlayerMerge = {
+    groups: groups.length,
+    duplicates: groups.reduce((n, g) => n + g.duplicateIds.length, 0),
+    merged: 0,
+    conflicts,
+    merges: [],
+    failed: 0,
+  };
+  if (dryRun) {
+    result.merges = groups;
+    return result;
+  }
+  for (const group of groups) {
+    try {
+      const counts = await mergeGroup(userId, group);
+      result.merged += group.duplicateIds.length;
+      result.merges.push(group);
+      console.log(
+        JSON.stringify({
+          event: 'people_merged',
+          userId,
+          survivorId: group.survivorId,
+          duplicateIds: group.duplicateIds,
+          ...counts,
+        })
+      );
+    } catch (error) {
+      result.failed += 1;
+      console.warn(
+        JSON.stringify({
+          event: 'people_merge_failed',
+          userId,
+          survivorId: group.survivorId,
+          duplicateIds: group.duplicateIds,
+          as: error instanceof GroupChanged ? error.code : failureCode(error),
+        })
+      );
+    }
+  }
+  return result;
+}
+
+/**
+ * Merges the player's duplicates if `MERGE_PEOPLE` covers them, never
+ * throwing: for after a guest's story moves into an account that may already
+ * have the same person. A failure is logged and the people stay as they were.
+ */
+export async function mergePeopleQuietly(userId: string): Promise<void> {
+  try {
+    if (!(await mergesPeopleFor(userId))) return;
+    await mergePlayerPeople(userId);
+  } catch (error) {
+    console.warn(JSON.stringify({ event: 'people_merge_failed', userId, as: failureCode(error) }));
+  }
+}
+
+/** The one-off backfill's whole run: counts, and the ids merged or kept apart. */
+export type MergeRun = {
+  players: number;
+  groups: number;
+  duplicates: number;
+  merged: number;
+  conflicts: number;
+  failed: number;
+  merges: (DuplicateGroup & { userId: string })[];
+  keptApart: { userId: string; personIds: string[]; reason: ConflictReason }[];
+};
+
+/**
+ * The one-off backfill (`src/scripts/merge-duplicate-people.ts`): every
+ * covered player with two people of the same name, in id order, up to
+ * `limit` players, or just `userId`. Idempotent: once merged, a player has no
+ * duplicates left to find.
+ */
+export async function mergeDuplicatePeople({
+  dryRun = false,
+  limit,
+  userId,
+}: {
+  dryRun?: boolean;
+  limit?: number;
+  userId?: string;
+}): Promise<MergeRun> {
+  const covered = coveredPlayers();
+  const run: MergeRun = {
+    players: 0,
+    groups: 0,
+    duplicates: 0,
+    merged: 0,
+    conflicts: 0,
+    failed: 0,
+    merges: [],
+    keptApart: [],
+  };
+  if (!covered) return run;
+
+  // Players with two people whose names may match: a superset, narrowed by
+  // the rules in code.
+  const sameName = sql`lower(regexp_replace(${persons.name}, '\\s', '', 'g'))`;
+  const candidates = await db
+    .selectDistinct({ userId: persons.userId })
+    .from(persons)
+    .innerJoin(users, eq(users.id, persons.userId))
+    .where(and(covered, eq(persons.isSelf, false), userId ? eq(persons.userId, userId) : undefined))
+    .groupBy(persons.userId, sameName)
+    .having(sql`count(*) > 1`)
+    .orderBy(asc(persons.userId))
+    .limit(limit ?? 1_000_000);
+
+  for (const candidate of candidates) {
+    const player = await mergePlayerPeople(candidate.userId, { dryRun });
+    run.players += 1;
+    run.groups += player.groups;
+    run.duplicates += player.duplicates;
+    run.merged += player.merged;
+    run.failed += player.failed;
+    run.conflicts += player.conflicts.length;
+    run.merges.push(...player.merges.map((m) => ({ userId: candidate.userId, ...m })));
+    run.keptApart.push(...player.conflicts.map((c) => ({ userId: candidate.userId, ...c })));
+  }
+  return run;
+}
