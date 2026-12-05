@@ -84,7 +84,7 @@ one error whose remedy the reader performs themselves.
 
 **What an iPhone build can show is read from the header too**: a story pause
 needs build 40 (`MIN_IOS_BUILD_FOR_PAUSES`, "Replies later"), and phone apps
-(DMs) build 60 (`MIN_IOS_BUILD_FOR_PHONE_APPS`, "The phone"). Below those, or
+(DMs) build 49 (`MIN_IOS_BUILD_FOR_PHONE_APPS`, "The phone"). Below those, or
 without the header, the feature is simply never given; nothing is refused.
 
 ### The player's time zone
@@ -185,7 +185,7 @@ A guest gets the same shape with `"email": null`, `"isGuest": true`,
 
 **`phoneApps`** is whether this app shows the phone's home screen and its apps
 (gleam, the DM app; then tab and soon): `PHONE_APPS` covers the reader, this
-request's build can show them (`X-Bramble-Client: ios/… (60)` or later), and
+request's build can show them (`X-Bramble-Client: ios/… (49)` or later), and
 it's an account. It's exactly when a beat may be written as DMs, so the two
 never disagree. Read per request: the same reader on an older build gets
 `false`. See "The phone".
@@ -1224,7 +1224,7 @@ surface left with no notifications is dropped with it (a DM with its sender).
 ```
 
 **`dm_messages` reaches only an app that can show it**: iOS build 60 or later
-(`X-Bramble-Client: ios/… (60)`, `MIN_IOS_BUILD_FOR_PHONE_APPS`). Any other
+(`X-Bramble-Client: ios/… (49)`, `MIN_IOS_BUILD_FOR_PHONE_APPS`). Any other
 request, on every route that returns a turn (the turn, its stream, the answer,
 the session and its history, starting a story or the next one), gets the same
 messages as `imessage_notifications` from the same sender, in the same order,
@@ -1267,7 +1267,7 @@ below); accepting puts it on the calendar.
   on a beat that pauses. Streamed (`text/event-stream`), it appears in a draft
   only once it is whole.
 - **An older app never sees one**: any request from an app below
-  `MIN_IOS_BUILD_FOR_PHONE_APPS` (60) is sent the beat **without** it (dropped,
+  `MIN_IOS_BUILD_FOR_PHONE_APPS` (49) is sent the beat **without** it (dropped,
   not turned into texts: its choices and narrative still say what it is, and
   there is nowhere to put it), a streamed draft of it as `kind: "none"`, and
   every choice's `act` as null.
@@ -1843,7 +1843,7 @@ in them do. Browsing the apps is free (no battery) and read-only.
   or `off`, the kill switch. Off, the beat writer is exactly what it was before
   and every history below is empty.
 - **The app can show them**: iOS build 60 or later
-  (`X-Bramble-Client: ios/… (60)`, `MIN_IOS_BUILD_FOR_PHONE_APPS`). Only a
+  (`X-Bramble-Client: ios/… (49)`, `MIN_IOS_BUILD_FOR_PHONE_APPS`). Only a
   `POST .../turn` from such a build, for a covered reader with an account (never
   a guest), may be written as DMs, money in tab or a calendar invite: the
   writer is offered `dm_messages`, `bank_transaction` and `calendar_invite`

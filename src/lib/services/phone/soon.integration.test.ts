@@ -75,7 +75,7 @@ const PARTNER = 'user_soon_partner';
 const EVERYONE = [ADMIN, PLAYER, PARTNER];
 const GUESTS: string[] = [];
 
-const NEW_APP = 'ios/1.2 (60)';
+const NEW_APP = 'ios/1.2 (49)';
 const OLD_APP = 'ios/1.1 (48)';
 const NY = 'America/New_York';
 
