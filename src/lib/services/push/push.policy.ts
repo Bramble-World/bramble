@@ -62,7 +62,18 @@ const CROSSING_AWAY_MS = 30 * 60 * 1000;
  * compared person by person (`push_sent`'s `copy`, docs/metrics.md).
  */
 export type StoryWaitingArm = 'today' | 'texts';
-export type StoryWaitingCopy = 'today' | 'texts' | 'choice';
+export type StoryWaitingCopy = 'today' | 'texts' | 'choice' | 'episode';
+
+/**
+ * "Story waiting" for a player at the break between two episodes (the latest
+ * beat answered and ending its episode): the next episode is what's waiting,
+ * whichever arm they're in. Still `story_waiting`, with the same rules and
+ * timing, so every app opens the desk on it, where the break is shown.
+ */
+export const EPISODE_WAITING: PushMessage = {
+  title: 'your next episode’s waiting.',
+  body: 'pick up where you left off.',
+};
 
 export function storyWaitingArm(userId: string): StoryWaitingArm {
   return createHash('sha256').update(`push-copy:${userId}`).digest()[0] % 2 === 0
@@ -70,11 +81,16 @@ export function storyWaitingArm(userId: string): StoryWaitingArm {
     : 'texts';
 }
 
-/** `texts`: how many texts the beat waiting for an answer has; 0 for none, or none waiting. */
+/**
+ * `texts`: how many texts the beat waiting for an answer has; 0 for none, or
+ * none waiting. `atEpisodeBreak`: the player is between two episodes.
+ */
 export function storyWaitingMessage(
   arm: StoryWaitingArm,
-  texts: number
+  texts: number,
+  { atEpisodeBreak = false }: { atEpisodeBreak?: boolean } = {}
 ): { message: PushMessage; copy: StoryWaitingCopy } {
+  if (atEpisodeBreak) return { message: EPISODE_WAITING, copy: 'episode' };
   if (arm === 'today') return { message: MESSAGES.story_waiting, copy: 'today' };
   if (texts > 0) {
     return {

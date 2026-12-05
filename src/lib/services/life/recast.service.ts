@@ -37,6 +37,7 @@ import {
 import { describeStanding } from '@/lib/life/standing';
 import { cleanTeaser } from '@/lib/life/storyteller';
 import { storytellerFor } from './storyteller.service';
+import { hasYourLife } from './your-life.service';
 import { redis } from '@/lib/redis/client';
 import { GenerationTimeoutError } from '@/lib/utils/errors';
 import type { Executor } from '../executor';
@@ -232,8 +233,11 @@ export async function anotherReadyRecast(
   return row?.story_recasts ?? null;
 }
 
-/** What the storyteller asked of a session's recast: who it's for, and who to leave out. */
-export type RecastSteer = { focus: string | null; avoid: string[] };
+/**
+ * What the storyteller asked of a session's recast: who it's for (and why: a
+ * repair arc, or someone reaching out), and who to leave out.
+ */
+export type RecastSteer = { focus: string | null; avoid: string[]; reconnect?: boolean };
 
 /**
  * The ready recast of a template for this player, if any: this session's first.
@@ -615,6 +619,7 @@ export async function runRecast(
       people: await asPromptPeople(claim.userId, people),
       fixed,
       focus: focus?.personId ?? null,
+      ...(focus && steer.reconnect ? { focusWhy: 'reconnect' as const } : {}),
     };
     const generator = deps.generator ?? getGenerator();
 
@@ -756,13 +761,34 @@ async function steerFor(
   const [row] = await db
     .select({
       next: storylineSessions.nextTemplateId,
+      pick: storylineSessions.nextPickReason,
       focus: storylineSessions.nextFocusPersonId,
       avoid: storylineSessions.nextAvoidPersonIds,
     })
     .from(storylineSessions)
     .where(eq(storylineSessions.id, claim.sessionId));
   if (!row || row.next !== claim.templateId) return { focus: null, avoid: [] };
-  return { focus: row.focus, avoid: row.avoid ?? [] };
+  return storedSteer(claim.userId, row);
+}
+
+/**
+ * Whether a stored pick still stands for this player. A `reconnect` was made
+ * from "your life" (unit 7): with `LIFE_SCREEN` since turned off for them it
+ * steers nothing and isn't reported, as a pick does with `STORYTELLER` off.
+ * The caller has already checked `STORYTELLER`.
+ */
+export async function pickStands(userId: string, pick: string | null): Promise<boolean> {
+  return pick !== 'reconnect' || (await hasYourLife(userId));
+}
+
+/** A session's stored steer (`storyline_sessions.next_*`), as it stands for this player now. */
+export async function storedSteer(
+  userId: string,
+  row: { pick: string | null; focus: string | null; avoid: string[] | null }
+): Promise<RecastSteer> {
+  const avoid = row.avoid ?? [];
+  if (!(await pickStands(userId, row.pick))) return { focus: null, avoid };
+  return { focus: row.focus, avoid, ...(row.pick === 'reconnect' ? { reconnect: true } : {}) };
 }
 
 /** Who the model gave each role, in the template's order: a person of the player's, or null. */

@@ -17,13 +17,18 @@ export function episodesCover(isAdmin: boolean, rollout: EpisodesRollout = env.E
 
 /**
  * Whether a story of this origin, started now, is told in episodes: pool and
- * ChatGPT stories only. A story for two keeps its length (each side's episodes
- * would fall at different beats), and the first story is never a pool story.
+ * ChatGPT stories only, and only when the app starting it can show the break
+ * (`clientShowsEpisodes`, iOS build 49 and later): an older app would play
+ * straight through it. Where nothing says (a sweep or a worker starting a
+ * story, with no request) it's false. A story for two keeps its length (each
+ * side's episodes would fall at different beats), and the first story is never
+ * a pool story.
  */
 export function startsEpisodic(
   origin: 'seed' | 'reborn' | 'reddit' | 'chatgpt' | 'duet',
   isAdmin: boolean,
+  { clientShowsEpisodes }: { clientShowsEpisodes: boolean },
   rollout: EpisodesRollout = env.EPISODES
 ): boolean {
-  return origin !== 'duet' && episodesCover(isAdmin, rollout);
+  return clientShowsEpisodes && origin !== 'duet' && episodesCover(isAdmin, rollout);
 }

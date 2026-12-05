@@ -5,6 +5,7 @@ import {
   GENERIC_TEASER,
   hurt,
   pickNext,
+  PICK_REASONS,
   rankDeck,
   reasonCode,
   storytellerCovers,
@@ -15,6 +16,7 @@ import {
 } from './storyteller';
 import type { StoryTemplate } from '@/lib/pool/template';
 import { SEED_CARDS, SEED_STORIES } from '@/lib/pool/seeds';
+import { nextPickReasonEnum } from '@/db/schema/tables/storylineSessions';
 
 const IVO = 'person-ivo';
 const NESSA = 'person-nessa';
@@ -355,6 +357,162 @@ describe('pickNext', () => {
     expect(
       rankDeck(state({ deck: [story('a'), story('b'), story('c')] })).map((p) => p.templateId)
     ).toEqual(['a', 'b', 'c']);
+  });
+});
+
+describe("the player's life (unit 7)", () => {
+  // Neither is hurt (no repair arc): Rae is further off than Nessa.
+  const driftingNessa = member({
+    personId: NESSA,
+    kind: 'best_friend',
+    baseline: { closeness: 60, trust: 70, tension: 20 },
+    standing: { closeness: 50, trust: 60, tension: 25 },
+  });
+  const RAE = 'person-rae';
+  const rae = member({
+    personId: RAE,
+    kind: 'sister',
+    baseline: { closeness: 45, trust: 60, tension: 20 },
+    standing: { closeness: 40, trust: 60, tension: 20 },
+  });
+  const lonely = { reconnect: true, lowMood: false };
+  const low = { reconnect: false, lowMood: true };
+
+  it('at low social standing, picks a story where someone of theirs reaches out', () => {
+    const pick = pickNext(
+      state({
+        life: lonely,
+        last: { storylineId: LAST, weight: null, personIds: [RAE], repairedPersonId: null },
+        mainCast: [driftingNessa, rae],
+        deck: [
+          story('plain'),
+          story('sisters', { kinds: ['sister'] }),
+          story('besties', { kinds: ['best_friend'] }),
+        ],
+      })
+    );
+    // Rae was just in the last story: Nessa is who they haven't seen.
+    expect(pick).toMatchObject({
+      templateId: 'besties',
+      reason: 'reconnect',
+      focusPersonId: NESSA,
+    });
+    expect(reasonCode(pick!)).toBe(`reconnect:${NESSA}`);
+  });
+
+  it('reaches for the furthest off when nobody was in the last story', () => {
+    const pick = pickNext(
+      state({
+        life: lonely,
+        mainCast: [driftingNessa, rae],
+        deck: [
+          story('besties', { kinds: ['best_friend'] }),
+          story('sisters', { kinds: ['sister'] }),
+        ],
+      })
+    );
+    expect(pick).toMatchObject({ templateId: 'sisters', reason: 'reconnect', focusPersonId: RAE });
+  });
+
+  it('ranks a reconnect after their own story and a repair arc, before relief', () => {
+    expect(
+      pickNext(
+        state({
+          life: lonely,
+          own: { templateId: 'mine', origin: 'chatgpt' },
+          mainCast: [driftingNessa],
+          deck: [story('besties', { kinds: ['best_friend'] })],
+        })
+      )
+    ).toMatchObject({ templateId: 'mine', reason: 'chatgpt' });
+
+    const ranked = rankDeck(
+      state({
+        life: lonely,
+        last: { storylineId: LAST, weight: 'heavy', personIds: [], repairedPersonId: null },
+        mainCast: [hurtIvo, driftingNessa],
+        deck: [
+          story('light', { weight: 'light' }),
+          story('besties', { weight: 'heavy', kinds: ['best_friend'] }),
+          story('exes', { weight: 'light', kinds: ['ex'] }),
+        ],
+      })
+    ).map((p) => [p.templateId, p.reason]);
+    expect(ranked).toEqual([
+      ['exes', 'repair'],
+      ['besties', 'reconnect'],
+      ['light', 'relief'],
+    ]);
+  });
+
+  it('never reconnects without recasting, or with nobody of theirs to fit', () => {
+    const deck = [story('besties', { kinds: ['best_friend'] })];
+    expect(
+      pickNext(state({ life: lonely, recasts: false, mainCast: [driftingNessa], deck }))
+    ).toMatchObject({ reason: 'deck', focusPersonId: null });
+    expect(
+      pickNext(state({ life: lonely, mainCast: [driftingNessa], deck: [story('plain')] }))
+    ).toMatchObject({ reason: 'deck', focusPersonId: null });
+  });
+
+  it('at low mood, prefers a light story next, as after a heavy one', () => {
+    const deck = [
+      story('heavy', { weight: 'heavy' }),
+      story('twist', { weight: 'twist' }),
+      story('light', { weight: 'light' }),
+    ];
+    expect(pickNext(state({ life: low, deck }))).toMatchObject({
+      templateId: 'light',
+      reason: 'relief',
+    });
+    // Even after a light story, when a twist would otherwise come next.
+    expect(
+      pickNext(
+        state({
+          life: low,
+          last: { storylineId: LAST, weight: 'light', personIds: [], repairedPersonId: null },
+          deck,
+        })
+      )
+    ).toMatchObject({ templateId: 'light', reason: 'relief' });
+    // Low mood alone keeps nobody out: that's for after a crisis.
+    expect(
+      pickNext(
+        state({
+          life: low,
+          last: { storylineId: LAST, weight: 'light', personIds: [IVO], repairedPersonId: null },
+          deck: [story('heavy', { weight: 'heavy' })],
+        })
+      )
+    ).toMatchObject({ templateId: 'heavy', avoidPersonIds: [] });
+  });
+
+  it("without life stats (the switches off), exactly today's pick", () => {
+    const cases: Partial<StorytellerState>[] = [
+      {
+        mainCast: [driftingNessa],
+        deck: [story('plain'), story('besties', { kinds: ['best_friend'] })],
+      },
+      {
+        last: { storylineId: LAST, weight: 'light', personIds: [], repairedPersonId: null },
+        deck: [story('light', { weight: 'light' }), story('twist', { weight: 'twist' })],
+      },
+    ];
+    for (const over of cases) {
+      const today = rankDeck(state(over));
+      expect(rankDeck(state({ ...over, life: null }))).toEqual(today);
+      expect(rankDeck(state({ ...over, life: { reconnect: false, lowMood: false } }))).toEqual(
+        today
+      );
+    }
+    expect(rankDeck(state(cases[0]))[0]).toMatchObject({ templateId: 'besties', reason: 'fit' });
+    expect(rankDeck(state(cases[1]))[0]).toMatchObject({ templateId: 'twist', reason: 'twist' });
+  });
+});
+
+describe('PICK_REASONS', () => {
+  it('matches the next_pick_reason enum, in order', () => {
+    expect([...PICK_REASONS]).toEqual(nextPickReasonEnum.enumValues);
   });
 });
 
