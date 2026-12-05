@@ -43,8 +43,8 @@ export type AnalyticsEvent =
          */
         more_surfaces: boolean;
         /**
-         * Whether DMs were on offer for this beat (`PHONE_APPS` covers the
-         * player, their app shows them, an account, not the first story).
+         * Whether DMs and tab were on offer for this beat (`PHONE_APPS` covers
+         * the player, their app shows them, an account, not the first story).
          */
         phone_apps: boolean;
         /** Whether the extracted script has run out and the model is inventing. */
@@ -73,6 +73,29 @@ export type AnalyticsEvent =
         /** With `pauses_arm`: the pause rule (`required` since 2026-11-29: the server picks the beat). */
         pauses_rule?: 'required';
       };
+    }
+  | {
+      /**
+       * Money moved in tab, the phone's bank, on a beat just written (phone
+       * apps). The kind and two flags only: never the amount, the note, or who.
+       */
+      name: 'tab_transaction_written';
+      properties: {
+        kind: 'received' | 'sent' | 'request' | 'purchase';
+        /** Whether the balance made anything on the beat smaller, or left it out (`fitToBalance`). */
+        fitted: boolean;
+        /** How many of the beat's choices act in tab (0–2: pay and decline, on a request). */
+        acts: number;
+      };
+    }
+  | {
+      /**
+       * A beat with a tab request was answered: by the choice that pays it,
+       * the one that declines it, or another (which leaves it declined). Only
+       * the first answer: a retried one is never counted again.
+       */
+      name: 'tab_request_answered';
+      properties: { outcome: 'paid' | 'declined' | 'other' };
     }
   | {
       /**
@@ -378,6 +401,8 @@ export const ALLOWED_PROPERTY_KEYS = [
   'of',
   'beats',
   'episodic',
+  'fitted',
+  'acts',
   'source',
   'has_time',
   'approximate',

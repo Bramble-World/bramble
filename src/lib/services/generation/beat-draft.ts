@@ -1,12 +1,14 @@
 import type { DeepPartial } from '@/lib/ai/prompt';
 import type { TurnOutput } from '@/lib/ai/prompts/turn.prompt';
 import {
+  BANK_TYPE,
   BOARDING_PASS_TYPE,
   CALENDAR_INVITE_TYPE,
   DM_TYPE,
   EMAIL_TYPE,
   resolveSurfaces,
   surfacesFromModel,
+  type NewTurnSurface,
   type ResolvedSurface,
   type SurfaceCastMember,
   type SurfaceKind,
@@ -68,6 +70,14 @@ const ORDER = [
   'tripSeat',
   'tripFlight',
   'tripWhenLabel',
+  // tab's, on a writer that offers it (phone apps), likewise.
+  'bankKind',
+  'bankCharacterId',
+  'bankMerchant',
+  'bankAmount',
+  'bankNote',
+  'bankWhat',
+  'bankWhen',
   'inviteFromCharacterId',
   'inviteTitle',
   'inviteDay',
@@ -92,9 +102,14 @@ function finished(partial: DeepPartial<TurnOutput>, key: (typeof ORDER)[number])
 
 export type DraftCastMember = SurfaceCastMember & { name: string };
 
+/**
+ * `fit` is what the saved beat's surfaces go through before they're stored
+ * (tab's balance, `fitToBalance`), so a streamed amount is the one kept.
+ */
 export function beatDraft(
   partial: DeepPartial<TurnOutput>,
   cast: readonly DraftCastMember[],
+  fit: (surfaces: NewTurnSurface[]) => NewTurnSurface[] = (surfaces) => surfaces,
   /** When and where the beat is written, for an invite's real date (as the saved one). */
   clock?: PlanClock
 ): BeatDraft {
@@ -112,12 +127,15 @@ export function beatDraft(
     surfaces = whole(partial, cast, people());
   } else if (partial.surfaceKind === BOARDING_PASS_TYPE && finished(partial, 'tripWhenLabel')) {
     surfaces = whole(partial, cast, people());
+  } else if (partial.surfaceKind === BANK_TYPE && finished(partial, 'bankWhen')) {
+    // Money is shown whole too: never an amount before its note and who it's with.
+    surfaces = whole(partial, cast, people(), fit);
   } else if (
     partial.surfaceKind === CALENDAR_INVITE_TYPE &&
     finished(partial, 'inviteGoingCharacterIds')
   ) {
     // An invite, likewise, only once its last field (who's going) is done.
-    surfaces = whole(partial, cast, people(), clock);
+    surfaces = whole(partial, cast, people(), undefined, clock);
   } else if (
     (partial.surfaceKind === 'imessage_notifications' || partial.surfaceKind === DM_TYPE) &&
     finished(partial, 'dateLabel')
@@ -142,7 +160,16 @@ export function beatDraft(
     }
   }
 
-  return { kind, headline, surfaces, narrative };
+  // Money that didn't survive its checks (someone unmet, a word that isn't
+  // everyday, the balance): once it's whole and there's nothing to show, the
+  // beat is a plain one, so a client shows it from its headline now.
+  // An invite that didn't survive its checks reads the same way.
+  const plain =
+    (kind === BANK_TYPE && surfaces.length === 0 && finished(partial, 'bankWhen')) ||
+    (kind === CALENDAR_INVITE_TYPE &&
+      surfaces.length === 0 &&
+      finished(partial, 'inviteGoingCharacterIds'));
+  return { kind: plain ? 'none' : kind, headline, surfaces, narrative };
 }
 
 /** A finished email or boarding pass, checked as the saved one is; nothing if it fails them. */
@@ -150,6 +177,8 @@ function whole(
   partial: DeepPartial<TurnOutput>,
   cast: readonly DraftCastMember[],
   people: ReadonlyMap<string, SurfacePerson>,
+  fit: (surfaces: NewTurnSurface[]) => NewTurnSurface[] = (surfaces) => surfaces,
+  /** When and where the beat is written, for an invite's real date (as the saved one). */
   clock?: PlanClock
 ): ResolvedSurface[] {
   const fields: SurfaceModelFields = {
@@ -173,6 +202,13 @@ function whole(
     tripSeat: partial.tripSeat ?? null,
     tripFlight: partial.tripFlight ?? null,
     tripWhenLabel: partial.tripWhenLabel ?? null,
+    bankKind: partial.bankKind ?? null,
+    bankCharacterId: partial.bankCharacterId ?? null,
+    bankMerchant: partial.bankMerchant ?? null,
+    bankAmount: partial.bankAmount ?? null,
+    bankNote: partial.bankNote ?? null,
+    bankWhat: partial.bankWhat ?? null,
+    bankWhen: partial.bankWhen ?? null,
     inviteFromCharacterId: partial.inviteFromCharacterId ?? null,
     inviteTitle: partial.inviteTitle ?? null,
     inviteDay: partial.inviteDay ?? null,
@@ -187,7 +223,12 @@ function whole(
       (id): id is string => typeof id === 'string'
     ),
   };
-  return resolveSurfaces(surfacesFromModel(fields, [...cast], clock), people);
+  if (partial.surfaceKind === BANK_TYPE) {
+    // Its clock and date are the lock screen's, as on texts.
+    fields.clockTime = partial.clockTime ?? null;
+    fields.dateLabel = partial.dateLabel ?? null;
+  }
+  return resolveSurfaces(fit(surfacesFromModel(fields, [...cast], clock)), people);
 }
 
 /** Nothing finished yet: not worth sending. */

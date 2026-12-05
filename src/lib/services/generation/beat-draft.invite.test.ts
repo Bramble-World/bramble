@@ -29,7 +29,7 @@ const invite = {
 
 describe('a calendar invite beat draft', () => {
   it('shows nothing of the invite until its last field is written', () => {
-    const partial = beatDraft({ ...invite, inviteGoingCharacterIds: [] }, cast, clock);
+    const partial = beatDraft({ ...invite, inviteGoingCharacterIds: [] }, cast, undefined, clock);
     expect(partial.kind).toBe('calendar_invite');
     expect(partial.headline).toBe('Maya just invited you to something.');
     expect(partial.surfaces).toEqual([]);
@@ -45,6 +45,7 @@ describe('a calendar invite beat draft', () => {
         inviteTitle: 'par',
       },
       cast,
+      undefined,
       clock
     );
     expect(titleOnly.surfaces).toEqual([]);
@@ -54,6 +55,7 @@ describe('a calendar invite beat draft', () => {
     const done = beatDraft(
       { ...invite, inviteGoingCharacterIds: [], narrative: 'You' },
       cast,
+      undefined,
       clock
     );
     expect(done.surfaces).toEqual([

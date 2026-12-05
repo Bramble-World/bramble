@@ -27,7 +27,6 @@ CREATE TABLE "plans" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-ALTER TABLE "turn_choices" ADD COLUMN "act" jsonb;--> statement-breakpoint
 ALTER TABLE "users" ADD COLUMN "time_zone" text;--> statement-breakpoint
 CREATE INDEX "idx_plan_people_person" ON "plan_people" ("person_id");--> statement-breakpoint
 CREATE INDEX "idx_plans_user_date" ON "plans" ("user_id","local_date");--> statement-breakpoint

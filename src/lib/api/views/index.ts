@@ -3,7 +3,6 @@ import type { CharacterRole, PublicStoryline } from '@/lib/services/storylines/s
 import type { TurnWithChoices } from '@/lib/services/sessions/sessions.types';
 import type { BeatDraft } from '@/lib/services/generation/beat-draft';
 import { withoutPhoneApps, type ResolvedSurface } from '@/lib/surfaces';
-import { readAct, type ChoiceAct } from '@/lib/phone/act-types';
 import type { PublicImport } from '@/lib/services/imports/imports.types';
 import type { Energy } from '@/lib/services/sessions/energy.service';
 import type { WorldEvent } from '@/lib/services/world/world.types';
@@ -13,7 +12,6 @@ import type {
   BeatDraftView,
   ArcView,
   ChoiceView,
-  ChoiceActView,
   EnergyView,
   CurrentPlaythroughView,
   ImportView,
@@ -36,6 +34,9 @@ import type {
   PhoneDmMessageView,
   PhoneDmThreadSummaryView,
   PhoneDmThreadView,
+  MoneyView,
+  PhoneTabView,
+  PhoneTabEntryView,
   PhonePlanView,
   PhoneSoonView,
   LifePersonView,
@@ -45,6 +46,9 @@ import type {
   EpisodeView,
 } from './views.types';
 import type { DmMessage, DmThread } from '@/lib/phone/dms';
+import type { TabEntry } from '@/lib/phone/tab/ledger';
+import type { TabHistory } from '@/lib/services/phone/tab.service';
+import { dollars } from '@/lib/surfaces/bank.surface';
 import type { CalendarPlan } from '@/lib/phone/soon/calendar';
 import type { SoonMonth } from '@/lib/services/phone/soon.service';
 import { timeLabel } from '@/lib/phone/soon/dates';
@@ -81,27 +85,24 @@ export function personView(person: PublicPerson): PersonView {
 
 export function choiceView(
   choice: TurnWithChoices['choices'][number],
-  surfaces: readonly ResolvedSurface[] = [],
   client?: ClientSurfaces
 ): ChoiceView {
-  // An act reaches only an app that can show phone apps, and only one whose
-  // surface is on the same beat; to any other the choice is its label and
-  // reply alone. `surfaces` are the turn's own, so `surface` indexes them.
-  const act = client?.phoneApps ? readAct(choice.act, surfaces) : null;
   return {
     id: choice.id,
     label: choice.label,
     description: choice.description,
     reply: choice.reply,
-    act: act ? choiceActView(act) : null,
+    // What it does in a phone app, only for an app that can show phone apps:
+    // any other is never offered an act it can't show (and is never sent the
+    // surface it acts on). `surface` is already its index among the resolved
+    // surfaces, which are exactly the ones such an app is sent.
+    act:
+      client?.phoneApps && choice.act
+        ? { type: choice.act.type, surface: choice.act.surface }
+        : null,
   };
   // orderIndex is absent: the array order IS the order. Shipping both invites a
   // client that sorts by one and renders the other.
-}
-
-/** The act a client sees: its type and the surface it's on. Only types this build knows reach here. */
-function choiceActView(act: ChoiceAct): ChoiceActView {
-  return { type: act.type as ChoiceActView['type'], surface: act.surface };
 }
 
 export function surfaceView(surface: ResolvedSurface): SurfaceView {
@@ -132,6 +133,22 @@ export function surfaceView(surface: ResolvedSurface): SurfaceView {
         },
         messages: surface.messages.map((message) => ({ text: message.text })),
       };
+    case 'bank_transaction':
+      return {
+        type: surface.type,
+        kind: surface.kind,
+        person: surface.person
+          ? { id: surface.person.id, name: surface.person.name, isSelf: surface.person.isSelf }
+          : null,
+        merchant: surface.merchant,
+        amount: moneyView(surface.amountCents),
+        note: surface.note,
+        what: surface.what,
+        eventLabel: surface.eventLabel,
+        clockTime: surface.clockTime,
+        dateLabel: surface.dateLabel,
+      };
+    // No planId: a ticket's plan is shown in tab's activity, where it's kept current.
     case 'email':
       return {
         type: surface.type,
@@ -196,11 +213,12 @@ function surfacesFor(surfaces: ResolvedSurface[], client?: ClientSurfaces): Surf
 
 /**
  * A draft's kind for an app that can't show phone apps, as its surfaces are
- * sent (`withoutPhoneApps`): DMs as texts, an invite as a plain beat.
+ * sent (`withoutPhoneApps`): DMs as texts, money and an invite as a plain beat.
  */
 function withoutPhoneAppsKind(kind: BeatDraft['kind']): BeatDraftView['kind'] {
   if (kind === 'dm_messages') return 'imessage_notifications';
-  if (kind === 'calendar_invite') return 'none';
+  // Sent without its surface: the beat reads from its headline, as a plain one.
+  if (kind === 'bank_transaction' || kind === 'calendar_invite') return 'none';
   return kind;
 }
 
@@ -223,7 +241,7 @@ export function turnView(
     headline: turn.headline,
     narrative: turn.narrativeContent,
     isEnding: turn.isEnding,
-    choices: turn.choices.map((choice) => choiceView(choice, turn.surfaces, client)),
+    choices: turn.choices.map((choice) => choiceView(choice, client)),
     surfaces: surfacesFor(turn.surfaces, client),
     episode: episodeView(turn),
   };
@@ -593,6 +611,46 @@ export function phoneDmThreadView(thread: DmThread, truncated: boolean): PhoneDm
     messages: thread.messages.map(phoneDmMessageView),
     truncated,
   };
+}
+
+/** "$18.00", or with a sign for a change to the balance: "+$20.00", "−$12.00". */
+export function moneyView(cents: number, signed = false): MoneyView {
+  const sign = !signed || cents === 0 ? '' : cents > 0 ? '+' : '\u2212';
+  return { cents, label: `${sign}${dollars(cents)}` };
+}
+
+/** tab: the balance, and the newest transactions first. Empty for a reader with no phone. */
+export function phoneTabView(tab: TabHistory): PhoneTabView {
+  return {
+    balance: tab.balanceCents === null ? null : moneyView(tab.balanceCents),
+    activity: tab.activity.map(phoneTabEntryView),
+    truncated: tab.truncated,
+  };
+}
+
+export function phoneTabEntryView(entry: TabEntry): PhoneTabEntryView {
+  return {
+    id: entry.id,
+    kind: entry.kind,
+    status: entry.status,
+    person: entry.person
+      ? { id: entry.person.id, name: entry.person.name, isSelf: entry.person.isSelf }
+      : null,
+    merchant: entry.merchant,
+    note: entry.note,
+    what: entry.what,
+    eventLabel: entry.eventLabel,
+    amount: moneyView(entry.amountCents),
+    change: entry.changeCents === null ? null : moneyView(entry.changeCents, true),
+    at: entry.at.toISOString(),
+    settledAt: iso(entry.settledAt),
+    clockTime: entry.clockTime,
+    dateLabel: entry.dateLabel,
+    plan: entry.planId ? { id: entry.planId } : null,
+    storylineId: entry.storylineId,
+    turnId: entry.turnId,
+  };
+  // No session id: the story is what's shown, and a session is a storage detail.
 }
 
 export type * from './views.types';

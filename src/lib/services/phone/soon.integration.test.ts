@@ -168,6 +168,14 @@ async function makeUser(clerkId: string, role: 'admin' | 'player', timeZone: str
 }
 
 const NO_INVITE = {
+  // tab's fields, which the phone-apps writer has too: no money here.
+  bankKind: null,
+  bankCharacterId: null,
+  bankMerchant: null,
+  bankAmount: null,
+  bankNote: null,
+  bankWhat: null,
+  bankWhen: null,
   inviteFromCharacterId: null,
   inviteTitle: null,
   inviteDay: null,
@@ -212,6 +220,7 @@ fake.register(turnPhoneAppsPrompt, ({ vars }) => {
     clockTime: '1:47',
     dateLabel: null,
     notifications: [],
+    ...NO_INVITE,
     inviteFromCharacterId: shortId(maya),
     inviteTitle: "party at maya's",
     inviteDay: 'weekday' as const,

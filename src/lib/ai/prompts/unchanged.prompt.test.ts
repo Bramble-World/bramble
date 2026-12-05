@@ -6,7 +6,7 @@ import { unchangedFingerprints } from './__golden__/fingerprints';
  * and plans to the life consequence step. Everyone else's prompt, schema and
  * cache breaks must be byte for byte what they were: these are the
  * fingerprints of every other writer and consequence prompt, in every shape
- * it renders, computed on dev (5b17c0c) before soon with the same file
+ * it renders, computed on dev (6dbcc89, after tab) without soon with the same file
  * (`__golden__/fingerprints.ts`). A change to any of them is a change to
  * what those readers are sent, and has to be made here on purpose.
  */

@@ -19,13 +19,13 @@ export const turnChoices = pgTable(
      */
     reply: text(),
     /**
-     * What picking this does in a phone app, `{ type, surface }`: accept a
-     * calendar invite (`calendar_accept`), say no to one (`calendar_decline`),
-     * and the bank's acts after them. `surface` is the index of what it acts
-     * on in this turn's surfaces. Null for nearly every choice. Applied by
-     * answering, in the same transaction (`src/lib/phone/acts.ts`).
+     * What picking it does in a phone app, beside its words: `{ type, surface }`
+     * (`src/lib/phone/acts.ts`), where `surface` is the position among this
+     * turn's surfaces of what it acts on (tab's `bank_pay` and `bank_decline`
+     * on a request). Null for nearly every choice. Applied by answering: tab's
+     * history reads the picked choice's act, so it is never written twice.
      */
-    act: jsonb().$type<{ type: string; surface: number }>(),
+    act: jsonb().$type<unknown>(),
     orderIndex: integer('order_index').notNull(),
 
     ...timestamps,

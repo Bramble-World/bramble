@@ -1,49 +1,34 @@
-import type { Executor } from '@/lib/services/executor';
-import { track } from '@/lib/analytics/analytics';
-import { CALENDAR_INVITE_TYPE } from '@/lib/surfaces/calendar-invite.surface';
-import type { ActContext } from '../acts';
-import { insertPlan } from './plans';
-import { localDate } from './dates';
+import type { NewTurnSurface, ResolvedSurface } from '@/lib/surfaces';
+import {
+  CALENDAR_INVITE_TYPE,
+  calendarInvitePayloadSchema,
+} from '@/lib/surfaces/calendar-invite.surface';
 
 /**
- * soon's acts: a beat's calendar invite answered through its choices
- * (`calendar_accept`, `calendar_decline`), applied in the answer's own
- * transaction (`src/lib/phone/acts.ts`).
- *
- * Accepting puts it on the player's calendar (`accepted`). Saying no is kept
- * too (`declined`), never shown on the calendar, so the story's later beats
- * on that day can know the player said no. Both carry the invite's own date,
- * worked out when the beat was written, and only the people it names, who
- * the player had met. Answered once: a second write for the same beat is a
- * no-op (`insertPlan`).
+ * Choices that act in soon (phone apps, phase 3): on a calendar invite, one
+ * choice accepts it (`calendar_accept`) and one says no (`calendar_decline`).
+ * Pure. Applied by answering, in the answer's own transaction
+ * (`../apply-act.ts`, `./answer.ts`): accepting puts it on the calendar.
  */
-export async function answerInvite(
-  tx: Executor,
-  { userId, turn, storylineId, surface }: ActContext,
-  status: 'accepted' | 'declined'
-): Promise<void> {
-  if (surface.type !== CALENDAR_INVITE_TYPE) return;
-  // Answered after its day had gone by (a beat left open for days): nothing
-  // to put on the calendar.
-  if (surface.date < localDate(new Date(), surface.timeZone)) return;
-  const added = await insertPlan(tx, {
-    userId,
-    storylineId,
-    sessionId: turn.sessionId,
-    turnId: turn.id,
-    source: 'invite',
-    status,
-    title: surface.title,
-    place: surface.place,
-    note: surface.note,
-    fromPersonId: surface.from.id,
-    date: surface.date,
-    time: surface.time,
-    timeZone: surface.timeZone,
-    approximate: surface.approximate,
-    personIds: [surface.from.id, ...surface.going.map((p) => p.id)],
-  });
-  if (added) {
-    await track(userId, { name: 'calendar_invite_answered', properties: { outcome: status } });
-  }
+export const SOON_ACT_TYPES = ['calendar_accept', 'calendar_decline'] as const;
+export type SoonActType = (typeof SOON_ACT_TYPES)[number];
+
+/** `{ type: 'calendar_accept', surface: 0 }`: stored on `turn_choices.act`, by the surface's position. */
+export type SoonAct = { type: SoonActType; surface: number };
+
+export function isSoonActType(type: unknown): type is SoonActType {
+  return typeof type === 'string' && (SOON_ACT_TYPES as readonly string[]).includes(type);
+}
+
+/** Whether a stored surface is an invite, the only thing a soon act can act on. */
+export function isStoredInvite(surface: NewTurnSurface | undefined): boolean {
+  return (
+    surface?.type === CALENDAR_INVITE_TYPE &&
+    calendarInvitePayloadSchema.safeParse(surface.payload).success
+  );
+}
+
+/** Whether a soon act can act on this surface, as shown. */
+export function soonActFits(surface: ResolvedSurface | undefined): boolean {
+  return surface?.type === CALENDAR_INVITE_TYPE;
 }

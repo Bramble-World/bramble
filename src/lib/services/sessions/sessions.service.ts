@@ -1,4 +1,4 @@
-import { applyChoiceAct } from '@/lib/phone/acts';
+import { applyChoiceAct, writesOnAnswer } from '@/lib/phone/apply-act';
 import { db } from '@/index';
 import {
   ConflictError,
@@ -317,10 +317,23 @@ export async function answerTurn(
     const turn = await reader.getTurn(tx, turnId);
     if (!turn) throw new NotFoundError('Turn', turnId);
 
-    // What the choice does in a phone app (accept an invite), in this same
-    // transaction, so the calendar can never disagree with the story. Only on
-    // the answer that made the turn answered, as the pause below.
-    if (turn.choices.some((choice) => choice.id === choiceId && choice.act != null)) {
+    // A request in tab answered: the pick is what pays or declines it (tab's
+    // history reads it back, `ledger.ts`), so there is nothing more to write.
+    // Counted here, on the answer that made the turn answered, never on a retry.
+    const request = turn.surfaces.findIndex(
+      (s) => s.type === 'bank_transaction' && s.kind === 'request'
+    );
+    if (request >= 0) {
+      const act = turn.choices.find((c) => c.id === choiceId)?.act;
+      const outcome =
+        act?.surface === request ? (act.type === 'bank_pay' ? 'paid' : 'declined') : 'other';
+      await track(userId, { name: 'tab_request_answered', properties: { outcome } });
+    }
+
+    // What the choice writes in a phone app (accepting an invite puts it on
+    // soon's calendar), in this same transaction, so the calendar can never
+    // disagree with the story. Only on the answer that made the turn answered.
+    if (writesOnAnswer(turn.choices.find((c) => c.id === choiceId)?.act)) {
       const storylineId = await reader.storylineIdOfSession(tx, answered.sessionId);
       if (storylineId) await applyChoiceAct(tx, userId, turn, storylineId, choiceId);
     }

@@ -29,6 +29,7 @@ import { cardPrompt } from './prompts/card.prompt';
 import { relationshipKind } from '@/lib/life/standing';
 import { MAX_LINK_SITUATIONS, situationsPrompt } from './prompts/situations.prompt';
 import { SEED_STORIES } from '@/lib/pool/seeds';
+import type { ModelAct } from '@/lib/phone/acts';
 import { SURFACE_GROUPS, type SurfaceGroupName, type SurfaceKind } from '@/lib/surfaces';
 
 /**
@@ -74,17 +75,26 @@ export function registerFixtures(fake: FakeGenerator): void {
     ) => Omit<ReturnType<typeof turnFixture>, 'surfaceKind'> & { surfaceKind: SurfaceKind }
   > = {
     more_surfaces: (args, beat) => moreSurfacesFixture(args, beat),
-    // With phone apps on offer (PHONE_APPS): every third beat of texts is the
-    // same messages as DMs, and every third plain beat a calendar invite from
-    // someone met, with a yes and a no, so both paths are played too.
+    // With phone apps on offer (PHONE_APPS): every third beat of texts is
+    // the same messages as DMs; of the plain beats, every third is someone
+    // asking in tab to be paid back (a choice that pays, one that declines),
+    // and another third an invite in soon (a yes and a no), so every path is
+    // played too.
     phone_apps: (args, beat) => phoneAppsFixture(args, beat),
   };
 
   function phoneAppsFixture(
     args: { vars: TurnVars; seed: number },
-    beat: Omit<ReturnType<typeof turnFixture>, 'surfaceKind'> & { surfaceKind: SurfaceKind }
+    beat: ReturnType<typeof turnFixture>
   ) {
     const none = {
+      bankKind: null,
+      bankCharacterId: null,
+      bankMerchant: null,
+      bankAmount: null,
+      bankNote: null,
+      bankWhat: null,
+      bankWhen: null,
       inviteFromCharacterId: null,
       inviteTitle: null,
       inviteDay: null,
@@ -97,50 +107,66 @@ export function registerFixtures(fake: FakeGenerator): void {
       inviteNote: null,
       inviteGoingCharacterIds: [] as string[],
     };
-    const withActs = (choices: typeof beat.choices, act: (i: number) => string = () => 'none') =>
-      choices.map((choice, i) => ({ ...choice, act: act(i) }));
+    const acts = (written: ModelAct[]) =>
+      beat.choices.map((choice, i) => ({ ...choice, act: written[i] ?? ('none' as const) }));
     if (beat.surfaceKind === 'imessage_notifications' && args.seed % 3 === 0) {
-      return {
-        ...beat,
-        ...none,
-        surfaceKind: 'dm_messages' as const,
-        choices: withActs(beat.choices),
-      };
+      return { ...beat, ...none, surfaceKind: 'dm_messages' as const, choices: acts([]) };
     }
     const others = args.vars.storyline.characters.filter((c) => !c.isSelf);
-    if (beat.surfaceKind === 'none' && args.seed % 3 === 1 && others[0] && !beat.isEnding) {
-      const host = others[0];
+    const asker = others[0];
+    if (beat.surfaceKind !== 'none' || beat.isEnding || !asker || args.seed % 3 === 0) {
+      return { ...beat, ...none, choices: acts([]) };
+    }
+    if (args.seed % 3 === 1) {
       return {
         ...beat,
         ...none,
-        headline: `${host.name} just invited you to something.`,
-        surfaceKind: 'calendar_invite' as const,
-        clockTime: '1:47',
+        headline: `${asker.name} asked for the pizza money.`,
+        surfaceKind: 'bank_transaction' as const,
+        clockTime: '1:41',
         dateLabel: null,
-        notifications: [],
-        inviteFromCharacterId: shortId(host.id),
-        inviteTitle: `party at ${host.name.toLowerCase()}'s`,
-        inviteDay: 'weekday' as const,
-        inviteWeekday: 'saturday' as const,
-        inviteTime: '21:00',
-        invitePlace: `${host.name.toLowerCase()}'s place`,
-        inviteNote: 'bring snacks or bring vibes',
-        inviteGoingCharacterIds: others.slice(1, 3).map((c) => shortId(c.id)),
-        // A pause is never an invite.
-        replyLater: 'none' as const,
+        bankKind: 'request' as const,
+        bankCharacterId: shortId(asker.id),
+        bankAmount: 18,
+        bankNote: '🍕 pizza night',
         choices: [
-          { label: "I'm in", description: null, reply: null, act: 'calendar_accept' },
           {
-            label: "Can't make it",
-            description: 'They will notice.',
+            label: `Pay ${asker.name} back`,
+            description: null,
             reply: null,
-            act: 'calendar_decline',
+            act: 'bank_pay' as const,
           },
-          { label: "Ask who's going", description: null, reply: "who's going?", act: 'none' },
-        ].slice(0, 2 + (args.seed % 2)),
+          { label: 'Not right now', description: null, reply: null, act: 'bank_decline' as const },
+        ],
       };
     }
-    return { ...beat, ...none, choices: withActs(beat.choices) };
+    return {
+      ...beat,
+      ...none,
+      headline: `${asker.name} just invited you to something.`,
+      surfaceKind: 'calendar_invite' as const,
+      clockTime: '1:47',
+      dateLabel: null,
+      inviteFromCharacterId: shortId(asker.id),
+      inviteTitle: `party at ${asker.name.toLowerCase()}'s`,
+      inviteDay: 'weekday' as const,
+      inviteWeekday: 'saturday' as const,
+      inviteTime: '21:00',
+      invitePlace: `${asker.name.toLowerCase()}'s place`,
+      inviteNote: 'bring snacks or bring vibes',
+      inviteGoingCharacterIds: others.slice(1, 3).map((c) => shortId(c.id)),
+      // A pause is never an invite.
+      replyLater: 'none' as const,
+      choices: [
+        { label: "I'm in", description: null, reply: null, act: 'calendar_accept' as const },
+        {
+          label: "Can't make it",
+          description: 'They will notice.',
+          reply: null,
+          act: 'calendar_decline' as const,
+        },
+      ],
+    };
   }
 
   function episodeFixture({ vars }: { vars: TurnVars }) {

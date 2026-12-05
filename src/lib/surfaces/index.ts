@@ -38,6 +38,16 @@ import {
   resolveDm,
 } from './dm.surface';
 import {
+  BANK_TYPE,
+  BANK_VERSION,
+  bankFromModel,
+  bankHistoryLine,
+  bankPayloadSchema,
+  bankPersonIds,
+  resolveBank,
+  type BankModelFields,
+} from './bank.surface';
+import {
   CALENDAR_INVITE_TYPE,
   CALENDAR_INVITE_VERSION,
   calendarInviteFromModel,
@@ -113,6 +123,12 @@ const REGISTRY: Record<string, ReturnType<typeof define>> = {
     personIds: dmPersonIds,
     resolve: resolveDm,
   }),
+  [BANK_TYPE]: define({
+    version: BANK_VERSION,
+    schema: bankPayloadSchema,
+    personIds: bankPersonIds,
+    resolve: resolveBank,
+  }),
   [CALENDAR_INVITE_TYPE]: define({
     version: CALENDAR_INVITE_VERSION,
     schema: calendarInvitePayloadSchema,
@@ -142,10 +158,9 @@ export const SURFACE_KINDS = ['none', IMESSAGE_TYPE] as const;
  */
 export const SURFACE_GROUPS = [
   { name: 'more_surfaces', kinds: [EMAIL_TYPE, BOARDING_PASS_TYPE] },
-  // Phone apps: DMs (gleam), then calendar invites (soon). Gated by
-  // `PHONE_APPS`, the app's build and an account; every app of the phone
-  // comes and goes together.
-  { name: 'phone_apps', kinds: [DM_TYPE, CALENDAR_INVITE_TYPE] },
+  // Phone apps: DMs (gleam), money in tab (the bank), then calendar invites
+  // in soon. Gated together by `PHONE_APPS`, the app's build and an account.
+  { name: 'phone_apps', kinds: [DM_TYPE, BANK_TYPE, CALENDAR_INVITE_TYPE] },
 ] as const;
 export type SurfaceGroupName = (typeof SURFACE_GROUPS)[number]['name'];
 
@@ -159,7 +174,7 @@ export const ALL_SURFACE_KINDS = [
 ] as const;
 export type SurfaceKind = (typeof ALL_SURFACE_KINDS)[number];
 
-export { EMAIL_TYPE, BOARDING_PASS_TYPE, DM_TYPE, CALENDAR_INVITE_TYPE };
+export { EMAIL_TYPE, BOARDING_PASS_TYPE, DM_TYPE, BANK_TYPE, CALENDAR_INVITE_TYPE };
 export type { PlanClock };
 
 /**
@@ -167,7 +182,12 @@ export type { PlanClock };
  * optional: the writer has them only when that kind was offered.
  */
 export type SurfaceModelFields = ImessageModelFields &
-  Partial<EmailModelFields & BoardingPassModelFields & CalendarInviteModelFields> & {
+  Partial<
+    EmailModelFields &
+      BoardingPassModelFields &
+      Omit<BankModelFields, 'clockTime' | 'dateLabel'> &
+      CalendarInviteModelFields
+  > & {
     surfaceKind: SurfaceKind;
   };
 
@@ -226,6 +246,23 @@ export function surfacesFromModel(
       const surface = dmFromModel(fields, cast);
       return surface ? [surface] : [];
     }
+    case BANK_TYPE: {
+      const surface = bankFromModel(
+        {
+          bankKind: fields.bankKind ?? null,
+          bankCharacterId: fields.bankCharacterId ?? null,
+          bankMerchant: fields.bankMerchant ?? null,
+          bankAmount: fields.bankAmount ?? null,
+          bankNote: fields.bankNote ?? null,
+          bankWhat: fields.bankWhat ?? null,
+          bankWhen: fields.bankWhen ?? null,
+          clockTime: fields.clockTime,
+          dateLabel: fields.dateLabel,
+        },
+        cast
+      );
+      return surface ? [surface] : [];
+    }
     case CALENDAR_INVITE_TYPE: {
       const surface = calendarInviteFromModel(
         {
@@ -270,10 +307,27 @@ export function resolveSurfaces(
   stored: StoredTurnSurface[],
   people: ReadonlyMap<string, SurfacePerson>
 ): ResolvedSurface[] {
-  return stored.flatMap((s) => {
+  return resolveSurfacesIndexed(stored, people).surfaces;
+}
+
+/**
+ * `resolveSurfaces`, and where each stored surface ended up: `indexOf[i]` is
+ * the index in `surfaces` of `stored[i]`, or null when it was skipped. What a
+ * choice's `act` points at is stored by position, and a skipped surface before
+ * it would otherwise move it.
+ */
+export function resolveSurfacesIndexed(
+  stored: StoredTurnSurface[],
+  people: ReadonlyMap<string, SurfacePerson>
+): { surfaces: ResolvedSurface[]; indexOf: Array<number | null> } {
+  const surfaces: ResolvedSurface[] = [];
+  const indexOf = stored.map((s) => {
     const resolved = readable(s)?.resolve(people);
-    return resolved ? [resolved] : [];
+    if (!resolved) return null;
+    surfaces.push(resolved);
+    return surfaces.length - 1;
   });
+  return { surfaces, indexOf };
 }
 
 /** One line about a surface, for prompts that need to remember what was on screen. */
@@ -287,6 +341,8 @@ export function surfaceHistoryLine(surface: ResolvedSurface): string {
       return boardingPassHistoryLine(surface);
     case DM_TYPE:
       return dmHistoryLine(surface);
+    case BANK_TYPE:
+      return bankHistoryLine(surface);
     case CALENDAR_INVITE_TYPE:
       return calendarInviteHistoryLine(surface);
   }
@@ -295,25 +351,25 @@ export function surfaceHistoryLine(surface: ResolvedSurface): string {
 /**
  * What an app that can't show phone apps is sent instead, so it never gets a
  * type it doesn't know: a DM as the same person's texts, so the beat still
- * reads; a calendar invite not at all (the beat's narrative and its choices
- * still say what it is, and an app that can't show the calendar has nowhere to
- * put it). Only a reader whose app was gated (`clientShowsPhoneApps`) is
- * written either, so this is for that reader opening the same story on an
- * older app.
+ * reads. Money in tab is left out: there are no words of anyone's to turn
+ * into texts (and a purchase has no one), and the beat's headline and
+ * narrative carry it. A calendar invite is left out too: its narrative and
+ * choices still say what it is, and an app without the calendar has nowhere
+ * to put it. Only a reader whose app was gated (`clientShowsPhoneApps`) is
+ * written any of them, so this is for that reader opening the same story on
+ * an older app.
  */
 export function withoutPhoneApps(surfaces: ResolvedSurface[]): ResolvedSurface[] {
   return surfaces.flatMap((surface): ResolvedSurface[] => {
-    if (surface.type === DM_TYPE) {
-      return [
-        {
-          type: IMESSAGE_TYPE,
-          clockTime: surface.clockTime,
-          dateLabel: surface.dateLabel,
-          notifications: surface.messages.map((m) => ({ sender: surface.sender, text: m.text })),
-        },
-      ];
-    }
-    if (surface.type === CALENDAR_INVITE_TYPE) return [];
-    return [surface];
+    if (surface.type === BANK_TYPE || surface.type === CALENDAR_INVITE_TYPE) return [];
+    if (surface.type !== DM_TYPE) return [surface];
+    return [
+      {
+        type: IMESSAGE_TYPE,
+        clockTime: surface.clockTime,
+        dateLabel: surface.dateLabel,
+        notifications: surface.messages.map((m) => ({ sender: surface.sender, text: m.text })),
+      },
+    ];
   });
 }
