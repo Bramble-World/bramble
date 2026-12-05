@@ -14,6 +14,8 @@ export type PublicSession = {
   replyDueAt: Date | null;
   /** That pause's kind (`soon`, `tonight`, `tomorrow`), set with `replyDueAt`. */
   replyDueKind: string | null;
+  /** Told in episodes (story-phase.ts), decided when it started. */
+  episodic: boolean;
 };
 
 export type PublicChoice = {
@@ -39,6 +41,12 @@ export type PublicTurn = {
   respondedAt: Date | null;
   /** The reply to this beat's answer comes later (pauses.ts). Null for nearly every beat. */
   replyLater?: string | null;
+  /** In an episodic playthrough, this beat's episode (1–4). Null otherwise. */
+  episode?: number | null;
+  /** This beat ends its episode: the app shows the break once it's answered. */
+  endsEpisode?: boolean;
+  /** The hook it ends on, for the break. */
+  episodeHook?: string | null;
 };
 
 /**
@@ -59,6 +67,11 @@ export type NewTurn = {
   free?: boolean;
   /** The story pauses after this beat (pauses.ts). */
   replyLater?: 'soon' | 'tonight' | 'tomorrow';
+  /** In an episodic playthrough, the episode this beat is in. */
+  episode?: number;
+  /** This beat ends its episode, on `episodeHook`. Never with `isEnding`. */
+  endsEpisode?: boolean;
+  episodeHook?: string | null;
   narrativeContent: string;
   choices: NewChoice[];
   surfaces: NewTurnSurface[];

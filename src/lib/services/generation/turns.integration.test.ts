@@ -20,7 +20,8 @@ import * as sessionReader from '../sessions/sessions.reader';
 import { createFakeGenerator, FakeGenerator } from '@/lib/ai';
 import { registerFixtures } from '@/lib/ai/fixtures';
 import { consequencePrompt } from '@/lib/ai/prompts/consequence.prompt';
-import { turnPrompt, type TurnOutput } from '@/lib/ai/prompts/turn.prompt';
+import { turnMoreSurfacesPrompt, turnPrompt, type TurnOutput } from '@/lib/ai/prompts/turn.prompt';
+import { shortId } from '@/lib/ai/prompts/short-ids';
 import * as persons from '../persons/persons.service';
 import * as storylines from '../storylines/storylines.service';
 import * as sessions from '../sessions/sessions.service';
@@ -1095,6 +1096,92 @@ describe('surfaces', () => {
       '- Maya just texted you at 1:47. You read it with the sound off.'
     );
     expect(next.prompt).toContain('  On your phone — Maya: "are you up"');
+  });
+
+  /** With MORE_SURFACES: an email from someone met, remembered like the texts. */
+  describe('an email', () => {
+    const emailBeat = (from: string): TurnOutput => ({
+      ...phoneBeat([]),
+      headline: 'Maya wrote you an actual email.',
+      surfaceKind: 'email',
+      clockTime: null,
+      dateLabel: null,
+      emailFromCharacterId: from,
+      emailFrom: null,
+      emailTimeLabel: '1:31 am',
+      emailSubject: 'about the key',
+      emailBody: 'i kept it on purpose.',
+      tripFromCode: null,
+      tripFromCity: null,
+      tripToCode: null,
+      tripToCity: null,
+      tripDateLabel: null,
+      tripBoardsLabel: null,
+      tripGate: null,
+      tripSeat: null,
+      tripFlight: null,
+      tripWhenLabel: null,
+    });
+
+    beforeEach(() => {
+      env.MORE_SURFACES = 'on';
+    });
+    afterAll(() => {
+      env.MORE_SURFACES = 'admins';
+    });
+
+    it('is stored with its sender by id and remembered in the next beat and the consequences', async () => {
+      const { maya } = await castIds();
+      fake.register(turnMoreSurfacesPrompt, () => emailBeat(shortId(maya)));
+      const session = await freshSession();
+
+      const turn = await generateTurn(userId, session.id, { generator: fake, moreSurfaces: true });
+      expect(turn.surfaces).toStrictEqual([
+        {
+          type: 'email',
+          from: 'Maya',
+          timeLabel: '1:31 am',
+          subject: 'about the key',
+          body: 'i kept it on purpose.',
+        },
+      ]);
+      const [row] = await db.select().from(turnSurfaces).where(eq(turnSurfaces.turnId, turn.id));
+      expect(row.payload).toMatchObject({ fromCharacterId: maya, fromName: null });
+
+      await commitChoice(userId, turn.id, turn.choices[0].id);
+      await generateConsequences(userId, turn.id, { generator: fake });
+      const line = 'In your inbox — from Maya: "about the key" — i kept it on purpose.';
+      expect(fake.calls.at(-1)!.prompt).toContain(line);
+
+      await generateTurn(userId, session.id, { generator: fake, moreSurfaces: true });
+      expect(fake.calls.at(-1)!.promptName).toBe('turn.generate.more_surfaces');
+      expect(fake.calls.at(-1)!.prompt).toContain(`  ${line}`);
+    });
+
+    // The one thing the model may not invent is a person: an email from
+    // someone the reader hasn't met is not shown, and the beat plays as text.
+    it('plays as text when it is from someone the reader has not met, or from themselves', async () => {
+      const { blossom } = await castIds();
+      for (const from of ['00000000-0000-0000-0000-000000000000', shortId(blossom), 'Theo']) {
+        fake.register(turnMoreSurfacesPrompt, () => ({ ...emailBeat(from), emailFrom: 'Theo' }));
+        const session = await freshSession();
+        const turn = await generateTurn(userId, session.id, {
+          generator: fake,
+          moreSurfaces: true,
+        });
+        expect(turn.surfaces).toStrictEqual([]);
+        expect(turn.choices).toHaveLength(2);
+        await db.delete(storylineSessions).where(eq(storylineSessions.id, session.id));
+      }
+    });
+
+    // Every other caller (the reply sweep, the next story's first beat) leaves
+    // `moreSurfaces` unset, and gets the usual writer.
+    it('is never offered to a caller that does not say the app can show it', async () => {
+      const session = await freshSession();
+      await generateTurn(userId, session.id, { generator: fake });
+      expect(fake.calls.at(-1)!.promptName).toBe('turn.generate');
+    });
   });
 
   it('skips a stored surface this build cannot read, and keeps the turn', async () => {

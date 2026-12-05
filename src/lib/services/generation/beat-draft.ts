@@ -1,12 +1,16 @@
 import type { DeepPartial } from '@/lib/ai/prompt';
 import type { TurnOutput } from '@/lib/ai/prompts/turn.prompt';
 import {
+  BOARDING_PASS_TYPE,
+  DM_TYPE,
+  EMAIL_TYPE,
   resolveSurfaces,
   surfacesFromModel,
   type ResolvedSurface,
   type SurfaceCastMember,
   type SurfaceKind,
   type SurfaceModelFields,
+  type SurfacePerson,
 } from '@/lib/surfaces';
 
 /**
@@ -24,9 +28,10 @@ import {
  */
 export type BeatDraft = {
   /**
-   * What the beat is, once the model has said: texts on the phone, or none
-   * (a plain beat). Null until then. Lets a client show a plain beat from its
-   * headline without mistaking a beat whose texts are still coming for one.
+   * What the beat is, once the model has said: texts on the phone, an email
+   * or a boarding pass (only for a reader offered them), or none (a plain
+   * beat). Null until then. Lets a client show a plain beat from its headline
+   * without mistaking a beat whose surface is still coming for one.
    */
   kind: SurfaceKind | null;
   headline: string | null;
@@ -37,12 +42,32 @@ export type BeatDraft = {
 /** The turn schema's field order, which is the order the model writes in. */
 const ORDER = [
   'isEnding',
+  // Only in episodes (turnOutputSchemaFor), as is episodeHook below.
+  'endsEpisode',
   'headline',
   'surfaceKind',
   'clockTime',
   'dateLabel',
   'notifications',
+  // Only in the schema of a writer that offers them (turnOutputSchemaFor),
+  // in this order, after the texts and before the narrative.
+  'emailFromCharacterId',
+  'emailFrom',
+  'emailTimeLabel',
+  'emailSubject',
+  'emailBody',
+  'tripFromCode',
+  'tripFromCity',
+  'tripToCode',
+  'tripToCity',
+  'tripDateLabel',
+  'tripBoardsLabel',
+  'tripGate',
+  'tripSeat',
+  'tripFlight',
+  'tripWhenLabel',
   'narrative',
+  'episodeHook',
   'replyLater',
   'choices',
 ] as const satisfies readonly (keyof TurnOutput)[];
@@ -62,8 +87,20 @@ export function beatDraft(
   const headline = finished(partial, 'headline') ? partial.headline?.trim() || null : null;
   const narrative = finished(partial, 'narrative') ? partial.narrative?.trim() || null : null;
 
+  const people = () =>
+    new Map(cast.map((c) => [c.personId, { id: c.personId, name: c.name, isSelf: c.isSelf }]));
+
   let surfaces: ResolvedSurface[] = [];
-  if (partial.surfaceKind === 'imessage_notifications' && finished(partial, 'dateLabel')) {
+  // An email or a boarding pass is shown whole or not at all: only once its
+  // last field is finished, and through the same checks as the saved one.
+  if (partial.surfaceKind === EMAIL_TYPE && finished(partial, 'emailBody')) {
+    surfaces = whole(partial, cast, people());
+  } else if (partial.surfaceKind === BOARDING_PASS_TYPE && finished(partial, 'tripWhenLabel')) {
+    surfaces = whole(partial, cast, people());
+  } else if (
+    (partial.surfaceKind === 'imessage_notifications' || partial.surfaceKind === DM_TYPE) &&
+    finished(partial, 'dateLabel')
+  ) {
     const written = partial.notifications ?? [];
     // The last one may still be mid-word until something follows it.
     const done = finished(partial, 'notifications') ? written : written.slice(0, -1);
@@ -74,19 +111,47 @@ export function beatDraft(
     );
     if (notifications.length) {
       const fields: SurfaceModelFields = {
-        surfaceKind: 'imessage_notifications',
+        // Texts or DMs: both are written in the same fields.
+        surfaceKind: partial.surfaceKind,
         clockTime: partial.clockTime ?? null,
         dateLabel: partial.dateLabel ?? null,
         notifications,
       };
-      const people = new Map(
-        cast.map((c) => [c.personId, { id: c.personId, name: c.name, isSelf: c.isSelf }])
-      );
-      surfaces = resolveSurfaces(surfacesFromModel(fields, [...cast]), people);
+      surfaces = resolveSurfaces(surfacesFromModel(fields, [...cast]), people());
     }
   }
 
   return { kind, headline, surfaces, narrative };
+}
+
+/** A finished email or boarding pass, checked as the saved one is; nothing if it fails them. */
+function whole(
+  partial: DeepPartial<TurnOutput>,
+  cast: readonly DraftCastMember[],
+  people: ReadonlyMap<string, SurfacePerson>
+): ResolvedSurface[] {
+  const fields: SurfaceModelFields = {
+    surfaceKind: partial.surfaceKind!,
+    clockTime: null,
+    dateLabel: null,
+    notifications: [],
+    emailFromCharacterId: partial.emailFromCharacterId ?? null,
+    emailFrom: partial.emailFrom ?? null,
+    emailTimeLabel: partial.emailTimeLabel ?? null,
+    emailSubject: partial.emailSubject ?? null,
+    emailBody: partial.emailBody ?? null,
+    tripFromCode: partial.tripFromCode ?? null,
+    tripFromCity: partial.tripFromCity ?? null,
+    tripToCode: partial.tripToCode ?? null,
+    tripToCity: partial.tripToCity ?? null,
+    tripDateLabel: partial.tripDateLabel ?? null,
+    tripBoardsLabel: partial.tripBoardsLabel ?? null,
+    tripGate: partial.tripGate ?? null,
+    tripSeat: partial.tripSeat ?? null,
+    tripFlight: partial.tripFlight ?? null,
+    tripWhenLabel: partial.tripWhenLabel ?? null,
+  };
+  return resolveSurfaces(surfacesFromModel(fields, [...cast]), people);
 }
 
 /** Nothing finished yet: not worth sending. */

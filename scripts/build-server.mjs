@@ -34,6 +34,9 @@ const ENTRIES = {
   'src/scripts/review-reports.ts': `${OUT}/scripts/review-reports.js`,
   'src/scripts/show-life.ts': `${OUT}/scripts/show-life.js`,
   'src/scripts/judge-current-casts.ts': `${OUT}/scripts/judge-current-casts.js`,
+  'src/scripts/judge-story-cards.ts': `${OUT}/scripts/judge-story-cards.js`,
+  'src/scripts/backfill-standings.ts': `${OUT}/scripts/backfill-standings.js`,
+  'src/scripts/backfill-life.ts': `${OUT}/scripts/backfill-life.js`,
   'src/scripts/play-through.ts': `${OUT}/scripts/play-through.js`,
 };
 

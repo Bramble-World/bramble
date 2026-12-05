@@ -167,9 +167,37 @@ export type ChoiceView = {
    * when the choice is an action rather than a text (a call, putting the phone
    * down, waiting). Show a choice with a reply as a message ready to send, and
    * one without as an action. Null on every choice written before replies.
+   * On a DM beat it is the DM the reader sends back.
    */
   reply: string | null;
+  /**
+   * What picking this choice does inside a phone app, or null: always null
+   * until the bank (phase 2) and the calendar (phase 3). See `ChoiceActView`.
+   */
+  act: ChoiceActView | null;
 };
+
+/**
+ * What a choice does in a phone app when it's picked: pay a request, accept
+ * an invite. Typed per surface, and always about a surface on the same beat
+ * (`surface` is its index in `TurnView.surfaces`), so the amounts, names and
+ * dates live on the surface alone and never twice.
+ *
+ * **No act exists yet**, so this type has no members and every choice's `act`
+ * is null. Each phase adds its own, without a version bump; a client skips an
+ * act whose `type` it doesn't know and shows the choice as it would anyway
+ * (its `label`, and `reply` if any):
+ *
+ * - Phase 2, the bank (`bank_request` surface): `{ type: 'bank_pay', surface }`
+ *   and `{ type: 'bank_decline', surface }`.
+ * - Phase 3, the calendar (`calendar_invite` surface): `{ type:
+ *   'calendar_accept', surface }` and `{ type: 'calendar_decline', surface }`.
+ *
+ * The act is applied by `POST .../answer`, in the same transaction as the
+ * answer, so the bank's history or the calendar can never disagree with the
+ * story. See docs/api-reference.md, "Choices that act in an app".
+ */
+export type ChoiceActView = never;
 
 /**
  * A beat while it is still being written, streamed from `POST .../turn` when
@@ -179,13 +207,19 @@ export type ChoiceView = {
  */
 export type BeatDraftView = {
   /**
-   * `imessage_notifications` (texts are coming) or `none` (a plain beat), once
-   * the model has written it; null before. A client can show a plain beat from
-   * its headline, and wait for the first text otherwise.
+   * `imessage_notifications` (texts are coming), `email`, `boarding_pass`, or
+   * `none` (a plain beat), once the model has written it; null before. A
+   * client can show a plain beat from its headline, and wait for the surface
+   * otherwise. An email or a boarding pass is only ever written for an app
+   * that can show it (`MIN_IOS_BUILD_FOR_MORE_SURFACES`).
    */
-  kind: 'imessage_notifications' | 'none' | null;
+  kind: 'imessage_notifications' | 'dm_messages' | 'email' | 'boarding_pass' | 'none' | null;
   headline: string | null;
-  /** Finished texts only, in the order they will be in the finished beat. */
+  /**
+   * Finished surfaces only, in the order they will be in the finished beat:
+   * each text once it's whole, an email or a boarding pass only once every
+   * field of it is written. Never half a surface.
+   */
   surfaces: SurfaceView[];
   /** Null until it's finished. */
   narrative: string | null;
@@ -215,6 +249,44 @@ export type TurnView = {
    * for readers `STANDING_ON_SCREEN` covers; absent otherwise and in `history`.
    */
   remembered?: RememberedView[];
+  /**
+   * In a story told in episodes, where this beat is. Null in every other
+   * story, and on every beat written before episodes. See `EpisodeView`.
+   */
+  episode: EpisodeView | null;
+};
+
+/**
+ * A beat's place in a story told in episodes: four episodes of about five
+ * beats, each ending on a hook, with a break before the next. Only pool and
+ * ChatGPT stories started while episodes are on for the reader have them.
+ */
+export type EpisodeView = {
+  /** Which episode this beat is in, 1-based. */
+  number: number;
+  /** How many episodes the story has (4). */
+  of: number;
+  /**
+   * This beat ends its episode. It has choices like any beat; once it's
+   * answered, show the break ("end of episode 2") instead of asking for the
+   * next beat. Never true on the last episode, whose end is `isEnding`.
+   */
+  endsHere: boolean;
+  /** With `endsHere`, the hook it ends on: one short lowercase line, or null when none was written. */
+  hook: string | null;
+};
+
+/**
+ * A story told in episodes is between two: its last answered beat ended an
+ * episode and the next one's first beat isn't written yet. Show the break,
+ * then `POST .../turn` (with `{ "how": "countdown" | "tap" }`) to go on.
+ */
+export type EpisodeBreakView = {
+  /** The episode that just ended, 1-based. The next is `number + 1`. */
+  number: number;
+  of: number;
+  /** The hook it ended on, or null. */
+  hook: string | null;
 };
 
 /**
@@ -235,8 +307,94 @@ export type ImessageNotificationsView = {
   notifications: Array<{ sender: PersonView; text: string }>;
 };
 
+/**
+ * DMs in the phone's social app: one person's messages, arriving on the lock
+ * screen like texts and opening their thread in that app. Only sent to an app
+ * that can show phone apps (`clientShowsPhoneApps`); any other app is sent the
+ * same messages as `imessage_notifications`. Generated fiction, like texts.
+ */
+export type DmMessagesView = {
+  type: 'dm_messages';
+  /** As on texts: e.g. "1:47", or null (show the real clock). */
+  clockTime: string | null;
+  /** As on texts: e.g. "Saturday, June 14", or null. */
+  dateLabel: string | null;
+  /** Who it's from: someone the reader has met, never the reader. */
+  sender: PersonView;
+  /** 1–3, newest first. Never empty. */
+  messages: Array<{ text: string }>;
+};
+
+/**
+ * One message in a DM thread (`GET /api/v1/me/phone/dms/{personId}`): theirs,
+ * or the reply the reader sent by picking a choice.
+ */
+export type PhoneDmMessageView = {
+  from: 'them' | 'you';
+  text: string;
+  /** When it was sent, for real: theirs when the beat was written, yours when you answered. */
+  at: string;
+  /** The story's clock and date on that beat, as on the surface (null when it had none). */
+  clockTime: string | null;
+  dateLabel: string | null;
+  /** Which story it was in: a thread runs across every story, and changes story where this does. */
+  storylineId: string;
+  /** The beat it was on. */
+  turnId: string;
+};
+
+/** A thread as the DM app's inbox lists it. */
+export type PhoneDmThreadSummaryView = {
+  person: PersonView;
+  lastMessage: PhoneDmMessageView;
+  /** Their newest message is on a beat not answered yet. */
+  unread: boolean;
+};
+
+/** One person's thread, across every story. */
+export type PhoneDmThreadView = PhoneDmThreadSummaryView & {
+  /** Oldest first: the newest `MAX_THREAD_MESSAGES` (200). */
+  messages: PhoneDmMessageView[];
+  /** True when older messages were left out. */
+  truncated: boolean;
+};
+
+/**
+ * An email on the reader's laptop. Generated fiction, like a text. `from` is
+ * the name of someone the reader has met, or a place ("study abroad office"):
+ * never a person they haven't met, so it is a string rather than a `PersonView`.
+ */
+export type EmailView = {
+  type: 'email';
+  from: string;
+  /** e.g. "1:31 am". Null when the moment has no particular time. */
+  timeLabel: string | null;
+  subject: string;
+  body: string;
+};
+
+/** A boarding pass for a trip coming up, by the reader's passport. Names no one. */
+export type BoardingPassView = {
+  type: 'boarding_pass';
+  /** "JFK", "new york" → "LIS", "lisbon". */
+  fromCode: string;
+  fromCity: string;
+  toCode: string;
+  toCity: string;
+  /** As printed: "FRI 10/03". */
+  dateLabel: string;
+  /** As printed: "9:40 PM". */
+  boardsLabel: string;
+  gate: string;
+  seat: string;
+  /** "BR 214". */
+  flight: string;
+  /** How far off the trip is in the story: "six days from now". Null to leave it out. */
+  whenLabel: string | null;
+};
+
 /** Every surface the API serves. Grows one member per surface type. */
-export type SurfaceView = ImessageNotificationsView;
+export type SurfaceView = ImessageNotificationsView | DmMessagesView | EmailView | BoardingPassView;
 
 /**
  * Where a playthrough is, as three states with one remedy each.
@@ -323,6 +481,8 @@ export type CurrentPlaythroughView = {
   lastActiveAt: string;
   /** Someone in it replies later, in real time; see `SessionView.waiting`. */
   waiting: WaitingView | null;
+  /** Between two episodes; see `SessionView.episodeBreak`. */
+  episodeBreak: EpisodeBreakView | null;
 };
 
 /**
@@ -378,6 +538,14 @@ export type NextStoryView = {
   fromChatGPT: boolean;
   /** This reader's side of a story for two: the other player's first name, as they gave it. Null otherwise. */
   withPartner: string | null;
+  /**
+   * The storyteller's one line of what's coming ("ivo hasn't forgotten the
+   * wedding."), for the 8 s "next" card that replaces the next-story card,
+   * title page and transition. Lowercase, one short line, naming only people
+   * the reader has met. Null for readers the storyteller doesn't cover: show
+   * the old hand-off.
+   */
+  teaser: string | null;
 };
 
 export type EndingStatusView = 'ready' | 'writing' | 'unavailable';
@@ -391,6 +559,12 @@ export type SessionView = {
   turnsAnswered: number;
   /** Someone replies later: no next beat until then. Null otherwise. See `WaitingView`. */
   waiting: WaitingView | null;
+  /**
+   * Between two episodes (`awaiting_turn`, the last answered beat ended an
+   * episode): show the break, then ask for the next episode's first beat.
+   * Null otherwise, including in every story without episodes.
+   */
+  episodeBreak: EpisodeBreakView | null;
   /** The open turn, or with `ended` the story's ending. */
   turn: TurnView | null;
   /** When the story ended. Null while it is still going. */
@@ -467,4 +641,37 @@ export type LifePersonView = {
    * change in any story moved them.
    */
   standing: PersonStandingView;
+};
+
+/**
+ * One of the player's own scales on the life screen ("your life", unit 7):
+ * 10 cells, a word from a fixed scale and which way it last moved. The 0–100
+ * number behind it is never returned.
+ */
+export type LifeStatView = {
+  /** 0–10 cells. */
+  cells: number;
+  /** From a fixed scale, lowest first (see `MOOD_WORDS` and `SOCIAL_WORDS`). */
+  word: string;
+  /** Which way the latest change in the player's latest story moved it, or null. Never by how much. */
+  moved: 'up' | 'down' | null;
+};
+
+/** `GET /api/v1/me/life`'s `life`: the notebook's "your life" page. */
+export type YourLifeView = {
+  stats: { mood: LifeStatView; social: LifeStatView };
+  /**
+   * The story the player is in now, or null between stories. `episode` is
+   * absent until episodes exist.
+   */
+  current: { sessionId: string; storylineId: string; title: string; episode?: number } | null;
+  /** Finished stories, newest first, at most 50. */
+  timeline: Array<{
+    sessionId: string;
+    storylineId: string;
+    title: string;
+    /** How it went for the player ("you danced"), or null when none was written. */
+    line: string | null;
+    endedAt: string;
+  }>;
 };

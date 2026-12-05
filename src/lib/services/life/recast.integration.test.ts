@@ -1,4 +1,16 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// The storyteller (on for admins by default) picks for itself and never swaps
+// in an earlier recast; the test of that swap turns it off.
+const flags = vi.hoisted(() => ({ STORYTELLER: 'admins' as 'admins' | 'on' | 'off' }));
+vi.mock('@/env', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/env')>();
+  return {
+    env: new Proxy(actual.env, {
+      get: (target, key) => (key === 'STORYTELLER' ? flags.STORYTELLER : Reflect.get(target, key)),
+    }),
+  };
+});
 import { and, eq, inArray, like } from 'drizzle-orm';
 import { db } from '@/index';
 import {
@@ -186,6 +198,7 @@ beforeEach(async () => {
   fake = createFakeGenerator();
   registerFixtures(fake);
   await clearBreaker();
+  flags.STORYTELLER = 'admins';
 });
 
 afterAll(async () => {
@@ -325,6 +338,7 @@ describe('recasting the next story', () => {
   });
 
   it('offers another story already recast for them when the wait runs out, and keeps it', async () => {
+    flags.STORYTELLER = 'off';
     const me = await player('another');
     const recastStory = { ...STORY, title: 'the other lease' };
     const [other] = await db

@@ -7,6 +7,7 @@ import {
   personRelationships,
   persons,
   personStandings,
+  storylineSessions,
   storyRecasts,
   storyTemplates,
 } from '@/db/schema/tables';
@@ -34,6 +35,8 @@ import {
   type CastPerson,
 } from '@/lib/life/recast';
 import { describeStanding } from '@/lib/life/standing';
+import { cleanTeaser } from '@/lib/life/storyteller';
+import { storytellerFor } from './storyteller.service';
 import { redis } from '@/lib/redis/client';
 import { GenerationTimeoutError } from '@/lib/utils/errors';
 import type { Executor } from '../executor';
@@ -229,12 +232,21 @@ export async function anotherReadyRecast(
   return row?.story_recasts ?? null;
 }
 
-/** The ready recast of a template for this player, if any: this session's first. */
+/** What the storyteller asked of a session's recast: who it's for, and who to leave out. */
+export type RecastSteer = { focus: string | null; avoid: string[] };
+
+/**
+ * The ready recast of a template for this player, if any: this session's first.
+ * With a `steer` (the storyteller's pick for this session), one from another
+ * ending counts only if it casts the person the story is for and nobody it
+ * must leave out: it wasn't written for this pick.
+ */
 export async function readyRecast(
   tx: Executor,
   userId: string,
   sessionId: string,
-  templateId: string
+  templateId: string,
+  steer: RecastSteer | null = null
 ): Promise<RecastRow | null> {
   const rows = await tx
     .select()
@@ -247,8 +259,16 @@ export async function readyRecast(
       )
     )
     .orderBy(desc(sql`${storyRecasts.sessionId} = ${sessionId}`), desc(storyRecasts.updatedAt))
-    .limit(1);
-  return rows[0] ?? null;
+    .limit(steer ? 20 : 1);
+  if (!steer) return rows[0] ?? null;
+  return (
+    rows.find((row) => {
+      if (row.sessionId === sessionId) return true;
+      const cast = row.assignments ?? [];
+      if (steer.focus && !cast.includes(steer.focus)) return false;
+      return !steer.avoid.some((id) => cast.includes(id));
+    }) ?? null
+  );
 }
 
 /** Marks a recast started, so it is never offered again. */
@@ -578,12 +598,24 @@ export async function runRecast(
       clearTimeout(timer);
     }
 
-    const people = (await castPeople(db, claim.userId)).slice(0, MAX_PEOPLE);
+    // The storyteller's steer, when this is the story it picked: who it's for
+    // (cast them first, so they're never cut), and who to leave out.
+    const steer = await steerFor(claim);
+    const people = (await castPeople(db, claim.userId))
+      .filter((p) => !steer.avoid.includes(p.personId))
+      .sort((a, b) => Number(b.personId === steer.focus) - Number(a.personId === steer.focus))
+      .slice(0, MAX_PEOPLE);
     if (!people.length) return skip('no_cast');
+    const focus = people.find((p) => p.personId === steer.focus) ?? null;
 
     const fixed = await fixedRoles(claim.templateId, claim.userId, story);
     if (fixed.length >= story.cast.length) return skip('no_fit');
-    const vars: RecastVars = { story, people: await asPromptPeople(claim.userId, people), fixed };
+    const vars: RecastVars = {
+      story,
+      people: await asPromptPeople(claim.userId, people),
+      fixed,
+      focus: focus?.personId ?? null,
+    };
     const generator = deps.generator ?? getGenerator();
 
     const attempt = async (repair?: { problems: string[]; previous: unknown }) => {
@@ -602,28 +634,49 @@ export async function runRecast(
         return value;
       });
       const assignments = resolve(value, story.cast.length, people);
+      // The person it's for left out: worth a second try, never a failure.
+      const missed =
+        focus && !assignments.includes(focus.personId)
+          ? [`${focus.name} is who this story is for: cast them in the role that fits.`]
+          : [];
       const recast = storyTemplateSchema.safeParse(value.story);
       if (!recast.success) {
         // Where and what, so the second try knows what to fix.
         const problems = recast.error.issues
           .slice(0, 8)
           .map((issue) => `${issue.path.join('.') || 'story'}: ${issue.message}`);
-        return { value, assignments, recast: null, problems };
+        return { value, assignments, recast: null, problems, missed };
       }
       return {
         value,
         assignments,
         recast: recast.data,
         problems: problemsWith(story, recast.data, assignments, people, fixed),
+        missed,
       };
     };
 
     let result = await attempt();
     let repaired = false;
-    if (result.problems.length) {
-      log('recast_repairing', { problems: result.problems.length });
-      result = await attempt({ problems: result.problems, previous: result.value });
-      repaired = true;
+    if (result.problems.length || result.missed.length) {
+      const first = result;
+      const problems = [...first.problems, ...first.missed];
+      log('recast_repairing', { problems: problems.length });
+      const playable = !first.problems.length && first.recast !== null;
+      try {
+        result = await attempt({ problems, previous: first.value });
+        repaired = true;
+      } catch (error) {
+        // Asked again only to cast the person it's for: a failed second try
+        // never costs the playable first one.
+        if (!playable) throw error;
+      }
+      // Asked again only to cast the person it's for, and the second try broke
+      // something: the first was playable, so it stands.
+      if (result.problems.length && playable) {
+        result = first;
+        repaired = false;
+      }
     }
     if (result.problems.length || !result.recast) throw new RecastProblem('invalid');
 
@@ -632,7 +685,16 @@ export async function runRecast(
     if (result.assignments.every((personId) => personId === null)) return skip('no_fit');
 
     const content = withExactNames(result.recast, result.assignments, people);
-    const { flagged } = await (deps.safety ?? getSafetyCheck())(templateText(content));
+    // The card's line names only people cast in it: not a role that stays
+    // (someone the player hasn't met), nor anyone of theirs left out.
+    const assigned = result.assignments;
+    const teaser = cleanTeaser(result.value.teaser, [
+      ...content.cast.filter((_, i) => !assigned[i]).map((m) => m.name),
+      ...people.filter((p) => !assigned.includes(p.personId)).map((p) => p.name),
+    ]);
+    const { flagged } = await (deps.safety ?? getSafetyCheck())(
+      [templateText(content), ...(teaser ? [teaser] : [])].join('\n')
+    );
     if (flagged) throw new RecastProblem('moderation');
 
     const written = await finish(claim, {
@@ -640,10 +702,13 @@ export async function runRecast(
       reason: null,
       content,
       assignments: result.assignments,
+      teaser,
     });
     log(written ? 'recast_ready' : 'recast_too_late', {
       recast: result.assignments.filter(Boolean).length,
       repaired,
+      ...(steer.focus ? { focused: focus !== null && assigned.includes(focus.personId) } : {}),
+      teaser: teaser !== null,
     });
     return written ? 'ready' : 'gone';
   } catch (error) {
@@ -675,6 +740,29 @@ export async function runRecast(
     log('recast_failed', { reason, final, ...failureKind(error) });
     return final ? 'failed' : 'retrying';
   }
+}
+
+/**
+ * What the storyteller asked of this recast (`storyline_sessions.next_*`): who
+ * the story is for, and who to leave out. Only when the session's next story
+ * is still this template, so a recast for a story since replaced isn't steered
+ * by a pick that wasn't about it. Nothing for a player it doesn't pick for.
+ */
+async function steerFor(
+  claim: Pick<ClaimedRecast, 'userId' | 'sessionId' | 'templateId'>
+): Promise<RecastSteer> {
+  // The switch off stops steering too, picks already made included.
+  if (!(await storytellerFor(claim.userId))) return { focus: null, avoid: [] };
+  const [row] = await db
+    .select({
+      next: storylineSessions.nextTemplateId,
+      focus: storylineSessions.nextFocusPersonId,
+      avoid: storylineSessions.nextAvoidPersonIds,
+    })
+    .from(storylineSessions)
+    .where(eq(storylineSessions.id, claim.sessionId));
+  if (!row || row.next !== claim.templateId) return { focus: null, avoid: [] };
+  return { focus: row.focus, avoid: row.avoid ?? [] };
 }
 
 /** Who the model gave each role, in the template's order: a person of the player's, or null. */

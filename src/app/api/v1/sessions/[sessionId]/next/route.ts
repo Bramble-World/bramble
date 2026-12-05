@@ -3,6 +3,7 @@ import { withUser } from '@/lib/api/with-user';
 import { json } from '@/lib/api/respond';
 import { parseOptionalBody, uuidParam } from '@/lib/api/params';
 import { sessionResponse } from '@/lib/api/session-response';
+import { clientShowsPhoneApps } from '@/lib/api/client-version';
 import { NEXT_STORY_HOW, startNextStory } from '@/lib/services/pool/next.service';
 
 type Params = { params: Promise<{ sessionId: string }> };
@@ -28,5 +29,12 @@ export const POST = withUser(async (user, request, { params }: Params) => {
 
   const started = await startNextStory(user.id, sessionId, { how });
 
-  return json({ session: await sessionResponse(user, started.sessionId) }, { status: 201 });
+  return json(
+    {
+      session: await sessionResponse(user, started.sessionId, {
+        phoneApps: clientShowsPhoneApps(request),
+      }),
+    },
+    { status: 201 }
+  );
 });

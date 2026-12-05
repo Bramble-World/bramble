@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PublicPerson } from '@/lib/services/persons/persons.types';
 import type { PublicStoryline } from '@/lib/services/storylines/storylines.types';
+import type { YourLife } from '@/lib/services/life/your-life.service';
 import type { TurnWithChoices } from '@/lib/services/sessions/sessions.types';
 import {
   answeredTurnView,
@@ -9,12 +10,19 @@ import {
   personDetailView,
   personView,
   sessionView,
+  currentPlaythroughView,
+  episodeBreakView,
   storylineDetailView,
   turnView,
   endingView,
   lifeView,
+  yourLifeView,
   worldEventView,
+  beatDraftView,
+  phoneDmThreadSummaryView,
+  phoneDmThreadView,
 } from './index';
+import type { DmThread } from '@/lib/phone/dms';
 
 /**
  * Every fixture is deliberately loaded with the things that must not ship, so
@@ -94,6 +102,47 @@ const phoneTurn: TurnWithChoices = {
   ],
 };
 
+/** A beat of DMs (phone apps). Its messages avoid every FORBIDDEN word. */
+const dmTurn: TurnWithChoices = {
+  ...turn,
+  id: 't3',
+  headline: 'Maya just slid into your DMs.',
+  surfaces: [
+    {
+      type: 'dm_messages',
+      clockTime: '1:47',
+      dateLabel: null,
+      sender: { id: 'p1', name: 'Maya', isSelf: false },
+      messages: [{ text: 'saw your post' }, { text: 'hiii' }],
+    },
+  ],
+};
+
+const dmThread: DmThread = {
+  person: { id: 'p1', name: 'Maya', isSelf: false },
+  unread: true,
+  messages: [
+    {
+      from: 'you',
+      text: 'lol hi',
+      at: new Date('2026-12-01T01:00:00.000Z'),
+      clockTime: null,
+      dateLabel: null,
+      storylineId: 's1',
+      turnId: 't0',
+    },
+    {
+      from: 'them',
+      text: 'saw your post',
+      at: new Date('2026-12-02T01:47:00.000Z'),
+      clockTime: '1:47',
+      dateLabel: null,
+      storylineId: 's2',
+      turnId: 't3',
+    },
+  ],
+};
+
 const worldEvent = {
   eventId: 'e1',
   storylineId: 's1',
@@ -126,10 +175,12 @@ describe('views', () => {
           label: 'Tell her the truth',
           description: 'It may not land.',
           reply: "i'm still in love with you",
+          act: null,
         },
-        { id: 'c2', label: 'Change the subject', description: null, reply: null },
+        { id: 'c2', label: 'Change the subject', description: null, reply: null, act: null },
       ],
       surfaces: [],
+      episode: null,
     });
   });
 
@@ -146,6 +197,91 @@ describe('views', () => {
       },
     ]);
     expect(turnView(phoneTurn).headline).toBe('Maya just texted you at 1:47.');
+  });
+
+  it('renders DMs as one sender and their messages to an app with phone apps', () => {
+    expect(turnView(dmTurn, undefined, { phoneApps: true }).surfaces).toStrictEqual([
+      {
+        type: 'dm_messages',
+        clockTime: '1:47',
+        dateLabel: null,
+        sender: { id: 'p1', name: 'Maya', isSelf: false },
+        messages: [{ text: 'saw your post' }, { text: 'hiii' }],
+      },
+    ]);
+  });
+
+  // An older app is never sent a type it doesn't know: the same messages, as texts.
+  it('sends DMs as texts to any other app, wherever a turn is shown', () => {
+    const asTexts = [
+      {
+        type: 'imessage_notifications',
+        clockTime: '1:47',
+        dateLabel: null,
+        notifications: [
+          { sender: { id: 'p1', name: 'Maya', isSelf: false }, text: 'saw your post' },
+          { sender: { id: 'p1', name: 'Maya', isSelf: false }, text: 'hiii' },
+        ],
+      },
+    ];
+    expect(turnView(dmTurn).surfaces).toStrictEqual(asTexts);
+    expect(turnView(dmTurn, undefined, { phoneApps: false }).surfaces).toStrictEqual(asTexts);
+    expect(answeredTurnView(dmTurn).turn.surfaces).toStrictEqual(asTexts);
+    const session = sessionView({
+      id: 'sess1',
+      storylineId: 's1',
+      state: 'awaiting_answer',
+      turnsAnswered: 1,
+      turn: dmTurn,
+      history: [dmTurn],
+    });
+    expect(JSON.stringify(session)).not.toContain('dm_messages');
+    const shown = sessionView({
+      id: 'sess1',
+      storylineId: 's1',
+      state: 'awaiting_answer',
+      turnsAnswered: 1,
+      turn: dmTurn,
+      history: [dmTurn],
+      client: { phoneApps: true },
+    });
+    expect(shown.turn?.surfaces[0].type).toBe('dm_messages');
+    expect(shown.history[0].turn.surfaces[0].type).toBe('dm_messages');
+
+    const draft = {
+      kind: 'dm_messages' as const,
+      headline: 'Maya just slid into your DMs.',
+      surfaces: dmTurn.surfaces,
+      narrative: null,
+    };
+    expect(beatDraftView(draft)).toStrictEqual({
+      ...draft,
+      kind: 'imessage_notifications',
+      surfaces: asTexts,
+    });
+    expect(beatDraftView(draft, { phoneApps: true }).kind).toBe('dm_messages');
+  });
+
+  it('lists a DM thread by its last message, and shows it whole, dates as ISO', () => {
+    expect(phoneDmThreadSummaryView(dmThread)).toStrictEqual({
+      person: { id: 'p1', name: 'Maya', isSelf: false },
+      lastMessage: {
+        from: 'them',
+        text: 'saw your post',
+        at: '2026-12-02T01:47:00.000Z',
+        clockTime: '1:47',
+        dateLabel: null,
+        storylineId: 's2',
+        turnId: 't3',
+      },
+      unread: true,
+    });
+    const view = phoneDmThreadView(dmThread, true);
+    expect(view.messages.map((m) => [m.from, m.text, m.at])).toEqual([
+      ['you', 'lol hi', '2026-12-01T01:00:00.000Z'],
+      ['them', 'saw your post', '2026-12-02T01:47:00.000Z'],
+    ]);
+    expect(view.truncated).toBe(true);
   });
 
   // Nullable, not empty-string — the turn schema's own words are "Null if the
@@ -376,6 +512,8 @@ describe('nothing internal escapes any view', () => {
     'narrativeOrder',
     'triggeredByTurnId',
     'orderIndex',
+    // A surface's people are people, never per-storyline castings.
+    'characterId',
     // Life state: only the bar's cells and a few words are ever shown.
     'closeness',
     'trust',
@@ -390,6 +528,9 @@ describe('nothing internal escapes any view', () => {
     personView(person),
     turnView(turn),
     turnView(phoneTurn),
+    turnView(dmTurn, undefined, { phoneApps: true }),
+    turnView(dmTurn),
+    phoneDmThreadView(dmThread, false),
     arcView(storyline, 'supporting', new Date()),
     storylineDetailView(storyline, [person]),
     worldEventView(worldEvent, 1),
@@ -410,6 +551,7 @@ describe('nothing internal escapes any view', () => {
     personDetailView({ person, relationshipType: 'your ex', arcs: [], standing }),
     turnView(turn, [remembered]),
     lifeView({ yourPeople: [lifePerson('main')], aroundYou: [lifePerson('supporting')] }),
+    yourLifeView(yourLife),
   ];
 
   it.each(FORBIDDEN)('never serialises %s', (key) => {
@@ -424,6 +566,44 @@ describe('nothing internal escapes any view', () => {
     ['a voice sample', 'i really did think you knew'],
   ])('never serialises %s', (_label, content) => {
     expect(JSON.stringify(everyView())).not.toContain(content);
+  });
+});
+
+/** "your life", with a hidden number riding along on each scale and the current story. */
+const yourLife = {
+  stats: {
+    mood: {
+      cells: 4,
+      word: 'kind of meh',
+      moved: 'down' as const,
+      mood: 37,
+      settledAt: new Date(),
+    },
+    social: { cells: 7, word: 'liked', moved: null, social: 71 },
+  },
+  current: { sessionId: 'sess1', storylineId: 's1', title: 'the wedding', userId: 'u1' },
+  timeline: [
+    {
+      sessionId: 'sess0',
+      storylineId: 's0',
+      title: 'the spare key',
+      line: 'you danced',
+      // A fixed time: a clock reading such as 00:37 would trip the check below.
+      endedAt: new Date('2026-12-01T10:00:00.000Z'),
+    },
+  ],
+} as unknown as YourLife;
+
+describe('yourLifeView', () => {
+  it('shows each scale as cells, a word and a direction, and never its number', () => {
+    const view = yourLifeView(yourLife);
+    expect(view.stats).toEqual({
+      mood: { cells: 4, word: 'kind of meh', moved: 'down' },
+      social: { cells: 7, word: 'liked', moved: null },
+    });
+    expect(view.current).toEqual({ sessionId: 'sess1', storylineId: 's1', title: 'the wedding' });
+    expect(view.timeline[0].endedAt).toEqual(expect.any(String));
+    expect(JSON.stringify(view)).not.toMatch(/\b(37|71)\b|settledAt/);
   });
 });
 
@@ -558,5 +738,112 @@ describe('lifeView', () => {
       ],
     });
     expect(JSON.stringify(view)).not.toMatch(/main|supporting|extra|cast/);
+  });
+});
+
+describe('episodes', () => {
+  const answered = (over: Partial<TurnWithChoices>): TurnWithChoices => ({
+    ...turn,
+    id: 'tx',
+    selectedChoiceId: 'c1',
+    ...over,
+  });
+
+  it("says where a beat is in a story told in episodes, and the hook only on an episode's last", () => {
+    expect(
+      turnView({ ...turn, episode: 2, endsEpisode: false, episodeHook: null }).episode
+    ).toStrictEqual({
+      number: 2,
+      of: 4,
+      endsHere: false,
+      hook: null,
+    });
+    expect(
+      turnView({ ...turn, episode: 2, endsEpisode: true, episodeHook: 'the car was hers.' }).episode
+    ).toStrictEqual({ number: 2, of: 4, endsHere: true, hook: 'the car was hers.' });
+  });
+
+  it('is null on a beat outside episodes', () => {
+    expect(turnView({ ...turn, episode: null }).episode).toBeNull();
+  });
+
+  it('is at a break once the beat that ended an episode is answered and nothing is open', () => {
+    const view = sessionView({
+      id: 'sess1',
+      storylineId: 's1',
+      state: 'awaiting_turn',
+      turnsAnswered: 5,
+      turn: null,
+      history: [answered({ episode: 1, endsEpisode: true, episodeHook: 'who was in the car?' })],
+      endedAt: null,
+    });
+    expect(view.episodeBreak).toStrictEqual({ number: 1, of: 4, hook: 'who was in the car?' });
+  });
+
+  it('is not at a break with a beat open, after any other beat, or in a story without episodes', () => {
+    const ended = answered({ episode: 1, endsEpisode: true, episodeHook: null });
+    const base = { id: 'sess1', storylineId: 's1', turnsAnswered: 5, endedAt: null };
+    expect(
+      sessionView({ ...base, state: 'awaiting_answer', turn, history: [ended] }).episodeBreak
+    ).toBeNull();
+    expect(
+      sessionView({
+        ...base,
+        state: 'awaiting_turn',
+        turn: null,
+        history: [ended, answered({ episode: 2, endsEpisode: false })],
+      }).episodeBreak
+    ).toBeNull();
+    expect(
+      sessionView({ ...base, state: 'awaiting_turn', turn: null, history: [answered({})] })
+        .episodeBreak
+    ).toBeNull();
+  });
+
+  it('lets a reply owed come first', () => {
+    const waiting = { until: '2026-12-05T10:00:00.000Z', kind: 'soon' as const };
+    expect(
+      episodeBreakView(
+        {
+          episode: 1,
+          endsEpisode: true,
+          episodeHook: null,
+          isEnding: false,
+          selectedChoiceId: 'c1',
+        },
+        waiting
+      )
+    ).toBeNull();
+  });
+
+  it("puts the break on the world screen's current story too", () => {
+    const view = currentPlaythroughView({
+      sessionId: 'sess1',
+      storylineId: 's1',
+      storylineTitle: 'night bus',
+      turnsAnswered: 10,
+      lastActiveAt: new Date('2026-12-04T10:00:00.000Z'),
+      replyDueAt: null,
+      replyDueKind: null,
+      latestTurn: {
+        episode: 2,
+        endsEpisode: true,
+        episodeHook: 'she knew.',
+        isEnding: false,
+        selectedChoiceId: 'c1',
+      },
+    });
+    expect(view.episodeBreak).toStrictEqual({ number: 2, of: 4, hook: 'she knew.' });
+    expect(
+      currentPlaythroughView({
+        sessionId: 'sess1',
+        storylineId: 's1',
+        storylineTitle: 'night bus',
+        turnsAnswered: 10,
+        lastActiveAt: new Date('2026-12-04T10:00:00.000Z'),
+        replyDueAt: null,
+        replyDueKind: null,
+      }).episodeBreak
+    ).toBeNull();
   });
 });

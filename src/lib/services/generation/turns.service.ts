@@ -2,18 +2,31 @@ import { db } from '@/index';
 import { env } from '@/env';
 import { NotFoundError, ReplyPendingError, ValidationError } from '@/lib/utils/errors';
 import { Generator, getGenerator } from '@/lib/ai';
-import { turnIsUsable, turnPrompt, type TurnOutput } from '@/lib/ai/prompts/turn.prompt';
-import { beatsToEnding, endingBounds, storyPhase } from './story-phase';
+import { turnIsUsable, turnPromptFor, type TurnOutput } from '@/lib/ai/prompts/turn.prompt';
+import { receivableSurfaceKinds } from '@/lib/surfaces/receivable';
+import {
+  beatEndsEpisode,
+  beatsToEnding,
+  cleanEpisodeHook,
+  endingBounds,
+  episodePlan,
+  episodicStoryPhase,
+  storyPhase,
+} from './story-phase';
 import {
   consequencePrompt,
   duetConsequencePrompt,
   lifeConsequencePrompt,
   lifeDuetConsequencePrompt,
+  lifeDuetYouConsequencePrompt,
+  lifeYouConsequencePrompt,
   type ConsequenceOutput,
   type ConsequenceVars,
   type LifeConsequenceOutput,
+  type LifeYouConsequenceOutput,
 } from '@/lib/ai/prompts/consequence.prompt';
 import * as life from '../life/life.service';
+import * as yourLife from '../life/your-life.service';
 import * as crossings from '../duets/crossings.service';
 import * as sessions from '../sessions/sessions.service';
 import * as sessionReader from '../sessions/sessions.reader';
@@ -36,7 +49,16 @@ import {
 } from '@/lib/utils/errors';
 import { failureFields } from '@/lib/ai/failure';
 import { TURN_DEADLINE_MS, withDeadline } from '@/lib/ai/deadline';
-import { surfaceHistoryLine, surfacesFromModel } from '@/lib/surfaces';
+import {
+  BOARDING_PASS_TYPE,
+  DM_TYPE,
+  EMAIL_TYPE,
+  surfaceHistoryLine,
+  surfacesFromModel,
+  type NewTurnSurface,
+  type SurfaceKind,
+} from '@/lib/surfaces';
+import { IMESSAGE_TYPE } from '@/lib/surfaces/imessage.surface';
 import { beatDraft, isEmptyDraft, type BeatDraft } from './beat-draft';
 import { idResolver } from '@/lib/ai/prompts/short-ids';
 import { pauseFactsFor, pausesAllowed, pausesArmProperty } from './pauses';
@@ -68,6 +90,21 @@ export type GenerationDeps = {
    * builds all leave it unset.
    */
   pauses?: boolean;
+  /**
+   * True only for a client that can show an email and a boarding pass
+   * (`clientShowsMoreSurfaces`). With `MORE_SURFACES` covering the player, and
+   * outside the first story and the next story's free first beat (which the
+   * app lands on the phone), the beat may be either. Absent, it never is: the
+   * reply sweep and every other caller leave it unset.
+   */
+  moreSurfaces?: boolean;
+  /**
+   * True only for a client that can show phone apps (`clientShowsPhoneApps`).
+   * With `PHONE_APPS` covering the player too, and an account outside the
+   * first story, the beat may be DMs. Absent, it never is: the reply sweep and
+   * old builds leave it unset.
+   */
+  phoneApps?: boolean;
   /**
    * When the player started waiting for this beat (`advanceSession` sets it),
    * so `beat_played` can say how long the wait was, not just the writing.
@@ -101,6 +138,11 @@ export type GenerationDeps = {
    * is behind it. `advanceSession` starts a settle alongside here.
    */
   onGenerating?: () => void;
+  /**
+   * How the reader went on from an episode's break (`POST .../turn`'s `how`),
+   * for `episode_started` only: the countdown ran out, or they tapped.
+   */
+  episodeStart?: 'countdown' | 'tap';
 };
 
 /**
@@ -177,6 +219,9 @@ export async function generateTurn(
   // standings are recorded in this story, when life state covers this player.
   // A failure is logged and read as none (`turnStandings`).
   const recorded = readRecordedStandings(userId, sessionId, session.storylineId, isAdmin);
+  // "Your life": how the reader is lately, for players `LIFE_SCREEN` covers.
+  // Read alongside too, and never throws (`youForBeat`).
+  const youRead = yourLife.youForBeat(userId, sessionId, isAdmin);
   const [storyline, sessionContext, isNextStory] = await Promise.all([
     assembleStorylineContext(userId, session.storylineId),
     assembleSessionContext(userId, sessionId),
@@ -195,11 +240,25 @@ export async function generateTurn(
   // story ends on its target (5) and every other between 16 and 24 (`endingBounds`).
   const beat = sessionContext.turns.length + 1;
   const bounds = endingBounds(storyline.storyline);
-  const phase = deps.endings === false ? 'open' : storyPhase(beat, bounds);
+  // A story told in episodes (story-phase.ts), as decided when it started:
+  // where this beat is in its episode. Its story phase is open until the last
+  // episode, whose window is the ending's.
+  const episode =
+    session.episodic && deps.endings !== false ? episodePlan(sessionContext.turns) : null;
+  const phase =
+    deps.endings === false
+      ? 'open'
+      : episode
+        ? episodicStoryPhase(episode)
+        : storyPhase(beat, bounds);
   // Whether this beat may end with someone replying later (pauses.ts). Never
-  // for a guest in practice: their story is the first one.
+  // for a guest in practice: their story is the first one. A beat that may
+  // end its episode never pauses, as one that may end the story doesn't, so a
+  // break and a pause never fall on the same beat.
+  const pausePhase = episode && !episode.last ? episode.phase : phase;
   const mayPause =
-    deps.pauses === true && pausesAllowed(await pauseFactsFor(userId, storyline.storyline, phase));
+    deps.pauses === true &&
+    pausesAllowed(await pauseFactsFor(userId, storyline.storyline, pausePhase));
   // A story for two: something the other player did that this side's reader
   // would hear about opens this beat, as texts from their character. One per
   // beat, oldest first; never on an ending (crossings.service.ts).
@@ -220,14 +279,17 @@ export async function generateTurn(
   // Where the people already on the page stand with the reader, when life
   // state covers them; otherwise, or if it can't be read, the usual prompt.
   const standings = turnStandings(await recorded, sessionId, cast, storyline);
+  const you = await youRead;
   const vars = {
     storyline: cast,
     session: sessionContext,
     ...(standings ? { standings } : {}),
+    ...(you ? { you } : {}),
     beyondScript,
     phase,
-    beatsToEnding: deps.endings === false ? null : beatsToEnding(beat, bounds),
+    beatsToEnding: deps.endings === false || episode ? null : beatsToEnding(beat, bounds),
     pausesAllowed: mayPause,
+    ...(episode ? { episode } : {}),
     ...(crossing
       ? {
           crossing: {
@@ -243,6 +305,27 @@ export async function generateTurn(
   // ending too early, choices on an ending, no ending past the cap). A failed
   // generation costs the reader nothing, so the retry is ours to pay.
   const options = { signal: deps.signal, cacheKey: `turn:${sessionId}` };
+  // Which surfaces this reader's app may be written, and so which writer: the
+  // usual one, or one that also offers an email and a boarding pass.
+  const surfaceKinds = receivableSurfaceKinds({
+    isAdmin,
+    moreSurfaces: deps.moreSurfaces,
+    firstStory: storyline.storyline.openingId !== null || guestBeat !== null,
+    // The next story's free first beat lands on the phone in the app's
+    // transition ("pick up your phone"), so it is never the laptop's.
+    nextStoryOpening: free,
+    phoneApps: deps.phoneApps,
+    isGuest: guestBeat !== null,
+  });
+  // One writer built from what applies: the base, the episode rules when the
+  // story is told in episodes, and those surfaces. Neither, and it is exactly
+  // the usual writer; episodes alone, exactly the episodes writer.
+  const spec = turnPromptFor({ episode: episode !== null, kinds: surfaceKinds });
+  // Who a surface may come from. A crossing partner can text before this side
+  // has met them, as the crossing's own texts; an email only ever comes from
+  // someone met on the page.
+  const castFor = (kind: SurfaceKind | null | undefined) =>
+    kind === EMAIL_TYPE ? visible.characters : cast.characters;
   // The model names senders by the short handle it was shown (short-ids.ts).
   const sender = idResolver(cast.characters.map((c) => c.id));
   let sent = '';
@@ -253,11 +336,11 @@ export async function generateTurn(
       deps.onRestart?.();
     }
     const onDraft = deps.onDraft;
-    if (!onDraft) return generator.run(turnPrompt, vars, options);
-    return generator.stream(turnPrompt, vars, {
+    if (!onDraft) return generator.run(spec, vars, options);
+    return generator.stream(spec, vars, {
       ...options,
       onPartial: (partial) => {
-        const draft = beatDraft(withSenders(partial, sender), cast.characters);
+        const draft = beatDraft(withSenders(partial, sender), castFor(partial.surfaceKind));
         const key = JSON.stringify(draft);
         if (isEmptyDraft(draft) || key === sent) return;
         sent = key;
@@ -279,14 +362,16 @@ export async function generateTurn(
 
   // Senders are checked against the same cut the model was shown, so a text can
   // only come from someone the reader has already met.
-  const surfaces = surfacesFromModel(withSenders(value, sender), cast.characters);
-  // Reached them only if the beat really opens with that character's texts;
-  // otherwise it waits for the next beat.
-  const crossingLanded =
-    crossing !== null &&
-    withSenders(value, sender).notifications.some(
-      (n) => n.senderCharacterId === crossing.partner.id
-    );
+  const surfaces = surfacesFromModel(withSenders(value, sender), castFor(value.surfaceKind));
+  // Reached them only if the beat really opens with that character's texts
+  // (or DMs); otherwise it waits for the next beat. Read from what is stored,
+  // so a text the surface dropped (a DM keeps one sender; an email or a
+  // boarding pass carries no texts) never marks it delivered.
+  const crossingLanded = crossing !== null && carriesMessagesFrom(surfaces, crossing.partner.id);
+
+  // Whether this beat ends its episode: the model's call inside the window, and
+  // always on its last beat (story-phase.ts).
+  const endsEpisode = episode ? beatEndsEpisode(episode, value.endsEpisode === true) : false;
 
   // Set when this call wrote the turn; acted on once it's saved, since
   // `onCreated` runs inside the transaction that writes it.
@@ -299,9 +384,25 @@ export async function generateTurn(
       narrativeContent: value.narrative,
       isEnding: value.isEnding,
       free,
+      ...(episode
+        ? {
+            episode: episode.number,
+            endsEpisode,
+            episodeHook: endsEpisode ? cleanEpisodeHook(value.episodeHook) : null,
+          }
+        : {}),
       // Ignored unless a pause was allowed: the model is told, but the server decides.
       replyLater:
-        mayPause && !value.isEnding && value.replyLater !== 'none' ? value.replyLater : undefined,
+        mayPause &&
+        !value.isEnding &&
+        value.replyLater !== 'none' &&
+        // A pause waits on the texts just answered: never on an email or a pass.
+        value.surfaceKind !== EMAIL_TYPE &&
+        value.surfaceKind !== BOARDING_PASS_TYPE &&
+        // Nor on DMs: the reply comes later, written as texts by the sweep.
+        value.surfaceKind !== DM_TYPE
+          ? value.replyLater
+          : undefined,
       choices: value.choices.map((choice) => ({
         label: choice.label,
         // The schema says nullable because structured output has no absent; the
@@ -331,6 +432,14 @@ export async function generateTurn(
             // Types only. A surface payload holds notification text and the
             // names of real people, which is exactly what may never leave here.
             surfaces: surfaces.map((surface) => surface.type),
+            // What the beat arrived on, or none: the measure of how much stories
+            // use surfaces, recorded whatever MORE_SURFACES says.
+            surface: (surfaces[0]?.type ?? 'none') as SurfaceKind,
+            // Whether an email and a boarding pass were on offer (MORE_SURFACES,
+            // an app that shows them, not the first story).
+            more_surfaces: surfaceKinds.includes(EMAIL_TYPE),
+            // Whether DMs were on offer (PHONE_APPS, an app that shows them).
+            phone_apps: surfaceKinds.includes(DM_TYPE),
             beyond_script: beyondScript,
             started_from_event: session.startedFromEventId !== null,
             generation_ms: meta.durationMs,
@@ -340,9 +449,24 @@ export async function generateTurn(
               : {}),
             origin,
             ...firstStory,
+            ...(episode ? { episode: episode.number } : {}),
             ...(await pausesArmProperty(userId)),
           },
         });
+        // Episodes (story-phase.ts): the reader went on from a break, and an
+        // episode ended (the last one with the story).
+        if (episode && episode.number > 1 && episode.beat === 1) {
+          await track(userId, {
+            name: 'episode_started',
+            properties: { episode: episode.number, how: deps.episodeStart ?? 'tap', origin },
+          });
+        }
+        if (episode && (written.endsEpisode || (written.isEnding && episode.last))) {
+          await track(userId, {
+            name: 'episode_ended',
+            properties: { episode: episode.number, of: episode.of, beats: episode.beat, origin },
+          });
+        }
         // The onboarding funnel's own count, beside the general one: which of a
         // guest's three beats this was. Beat 1 is scripted and reported when the
         // story is written.
@@ -495,7 +619,14 @@ async function workOutConsequences(
   // Life state (life.service.ts): shown to the model and recorded only for
   // players `LIFE_STATE` covers. Reading it can't fail the decision: without
   // it, the decision gets exactly the prompt it had before life state existed.
-  const standings = await lifeStandings(userId, storyline);
+  // "Your life": the reader's own scales ride along with the standings, in
+  // the same call, for players `LIFE_SCREEN` covers. Read alongside them, so
+  // the settle reaches its model call no later; never throws.
+  const [standings, youRead] = await Promise.all([
+    lifeStandings(userId, storyline),
+    yourLife.youForConsequence(userId),
+  ]);
+  const you = standings ? youRead : undefined;
 
   const generator = deps.generator ?? getGenerator();
   const vars: ConsequenceVars = {
@@ -527,14 +658,20 @@ async function workOutConsequences(
   // but the reader leaving, the decision falls back to exactly the usual
   // prompt (and records no standing), so life state can't cost a story its
   // consequences.
-  let value: ConsequenceOutput | LifeConsequenceOutput;
+  let value: ConsequenceOutput | LifeConsequenceOutput | LifeYouConsequenceOutput;
   if (standings) {
     try {
-      ({ value } = await generator.run<ConsequenceVars, LifeConsequenceOutput>(
-        partnerCharacterId ? lifeDuetConsequencePrompt : lifeConsequencePrompt,
-        { ...vars, standings },
-        options
-      ));
+      ({ value } = you
+        ? await generator.run<ConsequenceVars, LifeYouConsequenceOutput>(
+            partnerCharacterId ? lifeDuetYouConsequencePrompt : lifeYouConsequencePrompt,
+            { ...vars, standings, you },
+            options
+          )
+        : await generator.run<ConsequenceVars, LifeConsequenceOutput>(
+            partnerCharacterId ? lifeDuetConsequencePrompt : lifeConsequencePrompt,
+            { ...vars, standings },
+            options
+          ));
     } catch (error) {
       if (deps.signal?.aborted) throw error;
       life.logLifeStateFailure(turnId, error);
@@ -669,6 +806,24 @@ async function workOutConsequences(
       });
     } catch (error) {
       life.logLifeStateFailure(turnId, error);
+    }
+  }
+
+  // The reader's own scales, the same way: after the story's consequences,
+  // by the claim's winner, in a transaction of their own.
+  if (you && claimed && 'moodStep' in value) {
+    const steps = value as LifeYouConsequenceOutput;
+    try {
+      await yourLife.recordLifeStats({
+        userId,
+        storylineId: session.storylineId,
+        sessionId: session.id,
+        turnId,
+        moodStep: steps.moodStep,
+        socialStep: steps.socialStep,
+      });
+    } catch (error) {
+      yourLife.logYourLifeFailure('consequence', error, { turnId });
     }
   }
 
@@ -959,13 +1114,33 @@ function withSenders<T extends DeepPartial<TurnOutput> | TurnOutput>(
   output: T,
   sender: (handle: string | null | undefined) => string | undefined
 ): T {
-  if (!output.notifications) return output;
-  return {
-    ...output,
-    notifications: output.notifications.map((n) =>
+  const resolved = { ...output };
+  if (output.notifications) {
+    resolved.notifications = output.notifications.map((n) =>
       n?.senderCharacterId ? { ...n, senderCharacterId: sender(n.senderCharacterId) ?? '' } : n
-    ),
-  };
+    );
+  }
+  // Kept as written when it names no one: an id nobody has, so the email is
+  // dropped rather than read as being from a place.
+  if (output.emailFromCharacterId) {
+    resolved.emailFromCharacterId =
+      sender(output.emailFromCharacterId) ?? output.emailFromCharacterId;
+  }
+  return resolved;
+}
+
+/** Whether a stored texts or DMs surface has a message from this character. */
+function carriesMessagesFrom(surfaces: NewTurnSurface[], characterId: string): boolean {
+  return surfaces.some((surface) => {
+    if (surface.type === IMESSAGE_TYPE) {
+      const payload = surface.payload as { notifications: Array<{ characterId: string }> };
+      return payload.notifications.some((n) => n.characterId === characterId);
+    }
+    if (surface.type === DM_TYPE) {
+      return (surface.payload as { characterId: string }).characterId === characterId;
+    }
+    return false;
+  });
 }
 
 /** Refuses a beat while someone in the story is still to reply (pauses.ts). */

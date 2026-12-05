@@ -5,10 +5,21 @@ import { SessionContext, StorylineContext } from '@/lib/services/generation/gene
 import { renderTimeline, STAKES_WINDOW } from './timeline';
 import { joinLines, PromptLine, steppedBreaks, withBreaks } from './cache';
 import { relationshipToReader } from './relationship';
-import { SURFACE_KINDS } from '@/lib/surfaces';
+import {
+  BOARDING_PASS_TYPE,
+  DM_TYPE,
+  EMAIL_TYPE,
+  SURFACE_GROUPS,
+  SURFACE_KINDS,
+  type SurfaceGroupName,
+  type SurfaceKind,
+} from '@/lib/surfaces';
 import { MAX_NOTIFICATION_CHARS, MAX_NOTIFICATIONS } from '@/lib/surfaces/imessage.surface';
-import type { StoryPhase } from '@/lib/services/generation/story-phase';
+import { EMAIL_BODY_CHARS } from '@/lib/surfaces/email.surface';
+import type { EpisodePlan, StoryPhase } from '@/lib/services/generation/story-phase';
 import { renderStandings, type PromptStanding } from './standings';
+import { renderYou } from './you';
+import { moodIsLow, type LifeStats } from '@/lib/life/your-life';
 
 export type TurnVars = {
   storyline: StorylineContext;
@@ -51,6 +62,28 @@ export type TurnVars = {
    * the system prompt and every cache break stay the same.
    */
   standings?: PromptStanding[];
+  /**
+   * The surface kinds this reader's app may be written (`receivableSurfaceKinds`).
+   * Absent, or `SURFACE_KINDS`, and the prompt is exactly the usual one. With
+   * an email and a boarding pass the system prompt has the rules for them.
+   * Set by the writer `turnPromptFor` builds, not by callers.
+   */
+  surfaceKinds?: readonly SurfaceKind[];
+  /**
+   * "Your life": how the reader is doing lately, in words (`your-life.ts`).
+   * Absent, and the prompt is exactly the usual one; present, it adds one
+   * short section to the user section, after the playthrough (and any
+   * standings), so the system prompt and every cache break stay the same.
+   */
+  you?: LifeStats;
+  /**
+   * In a story told in episodes (story-phase.ts), where this beat is: which
+   * episode, which beat of it, and whether it may or must end it. Absent in
+   * every other story, and the prompt is then exactly the usual one. Rendered
+   * only with `episodeTurnPrompt`, whose output says whether the beat ends its
+   * episode and on what hook.
+   */
+  episode?: EpisodePlan;
 };
 
 /**
@@ -143,7 +176,252 @@ export const turnOutputSchema = z.object({
     ),
 });
 
-export type TurnOutput = z.infer<typeof turnOutputSchema>;
+/**
+ * An email on the laptop and a boarding pass by the passport, flattened as the
+ * texts are. Only in the schema of a writer that offers them
+ * (`turnOutputSchemaFor`), so every other reader's schema, and its cache, is
+ * exactly what it was.
+ */
+const emailFields = {
+  emailFromCharacterId: z
+    .string()
+    .nullable()
+    .describe(
+      'The id of the cast member who wrote the email. Null when it is from a place, not a person.'
+    ),
+  emailFrom: z
+    .string()
+    .nullable()
+    .describe(
+      'Who the email is from when it is not someone in the cast, as an inbox shows it: "study abroad office". Never a person\'s name. Null otherwise.'
+    ),
+  emailTimeLabel: z
+    .string()
+    .nullable()
+    .describe('When it arrived, like "1:31 am". Null if the moment has no particular time.'),
+  emailSubject: z
+    .string()
+    .nullable()
+    .describe('The subject line. Null unless surfaceKind is email.'),
+  emailBody: z
+    .string()
+    .nullable()
+    .describe(
+      `The email itself, a few short paragraphs, under ${EMAIL_BODY_CHARS} characters. Null unless surfaceKind is email.`
+    ),
+};
+
+const boardingPassFields = {
+  tripFromCode: z
+    .string()
+    .nullable()
+    .describe('The airport it leaves from, 3 capital letters: "JFK". Null unless boarding_pass.'),
+  tripFromCity: z.string().nullable().describe('That city, lowercase: "new york".'),
+  tripToCode: z.string().nullable().describe('The airport it flies to, 3 capital letters: "LIS".'),
+  tripToCity: z.string().nullable().describe('That city, lowercase: "lisbon".'),
+  tripDateLabel: z.string().nullable().describe('The date as printed: "FRI 10/03".'),
+  tripBoardsLabel: z.string().nullable().describe('When it boards, as printed: "9:40 PM".'),
+  tripGate: z.string().nullable().describe('The gate: "B12".'),
+  tripSeat: z.string().nullable().describe('The seat: "14A".'),
+  tripFlight: z.string().nullable().describe('The flight: "BR 214".'),
+  tripWhenLabel: z
+    .string()
+    .nullable()
+    .describe('How far off the trip is in the story: "six days from now". Null to leave it out.'),
+};
+
+/** What `endsEpisode` and `episodeHook` are, in a story told in episodes. */
+const episodeFields = {
+  endsEpisode: z
+    .boolean()
+    .describe(
+      'True only when this beat ends the episode, as the prompt allows. Never with isEnding.'
+    ),
+  episodeHook: z
+    .string()
+    .nullable()
+    .describe(
+      'With endsEpisode, the hook: one short lowercase line, under 60 characters, on what is left hanging. Null otherwise.'
+    ),
+};
+
+/**
+ * The parts a beat's writer is built from (`turnPromptFor`): the base, the
+ * episode rules when the story is told in episodes, and the surface kinds
+ * this reader's app may be written (`receivableSurfaceKinds`).
+ */
+export type TurnParts = {
+  /** The story is told in episodes (`session.episodic`): the beat says whether it ends one. */
+  episode: boolean;
+  /** `SURFACE_KINDS`, or with one or more whole `SURFACE_GROUPS` added. */
+  kinds: readonly SurfaceKind[];
+};
+
+/**
+ * What each gated group adds to the prompt: how its kinds are described where
+ * a beat may arrive (`arrives`, in the schema), where they are in the reader's
+ * world and an example of each (`places`, `examples`, in the rules' opening
+ * line), and its own rules. A new group adds its entry.
+ */
+const GROUP_PROMPTS: Record<
+  SurfaceGroupName,
+  {
+    arrives: string[];
+    places: string[];
+    examples: string[];
+    rules: string[];
+    /**
+     * Its rules go in the user section (`userRules`, after the playthrough)
+     * rather than the system prompt's "Surfaces:", which then stays exactly
+     * what it is without the group. Only its kind and `arrives` reach the schema.
+     */
+    inUserSection?: boolean;
+  }
+> = {
+  more_surfaces: {
+    arrives: ['an email on your laptop', 'a boarding pass by your passport'],
+    places: ['email on the laptop', 'tickets by the passport'],
+    examples: [
+      'an email (school, work, a landlord, a friend writing more than a text holds)',
+      'a boarding pass for a trip',
+    ],
+    rules: [
+      '- Email: when it arrives as an email, set surfaceKind to email. If someone in',
+      '  the cast wrote it, emailFromCharacterId is their id in brackets and emailFrom',
+      '  is null. If a place sent it (a school office, a landlord, a job, an airline),',
+      '  emailFromCharacterId is null and emailFrom is that place as an inbox shows',
+      '  it, lowercase: "study abroad office". emailSubject is its subject line,',
+      `  emailBody the email in the sender's own voice, under ${EMAIL_BODY_CHARS} characters,`,
+      '  emailTimeLabel when it came, like "1:31 am", or null.',
+      '- Boarding pass: when the beat is a trip coming up (a flight just booked, a',
+      '  ticket someone sent, the day of leaving), set surfaceKind to boarding_pass and',
+      '  fill every trip field: airport codes as 3 capital letters, cities lowercase,',
+      '  the date and boarding time as printed ("FRI 10/03", "9:40 PM"), gate, seat,',
+      '  flight ("BR 214"), and tripWhenLabel, how far off it is, or null.',
+      '- An email or a boarding pass names no one outside the cast: no new people as',
+      '  sender, in the subject or in the body. A place is not a person; a made-up',
+      '  name for someone at it is. No real companies, schools or airlines by name.',
+      '- What is on a surface follows the same lines as the rest of the story, for a',
+      '  reader who may be 16: nothing sexual, no drinking or drugs as fun, and no',
+      '  email that asks for money, passwords or personal details.',
+    ],
+  },
+  // Phone apps (DMs, the gleam app): `PHONE_APPS` and the app's build. Its
+  // rules are in the user section, so the system prompt and every cache break
+  // are the same with or without it.
+  phone_apps: {
+    arrives: ['DMs on your phone'],
+    places: [],
+    examples: [],
+    inUserSection: true,
+    rules: [
+      '## DMs',
+      "Besides texts, the reader's phone has DMs: direct messages in a social app.",
+      'Some people would DM rather than text: someone the reader knows mostly',
+      'online, a friend of a friend, a crush they follow but have never texted,',
+      'someone younger who lives in their DMs, someone sliding in for the first time.',
+      '- When this beat is one of those people messaging the reader right now, set',
+      '  surfaceKind to dm_messages and write their messages as notifications, with the',
+      '  same rules as texts: 1 to 3, newest first, one message each, in their voice.',
+      '  Every message in a DM beat is from that one person. Every other surface',
+      '  field is null.',
+      '- A choice that is messaging them back carries reply, the words you send, the',
+      '  same as a text.',
+      '- Someone the reader texts keeps texting them. Move a person between texts and',
+      '  DMs only for a reason in the story. Most beats are still neither.',
+      '- A beat that pauses (replyLater not none) is texts, never DMs.',
+      '',
+    ],
+  },
+};
+
+/** The rules of the groups offered whose rules travel in the user section. */
+function userRules(kinds: readonly SurfaceKind[]): string[] {
+  return groupsOf(kinds).flatMap((g) =>
+    GROUP_PROMPTS[g.name].inUserSection ? GROUP_PROMPTS[g.name].rules : []
+  );
+}
+
+/** The groups `kinds` holds, in `SURFACE_GROUPS` order; throws on a partial group or a stray kind. */
+function groupsOf(kinds: readonly SurfaceKind[]) {
+  const groups = SURFACE_GROUPS.filter((group) => group.kinds.some((k) => kinds.includes(k)));
+  const expected: SurfaceKind[] = [...SURFACE_KINDS, ...groups.flatMap((g) => g.kinds)];
+  if (expected.length !== kinds.length || !expected.every((k) => kinds.includes(k))) {
+    throw new Error(`No turn writer offers the surface kinds ${kinds.join(', ')}`);
+  }
+  return groups;
+}
+
+/**
+ * The output schema for these parts, in the order the model writes it:
+ * isEnding, then endsEpisode (the beat is shaped by both), the headline, the
+ * surface (texts, then each offered kind's own fields: streamed, a surface is
+ * written before the reaction to it; beat-draft.ts reads this order), the
+ * narrative, then episodeHook (once the beat it teases is written), replyLater
+ * and the choices.
+ *
+ * Neither part: `turnOutputSchema` itself. Episodes alone: the episodes
+ * schema, field for field what it was before surfaces were gated. So a reader
+ * without more surfaces sends the model exactly what they did.
+ */
+export function turnOutputSchemaFor({ episode, kinds }: TurnParts) {
+  const groups = groupsOf(kinds);
+  if (!episode && groups.length === 0) return turnOutputSchema;
+  const key = [episode ? 'episode' : 'base', ...groups.map((g) => g.name)].join('.');
+  const known = schemas.get(key);
+  if (known) return known;
+  const built = composedSchema(episode, [...SURFACE_KINDS, ...groups.flatMap((g) => g.kinds)]);
+  schemas.set(key, built);
+  return built;
+}
+
+const schemas = new Map<string, ReturnType<typeof composedSchema>>();
+
+function composedSchema(episode: boolean, kinds: readonly SurfaceKind[]) {
+  const groups = groupsOf(kinds);
+  const more = groups.length > 0;
+  const base = turnOutputSchema.shape;
+  return z.object({
+    isEnding: base.isEnding,
+    ...(episode ? { endsEpisode: episodeFields.endsEpisode } : {}),
+    headline: base.headline,
+    surfaceKind: more
+      ? z
+          .enum(kinds as [SurfaceKind, ...SurfaceKind[]])
+          .describe(
+            `Where this beat arrives: ${['texts on your phone', ...groups.flatMap((g) => GROUP_PROMPTS[g.name].arrives)].join(', ')}, or none for a moment in person.`
+          )
+      : base.surfaceKind,
+    clockTime: base.clockTime,
+    dateLabel: base.dateLabel,
+    notifications: kinds.includes(DM_TYPE)
+      ? base.notifications.describe(
+          'Newest first. Empty unless surfaceKind is imessage_notifications or dm_messages.'
+        )
+      : base.notifications,
+    ...(kinds.includes(EMAIL_TYPE) ? emailFields : {}),
+    ...(kinds.includes(BOARDING_PASS_TYPE) ? boardingPassFields : {}),
+    narrative: base.narrative,
+    ...(episode ? { episodeHook: episodeFields.episodeHook } : {}),
+    replyLater: base.replyLater,
+    choices: base.choices,
+  });
+}
+
+/**
+ * Every field any writer's schema has. A part's own fields are optional here:
+ * they exist only when the writer has that part.
+ */
+export type TurnOutput = Omit<z.infer<typeof turnOutputSchema>, 'surfaceKind'> & {
+  surfaceKind: SurfaceKind;
+} & Partial<{ [K in keyof typeof emailFields]: string | null }> &
+  Partial<{ [K in keyof typeof boardingPassFields]: string | null }> &
+  Partial<{ endsEpisode: boolean; episodeHook: string | null }>;
+
+/** A beat in a story told in episodes, with only texts offered. */
+export const episodeTurnOutputSchema = turnOutputSchemaFor({ episode: true, kinds: SURFACE_KINDS });
+
+export type EpisodeTurnOutput = z.infer<typeof episodeTurnOutputSchema>;
 
 /**
  * Whether a generated turn obeys the rules the schema cannot express.
@@ -171,6 +449,9 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
     pausesAllowed,
     crossing,
     standings,
+    surfaceKinds,
+    you,
+    episode,
   }) => {
     const stage = onStage(storyline);
 
@@ -220,21 +501,7 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
         '- narrative is what you do or feel now. It never repeats the headline, and it',
         '  never repeats words that appear on a surface.',
         '',
-        'Surfaces:',
-        '- When this beat is someone texting the reader right now, show it on their',
-        '  phone: set surfaceKind to imessage_notifications and write the texts as',
-        `  notifications — 1 to ${MAX_NOTIFICATIONS}, newest first. Each comes from a cast member other`,
-        '  than you, named by the id in brackets, and is written in their own voice and',
-        '  texting register. The texts are the beat; the narrative is your reaction.',
-        `- One notification is ONE message: no line breaks, and under ${MAX_NOTIFICATION_CHARS}`,
-        '  characters — the way a single text reads on a lock screen. Someone sending',
-        '  three thoughts sends three messages, so write three notifications, not one',
-        '  with three lines in it.',
-        `- Usually 1 or 2. Use ${MAX_NOTIFICATIONS} only when they are arriving in a burst, one`,
-        '  after another, because that is what a burst looks like and what it means.',
-        '- Otherwise set surfaceKind to none, clockTime and dateLabel to null, and leave',
-        '  notifications empty. Most beats are not texts — do not reach for a phone to',
-        '  make a scene feel modern.',
+        ...surfaceRules(surfaceKinds ?? SURFACE_KINDS),
       ].join('\n'),
 
       ...joinLines([
@@ -356,6 +623,14 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
                   ...(turn.selectedChoiceReply
                     ? [`  You texted: ${turn.selectedChoiceReply}`]
                     : []),
+                  // Only in a story told in episodes, so every other prompt is unchanged.
+                  ...(turn.endsEpisode
+                    ? [
+                        turn.episodeHook
+                          ? `  — End of an episode. It ended on: ${turn.episodeHook}`
+                          : '  — End of an episode.',
+                      ]
+                    : []),
                 ].join('\n')
               ),
               '',
@@ -364,7 +639,13 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
         // After the playthrough: standings change with every decision, so ahead
         // of anything that repeats from beat to beat they would break its cache.
         ...(standings?.length ? [...LIFE_RULES, ...renderStandings(standings)] : []),
+        // After the standings, for the same reason.
+        ...(you ? youLines(you) : []),
+        // DMs (phone apps): after everything that changes beat to beat, so the
+        // system prompt and every cache break are the usual ones.
+        ...userRules(surfaceKinds ?? SURFACE_KINDS),
         '## Where the story is',
+        ...(episode ? episodeRules(episode) : []),
         ...PHASE_RULES[phase],
         ...(phase === 'open' && beatsToEnding !== null ? buildUpRules(beatsToEnding) : []),
         ...(beyondScript
@@ -389,6 +670,145 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
 };
 
 /**
+ * The beat writer for these parts: the base prompt, with the episode rules
+ * and fields when the story is told in episodes, and the rules and fields of
+ * each surface kind offered. One writer per combination, built once.
+ *
+ * Its name is composed so traces and the fake generator can tell them apart:
+ * `turn.generate`, or `turn.episode` in episodes, then `.<group>` for each
+ * `SURFACE_GROUPS` group offered, in that order (`turn.episode.more_surfaces`).
+ * Neither part is `turnPrompt` itself, and episodes alone `episodeTurnPrompt`,
+ * each exactly what it was.
+ */
+export function turnPromptFor(parts: TurnParts): PromptSpec<TurnVars, TurnOutput> {
+  const groups = groupsOf(parts.kinds);
+  const name = [
+    parts.episode ? 'turn.episode' : 'turn.generate',
+    ...groups.map((g) => g.name),
+  ].join('.');
+  const built = writers.get(name);
+  if (built) return built;
+  // Ordered as SURFACE_KINDS then each group, whatever order they came in.
+  const kinds: readonly SurfaceKind[] = [...SURFACE_KINDS, ...groups.flatMap((g) => g.kinds)];
+  const writer: PromptSpec<TurnVars, TurnOutput> = {
+    name,
+    stage: 'turn',
+    schema: turnOutputSchemaFor({ episode: parts.episode, kinds }) as z.ZodType<TurnOutput>,
+    render: groups.length
+      ? (vars) => turnPrompt.render({ ...vars, surfaceKinds: kinds })
+      : turnPrompt.render,
+  };
+  writers.set(name, writer);
+  return writer;
+}
+
+const writers = new Map<string, PromptSpec<TurnVars, TurnOutput>>([[turnPrompt.name, turnPrompt]]);
+
+/** Every combination of parts there is, for the fake generator's fixtures and tests. */
+export function allTurnParts(): TurnParts[] {
+  const kindSets: SurfaceKind[][] = [[...SURFACE_KINDS]];
+  for (const group of SURFACE_GROUPS) {
+    for (const set of [...kindSets]) kindSets.push([...set, ...group.kinds]);
+  }
+  return [false, true].flatMap((episode) => kindSets.map((kinds) => ({ episode, kinds })));
+}
+
+/** A beat in a story told in episodes (story-phase.ts), with only texts: `turn.episode`. */
+export const episodeTurnPrompt = turnPromptFor({ episode: true, kinds: SURFACE_KINDS });
+
+/** With an email and a boarding pass (`MORE_SURFACES`): `turn.generate.more_surfaces`. */
+export const turnMoreSurfacesPrompt = turnPromptFor({
+  episode: false,
+  kinds: [...SURFACE_KINDS, EMAIL_TYPE, BOARDING_PASS_TYPE],
+});
+
+/** Both: `turn.episode.more_surfaces`. */
+export const episodeMoreSurfacesTurnPrompt = turnPromptFor({
+  episode: true,
+  kinds: [...SURFACE_KINDS, EMAIL_TYPE, BOARDING_PASS_TYPE],
+});
+
+/** With DMs (`PHONE_APPS`): `turn.generate.phone_apps`. */
+export const turnPhoneAppsPrompt = turnPromptFor({
+  episode: false,
+  kinds: [...SURFACE_KINDS, DM_TYPE],
+});
+
+/**
+ * The texts' own rules, the same for every writer: from the cast, one message
+ * per notification, newest first.
+ */
+const TEXT_RULES = [
+  `  notifications — 1 to ${MAX_NOTIFICATIONS}, newest first. Each comes from a cast member other`,
+  '  than you, named by the id in brackets, and is written in their own voice and',
+  '  texting register. The texts are the beat; the narrative is your reaction.',
+  `- One notification is ONE message: no line breaks, and under ${MAX_NOTIFICATION_CHARS}`,
+  '  characters — the way a single text reads on a lock screen. Someone sending',
+  '  three thoughts sends three messages, so write three notifications, not one',
+  '  with three lines in it.',
+  `- Usually 1 or 2. Use ${MAX_NOTIFICATIONS} only when they are arriving in a burst, one`,
+  '  after another, because that is what a burst looks like and what it means.',
+];
+
+/**
+ * The system prompt's "Surfaces:" section. With only texts it is word for word
+ * what it was before any gated kind existed (`MORE_SURFACES` off, or an app
+ * that can't show them). With a group offered, a beat arrives through the
+ * reader's phone or desk whenever it plausibly can, and a plain beat is for
+ * moments in person; then the texts' rules, and each group's own.
+ */
+function surfaceRules(kinds: readonly SurfaceKind[]): string[] {
+  const groups = groupsOf(kinds).filter((g) => !GROUP_PROMPTS[g.name].inUserSection);
+  if (groups.length === 0) {
+    return [
+      'Surfaces:',
+      '- When this beat is someone texting the reader right now, show it on their',
+      '  phone: set surfaceKind to imessage_notifications and write the texts as',
+      ...TEXT_RULES,
+      '- Otherwise set surfaceKind to none, clockTime and dateLabel to null, and leave',
+      '  notifications empty. Most beats are not texts — do not reach for a phone to',
+      '  make a scene feel modern.',
+    ];
+  }
+  const parts = groups.map((g) => GROUP_PROMPTS[g.name]);
+  return [
+    'Surfaces:',
+    ...wrapped(
+      "- The reader's life reaches them through their phone and their desk: " +
+        `${['texts on the phone', ...parts.flatMap((p) => p.places)].join(', ')}. ` +
+        'Whenever this beat can plausibly arrive through one of them, it does: ' +
+        `${['a text from someone', ...parts.flatMap((p) => p.examples)].join(', ')}. ` +
+        'A plain beat (surfaceKind none) is for moments in person: the reader is with ' +
+        'someone, or somewhere, and it is happening there.'
+    ),
+    '- Texts: when someone is texting the reader, set surfaceKind to',
+    '  imessage_notifications and write the texts as',
+    ...TEXT_RULES,
+    ...parts.flatMap((p) => p.rules),
+    '- A beat that pauses (replyLater not none) is always texts.',
+    '- One surface per beat. Fill only its fields: every other surface field is',
+    '  null, and notifications is empty unless it is texts. With none, clockTime',
+    '  and dateLabel are null as well.',
+  ];
+}
+
+/** One rule as lines of at most 80 characters, continued with two spaces, as the rules are written. */
+function wrapped(rule: string): string[] {
+  const lines: string[] = [];
+  let line = '';
+  for (const word of rule.split(' ')) {
+    const next = line ? `${line} ${word}` : word;
+    if (next.length > 80 && line) {
+      lines.push(line);
+      line = `  ${word}`;
+    } else {
+      line = next;
+    }
+  }
+  return [...lines, line];
+}
+
+/**
  * What life state adds to a beat, in the user section just before "How they
  * see the reader": the people in this story carry how they feel about the
  * reader, and what they know, from everything the reader has done. Here rather
@@ -411,6 +831,23 @@ const LIFE_RULES = [
   '  actually did wins over the standing.',
   '',
 ];
+
+/**
+ * "Your life" in a beat: one line of words, then how to use it. A low mood
+ * makes for quieter beats and people checking in; otherwise it only colours
+ * the beat. Never named, never a crisis.
+ */
+function youLines(you: LifeStats): string[] {
+  const [heading, line] = renderYou(you);
+  return [
+    heading,
+    line,
+    moodIsLow(you)
+      ? 'Their mood is low: keep this beat a little quieter, and let someone check in on them. Never name it.'
+      : 'Let it colour the beat lightly. Never name it.',
+    '',
+  ];
+}
 
 /**
  * What the model may do about ending the story, by phase.
@@ -461,6 +898,65 @@ const PHASE_RULES: Record<StoryPhase, string[]> = {
   ],
   must_end: ['- This beat is the ending of the story. It must end now.', ...ENDING_SHAPE],
 };
+
+/**
+ * Where an episodic story is, by episode (story-phase.ts). The model decides
+ * when an episode ends, inside its window, as it does an ending; the server
+ * ends it on the window's last beat whatever it says. An episode's last beat
+ * is an ordinary beat, with choices: the moment lands and it ends on a hook,
+ * and the app shows a break before the next episode. The fourth episode's end
+ * is the story's ending, so it gets the story's own rules (PHASE_RULES).
+ */
+export function episodeRules(plan: EpisodePlan): string[] {
+  const where = [
+    `- This story is told in ${plan.of} episodes of about five beats. This is beat ${plan.beat} of`,
+    `  episode ${plan.number}.`,
+  ];
+  const opens =
+    plan.number > 1 && plan.beat === 1
+      ? [
+          `- This beat opens episode ${plan.number}, after a break. Pick up where the last episode`,
+          '  left off and answer what it left hanging, from the choice just made.',
+          ...(plan.previousHook ? [`  It ended on: ${plan.previousHook}`] : []),
+        ]
+      : [];
+  if (plan.last) {
+    return [
+      ...where,
+      ...opens,
+      '- This is the last episode: the story ends in it. endsEpisode is false and',
+      "  episodeHook is null; its end is the story's ending.",
+    ];
+  }
+  const rules: Record<StoryPhase, string[]> = {
+    open: [
+      `- Episode ${plan.number} is not over. Each episode is about one moment: build toward`,
+      '  it. endsEpisode is false and episodeHook is null.',
+    ],
+    closing: [
+      `- Episode ${plan.number} is near its end. When this beat is the moment it has been`,
+      '  building to, end the episode here: endsEpisode true, with episodeHook. Until',
+      '  then, endsEpisode is false and episodeHook is null. Do not end it just because',
+      '  you may.',
+      ...EPISODE_END_SHAPE,
+    ],
+    must_end: [
+      `- This beat ends episode ${plan.number}: endsEpisode true, with episodeHook.`,
+      ...EPISODE_END_SHAPE,
+    ],
+  };
+  return [...where, ...opens, ...rules[plan.phase]];
+}
+
+const EPISODE_END_SHAPE = [
+  "- An episode's last beat is an ordinary beat with 2-4 choices, and isEnding is",
+  '  false. The moment lands, and the beat ends on a hook: something new and',
+  '  unresolved the reader will want answered — a text that changes things, someone',
+  '  at the door, a secret half out. It never resolves the story.',
+  '- episodeHook is that hook as one short lowercase line, under 60 characters, the',
+  '  way a "previously" or "next time" line reads: what is left hanging, never what',
+  '  happens next. Only names the reader has already met.',
+];
 
 /**
  * The countdown to a fixed ending, so it lands as an ending rather than the

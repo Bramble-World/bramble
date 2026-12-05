@@ -56,6 +56,31 @@ a Mac import). Never which story. Breaking retention or beats per player down by
 `origin` is what tells ChatGPT stories from pool ones. A resumed turn is not a
 beat and fires nothing.
 
+### How much stories use surfaces
+
+`beat_played` also carries `surface`: what the beat arrived on,
+`imessage_notifications`, `email`, `boarding_pass`, or `none` for a plain beat
+(including one whose surface failed its checks and played as text). The type
+only, never a word of it. It is recorded for everyone, whatever `MORE_SURFACES`
+says, so the share of beats that arrive through the phone or the desk can be
+compared before and after the switch. `more_surfaces` says whether an email and
+a boarding pass were on offer for that beat (`MORE_SURFACES` covers the player,
+an iPhone asked, and it isn't the first story). `surface` is `dm_messages` for a
+beat of DMs, and `phone_apps` says whether DMs were on offer (`PHONE_APPS` covers
+the player, their app is iOS build 60 or later, an account, and it isn't the
+first story).
+
+- **Share of beats with a surface:** `beat_played` where `surface != 'none'`
+  over all `beat_played`, by week. Before `MORE_SURFACES`, nearly all of them
+  were `none`.
+- **The switch's effect:** the same, split by `more_surfaces`, on stories that
+  aren't the first (the first story never has it on). Also `surface` broken down
+  within `more_surfaces = true`, to see whether emails and passes are used or
+  everything is still texts.
+- **Whether it keeps players:** beats per player per week and day-7 return for
+  players whose beats are mostly `more_surfaces = true` against the rest. With
+  the switch at `admins` this is only the team; read it once it is `on`.
+
 ## Stories finished, and how long they ran
 
 Every story ends somewhere around 16–24 beats (`storylines.target_beats`, 20 by
@@ -81,6 +106,37 @@ group by 1
 order by 1 desc;
 ```
 
+## Episodes
+
+A pool or ChatGPT story started while `EPISODES` covers the player is told in
+four episodes of about five beats, with a break between them
+(`storyline_sessions.episodic`; `next_story_started` carries `episodic`). The
+server sends `episode_ended` when an episode's last beat is written (`episode`
+1–4, `of` 4, `beats` it took, `origin`; the fourth comes with `story_ended`) and
+`episode_started` when the first beat of episode 2, 3 or 4 is written, with `how`:
+`countdown` (the break's 8 s countdown ran out) or `tap` ("next episode", and
+anything that didn't say). `beat_played` carries `episode` in an episodic story.
+The app sends `episode_next_started` and `episode_countdown_paused` itself.
+
+- **Going on from a break:** `episode_started` against `episode_ended` with
+  `episode` 1–3, by `episode`. The share with `how = countdown` is the autoplay
+  rate.
+- **Finishing episodic stories against the rest:** `story_ended` among stories
+  whose `next_story_started` had `episodic` true, against false, over the same
+  weeks (both arms only while `EPISODES` is `admins` or a test).
+
+Where players stop, from the database:
+
+```sql
+select t.episode, count(*) filter (where t.ends_episode) as episodes_ended,
+       count(*) filter (where t.is_ending) as stories_ended
+from story_turns t
+join storyline_sessions s on s.id = t.session_id and s.episodic
+where t.created_at >= now() - interval '30 days'
+group by 1
+order by 1;
+```
+
 ## The story pool
 
 How answers become pool stories. Every row is one answer's story; the outcome
@@ -99,6 +155,13 @@ The PostHog event `next_story_started` carries `origin` (`seed`, `reborn`) and
 `story_ended` followed by a `next_story_started` is how often players go on; the
 share with `how = countdown` is the autoplay rate. The app sends
 `next_story_stayed` and `countdown_paused` itself. It also carries `recast` (a boolean: the story was recast with the player's own people), never who.
+For players the storyteller covers (`STORYTELLER`), it also carries `storyteller`,
+why the story was picked: `chatgpt` or `duet` (their own, first as always),
+`repair` (a story for someone in their main cast who is hurt or drifting; never
+who), `relief` (lighter after a heavy story), `twist` (after a light one), `fit`
+(the best fit for their cast) or `deck` (the usual order). Absent for everyone
+else, so `storyteller is set` splits the two groups when comparing how often
+players go on.
 
 ## Bramble in ChatGPT
 
@@ -356,6 +419,20 @@ prompt is sent as, each but the last ending on a breakpoint; `sections` are its
 Between two beats with the same `key`, the cached part should cover the blocks
 whose hashes repeat; the first section whose hash changes is what broke the
 prefix.
+
+## Your life (logs)
+
+"Your life" (the player's own mood and social standing, and a line per
+finished story) sends no PostHog event: nothing about a player's character is
+analytics. Its model calls are the usual `generation` lines under their own
+prompt names, so their share and cost read straight off them:
+`consequence.life.you` and `consequence.duet.life.you` (the life prompt with
+the player's own steps), `ending.summarise.life` (the ending page with its
+line) and `life.backfill` (one per player, once). A failure anywhere logs
+`your_life_failed` with `stage` (`turn`, `consequence`, `ending`, `read`,
+`storyteller`, `backfill`), ids and the error's code; nothing else is lost. The
+backfill prints one `backfill_life` line of counts (`owed`, `queued`,
+`written`, `skipped`, `failed`, `lines`, `stats`).
 
 ## What is deliberately not here
 

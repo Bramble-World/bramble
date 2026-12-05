@@ -14,6 +14,10 @@ import {
   personStandingChanges,
   personFacts,
   storyRecasts,
+  playerLife,
+  playerLifeChanges,
+  lifeStoryLines,
+  storylineSessions,
 } from '@/db/schema/tables';
 import { SEED_STORIES } from '@/lib/pool/seeds';
 import { instantiateTemplate } from '@/lib/services/pool/next.service';
@@ -151,6 +155,33 @@ async function makeAccount(clerkId: string, email: string) {
     source: 'consequence',
     content: 'knows you read the texts',
   });
+  // The standings backfill: the same, with no beat, and the story marked read.
+  await db.insert(personStandingChanges).values({
+    userId,
+    personId: maya.id,
+    storylineId: storyline.id,
+    turnId: null,
+    source: 'backfill',
+    closenessDelta: 4,
+    trustDelta: 0,
+    tensionDelta: 0,
+    closenessAfter: 44,
+    trustAfter: 50,
+    tensionAfter: 25,
+    line: 'warming to you',
+  });
+  await db.insert(personFacts).values({
+    userId,
+    personId: maya.id,
+    storylineId: storyline.id,
+    turnId: null,
+    source: 'backfill',
+    content: 'you kept her secret',
+  });
+  await db
+    .update(storylineSessions)
+    .set({ standingsBackfilledAt: new Date(), standingsBackfillAttemptedAt: new Date() })
+    .where(eq(storylineSessions.id, session.id));
   // Their next story, recast with Maya.
   await db.insert(storyRecasts).values({
     userId,
@@ -159,6 +190,21 @@ async function makeAccount(clerkId: string, email: string) {
     status: 'ready',
     assignments: [maya.id],
   });
+  // "Your life": their own scales, a change to them and a timeline line.
+  await db.insert(playerLife).values({ userId, mood: 40, social: 60, source: 'consequence' });
+  await db.insert(playerLifeChanges).values({
+    userId,
+    storylineId: storyline.id,
+    sessionId: session.id,
+    turnId: turn.id,
+    moodDelta: -2,
+    socialDelta: 1,
+    moodAfter: 40,
+    socialAfter: 60,
+  });
+  await db
+    .insert(lifeStoryLines)
+    .values({ userId, sessionId: session.id, line: 'you danced', source: 'ending' });
   // A story they reported.
   await db.insert(storyReports).values({ userId, storylineId: storyline.id, reason: 'harmful' });
 
