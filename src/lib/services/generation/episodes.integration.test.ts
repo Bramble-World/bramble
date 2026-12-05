@@ -338,6 +338,7 @@ describe('a story in episodes, with more surfaces', () => {
       {
         type: 'email',
         from: 'housing office',
+        fromPerson: null,
         timeLabel: '9:12 am',
         subject: 'your room',
         body: 'we need your answer by friday.',

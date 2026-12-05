@@ -16,11 +16,9 @@ import {
 import {
   consequencePrompt,
   duetConsequencePrompt,
-  lifeConsequencePrompt,
-  lifeDuetConsequencePrompt,
-  lifeDuetYouConsequencePrompt,
-  lifeYouConsequencePrompt,
+  lifeConsequencePromptFor,
   type ConsequenceOutput,
+  type ConsequencePlan,
   type ConsequenceVars,
   type LifeConsequenceOutput,
   type LifeYouConsequenceOutput,
@@ -50,7 +48,9 @@ import {
 import { failureFields } from '@/lib/ai/failure';
 import { TURN_DEADLINE_MS, withDeadline } from '@/lib/ai/deadline';
 import {
+  BANK_TYPE,
   BOARDING_PASS_TYPE,
+  CALENDAR_INVITE_TYPE,
   DM_TYPE,
   EMAIL_TYPE,
   surfaceHistoryLine,
@@ -64,6 +64,12 @@ import { idResolver } from '@/lib/ai/prompts/short-ids';
 import { pauseFactsFor, pausesAllowed, pausesArmProperty } from './pauses';
 import type { DeepPartial } from '@/lib/ai/prompt';
 import * as storylineReader from '../storylines/storylines.reader';
+import * as tab from '../phone/tab.service';
+import { fitToBalance } from '@/lib/phone/tab/ledger';
+import { actsFor } from '@/lib/phone/acts';
+import { bankPayloadSchema } from '@/lib/surfaces/bank.surface';
+import { storedTimeZone } from '../users/time-zone';
+import { consequencePlanGate, recordConsequencePlans } from '@/lib/phone/soon/consequence';
 
 /** Injected so a test can supply the fake without touching process env. */
 /**
@@ -321,11 +327,30 @@ export async function generateTurn(
   // story is told in episodes, and those surfaces. Neither, and it is exactly
   // the usual writer; episodes alone, exactly the episodes writer.
   const spec = turnPromptFor({ episode: episode !== null, kinds: surfaceKinds });
+  // tab (phone apps): the balance this beat is written against, told to the
+  // model and held to when it's stored (`fitToBalance`). Read only when tab
+  // is on offer, so every other beat costs nothing more.
+  const tabBalance = surfaceKinds.includes(BANK_TYPE)
+    ? await tab.tabBalanceCents(userId)
+    : undefined;
+  const beatVars = tabBalance === undefined ? vars : { ...vars, tabBalanceCents: tabBalance };
+  const fit = (written: NewTurnSurface[], ending: boolean) =>
+    tabBalance === undefined
+      ? { surfaces: written, fitted: false, dropped: [] }
+      : fitToBalance(written, tabBalance, { ending });
   // Who a surface may come from. A crossing partner can text before this side
-  // has met them, as the crossing's own texts; an email only ever comes from
-  // someone met on the page.
+  // has met them, as the crossing's own texts; an email, and money in tab,
+  // only ever come from someone met on the page.
   const castFor = (kind: SurfaceKind | null | undefined) =>
-    kind === EMAIL_TYPE ? visible.characters : cast.characters;
+    kind === EMAIL_TYPE || kind === BANK_TYPE || kind === CALENDAR_INVITE_TYPE
+      ? visible.characters
+      : cast.characters;
+  // A calendar invite's date is real: worked out from now, in the player's
+  // time zone (soon, src/lib/phone/soon/dates.ts). Read only when an invite
+  // is on offer.
+  const clock = surfaceKinds.includes(CALENDAR_INVITE_TYPE)
+    ? { now: new Date(), timeZone: await storedTimeZone(userId) }
+    : undefined;
   // The model names senders by the short handle it was shown (short-ids.ts).
   const sender = idResolver(cast.characters.map((c) => c.id));
   let sent = '';
@@ -336,11 +361,16 @@ export async function generateTurn(
       deps.onRestart?.();
     }
     const onDraft = deps.onDraft;
-    if (!onDraft) return generator.run(spec, vars, options);
-    return generator.stream(spec, vars, {
+    if (!onDraft) return generator.run(spec, beatVars, options);
+    return generator.stream(spec, beatVars, {
       ...options,
       onPartial: (partial) => {
-        const draft = beatDraft(withSenders(partial, sender), castFor(partial.surfaceKind));
+        const draft = beatDraft(
+          withSenders(partial, sender),
+          castFor(partial.surfaceKind),
+          (written) => fit(written, partial.isEnding === true).surfaces,
+          clock
+        );
         const key = JSON.stringify(draft);
         if (isEmptyDraft(draft) || key === sent) return;
         sent = key;
@@ -362,7 +392,21 @@ export async function generateTurn(
 
   // Senders are checked against the same cut the model was shown, so a text can
   // only come from someone the reader has already met.
-  const surfaces = surfacesFromModel(withSenders(value, sender), castFor(value.surfaceKind));
+  // Money the reader pays is written no bigger than their balance, and a
+  // request never on an ending (`fitToBalance`).
+  const { surfaces, fitted, dropped } = fit(
+    surfacesFromModel(withSenders(value, sender), castFor(value.surfaceKind), clock),
+    value.isEnding
+  );
+  // What each choice does in a phone app (tab, soon): kept only on a beat
+  // whose request or invite was stored (`actsFor`). Phone apps only: the
+  // same gate that offers them.
+  const acts = surfaceKinds.includes(BANK_TYPE)
+    ? actsFor(
+        value.choices.map((c) => c.act),
+        surfaces
+      )
+    : [];
   // Reached them only if the beat really opens with that character's texts
   // (or DMs); otherwise it waits for the next beat. Read from what is stored,
   // so a text the surface dropped (a DM keeps one sender; an email or a
@@ -400,15 +444,20 @@ export async function generateTurn(
         value.surfaceKind !== EMAIL_TYPE &&
         value.surfaceKind !== BOARDING_PASS_TYPE &&
         // Nor on DMs: the reply comes later, written as texts by the sweep.
-        value.surfaceKind !== DM_TYPE
+        value.surfaceKind !== DM_TYPE &&
+        // Nor on money in tab.
+        value.surfaceKind !== BANK_TYPE &&
+        // Nor on an invite: its answer is the choice, not a reply.
+        value.surfaceKind !== CALENDAR_INVITE_TYPE
           ? value.replyLater
           : undefined,
-      choices: value.choices.map((choice) => ({
+      choices: value.choices.map((choice, i) => ({
         label: choice.label,
         // The schema says nullable because structured output has no absent; the
         // column wants undefined.
         description: choice.description ?? undefined,
         reply: choice.reply?.trim() || undefined,
+        act: acts[i] ?? undefined,
       })),
       surfaces,
     },
@@ -465,6 +514,29 @@ export async function generateTurn(
           await track(userId, {
             name: 'episode_ended',
             properties: { episode: episode.number, of: episode.of, beats: episode.beat, origin },
+          });
+        }
+        // tab: what kind of money moved, and whether the balance changed what
+        // was written. Kinds and flags only: never an amount, a note or a name.
+        for (const surface of surfaces) {
+          if (surface.type !== BANK_TYPE) continue;
+          const bank = bankPayloadSchema.safeParse(surface.payload);
+          if (!bank.success) continue;
+          await track(userId, {
+            name: 'tab_transaction_written',
+            properties: {
+              kind: bank.data.kind,
+              fitted,
+              acts: acts.filter((a) => a !== null).length,
+            },
+          });
+        }
+        // Money the balance (or an ending) left out entirely: still counted,
+        // so `fitted` measures running out.
+        for (const kind of dropped) {
+          await track(userId, {
+            name: 'tab_transaction_written',
+            properties: { kind, fitted: true, acts: 0 },
           });
         }
         // The onboarding funnel's own count, beside the general one: which of a
@@ -622,9 +694,16 @@ async function workOutConsequences(
   // "Your life": the reader's own scales ride along with the standings, in
   // the same call, for players `LIFE_SCREEN` covers. Read alongside them, so
   // the settle reaches its model call no later; never throws.
-  const [standings, youRead] = await Promise.all([
+  // soon (phone apps): whether this decision may make plans for the
+  // calendar, read alongside too; never throws.
+  const [standings, youRead, planGate] = await Promise.all([
     lifeStandings(userId, storyline),
     yourLife.youForConsequence(userId),
+    // Never on a beat with an invite: its answer is the plan (the choice's
+    // act), and asking again would put it on the calendar twice.
+    turn.surfaces.some((surface) => surface.type === CALENDAR_INVITE_TYPE)
+      ? Promise.resolve(null)
+      : consequencePlanGate(userId, storyline),
   ]);
   const you = standings ? youRead : undefined;
 
@@ -661,17 +740,20 @@ async function workOutConsequences(
   let value: ConsequenceOutput | LifeConsequenceOutput | LifeYouConsequenceOutput;
   if (standings) {
     try {
-      ({ value } = you
-        ? await generator.run<ConsequenceVars, LifeYouConsequenceOutput>(
-            partnerCharacterId ? lifeDuetYouConsequencePrompt : lifeYouConsequencePrompt,
-            { ...vars, standings, you },
-            options
-          )
-        : await generator.run<ConsequenceVars, LifeConsequenceOutput>(
-            partnerCharacterId ? lifeDuetConsequencePrompt : lifeConsequencePrompt,
-            { ...vars, standings },
-            options
-          ));
+      // One life prompt, by its parts: a story for two, "your life", and
+      // plans (soon). Without plans it is exactly the life prompt it was.
+      ({ value } = await generator.run<
+        ConsequenceVars,
+        LifeConsequenceOutput & Partial<LifeYouConsequenceOutput> & { plans?: ConsequencePlan[] }
+      >(
+        lifeConsequencePromptFor({
+          duet: partnerCharacterId !== undefined,
+          you: you !== undefined,
+          plans: planGate !== null,
+        }),
+        { ...vars, standings, ...(you ? { you } : {}) },
+        options
+      ));
     } catch (error) {
       if (deps.signal?.aborted) throw error;
       life.logLifeStateFailure(turnId, error);
@@ -807,6 +889,23 @@ async function workOutConsequences(
     } catch (error) {
       life.logLifeStateFailure(turnId, error);
     }
+  }
+
+  // soon's plans, the same way: after the story's consequences, by the
+  // claim's winner, in a transaction of their own; never throws.
+  if (planGate && claimed && 'plans' in value && Array.isArray(value.plans)) {
+    await recordConsequencePlans({
+      userId,
+      storylineId: session.storylineId,
+      sessionId: session.id,
+      turnId,
+      storyline,
+      playheadOrder: session.playheadOrder,
+      answeredAt: turn.respondedAt ?? new Date(),
+      gate: planGate,
+      written: value.plans,
+      character,
+    });
   }
 
   // The reader's own scales, the same way: after the story's consequences,
@@ -1125,6 +1224,21 @@ function withSenders<T extends DeepPartial<TurnOutput> | TurnOutput>(
   if (output.emailFromCharacterId) {
     resolved.emailFromCharacterId =
       sender(output.emailFromCharacterId) ?? output.emailFromCharacterId;
+  }
+  // Likewise who money in tab is with: someone unknown drops the surface.
+  if (output.bankCharacterId) {
+    resolved.bankCharacterId = sender(output.bankCharacterId) ?? output.bankCharacterId;
+  }
+  // An invite's host and guests, the same way: a handle nobody has stays as
+  // written, and so matches no one and is dropped (`calendarInviteFromModel`).
+  if (output.inviteFromCharacterId) {
+    resolved.inviteFromCharacterId =
+      sender(output.inviteFromCharacterId) ?? output.inviteFromCharacterId;
+  }
+  if (output.inviteGoingCharacterIds) {
+    resolved.inviteGoingCharacterIds = output.inviteGoingCharacterIds.map((id) =>
+      id ? (sender(id) ?? id) : id
+    ) as typeof output.inviteGoingCharacterIds;
   }
   return resolved;
 }

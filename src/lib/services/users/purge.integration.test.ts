@@ -18,6 +18,8 @@ import {
   playerLifeChanges,
   lifeStoryLines,
   storylineSessions,
+  plans,
+  planPeople,
 } from '@/db/schema/tables';
 import { SEED_STORIES } from '@/lib/pool/seeds';
 import { instantiateTemplate } from '@/lib/services/pool/next.service';
@@ -205,6 +207,24 @@ async function makeAccount(clerkId: string, email: string) {
   await db
     .insert(lifeStoryLines)
     .values({ userId, sessionId: session.id, line: 'you danced', source: 'ending' });
+  // A plan on soon, the phone's calendar, with Maya on it.
+  const [plan] = await db
+    .insert(plans)
+    .values({
+      userId,
+      storylineId: storyline.id,
+      sessionId: session.id,
+      turnId: turn.id,
+      source: 'invite',
+      status: 'accepted',
+      title: "party at maya's",
+      fromPersonId: maya.id,
+      localDate: '2026-12-12',
+      localTime: '21:00',
+      timeZone: 'America/New_York',
+    })
+    .returning({ id: plans.id });
+  await db.insert(planPeople).values({ planId: plan.id, personId: maya.id });
   // A story they reported.
   await db.insert(storyReports).values({ userId, storylineId: storyline.id, reason: 'harmful' });
 
