@@ -374,6 +374,30 @@ export type PhoneDmThreadView = PhoneDmThreadSummaryView & {
 };
 
 /**
+ * One of the player's past emails in post, the laptop's mail app
+ * (`GET /api/v1/me/post`): an email surface on one of their own beats.
+ */
+export type PostEmailView = {
+  /** Who it's from, as an inbox shows it: someone met, by name, or a place. */
+  from: string;
+  /** The person, when someone in the cast sent it; null for a place. Never the reader. */
+  fromPerson: PersonView | null;
+  subject: string;
+  /** The body on one line, at most 120 characters, cut at a word with "…". */
+  preview: string;
+  /** As on the surface: the story's time it came, e.g. "1:31 am", or null. */
+  timeLabel: string | null;
+  /** Which story it was in. */
+  storylineId: string;
+  /** The beat it was on. */
+  turnId: string;
+  /** When it arrived, for real: when the beat was written. */
+  at: string;
+  /** The player answered it: they picked a choice with a `reply` on that beat. */
+  replied: boolean;
+};
+
+/**
  * An email on the reader's laptop. Generated fiction, like a text. `from` is
  * the name of someone the reader has met, or a place ("study abroad office"):
  * never a person they haven't met, so it is a string rather than a `PersonView`.
@@ -381,6 +405,12 @@ export type PhoneDmThreadView = PhoneDmThreadSummaryView & {
 export type EmailView = {
   type: 'email';
   from: string;
+  /**
+   * The person who sent it, when someone the reader has met in this story
+   * did (a circle with their initial); null for a place (a grey letter).
+   * Never the reader. `from` is their name, as now.
+   */
+  fromPerson: PersonView | null;
   /** e.g. "1:31 am". Null when the moment has no particular time. */
   timeLabel: string | null;
   subject: string;

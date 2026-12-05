@@ -2,7 +2,7 @@ import { and, eq, inArray, or } from 'drizzle-orm';
 import { db } from '@/index';
 import { personRelationships } from '@/db/schema/tables';
 import { NotFoundError } from '@/lib/utils/errors';
-import { surfaceHistoryLine } from '@/lib/surfaces';
+import { EMAIL_TYPE, surfaceHistoryLine } from '@/lib/surfaces';
 import { resolveTurnSurfaces } from '../sessions/sessions.reader';
 import {
   BeatContext,
@@ -232,6 +232,10 @@ export async function assembleSessionContext(
       })),
       selectedChoiceLabel: turn.selectedChoice?.label ?? null,
       selectedChoiceReply: turn.selectedChoice?.reply ?? null,
+      // Set only for an email beat's reply, so every other context is as it was.
+      ...(turn.selectedChoice?.reply && turn.surfaces.some((s) => s.type === EMAIL_TYPE)
+        ? { repliedByEmail: true }
+        : {}),
       endsEpisode: turn.endsEpisode,
       episodeHook: turn.episodeHook,
     })),

@@ -34,6 +34,7 @@ import type {
   PhoneDmMessageView,
   PhoneDmThreadSummaryView,
   PhoneDmThreadView,
+  PostEmailView,
   MoneyView,
   PhoneTabView,
   PhoneTabEntryView,
@@ -44,6 +45,7 @@ import type {
   EpisodeView,
 } from './views.types';
 import type { DmMessage, DmThread } from '@/lib/phone/dms';
+import type { PostEmail } from '@/lib/post/post';
 import type { TabEntry } from '@/lib/phone/tab/ledger';
 import type { TabHistory } from '@/lib/services/phone/tab.service';
 import { dollars } from '@/lib/surfaces/bank.surface';
@@ -148,6 +150,13 @@ export function surfaceView(surface: ResolvedSurface): SurfaceView {
       return {
         type: surface.type,
         from: surface.from,
+        fromPerson: surface.fromPerson
+          ? {
+              id: surface.fromPerson.id,
+              name: surface.fromPerson.name,
+              isSelf: surface.fromPerson.isSelf,
+            }
+          : null,
         timeLabel: surface.timeLabel,
         subject: surface.subject,
         body: surface.body,
@@ -584,6 +593,23 @@ export function phoneDmThreadView(thread: DmThread, truncated: boolean): PhoneDm
     unread: summary.unread,
     messages: thread.messages.map(phoneDmMessageView),
     truncated,
+  };
+}
+
+/** One past email in post's inbox. */
+export function postEmailView(email: PostEmail): PostEmailView {
+  return {
+    from: email.from,
+    fromPerson: email.fromPerson
+      ? { id: email.fromPerson.id, name: email.fromPerson.name, isSelf: email.fromPerson.isSelf }
+      : null,
+    subject: email.subject,
+    preview: email.preview,
+    timeLabel: email.timeLabel,
+    storylineId: email.storylineId,
+    turnId: email.turnId,
+    at: email.at.toISOString(),
+    replied: email.replied,
   };
 }
 

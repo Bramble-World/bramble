@@ -58,6 +58,7 @@ describe('an email', () => {
       {
         type: 'email',
         from: 'study abroad office',
+        fromPerson: null,
         timeLabel: '1:31 am',
         subject: 'your housing in lisbon',
         body: 'we still need your answer by friday.',
@@ -79,7 +80,10 @@ describe('an email', () => {
       fromName: null,
     });
     expect(surfacePersonIds(stored)).toStrictEqual(['p1']);
-    expect(resolveSurfaces(stored, people)[0]).toMatchObject({ from: 'Maya' });
+    expect(resolveSurfaces(stored, people)[0]).toMatchObject({
+      from: 'Maya',
+      fromPerson: { id: 'p1', name: 'Maya', isSelf: false },
+    });
   });
 
   it.each([

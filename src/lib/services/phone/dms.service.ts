@@ -137,10 +137,11 @@ async function dmBeats(userId: string, personId?: string): Promise<DmBeat[]> {
  * Per session, the first names of people in its story the player hasn't met
  * by where they are in it (`unmetNames`), from the timeline alone, so a list
  * and a thread read the same. A DM's own sender is met by it (`dmThreads`).
+ * post's inbox reads it too (`post.service.ts`).
  */
-async function unmetBySession(
+export async function unmetBySession(
   userId: string,
-  beats: readonly DmBeat[]
+  beats: readonly Pick<DmBeat, 'sessionId' | 'storylineId'>[]
 ): Promise<Map<string, string[]>> {
   const sessionIds = [...new Set(beats.map((b) => b.sessionId))];
   if (sessionIds.length === 0) return new Map();

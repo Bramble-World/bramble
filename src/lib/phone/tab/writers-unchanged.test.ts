@@ -87,11 +87,17 @@ function fingerprint(episode: boolean, kinds: readonly string[]): string {
     .digest('hex');
 }
 
+/**
+ * The two email writers were then changed on purpose by post (#330: a choice
+ * can answer an email, a rule and `reply`'s description), not by tab; their
+ * fingerprints are from after that change. The two without email are as
+ * before tab.
+ */
 const BEFORE_TAB: Record<string, string> = {
   'turn.generate': 'ef3ae4761faed276bd7de59f96ec208f9bbff0021b2505f587a22ffd3926d173',
-  'turn.generate.more_surfaces': '6322e14811976fd4f68ab9757753325bcd5a9a892d6247bcaa6a1f205377e69e',
+  'turn.generate.more_surfaces': '1d1065f678ab7b21bb47dc53158b49e778d527f93168c165c66bdd7638145c1a',
   'turn.episode': '6c3236ab4a2bf8e3f3d1db21b87a07f18e81d277946e83d8fcea365bc7ff1a4f',
-  'turn.episode.more_surfaces': '725fb887e13097a3b9f837697fe4ce057ffc8e04780fa55026f0f12981f82523',
+  'turn.episode.more_surfaces': '60bd6166d2fd6d4d7895fcacf98b7844f0c9331350b92ed65a7cd54f23a0fe7f',
 };
 
 describe('every writer without phone apps', () => {
