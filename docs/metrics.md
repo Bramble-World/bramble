@@ -66,9 +66,9 @@ says, so the share of beats that arrive through the phone or the desk can be
 compared before and after the switch. `more_surfaces` says whether an email and
 a boarding pass were on offer for that beat (`MORE_SURFACES` covers the player,
 an iPhone asked, and it isn't the first story). `surface` is `dm_messages` for a
-beat of DMs, and `phone_apps` says whether DMs were on offer (`PHONE_APPS` covers
-the player, their app is iOS build 60 or later, an account, and it isn't the
-first story).
+beat of DMs and `bank_transaction` for money in tab, and `phone_apps` says
+whether DMs and tab were on offer (`PHONE_APPS` covers the player, their app is
+iOS build 60 or later, an account, and it isn't the first story).
 
 - **Share of beats with a surface:** `beat_played` where `surface != 'none'`
   over all `beat_played`, by week. Before `MORE_SURFACES`, nearly all of them
@@ -80,6 +80,32 @@ first story).
 - **Whether it keeps players:** beats per player per week and day-7 return for
   players whose beats are mostly `more_surfaces = true` against the rest. With
   the switch at `admins` this is only the team; read it once it is `on`.
+
+### tab, the phone's bank
+
+Two server events, both kinds and counts only: **never an amount, a note, a
+merchant or a name** (the balance is the player's alone; see `/privacy`).
+
+- **`tab_transaction_written`**, once per beat written with money in tab:
+  `kind` (`received`, `sent`, `request`, `purchase`), `fitted` (whether the
+  balance made something on the beat smaller or left it out: how often players
+  run low), and `acts` (how many of its choices act in tab: 2 on a request
+  written as asked, a pay and a decline).
+- **`tab_request_answered`**, once per request, on the answer that answered its
+  beat (a retried answer is never counted again): `outcome` is `paid` (the
+  choice that pays it), `declined` (the one that declines it) or `other`
+  (another choice, which leaves it declined).
+
+Reading them:
+
+- **How much stories use tab:** `beat_played` where `surface =
+'bank_transaction'` over `beat_played` where `phone_apps`, by week; and
+  `tab_transaction_written` broken down by `kind`.
+- **Whether requests are a real choice:** `tab_request_answered` by `outcome`.
+  Nearly all `paid` (or `declined`) means the choice isn't one; a lot of
+  `other` means requests land on beats where something else matters more.
+- **Whether balances run out:** the share of `tab_transaction_written` with
+  `fitted = true`. Near zero is expected at about $240 and amounts under $100.
 
 ## Stories finished, and how long they ran
 

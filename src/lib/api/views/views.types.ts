@@ -171,8 +171,9 @@ export type ChoiceView = {
    */
   reply: string | null;
   /**
-   * What picking this choice does inside a phone app, or null: always null
-   * until the bank (phase 2) and the calendar (phase 3). See `ChoiceActView`.
+   * What picking this choice does inside a phone app (pay or decline a request
+   * in tab), or null. Always null for an app that can't show phone apps. See
+   * `ChoiceActView`.
    */
   act: ChoiceActView | null;
 };
@@ -183,13 +184,14 @@ export type ChoiceView = {
  * (`surface` is its index in `TurnView.surfaces`), so the amounts, names and
  * dates live on the surface alone and never twice.
  *
- * **No act exists yet**, so this type has no members and every choice's `act`
- * is null. Each phase adds its own, without a version bump; a client skips an
- * act whose `type` it doesn't know and shows the choice as it would anyway
- * (its `label`, and `reply` if any):
+ * New types arrive without a version bump; a client skips an act whose `type`
+ * it doesn't know and shows the choice as it would anyway (its `label`, and
+ * `reply` if any). Only ever sent to an app that can show phone apps; to any
+ * other app every `act` is null.
  *
- * - Phase 2, the bank (`bank_request` surface): `{ type: 'bank_pay', surface }`
- *   and `{ type: 'bank_decline', surface }`.
+ * - Phase 2, tab (on a `bank_transaction` whose `kind` is `request`):
+ *   `{ type: 'bank_pay', surface }` pays it, `{ type: 'bank_decline', surface }`
+ *   turns it down.
  * - Phase 3, the calendar (`calendar_invite` surface): `{ type:
  *   'calendar_accept', surface }` and `{ type: 'calendar_decline', surface }`.
  *
@@ -197,7 +199,11 @@ export type ChoiceView = {
  * answer, so the bank's history or the calendar can never disagree with the
  * story. See docs/api-reference.md, "Choices that act in an app".
  */
-export type ChoiceActView = never;
+export type ChoiceActView = {
+  type: 'bank_pay' | 'bank_decline';
+  /** The index in this turn's `surfaces` of what it acts on. */
+  surface: number;
+};
 
 /**
  * A beat while it is still being written, streamed from `POST .../turn` when
@@ -207,13 +213,21 @@ export type ChoiceActView = never;
  */
 export type BeatDraftView = {
   /**
-   * `imessage_notifications` (texts are coming), `email`, `boarding_pass`, or
-   * `none` (a plain beat), once the model has written it; null before. A
+   * `imessage_notifications` (texts are coming), `dm_messages`,
+   * `bank_transaction`, `email`, `boarding_pass`, or `none` (a plain beat),
+   * once the model has written it; null before. A
    * client can show a plain beat from its headline, and wait for the surface
    * otherwise. An email or a boarding pass is only ever written for an app
    * that can show it (`MIN_IOS_BUILD_FOR_MORE_SURFACES`).
    */
-  kind: 'imessage_notifications' | 'dm_messages' | 'email' | 'boarding_pass' | 'none' | null;
+  kind:
+    | 'imessage_notifications'
+    | 'dm_messages'
+    | 'bank_transaction'
+    | 'email'
+    | 'boarding_pass'
+    | 'none'
+    | null;
   headline: string | null;
   /**
    * Finished surfaces only, in the order they will be in the finished beat:
@@ -423,8 +437,99 @@ export type BoardingPassView = {
   whenLabel: string | null;
 };
 
+/**
+ * Money in tab, the phone's bank: someone paid the reader (`received`), the
+ * reader paid someone (`sent`), someone asks to be paid back (`request`: the
+ * beat's choices pay or decline it, through their `act`), or the reader bought
+ * something (`purchase`). Only sent to an app that can show phone apps; any
+ * other app is sent the beat without it. Generated fiction, like a text.
+ */
+export type BankTransactionView = {
+  type: 'bank_transaction';
+  kind: 'received' | 'sent' | 'request' | 'purchase';
+  /** Who it's with: someone the reader has met, never the reader. Null for a purchase. */
+  person: PersonView | null;
+  /** Where a purchase was made ("corner deli"). Null otherwise. */
+  merchant: string | null;
+  /** Always positive: what it's for, not which way it went (`kind` says that). */
+  amount: MoneyView;
+  /** An emoji and a few words: "🍕 pizza night". */
+  note: string;
+  /** Tickets: what they are ("2 tickets · ferry hall"). Null otherwise. */
+  what: string | null;
+  /** Tickets: when the event is ("tue, dec 15, 8 pm"). Null otherwise. */
+  eventLabel: string | null;
+  /** As on texts: the lock screen's clock and date, or null. */
+  clockTime: string | null;
+  dateLabel: string | null;
+};
+
+/** An amount of tab's money: in cents, and as tab shows it. */
+export type MoneyView = {
+  /** 1800 for $18.00. Signed where it's a change to the balance (−1200 for −$12.00). */
+  cents: number;
+  /** "$18.00", "−$12.00", "+$20.00": exactly what to show. */
+  label: string;
+};
+
 /** Every surface the API serves. Grows one member per surface type. */
-export type SurfaceView = ImessageNotificationsView | DmMessagesView | EmailView | BoardingPassView;
+export type SurfaceView =
+  | ImessageNotificationsView
+  | DmMessagesView
+  | BankTransactionView
+  | EmailView
+  | BoardingPassView;
+
+/** tab, the phone's bank (`GET /api/v1/me/phone/tab`): the balance and every transaction. */
+export type PhoneTabView = {
+  /** What the reader has now. Null when they have no phone (a guest, or not covered). */
+  balance: MoneyView | null;
+  /** Newest first: the newest `MAX_TAB_ACTIVITY` (200). */
+  activity: PhoneTabEntryView[];
+  /** True when older transactions were left out of `activity` (never out of `balance`). */
+  truncated: boolean;
+};
+
+/** One transaction in tab's activity, with everything its detail screen shows. */
+export type PhoneTabEntryView = {
+  /** Stable: the same transaction always has the same id. */
+  id: string;
+  kind: 'received' | 'sent' | 'request' | 'purchase';
+  /**
+   * `open`: a request whose beat hasn't been answered. `paid`: money moved (a
+   * paid request, and every other kind). `declined`: a request answered any
+   * other way than paying it.
+   */
+  status: 'open' | 'paid' | 'declined';
+  /** Who it's with: someone the reader has met, never the reader. Null for a purchase. */
+  person: PersonView | null;
+  /** Where a purchase was made. Null otherwise. */
+  merchant: string | null;
+  /** An emoji and a few words: "🍕 pizza night". */
+  note: string;
+  /** Tickets: what they are, and when the event is. Null otherwise. */
+  what: string | null;
+  eventLabel: string | null;
+  /** What it was for, always positive: "$18.00". */
+  amount: MoneyView;
+  /**
+   * What it did to the balance, signed: "+$20.00", "−$12.00". Null when
+   * nothing moved (a request still open, or declined).
+   */
+  change: MoneyView | null;
+  /** When it arrived, for real. */
+  at: string;
+  /** When a request was paid or declined; for anything else, `at`. Null while open. */
+  settledAt: string | null;
+  /** The story's clock and date on that beat, as on the surface (null when it had none). */
+  clockTime: string | null;
+  dateLabel: string | null;
+  /** The plan in soon a ticket is for (phase 3): `{ id }`, or null. Always null for now. */
+  plan: { id: string } | null;
+  /** Which story, and which beat: the request is that beat's surface. */
+  storylineId: string;
+  turnId: string;
+};
 
 /**
  * Where a playthrough is, as three states with one remedy each.

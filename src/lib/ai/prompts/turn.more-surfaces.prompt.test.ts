@@ -217,8 +217,8 @@ describe('the beat writer with an email and a boarding pass', () => {
     ]);
     expect(schema.shape.surfaceKind.options).toStrictEqual([...MORE]);
     expect(turnMoreSurfacesPrompt.schema).toBeDefined();
-    // Every group's kinds after the base: then DMs (phone apps).
-    expect(ALL_SURFACE_KINDS).toStrictEqual([...MORE, 'dm_messages']);
+    // Every group's kinds after the base: then DMs and tab (phone apps).
+    expect(ALL_SURFACE_KINDS).toStrictEqual([...MORE, 'dm_messages', 'bank_transaction']);
   });
 });
 
@@ -254,7 +254,10 @@ describe('answering an email (post)', () => {
       // The base rule stands for them: a reply is only ever a text.
       expect(system).toContain('write a reply for a choice that is not literally sending a text.');
       const schema = turnOutputSchemaFor(parts);
-      expect(schema.shape.choices).toBe(turnOutputSchema.shape.choices);
+      // The base choices, or tab's with its act (phone apps): `reply` is the base one.
+      expect(schema.shape.choices.element.shape.reply).toBe(
+        turnOutputSchema.shape.choices.element.shape.reply
+      );
       expect(JSON.stringify(z.toJSONSchema(schema))).not.toContain('email');
     }
   });
@@ -263,9 +266,15 @@ describe('answering an email (post)', () => {
     for (const parts of withEmail) {
       const choice = turnOutputSchemaFor(parts).shape.choices.element;
       expect(choice.shape.reply.description).toContain('your answer to the email');
-      expect(Object.keys(choice.shape)).toStrictEqual(['label', 'description', 'reply']);
+      // With tab on offer too (phone apps), each choice still says what it does there.
+      expect(Object.keys(choice.shape)).toStrictEqual(
+        parts.kinds.includes('bank_transaction')
+          ? ['label', 'description', 'reply', 'act']
+          : ['label', 'description', 'reply']
+      );
+      const act = parts.kinds.includes('bank_transaction') ? { act: 'none' } : {};
       expect(
-        choice.safeParse({ label: 'Write back', description: null, reply: 'ok' }).success
+        choice.safeParse({ label: 'Write back', description: null, reply: 'ok', ...act }).success
       ).toBe(true);
     }
   });

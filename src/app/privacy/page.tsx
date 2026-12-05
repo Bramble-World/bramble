@@ -16,7 +16,9 @@ import { LEGAL_ENTITY, LegalPage, Mail } from '@/components/legal/legal-page';
  * are kept, a flagged one never kept, moved on sign-up and deleted with the account (safety.ts,
  * reborn-answers.service.ts, guests.routes.integration.test.ts and purge.integration.test.ts), and story
  * reports: codes only, deleted with the account (reports.service.ts, reports.routes.integration.test.ts,
- * purge.integration.test.ts). The age question and the AI notice are the iPhone app's
+ * purge.integration.test.ts), and tab's balance and transactions: worked out from the story, the
+ * player's own side only, deleted with the story or account (src/lib/phone/tab, tab.service.ts,
+ * tab.integration.test.ts). The age question and the AI notice are the iPhone app's
  * (Onboarding/BeforeYouStart). Change the
  * behaviour and this page has to change with it, in the same PR.
  */
@@ -337,6 +339,19 @@ export default function Privacy() {
         Bramble is, so we keep them for as long as you have an account.
       </p>
 
+      <h3>Your story phone&rsquo;s money (iPhone)</h3>
+      <p>
+        In some stories, the phone you play on has tab, a pretend bank app. It has an in-game
+        balance, which starts the same for everyone, and transactions the story writes: someone
+        paying you back, a request, something you bought in the story. None of it is real money, and
+        tab never asks for or holds any payment details. The balance and transactions are worked out
+        from your stories and the choices you make in them, kept with them, and shown only to you:
+        in a story for two, the other player never sees yours. Deleting a story deletes its
+        transactions, and deleting your account deletes them all. Usage data about tab records only
+        what kind of transaction a story wrote and whether you paid or declined a request, never an
+        amount, a note or a name.
+      </p>
+
       <h3>Usage data and crash reports</h3>
       <p>
         Unless you turn it off, the app sends usage events (for example, which step of signing in or
@@ -479,7 +494,10 @@ export default function Privacy() {
           minutes. If moderation flags it, it&rsquo;s never kept. The rest of what a link held is
           never kept.
         </li>
-        <li>Your account and stories: until you delete them, or ask us to.</li>
+        <li>
+          Your account and stories, including your story phone&rsquo;s balance and transactions:
+          until you delete them, or ask us to.
+        </li>
         <li>Your story reports: until you delete your account.</li>
         <li>Download-page IP addresses: 15 minutes.</li>
         <li>
