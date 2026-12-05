@@ -112,7 +112,7 @@ export function clientShowsMoreSurfaces(request: Request): boolean {
  * says, and is sent any DM already written as texts. Raise or lower it to the
  * build that ships the phone, in the iOS PR that ships it.
  */
-export const MIN_IOS_BUILD_FOR_PHONE_APPS = 60;
+export const MIN_IOS_BUILD_FOR_PHONE_APPS = 49;
 
 /** Whether the requesting app can show phone apps (`MIN_IOS_BUILD_FOR_PHONE_APPS`). */
 export function clientShowsPhoneApps(request: Request): boolean {
