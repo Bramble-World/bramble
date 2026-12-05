@@ -179,11 +179,19 @@ fake.register(turnPhoneAppsPrompt, ({ vars }) => {
     clockTime: '1:47',
     dateLabel: 'Saturday, June 14',
     notifications: dm.texts.map((text) => ({ senderCharacterId: shortId(maya.id), text })),
+    // tab's fields, which the phone-apps writer always has (tab.integration.test.ts).
+    bankKind: null,
+    bankCharacterId: null,
+    bankMerchant: null,
+    bankAmount: null,
+    bankNote: null,
+    bankWhat: null,
+    bankWhen: null,
     narrative: 'You look at it for a long time.',
     replyLater: 'none' as const,
     choices: [
-      { label: 'DM her back', description: null, reply: dm.reply },
-      { label: 'Leave it on read', description: null, reply: null },
+      { label: 'DM her back', description: null, reply: dm.reply, act: 'none' as const },
+      { label: 'Leave it on read', description: null, reply: null, act: 'none' as const },
     ],
   };
 });

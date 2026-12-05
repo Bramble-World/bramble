@@ -6,6 +6,7 @@ import { renderTimeline, STAKES_WINDOW } from './timeline';
 import { joinLines, PromptLine, steppedBreaks, withBreaks } from './cache';
 import { relationshipToReader } from './relationship';
 import {
+  BANK_TYPE,
   BOARDING_PASS_TYPE,
   DM_TYPE,
   EMAIL_TYPE,
@@ -16,6 +17,8 @@ import {
 } from '@/lib/surfaces';
 import { MAX_NOTIFICATION_CHARS, MAX_NOTIFICATIONS } from '@/lib/surfaces/imessage.surface';
 import { EMAIL_BODY_CHARS } from '@/lib/surfaces/email.surface';
+import { BANK_KINDS, MAX_AMOUNT_CENTS, dollars } from '@/lib/surfaces/bank.surface';
+import { MODEL_ACTS, type ModelAct } from '@/lib/phone/tab/acts';
 import type { EpisodePlan, StoryPhase } from '@/lib/services/generation/story-phase';
 import { renderStandings, type PromptStanding } from './standings';
 import { renderYou } from './you';
@@ -69,6 +72,12 @@ export type TurnVars = {
    * Set by the writer `turnPromptFor` builds, not by callers.
    */
   surfaceKinds?: readonly SurfaceKind[];
+  /**
+   * The reader's balance in tab, the phone's bank (`tab.service.ts`), in
+   * cents. Read only for a writer that offers it (phone apps), and told to
+   * the model in tab's rules, in the user section, so amounts fit it.
+   */
+  tabBalanceCents?: number;
   /**
    * "Your life": how the reader is doing lately, in words (`your-life.ts`).
    * Absent, and the prompt is exactly the usual one; present, it adds one
@@ -230,6 +239,57 @@ const boardingPassFields = {
     .describe('How far off the trip is in the story: "six days from now". Null to leave it out.'),
 };
 
+/**
+ * Money in tab, the phone's bank (phone apps), flattened as the texts are.
+ * Only in the schema of a writer that offers it, after every other surface's
+ * fields and before the narrative (beat-draft.ts reads this order).
+ */
+const bankFields = {
+  bankKind: z
+    .enum(BANK_KINDS)
+    .nullable()
+    .describe(
+      'received: someone paid you; sent: you paid them; request: they ask you to pay them back; purchase: you bought something. Null unless surfaceKind is bank_transaction.'
+    ),
+  bankCharacterId: z
+    .string()
+    .nullable()
+    .describe('The id of the cast member it is with. Null for a purchase.'),
+  bankMerchant: z
+    .string()
+    .nullable()
+    .describe(
+      'For a purchase, where, lowercase, as a bank app shows it: "corner deli". Null otherwise.'
+    ),
+  bankAmount: z
+    .number()
+    .nullable()
+    .describe(
+      `In dollars, like 18 or 6.5. Small and everyday, never over ${MAX_AMOUNT_CENTS / 100}.`
+    ),
+  bankNote: z
+    .string()
+    .nullable()
+    .describe('One emoji and a few lowercase words, as friends write them: "🍕 pizza night".'),
+  bankWhat: z
+    .string()
+    .nullable()
+    .describe('Tickets only: what they are, "2 tickets · ferry hall". Null otherwise.'),
+  bankWhen: z
+    .string()
+    .nullable()
+    .describe('Tickets only: when the event is, "tue, dec 15, 8 pm". Null otherwise.'),
+};
+
+/** A choice on a writer that offers tab: what picking it does there, beside its words. */
+const choiceWithActSchema = choiceSchema.extend({
+  act: z
+    .enum(MODEL_ACTS)
+    .describe(
+      'On a tab request, bank_pay for the choice that pays it and bank_decline for the one that does not. none on every other choice.'
+    ),
+});
+
 /** What `endsEpisode` and `episodeHook` are, in a story told in episodes. */
 const episodeFields = {
   endsEpisode: z
@@ -276,6 +336,11 @@ const GROUP_PROMPTS: Record<
      * what it is without the group. Only its kind and `arrives` reach the schema.
      */
     inUserSection?: boolean;
+    /**
+     * More of the group's rules that depend on the beat (tab's balance), after
+     * `rules` in the user section. Only with `inUserSection`.
+     */
+    userSection?: (vars: Pick<TurnVars, 'tabBalanceCents'>) => string[];
   }
 > = {
   more_surfaces: {
@@ -310,7 +375,7 @@ const GROUP_PROMPTS: Record<
   // rules are in the user section, so the system prompt and every cache break
   // are the same with or without it.
   phone_apps: {
-    arrives: ['DMs on your phone'],
+    arrives: ['DMs on your phone', 'money in tab on your phone'],
     places: [],
     examples: [],
     inUserSection: true,
@@ -332,14 +397,59 @@ const GROUP_PROMPTS: Record<
       '- A beat that pauses (replyLater not none) is texts, never DMs.',
       '',
     ],
+    // tab, the bank: after the DMs, with the balance the beat is written against.
+    userSection: (vars) => tabRules(vars.tabBalanceCents),
   },
 };
 
+/**
+ * tab's rules: money moving between the reader and someone they know, or the
+ * reader buying something, with the balance it has to fit. For readers who
+ * may be 16: small everyday amounts, never drinking, gambling or debt.
+ */
+function tabRules(balanceCents: number | undefined): string[] {
+  return [
+    '## tab',
+    "The reader's phone also has tab, a bank app for paying friends back and",
+    'buying things.' +
+      (balanceCents === undefined ? '' : ` Their balance is ${dollars(balanceCents)}.`),
+    '- When this beat is money moving, set surfaceKind to bank_transaction and fill',
+    '  the bank fields; notifications is empty and every other surface field is null.',
+    "  clockTime and dateLabel are the lock screen's, as for texts.",
+    '  - bankKind: received (someone paid the reader), sent (the reader paid them),',
+    '    request (someone asks the reader to pay them back), or purchase (the reader',
+    '    bought something: lunch, a cab, tickets).',
+    '  - bankCharacterId: the id in brackets of who it is with. Null for a purchase.',
+    '  - bankMerchant: for a purchase, where, lowercase, as a bank app shows it:',
+    '    "corner deli". Never a person, never a real company. Null otherwise.',
+    '  - bankAmount: in dollars, like 18 or 6.5. Small everyday amounts: a coffee, a',
+    `    share of a pizza, a cab, concert tickets. Never over $${MAX_AMOUNT_CENTS / 100}, and never more`,
+    '    than the balance for anything the reader pays.',
+    '  - bankNote: one emoji and a few lowercase words, the way friends write them:',
+    '    "🍕 pizza night".',
+    '  - bankWhat and bankWhen: for tickets only, what they are ("2 tickets · ferry',
+    '    hall") and when it is ("tue, dec 15, 8 pm"). Null otherwise.',
+    '- On a request, one choice pays it (act bank_pay) and one does not, for now',
+    '  (act bank_decline). Every other choice, and every choice on any other beat,',
+    '  has act none.',
+    '- Money is part of the story, never the point of it: nothing with alcohol,',
+    '  gambling or bets, no loans, debt, rent or bills, and nobody stressed about',
+    '  money.',
+    '- Money moves when the story gives it a reason; most beats are not money. A',
+    '  beat that pauses is never tab, and an ending is never a request.',
+    '',
+  ];
+}
+
 /** The rules of the groups offered whose rules travel in the user section. */
-function userRules(kinds: readonly SurfaceKind[]): string[] {
-  return groupsOf(kinds).flatMap((g) =>
-    GROUP_PROMPTS[g.name].inUserSection ? GROUP_PROMPTS[g.name].rules : []
-  );
+function userRules(
+  kinds: readonly SurfaceKind[],
+  vars: Pick<TurnVars, 'tabBalanceCents'>
+): string[] {
+  return groupsOf(kinds).flatMap((g) => {
+    const group = GROUP_PROMPTS[g.name];
+    return group.inUserSection ? [...group.rules, ...(group.userSection?.(vars) ?? [])] : [];
+  });
 }
 
 /** The groups `kinds` holds, in `SURFACE_GROUPS` order; throws on a partial group or a stray kind. */
@@ -401,10 +511,17 @@ function composedSchema(episode: boolean, kinds: readonly SurfaceKind[]) {
       : base.notifications,
     ...(kinds.includes(EMAIL_TYPE) ? emailFields : {}),
     ...(kinds.includes(BOARDING_PASS_TYPE) ? boardingPassFields : {}),
+    ...(kinds.includes(BANK_TYPE) ? bankFields : {}),
     narrative: base.narrative,
     ...(episode ? { episodeHook: episodeFields.episodeHook } : {}),
     replyLater: base.replyLater,
-    choices: base.choices,
+    // With tab, each choice also says what it does there.
+    choices: kinds.includes(BANK_TYPE)
+      ? z
+          .array(choiceWithActSchema)
+          .max(4)
+          .describe(base.choices.description ?? '')
+      : base.choices,
   });
 }
 
@@ -412,10 +529,13 @@ function composedSchema(episode: boolean, kinds: readonly SurfaceKind[]) {
  * Every field any writer's schema has. A part's own fields are optional here:
  * they exist only when the writer has that part.
  */
-export type TurnOutput = Omit<z.infer<typeof turnOutputSchema>, 'surfaceKind'> & {
+export type TurnOutput = Omit<z.infer<typeof turnOutputSchema>, 'surfaceKind' | 'choices'> & {
   surfaceKind: SurfaceKind;
+  /** `act` only on a writer that offers tab. */
+  choices: Array<z.infer<typeof choiceSchema> & { act?: ModelAct }>;
 } & Partial<{ [K in keyof typeof emailFields]: string | null }> &
   Partial<{ [K in keyof typeof boardingPassFields]: string | null }> &
+  Partial<z.infer<z.ZodObject<typeof bankFields>>> &
   Partial<{ endsEpisode: boolean; episodeHook: string | null }>;
 
 /** A beat in a story told in episodes, with only texts offered. */
@@ -450,6 +570,7 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
     crossing,
     standings,
     surfaceKinds,
+    tabBalanceCents,
     you,
     episode,
   }) => {
@@ -643,7 +764,8 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
         ...(you ? youLines(you) : []),
         // DMs (phone apps): after everything that changes beat to beat, so the
         // system prompt and every cache break are the usual ones.
-        ...userRules(surfaceKinds ?? SURFACE_KINDS),
+        // DMs and tab (phone apps) the same way.
+        ...userRules(surfaceKinds ?? SURFACE_KINDS, { tabBalanceCents }),
         '## Where the story is',
         ...(episode ? episodeRules(episode) : []),
         ...PHASE_RULES[phase],
@@ -728,10 +850,10 @@ export const episodeMoreSurfacesTurnPrompt = turnPromptFor({
   kinds: [...SURFACE_KINDS, EMAIL_TYPE, BOARDING_PASS_TYPE],
 });
 
-/** With DMs (`PHONE_APPS`): `turn.generate.phone_apps`. */
+/** With phone apps, DMs and tab (`PHONE_APPS`): `turn.generate.phone_apps`. */
 export const turnPhoneAppsPrompt = turnPromptFor({
   episode: false,
-  kinds: [...SURFACE_KINDS, DM_TYPE],
+  kinds: [...SURFACE_KINDS, DM_TYPE, BANK_TYPE],
 });
 
 /**

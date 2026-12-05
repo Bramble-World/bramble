@@ -1,11 +1,13 @@
 import type { DeepPartial } from '@/lib/ai/prompt';
 import type { TurnOutput } from '@/lib/ai/prompts/turn.prompt';
 import {
+  BANK_TYPE,
   BOARDING_PASS_TYPE,
   DM_TYPE,
   EMAIL_TYPE,
   resolveSurfaces,
   surfacesFromModel,
+  type NewTurnSurface,
   type ResolvedSurface,
   type SurfaceCastMember,
   type SurfaceKind,
@@ -66,6 +68,14 @@ const ORDER = [
   'tripSeat',
   'tripFlight',
   'tripWhenLabel',
+  // tab's, on a writer that offers it (phone apps), likewise.
+  'bankKind',
+  'bankCharacterId',
+  'bankMerchant',
+  'bankAmount',
+  'bankNote',
+  'bankWhat',
+  'bankWhen',
   'narrative',
   'episodeHook',
   'replyLater',
@@ -79,9 +89,14 @@ function finished(partial: DeepPartial<TurnOutput>, key: (typeof ORDER)[number])
 
 export type DraftCastMember = SurfaceCastMember & { name: string };
 
+/**
+ * `fit` is what the saved beat's surfaces go through before they're stored
+ * (tab's balance, `fitToBalance`), so a streamed amount is the one kept.
+ */
 export function beatDraft(
   partial: DeepPartial<TurnOutput>,
-  cast: readonly DraftCastMember[]
+  cast: readonly DraftCastMember[],
+  fit: (surfaces: NewTurnSurface[]) => NewTurnSurface[] = (surfaces) => surfaces
 ): BeatDraft {
   const kind = finished(partial, 'surfaceKind') ? (partial.surfaceKind ?? null) : null;
   const headline = finished(partial, 'headline') ? partial.headline?.trim() || null : null;
@@ -97,6 +112,9 @@ export function beatDraft(
     surfaces = whole(partial, cast, people());
   } else if (partial.surfaceKind === BOARDING_PASS_TYPE && finished(partial, 'tripWhenLabel')) {
     surfaces = whole(partial, cast, people());
+  } else if (partial.surfaceKind === BANK_TYPE && finished(partial, 'bankWhen')) {
+    // Money is shown whole too: never an amount before its note and who it's with.
+    surfaces = whole(partial, cast, people(), fit);
   } else if (
     (partial.surfaceKind === 'imessage_notifications' || partial.surfaceKind === DM_TYPE) &&
     finished(partial, 'dateLabel')
@@ -121,14 +139,19 @@ export function beatDraft(
     }
   }
 
-  return { kind, headline, surfaces, narrative };
+  // Money that didn't survive its checks (someone unmet, a word that isn't
+  // everyday, the balance): once it's whole and there's nothing to show, the
+  // beat is a plain one, so a client shows it from its headline now.
+  const plain = kind === BANK_TYPE && surfaces.length === 0 && finished(partial, 'bankWhen');
+  return { kind: plain ? 'none' : kind, headline, surfaces, narrative };
 }
 
 /** A finished email or boarding pass, checked as the saved one is; nothing if it fails them. */
 function whole(
   partial: DeepPartial<TurnOutput>,
   cast: readonly DraftCastMember[],
-  people: ReadonlyMap<string, SurfacePerson>
+  people: ReadonlyMap<string, SurfacePerson>,
+  fit: (surfaces: NewTurnSurface[]) => NewTurnSurface[] = (surfaces) => surfaces
 ): ResolvedSurface[] {
   const fields: SurfaceModelFields = {
     surfaceKind: partial.surfaceKind!,
@@ -150,8 +173,20 @@ function whole(
     tripSeat: partial.tripSeat ?? null,
     tripFlight: partial.tripFlight ?? null,
     tripWhenLabel: partial.tripWhenLabel ?? null,
+    bankKind: partial.bankKind ?? null,
+    bankCharacterId: partial.bankCharacterId ?? null,
+    bankMerchant: partial.bankMerchant ?? null,
+    bankAmount: partial.bankAmount ?? null,
+    bankNote: partial.bankNote ?? null,
+    bankWhat: partial.bankWhat ?? null,
+    bankWhen: partial.bankWhen ?? null,
   };
-  return resolveSurfaces(surfacesFromModel(fields, [...cast]), people);
+  if (partial.surfaceKind === BANK_TYPE) {
+    // Its clock and date are the lock screen's, as on texts.
+    fields.clockTime = partial.clockTime ?? null;
+    fields.dateLabel = partial.dateLabel ?? null;
+  }
+  return resolveSurfaces(fit(surfacesFromModel(fields, [...cast])), people);
 }
 
 /** Nothing finished yet: not worth sending. */

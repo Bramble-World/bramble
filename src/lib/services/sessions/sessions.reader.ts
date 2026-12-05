@@ -22,13 +22,14 @@ import {
   users,
 } from '@/db/schema/tables';
 import {
-  resolveSurfaces,
+  resolveSurfacesIndexed,
   surfacePersonIds,
   type ResolvedSurface,
   type StoredTurnSurface,
   type SurfacePerson,
 } from '@/lib/surfaces';
 import { Executor } from '../executor';
+import { readAct, type ChoiceAct } from '@/lib/phone/acts';
 import { PublicSession, TurnWithChoices } from './sessions.types';
 
 /** How every turn read loads what travels with it. */
@@ -45,10 +46,9 @@ const turnWith = {
  * cannot do it — they never touch the database — so a turn leaves the reader
  * already resolved. Rows that cannot be read are dropped, never thrown.
  */
-export async function resolveTurnSurfaces<T extends { surfaces: StoredTurnSurface[] }>(
-  tx: Executor,
-  turns: T[]
-): Promise<Array<Omit<T, 'surfaces'> & { surfaces: ResolvedSurface[] }>> {
+export async function resolveTurnSurfaces<
+  T extends { surfaces: StoredTurnSurface[]; choices?: Array<{ act?: unknown }> },
+>(tx: Executor, turns: T[]): Promise<Array<ResolvedTurn<T>>> {
   const ids = surfacePersonIds(turns.flatMap((turn) => turn.surfaces));
   const people = new Map<string, SurfacePerson>();
   if (ids.length) {
@@ -58,8 +58,24 @@ export async function resolveTurnSurfaces<T extends { surfaces: StoredTurnSurfac
       .where(inArray(persons.id, ids));
     for (const person of rows) people.set(person.id, person);
   }
-  return turns.map((turn) => ({ ...turn, surfaces: resolveSurfaces(turn.surfaces, people) }));
+  return turns.map((turn) => {
+    const { surfaces, indexOf } = resolveSurfacesIndexed(turn.surfaces, people);
+    // A choice's act points at its surface by stored position: read it against
+    // the surfaces that resolved, or not at all (`readAct`).
+    const choices = turn.choices?.map((choice) => ({
+      ...choice,
+      act: readAct(choice.act, indexOf, surfaces),
+    }));
+    return { ...turn, surfaces, ...(choices ? { choices } : {}) } as ResolvedTurn<T>;
+  });
 }
+
+/** A turn with its surfaces resolved and, when it has choices, their acts read. */
+type ResolvedTurn<T> = Omit<T, 'surfaces' | 'choices'> & {
+  surfaces: ResolvedSurface[];
+} & (T extends { choices: Array<infer C> }
+    ? { choices: Array<Omit<C, 'act'> & { act: ChoiceAct | null }> }
+    : unknown);
 
 const sessionColumns = {
   id: storylineSessions.id,

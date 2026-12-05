@@ -58,6 +58,33 @@ export type ResolvedDmMessages = {
   messages: Array<{ text: string }>;
 };
 
+/**
+ * Money moving in tab, the phone's bank app (`bank.surface.ts`): someone paid
+ * the reader, the reader paid someone, someone asks to be paid back, or the
+ * reader bought something.
+ */
+export type ResolvedBankTransaction = {
+  type: 'bank_transaction';
+  kind: 'received' | 'sent' | 'request' | 'purchase';
+  /** Who it's with: someone the reader has met, never the reader. Null for a purchase. */
+  person: SurfacePerson | null;
+  /** Where a purchase was made ("corner deli"). Null otherwise. */
+  merchant: string | null;
+  /** What it's for, in cents, always positive: 1800 is $18.00. */
+  amountCents: number;
+  /** An emoji and a few words: "🍕 pizza night". */
+  note: string;
+  /** Tickets: what they are ("2 tickets · ferry hall"). Null otherwise. */
+  what: string | null;
+  /** Tickets: when the event is ("tue, dec 15, 8 pm"). Null otherwise. */
+  eventLabel: string | null;
+  /** The plan in soon this ticket is for (phase 3). Always null for now. */
+  planId: string | null;
+  /** As on texts: the lock screen's clock and date, or null. */
+  clockTime: string | null;
+  dateLabel: string | null;
+};
+
 /** An email arriving on the reader's laptop (`email.surface.ts`). */
 export type ResolvedEmail = {
   type: 'email';
@@ -94,6 +121,7 @@ export type ResolvedBoardingPass = {
 export type ResolvedSurface =
   | ResolvedImessageNotifications
   | ResolvedDmMessages
+  | ResolvedBankTransaction
   | ResolvedEmail
   | ResolvedBoardingPass;
 

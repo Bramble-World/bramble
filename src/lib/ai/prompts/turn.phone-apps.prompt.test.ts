@@ -8,12 +8,16 @@ import {
   turnPromptFor,
   type TurnVars,
 } from './turn.prompt';
-import { BOARDING_PASS_TYPE, DM_TYPE, EMAIL_TYPE, SURFACE_KINDS } from '@/lib/surfaces';
+import { BANK_TYPE, BOARDING_PASS_TYPE, DM_TYPE, EMAIL_TYPE, SURFACE_KINDS } from '@/lib/surfaces';
 
+const PHONE = [DM_TYPE, BANK_TYPE] as const;
 const turnPhoneAppsOutputSchema = turnOutputSchemaFor({
   episode: false,
-  kinds: [...SURFACE_KINDS, DM_TYPE],
+  kinds: [...SURFACE_KINDS, ...PHONE],
 });
+
+/** The phone-apps rules in the user section: DMs, then tab, each ending on a blank line. */
+const PHONE_RULES = /## DMs[\s\S]*?\n\n## tab[\s\S]*?\n\n/;
 import type { PromptStanding } from './standings';
 
 /**
@@ -125,6 +129,7 @@ describe('the beat writer with phone apps', () => {
       expect(usual.prompt.startsWith(phone.prompt.slice(0, at))).toBe(true);
       const after = phone.prompt.slice(phone.prompt.indexOf('## Where the story is'));
       expect(usual.prompt.endsWith(after)).toBe(true);
+      expect(phone.prompt.replace(PHONE_RULES, '')).toBe(usual.prompt);
     }
   });
 
@@ -143,6 +148,28 @@ describe('the beat writer with phone apps', () => {
     ]) {
       expect(prompt).toContain(rule);
     }
+  });
+
+  it('tells the model about tab, and the balance it has to fit, after the DMs', () => {
+    const { prompt } = turnPhoneAppsPrompt.render({ ...vars, tabBalanceCents: 21_240 });
+    const tab = prompt.indexOf('## tab');
+    expect(tab).toBeGreaterThan(prompt.indexOf('## DMs'));
+    expect(tab).toBeLessThan(prompt.indexOf('## Where the story is'));
+    for (const rule of [
+      'Their balance is $212.40.',
+      'set surfaceKind to bank_transaction',
+      'On a request, one choice pays it (act bank_pay)',
+      '(act bank_decline)',
+      'Never over $100',
+      'nothing with alcohol,\n  gambling or bets, no loans, debt, rent or bills',
+      'an ending is never a request',
+    ]) {
+      expect(prompt).toContain(rule);
+    }
+    // Only the balance line moves with the balance: the cache breaks never do.
+    const other = turnPhoneAppsPrompt.render({ ...vars, tabBalanceCents: 650 });
+    expect(other.cacheBreaks).toEqual(turnPhoneAppsPrompt.render(vars).cacheBreaks);
+    expect(other.prompt.replace('$6.50', '$212.40')).toBe(prompt);
   });
 
   it('is the usual prompt in every other way: pauses, crossings and endings still apply', () => {
@@ -167,63 +194,134 @@ describe('the turn schemas', () => {
       { label: 'Leave it on read', description: null, reply: null },
     ],
   };
+  const noBank = {
+    bankKind: null,
+    bankCharacterId: null,
+    bankMerchant: null,
+    bankAmount: null,
+    bankNote: null,
+    bankWhat: null,
+    bankWhen: null,
+  };
+  /** The same beat as the phone-apps writer writes it: tab's fields, and an act on each choice. */
+  const phoneBeat = {
+    ...beat,
+    ...noBank,
+    choices: beat.choices.map((c) => ({ ...c, act: 'none' })),
+  };
 
-  it('lets only the phone-apps writer choose DMs', () => {
-    const dm = { ...beat, surfaceKind: 'dm_messages' };
+  it('lets only the phone-apps writer choose DMs and tab', () => {
+    const dm = { ...phoneBeat, surfaceKind: 'dm_messages' };
     expect(turnPhoneAppsOutputSchema.safeParse(dm).success).toBe(true);
-    expect(turnOutputSchema.safeParse(dm).success).toBe(false);
+    expect(turnOutputSchema.safeParse({ ...beat, surfaceKind: 'dm_messages' }).success).toBe(false);
+    const request = {
+      ...phoneBeat,
+      surfaceKind: 'bank_transaction',
+      notifications: [],
+      bankKind: 'request',
+      bankCharacterId: 'k1',
+      bankAmount: 18,
+      bankNote: '🍕 pizza night',
+      choices: [
+        { label: 'Pay Maya back', description: null, reply: null, act: 'bank_pay' },
+        { label: 'Not right now', description: null, reply: null, act: 'bank_decline' },
+      ],
+    };
+    expect(turnPhoneAppsOutputSchema.safeParse(request).success).toBe(true);
+    expect(turnOutputSchema.safeParse({ ...beat, surfaceKind: 'bank_transaction' }).success).toBe(
+      false
+    );
+    expect(
+      turnPhoneAppsOutputSchema.safeParse({
+        ...request,
+        choices: request.choices.map((c) => ({ ...c, act: 'calendar_accept' })),
+      }).success
+    ).toBe(false);
   });
 
-  it('takes texts and plain beats in both, unchanged', () => {
+  it('takes texts and plain beats in both', () => {
     for (const surfaceKind of ['imessage_notifications', 'none']) {
       expect(turnOutputSchema.safeParse({ ...beat, surfaceKind }).success).toBe(true);
-      expect(turnPhoneAppsOutputSchema.safeParse({ ...beat, surfaceKind }).success).toBe(true);
+      expect(turnPhoneAppsOutputSchema.safeParse({ ...phoneBeat, surfaceKind }).success).toBe(true);
     }
   });
 
-  it('has the same fields in the same order, so streaming reads both alike', () => {
-    expect(Object.keys(turnPhoneAppsOutputSchema.shape)).toEqual(
-      Object.keys(turnOutputSchema.shape)
-    );
+  it("has the usual fields in the usual order, with tab's after the texts and before the narrative", () => {
+    const usual = Object.keys(turnOutputSchema.shape);
+    const narrative = usual.indexOf('narrative');
+    expect(Object.keys(turnPhoneAppsOutputSchema.shape)).toEqual([
+      ...usual.slice(0, narrative),
+      ...Object.keys(noBank),
+      ...usual.slice(narrative),
+    ]);
+  });
+
+  it('leaves the usual choice alone, and adds act last on the phone-apps one', () => {
+    const element = (schema: typeof turnPhoneAppsOutputSchema | typeof turnOutputSchema) =>
+      Object.keys(
+        (schema.shape.choices as unknown as { element: { shape: object } }).element.shape
+      );
+    expect(element(turnOutputSchema)).toEqual(['label', 'description', 'reply']);
+    expect(element(turnPhoneAppsOutputSchema)).toEqual(['label', 'description', 'reply', 'act']);
   });
 });
+
+const noBankFields = {
+  bankKind: null,
+  bankCharacterId: null,
+  bankMerchant: null,
+  bankAmount: null,
+  bankNote: null,
+  bankWhat: null,
+  bankWhen: null,
+};
 
 describe('composed with the other parts', () => {
   const MORE = [...SURFACE_KINDS, EMAIL_TYPE, BOARDING_PASS_TYPE] as const;
 
   it('names each writer by its parts, phone apps last', () => {
-    expect(turnPromptFor({ episode: false, kinds: [...SURFACE_KINDS, DM_TYPE] }).name).toBe(
+    expect(turnPromptFor({ episode: false, kinds: [...SURFACE_KINDS, ...PHONE] }).name).toBe(
       'turn.generate.phone_apps'
     );
-    expect(turnPromptFor({ episode: true, kinds: [...SURFACE_KINDS, DM_TYPE] }).name).toBe(
+    expect(turnPromptFor({ episode: true, kinds: [...SURFACE_KINDS, ...PHONE] }).name).toBe(
       'turn.episode.phone_apps'
     );
-    expect(turnPromptFor({ episode: true, kinds: [...MORE, DM_TYPE] }).name).toBe(
+    expect(turnPromptFor({ episode: true, kinds: [...MORE, ...PHONE] }).name).toBe(
       'turn.episode.more_surfaces.phone_apps'
     );
+  });
+
+  it('is one group: DMs without tab, or tab without DMs, is no writer', () => {
+    expect(() => turnPromptFor({ episode: false, kinds: [...SURFACE_KINDS, DM_TYPE] })).toThrow();
+    expect(() => turnPromptFor({ episode: false, kinds: [...SURFACE_KINDS, BANK_TYPE] })).toThrow();
   });
 
   it('adds only its user-section rules and its kind to any writer', () => {
     for (const episode of [false, true]) {
       for (const base of [SURFACE_KINDS, MORE]) {
         const without = turnPromptFor({ episode, kinds: base });
-        const withDms = turnPromptFor({ episode, kinds: [...base, DM_TYPE] });
-        const a = without.render(vars);
-        const b = withDms.render(vars);
+        const withPhone = turnPromptFor({ episode, kinds: [...base, ...PHONE] });
+        const given = { ...vars, tabBalanceCents: 21_240 };
+        const a = without.render(given);
+        const b = withPhone.render(given);
         expect(b.system).toBe(a.system);
         expect(b.cacheBreaks).toEqual(a.cacheBreaks);
-        expect(b.prompt.replace(/## DMs[\s\S]*?\n\n/, '')).toBe(a.prompt);
-        expect(Object.keys((withDms.schema as unknown as { shape: object }).shape)).toEqual(
-          Object.keys((without.schema as unknown as { shape: object }).shape)
+        expect(b.prompt.replace(PHONE_RULES, '')).toBe(a.prompt);
+        // The writer without phone apps never hears of tab, whatever it's given.
+        expect(a.prompt).not.toContain('tab');
+        expect(Object.keys((withPhone.schema as unknown as { shape: object }).shape)).toEqual(
+          Object.keys((without.schema as unknown as { shape: object }).shape).flatMap((key) =>
+            key === 'narrative' ? [...Object.keys(noBankFields), key] : [key]
+          )
         );
       }
     }
   });
 
-  it('lets an episodic writer write DMs', () => {
-    const schema = turnOutputSchemaFor({ episode: true, kinds: [...SURFACE_KINDS, DM_TYPE] });
-    expect((schema.shape.surfaceKind as unknown as { options: string[] }).options).toContain(
-      'dm_messages'
-    );
+  it('lets an episodic writer write DMs and tab', () => {
+    const schema = turnOutputSchemaFor({ episode: true, kinds: [...SURFACE_KINDS, ...PHONE] });
+    const options = (schema.shape.surfaceKind as unknown as { options: string[] }).options;
+    expect(options).toContain('dm_messages');
+    expect(options).toContain('bank_transaction');
   });
 });

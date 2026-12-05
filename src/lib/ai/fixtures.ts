@@ -70,13 +70,60 @@ export function registerFixtures(fake: FakeGenerator): void {
     ) => Omit<ReturnType<typeof turnFixture>, 'surfaceKind'> & { surfaceKind: SurfaceKind }
   > = {
     more_surfaces: (args, beat) => moreSurfacesFixture(args, beat),
-    // With DMs on offer (PHONE_APPS): every third beat of texts is the same
-    // messages as DMs, so that path is played too.
-    phone_apps: (args, beat) =>
-      beat.surfaceKind === 'imessage_notifications' && args.seed % 3 === 0
-        ? { ...beat, surfaceKind: 'dm_messages' as const }
-        : beat,
+    // With phone apps on offer (PHONE_APPS): every third beat of texts is
+    // the same messages as DMs, and every third plain beat is someone asking
+    // in tab to be paid back, with a choice that pays and one that declines,
+    // so both paths are played too.
+    phone_apps: (args, beat) => phoneAppsFixture(args, beat),
   };
+
+  function phoneAppsFixture(
+    args: { vars: TurnVars; seed: number },
+    beat: ReturnType<typeof turnFixture>
+  ) {
+    const none = {
+      bankKind: null,
+      bankCharacterId: null,
+      bankMerchant: null,
+      bankAmount: null,
+      bankNote: null,
+      bankWhat: null,
+      bankWhen: null,
+    };
+    const acts = (written: string[]) =>
+      beat.choices.map((choice, i) => ({
+        ...choice,
+        act: (written[i] ?? 'none') as 'none' | 'bank_pay' | 'bank_decline',
+      }));
+    if (beat.surfaceKind === 'imessage_notifications' && args.seed % 3 === 0) {
+      return { ...beat, ...none, surfaceKind: 'dm_messages' as const, choices: acts([]) };
+    }
+    const asker = args.vars.storyline.characters.find((c) => !c.isSelf);
+    if (beat.surfaceKind !== 'none' || beat.isEnding || !asker || args.seed % 3 !== 1) {
+      return { ...beat, ...none, choices: acts([]) };
+    }
+    return {
+      ...beat,
+      ...none,
+      headline: `${asker.name} asked for the pizza money.`,
+      surfaceKind: 'bank_transaction' as const,
+      clockTime: '1:41',
+      dateLabel: null,
+      bankKind: 'request' as const,
+      bankCharacterId: shortId(asker.id),
+      bankAmount: 18,
+      bankNote: '🍕 pizza night',
+      choices: [
+        {
+          label: `Pay ${asker.name} back`,
+          description: null,
+          reply: null,
+          act: 'bank_pay' as const,
+        },
+        { label: 'Not right now', description: null, reply: null, act: 'bank_decline' as const },
+      ],
+    };
+  }
 
   function episodeFixture({ vars }: { vars: TurnVars }) {
     const plan = vars.episode;
