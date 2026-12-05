@@ -66,6 +66,11 @@ export type ResolvedEmail = {
    * met, or a place ("study abroad office"). Never someone they haven't met.
    */
   from: string;
+  /**
+   * The person, when someone in the cast sent it (the met person it was
+   * stored with, looked up now so a rename flows through); null for a place.
+   */
+  fromPerson: SurfacePerson | null;
   /** e.g. "1:31 am". Null when the moment has no particular time. */
   timeLabel: string | null;
   subject: string;

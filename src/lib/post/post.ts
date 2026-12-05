@@ -29,8 +29,7 @@ export type PostBeat = {
   answeredAt: Date | null;
   /** The words the player sent with the choice they picked, or null (an action, or not answered). */
   reply: string | null;
-  /** Who sent it, when it is someone in the cast; null for a place. */
-  fromPerson: SurfacePerson | null;
+  /** The email, with its sender's person when someone in the cast sent it. */
   surface: ResolvedEmail;
 };
 
@@ -61,14 +60,15 @@ export function postInbox(
   const emails: PostEmail[] = [];
   for (const beat of beats) {
     // Never the player: nobody emails themselves in a story.
-    if (beat.fromPerson?.isSelf) continue;
-    const own = beat.fromPerson ? firstName(beat.fromPerson.name).toLowerCase() : null;
+    const { fromPerson } = beat.surface;
+    if (fromPerson?.isSelf) continue;
+    const own = fromPerson ? firstName(fromPerson.name).toLowerCase() : null;
     const unmet = (unmetIn.get(beat.sessionId) ?? []).filter((n) => n.toLowerCase() !== own);
     const { from, subject, body, timeLabel } = beat.surface;
     if ([from, subject, body].some((text) => unmet.some((name) => names(text, name)))) continue;
     emails.push({
       from,
-      fromPerson: beat.fromPerson,
+      fromPerson,
       subject,
       preview: preview(body),
       timeLabel,

@@ -8,13 +8,8 @@ import {
   turnSurfaces,
 } from '@/db/schema/tables';
 import { moreSurfacesCovers } from '@/lib/surfaces/receivable';
-import { EMAIL_TYPE, type EmailPayload } from '@/lib/surfaces/email.surface';
-import {
-  resolveSurfaces,
-  surfacePersonIds,
-  type ResolvedEmail,
-  type SurfacePerson,
-} from '@/lib/surfaces';
+import { EMAIL_TYPE } from '@/lib/surfaces/email.surface';
+import { resolveSurfaces, surfacePersonIds, type SurfacePerson } from '@/lib/surfaces';
 import { postInbox, type PostBeat, type PostEmail } from '@/lib/post/post';
 import { unmetBySession } from '../phone/dms.service';
 import type { PublicUser } from '../users/users.types';
@@ -89,8 +84,6 @@ async function emailBeats(userId: string): Promise<PostBeat[]> {
     // A row this build can't read, or whose sender is gone, is skipped.
     const [surface] = resolveSurfaces([row], people);
     if (surface?.type !== EMAIL_TYPE) return [];
-    // Resolved, so the payload is a readable email's.
-    const personId = (row.payload as EmailPayload).fromPersonId;
     return [
       {
         turnId: row.turnId,
@@ -99,8 +92,7 @@ async function emailBeats(userId: string): Promise<PostBeat[]> {
         arrivedAt: new Date(row.arrivedAt),
         answeredAt: row.answeredAt ? new Date(row.answeredAt) : null,
         reply: row.reply,
-        fromPerson: personId ? (people.get(personId) ?? null) : null,
-        surface: surface as ResolvedEmail,
+        surface,
       },
     ];
   });

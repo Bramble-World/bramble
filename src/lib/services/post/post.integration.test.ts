@@ -39,6 +39,7 @@ const env = realEnv as { MORE_SURFACES: 'admins' | 'on' | 'off' };
 const { db } = await import('@/index');
 const {
   duets,
+  persons: personsTable,
   storyTemplates,
   storylines: storylinesTable,
   storyTurns,
@@ -97,6 +98,7 @@ type Story = {
   storylineId: string;
   sessionId: string;
   maya: { personId: string; characterId: string };
+  michael: { personId: string; characterId: string };
 };
 
 /** A story with Maya met from the first beat, and Michael only much later. */
@@ -142,6 +144,7 @@ async function seedStory(
     storylineId: storyline.id,
     sessionId: session.id,
     maya: { personId: mayaId, characterId: b.id },
+    michael: { personId: michael.id, characterId: d.id },
   };
 }
 
@@ -176,6 +179,7 @@ const nulls = {
 
 /** What the email writer writes next: an email from Maya (or a place), with a reply to send. */
 let mail = {
+  sender: 'Maya',
   fromPlace: null as string | null,
   subject: 'about the key',
   body: 'i kept it because i thought you would ask for it back in person.',
@@ -183,13 +187,16 @@ let mail = {
 };
 const fake = getGenerator() as import('@/lib/ai').FakeGenerator;
 fake.register(turnMoreSurfacesPrompt, ({ vars }) => {
-  const maya = vars.storyline.characters.find((c) => c.name === 'Maya')!;
+  // Someone not in the cast the writer is given (not met yet) is named by their real id.
+  const sender = vars.storyline.characters.find((c) => c.name === mail.sender) ?? {
+    id: mail.sender,
+  };
   return {
     ...nulls,
     isEnding: false,
-    headline: mail.fromPlace ? 'An email just landed.' : 'Maya wrote you an email.',
+    headline: mail.fromPlace ? 'An email just landed.' : 'You have an email.',
     surfaceKind: 'email' as const,
-    emailFromCharacterId: mail.fromPlace ? null : shortId(maya.id),
+    emailFromCharacterId: mail.fromPlace ? null : shortId(sender.id),
     emailFrom: mail.fromPlace,
     emailTimeLabel: '1:31 am',
     emailSubject: mail.subject,
@@ -208,7 +215,7 @@ const lastPrompt = () => fake.calls.filter((c) => c.promptName.startsWith('turn.
 type TurnBody = {
   turn: {
     id: string;
-    surfaces: Array<{ type: string; from?: string }>;
+    surfaces: Array<{ type: string; from?: string; fromPerson?: unknown }>;
     choices: Array<{ id: string; label: string; reply: string | null }>;
   };
 };
@@ -281,6 +288,7 @@ beforeEach(async () => {
   fake.calls.length = 0;
   env.MORE_SURFACES = 'admins';
   mail = {
+    sender: 'Maya',
     fromPlace: null,
     subject: 'about the key',
     body: 'i kept it because i thought you would ask for it back in person.',
@@ -362,6 +370,105 @@ describe('answering an email', () => {
       at: expect.any(String),
       replied: true,
     });
+  });
+});
+
+describe("the email on the turn: who it's from", () => {
+  const MAYA_VIEW = (story: Story) => ({ id: story.maya.personId, name: 'Maya', isSelf: false });
+
+  it('carries the person for someone in the cast, and null for a place', async () => {
+    const story = await seedStory(admin);
+    const fromMaya = await play(story);
+    expect(fromMaya.surfaces).toEqual([
+      expect.objectContaining({ type: 'email', from: 'Maya', fromPerson: MAYA_VIEW(story) }),
+    ]);
+
+    mail = { ...mail, fromPlace: 'housing office' };
+    const fromPlace = await writeBeat(story);
+    expect(fromPlace.surfaces).toEqual([
+      expect.objectContaining({ type: 'email', from: 'housing office', fromPerson: null }),
+    ]);
+
+    // From the session too: the open beat and the history.
+    as(admin);
+    const response = await sessionRoute.GET(
+      request(`/api/v1/sessions/${story.sessionId}`),
+      ctx({ sessionId: story.sessionId })
+    );
+    const body = await response.json();
+    expect(body.session.turn.surfaces[0].fromPerson).toBeNull();
+    expect(body.session.history[0].turn.surfaces[0].fromPerson).toEqual(MAYA_VIEW(story));
+  });
+
+  it('follows a rename, as a text sender does', async () => {
+    const story = await seedStory(admin);
+    await writeBeat(story);
+    await db
+      .update(personsTable)
+      .set({ name: 'Maya Chen' })
+      .where(eq(personsTable.id, story.maya.personId));
+    const again = await writeBeat(story);
+    expect(again.surfaces[0]).toMatchObject({
+      from: 'Maya Chen',
+      fromPerson: { id: story.maya.personId, name: 'Maya Chen' },
+    });
+  });
+
+  it('is sent in the streamed draft as on the finished beat', async () => {
+    const story = await seedStory(admin);
+    as(admin);
+    const response = await turnRoute.POST(
+      new Request(`http://api.test/api/v1/sessions/${story.sessionId}/turn`, {
+        method: 'POST',
+        headers: { 'x-bramble-client': APP, accept: 'text/event-stream' },
+      }),
+      ctx({ sessionId: story.sessionId })
+    );
+    const events = (await response.text())
+      .split('\n\n')
+      .filter((block) => block.startsWith('event: '))
+      .map((block) => {
+        const [event, data] = block.split('\n');
+        return { event: event.slice(7), data: JSON.parse(data.slice(6)) };
+      });
+    const drafted = events
+      .filter((e) => e.event === 'draft')
+      .flatMap((e) => e.data.surfaces as Array<{ type: string; fromPerson: unknown }>)
+      .filter((s) => s.type === 'email');
+    expect(drafted.length).toBeGreaterThan(0);
+    expect(drafted.at(-1)!.fromPerson).toEqual(MAYA_VIEW(story));
+    const done = events.find((e) => e.event === 'done')!.data;
+    expect(done.turn.surfaces[0].fromPerson).toEqual(MAYA_VIEW(story));
+  });
+
+  it('is never someone the reader has not met: such an email is not shown at all', async () => {
+    const story = await seedStory(admin);
+    mail.sender = story.michael.characterId;
+    const turn = await writeBeat(story);
+    expect(turn.surfaces).toEqual([]);
+    expect(JSON.stringify(turn)).not.toContain('Michael');
+  });
+
+  it('is the person on the reader’s own side of a story for two', async () => {
+    const partner = await makeUser(PARTNER, 'admin');
+    const mine = await seedStory(admin);
+    const theirs = await seedStory(partner);
+    await db.insert(duets).values({
+      premise: 'two sides of one night',
+      sideAUserId: admin,
+      sideBUserId: partner,
+      sideAStorylineId: mine.storylineId,
+      sideBStorylineId: theirs.storylineId,
+      sideAPartnerCharacterId: mine.maya.characterId,
+      sideBPartnerCharacterId: theirs.maya.characterId,
+      sideAPartnerIndex: 1,
+      sideBPartnerIndex: 1,
+      sideAName: 'Blossom',
+      sideBName: 'Maya',
+    });
+    const turn = await writeBeat(mine);
+    expect(turn.surfaces[0]).toMatchObject({ fromPerson: MAYA_VIEW(mine) });
+    expect(JSON.stringify(turn)).not.toContain(theirs.maya.personId);
   });
 });
 

@@ -189,11 +189,13 @@ describe('who may be written an email or a boarding pass', () => {
     expect(call.promptName).toBe('turn.generate.more_surfaces');
     expect(call.system).toContain('set surfaceKind to email');
     expect(call.system).not.toContain('Most beats are not texts');
-    // `EmailMessage` on the iPhone: from, timeLabel, subject, body.
+    // `EmailMessage` on the iPhone: from, timeLabel, subject, body; and
+    // fromPerson, which older apps ignore.
     expect(turn.surfaces).toStrictEqual([
       {
         type: 'email',
         from: 'Maya',
+        fromPerson: { id: expect.any(String), name: 'Maya', isSelf: false },
         timeLabel: '1:31 am',
         subject: 'about the key',
         body: 'i kept it because i thought you would ask for it back in person.',

@@ -108,16 +108,19 @@ export function resolveEmail(
   people: ReadonlyMap<string, SurfacePerson>
 ): ResolvedEmail | null {
   let from: string;
+  let fromPerson: SurfacePerson | null = null;
   if (payload.fromPersonId) {
     const sender = people.get(payload.fromPersonId);
     if (!sender) return null;
     from = sender.name;
+    fromPerson = { id: sender.id, name: sender.name, isSelf: sender.isSelf };
   } else {
     from = payload.fromName!;
   }
   return {
     type: EMAIL_TYPE,
     from,
+    fromPerson,
     timeLabel: payload.timeLabel,
     subject: payload.subject,
     body: payload.body,

@@ -391,6 +391,12 @@ export type PostEmailView = {
 export type EmailView = {
   type: 'email';
   from: string;
+  /**
+   * The person who sent it, when someone the reader has met in this story
+   * did (a circle with their initial); null for a place (a grey letter).
+   * Never the reader. `from` is their name, as now.
+   */
+  fromPerson: PersonView | null;
   /** e.g. "1:31 am". Null when the moment has no particular time. */
   timeLabel: string | null;
   subject: string;

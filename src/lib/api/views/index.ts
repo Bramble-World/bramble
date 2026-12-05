@@ -120,6 +120,13 @@ export function surfaceView(surface: ResolvedSurface): SurfaceView {
       return {
         type: surface.type,
         from: surface.from,
+        fromPerson: surface.fromPerson
+          ? {
+              id: surface.fromPerson.id,
+              name: surface.fromPerson.name,
+              isSelf: surface.fromPerson.isSelf,
+            }
+          : null,
         timeLabel: surface.timeLabel,
         subject: surface.subject,
         body: surface.body,

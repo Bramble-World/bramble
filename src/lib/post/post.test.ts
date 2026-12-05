@@ -4,10 +4,17 @@ import { MAX_POST_EMAILS, POST_PREVIEW_CHARS, postInbox, preview, type PostBeat 
 const MAYA = { id: 'p-maya', name: 'Maya Lin', isSelf: false };
 
 let n = 0;
-function beat(over: Partial<PostBeat> & { subject?: string; body?: string; from?: string } = {}) {
+function beat(
+  over: Partial<Omit<PostBeat, 'surface'>> & {
+    subject?: string;
+    body?: string;
+    from?: string;
+    fromPerson?: PostBeat['surface']['fromPerson'];
+  } = {}
+): PostBeat {
   n += 1;
-  const { subject = 'about the key', body = 'i kept it.', from, ...rest } = over;
-  const fromPerson = rest.fromPerson === undefined ? MAYA : rest.fromPerson;
+  const { subject = 'about the key', body = 'i kept it.', from, fromPerson: given, ...rest } = over;
+  const fromPerson = given === undefined ? MAYA : given;
   return {
     turnId: `t${n}`,
     sessionId: 's1',
@@ -16,10 +23,10 @@ function beat(over: Partial<PostBeat> & { subject?: string; body?: string; from?
     answeredAt: null,
     reply: null,
     ...rest,
-    fromPerson,
     surface: {
       type: 'email' as const,
       from: from ?? fromPerson?.name ?? 'housing office',
+      fromPerson,
       timeLabel: '1:31 am',
       subject,
       body,

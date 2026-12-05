@@ -22,6 +22,7 @@ import {
   phoneDmThreadSummaryView,
   phoneDmThreadView,
   postEmailView,
+  surfaceView,
 } from './index';
 import type { DmThread } from '@/lib/phone/dms';
 
@@ -296,6 +297,25 @@ describe('views', () => {
       ['them', 'saw your post', '2026-12-02T01:47:00.000Z'],
     ]);
     expect(view.truncated).toBe(true);
+  });
+
+  it("shows a turn's email with its sender's person, and none for a place", () => {
+    const fromMaya = {
+      type: 'email' as const,
+      from: 'Maya',
+      fromPerson: { id: 'p1', name: 'Maya', isSelf: false },
+      timeLabel: '1:31 am',
+      subject: 'about the key',
+      body: 'i kept it.',
+    };
+    expect(surfaceView(fromMaya)).toStrictEqual(fromMaya);
+    const fromPlace = { ...fromMaya, from: 'housing office', fromPerson: null };
+    expect(surfaceView(fromPlace)).toStrictEqual(fromPlace);
+    // The draft carries it the same way.
+    expect(
+      beatDraftView({ kind: 'email', headline: 'h', surfaces: [fromMaya], narrative: null })
+        .surfaces
+    ).toStrictEqual([fromMaya]);
   });
 
   it("shows a past email in post with its sender's person, or none for a place", () => {

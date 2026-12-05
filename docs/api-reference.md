@@ -1187,7 +1187,7 @@ types are added without a version bump.
 | `type`                   | Fields                                                                                                                                                                                                                                                                  |
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `imessage_notifications` | `clockTime` (`"1:47"` or null — show the real clock), `dateLabel` (`"Saturday, June 14"` or null), `notifications`: 1–3 `{ sender: PersonView, text }`, **newest first**, never empty                                                                                   |
-| `email`                  | `from` (who it's from, as an inbox shows it: `"study abroad office"`, or the name of someone met), `timeLabel` (`"1:31 am"` or null), `subject`, `body`                                                                                                                 |
+| `email`                  | `from` (who it's from, as an inbox shows it: `"study abroad office"`, or the name of someone met), `fromPerson` (that person as a `PersonView` when someone in the cast sent it, **null for a place**; below), `timeLabel` (`"1:31 am"` or null), `subject`, `body`     |
 | `boarding_pass`          | `fromCode`, `fromCity`, `toCode`, `toCity` (`"JFK"`, `"new york"` → `"LIS"`, `"lisbon"`), `dateLabel` (`"FRI 10/03"`), `boardsLabel` (`"9:40 PM"`), `gate`, `seat`, `flight` (`"BR 214"`), `whenLabel` (how far off it is in the story: `"six days from now"`, or null) |
 | `dm_messages`            | DMs (gleam) from **one** person: `clockTime`, `dateLabel` (as on texts), `sender: PersonView`, `messages`: 1–3 `{ text }`, **newest first**, never empty. Only to an app that can show DMs (below)                                                                      |
 
@@ -1222,7 +1222,14 @@ haven't met: the sender is checked, and the writer is told to name no one
 else in a place's name, the subject or the body; an email whose sender has since been deleted is dropped. A
 boarding pass names no one. Labels arrive formatted, as `clockTime` does on
 texts. An email's `from` is a string, not a `PersonView`, because a place has
-no person.
+no person: **`fromPerson`** says which it is, so the app can draw a person's
+circle (their initial, their colour) or a place's grey letter from the beat
+itself, on the turn, the session, its history and every streamed draft. It is
+the person the email was stored with (always someone met in this playthrough
+when it was written, and never the reader: an email from anyone else is never
+shown), looked up when read, so a rename flows through, and `from` is then
+their name. In a story for two it is the person on the reader's own side, as
+a text's sender is. Older apps ignore it.
 
 **Answering an email.** Only a reader offered an email is told that a choice
 can answer one, so on their email beats a choice that writes back carries a
