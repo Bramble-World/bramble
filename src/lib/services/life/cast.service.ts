@@ -17,6 +17,7 @@ import { relationshipMeaning } from '@/lib/ai/prompts/relationship';
 import { idResolver } from '@/lib/ai/prompts/short-ids';
 import {
   capMainCast,
+  MAIN_CAST_MAX,
   combineTier,
   type CastSignals,
   type CastTier,
@@ -299,27 +300,61 @@ export async function recordTiers(
     }
 
     const mains = everyone.filter((p) => !p.isSelf && tierOf.get(p.id) === 'main');
-    const lastAppeared = await lastAppearances(
+    const steppedDown = await stepDownPastCap(
       tx,
-      mains.map((p) => p.id)
+      userId,
+      mains.map((p) => p.id),
+      signals
     );
-    const members: MainCastMember[] = mains.map((p) => ({
-      personId: p.id,
-      isDuetPartner: signals.get(p.id)?.isDuetPartner ?? false,
-      lastAppearedAt: lastAppeared.get(p.id) ?? null,
-      movement: signals.get(p.id)?.movement ?? 0,
-    }));
-    const steppedDown = capMainCast(members);
-    if (steppedDown.length > 0) {
-      await tx
-        .update(persons)
-        .set({ castTier: 'supporting', castTierAt: sql`now()` })
-        .where(and(eq(persons.userId, userId), inArray(persons.id, steppedDown)));
-    }
 
     await markJudged(tx, sessionId);
     return { people, main: mains.length - steppedDown.length, steppedDown: steppedDown.length };
   });
+}
+
+/**
+ * Cuts the player's main cast back to `MAIN_CAST_MAX` (`capMainCast`): the
+ * least involved step down to supporting. For a caller that has already
+ * locked the player's persons, as `recordTiers` does and the duplicate merge
+ * (`merge-people.service.ts`) does. Returns who stepped down.
+ */
+export async function capPlayerMainCast(tx: Executor, userId: string): Promise<string[]> {
+  const mains = await tx
+    .select({ id: persons.id })
+    .from(persons)
+    .where(
+      and(eq(persons.userId, userId), eq(persons.isSelf, false), eq(persons.castTier, 'main'))
+    );
+  if (mains.length <= MAIN_CAST_MAX) return [];
+  return stepDownPastCap(
+    tx,
+    userId,
+    mains.map((p) => p.id),
+    await castSignals(tx, userId)
+  );
+}
+
+async function stepDownPastCap(
+  tx: Executor,
+  userId: string,
+  mainIds: string[],
+  signals: Map<string, CastSignals>
+): Promise<string[]> {
+  const lastAppeared = await lastAppearances(tx, mainIds);
+  const members: MainCastMember[] = mainIds.map((id) => ({
+    personId: id,
+    isDuetPartner: signals.get(id)?.isDuetPartner ?? false,
+    lastAppearedAt: lastAppeared.get(id) ?? null,
+    movement: signals.get(id)?.movement ?? 0,
+  }));
+  const steppedDown = capMainCast(members);
+  if (steppedDown.length > 0) {
+    await tx
+      .update(persons)
+      .set({ castTier: 'supporting', castTierAt: sql`now()` })
+      .where(and(eq(persons.userId, userId), inArray(persons.id, steppedDown)));
+  }
+  return steppedDown;
 }
 
 /** Each person's record, as the floor reads it: a memory, their movement, a duet partner. */

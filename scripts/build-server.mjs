@@ -37,6 +37,7 @@ const ENTRIES = {
   'src/scripts/judge-story-cards.ts': `${OUT}/scripts/judge-story-cards.js`,
   'src/scripts/backfill-standings.ts': `${OUT}/scripts/backfill-standings.js`,
   'src/scripts/backfill-life.ts': `${OUT}/scripts/backfill-life.js`,
+  'src/scripts/merge-duplicate-people.ts': `${OUT}/scripts/merge-duplicate-people.js`,
   'src/scripts/play-through.ts': `${OUT}/scripts/play-through.js`,
 };
 
