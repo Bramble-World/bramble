@@ -61,7 +61,7 @@ import {
 import { IMESSAGE_TYPE } from '@/lib/surfaces/imessage.surface';
 import { beatDraft, isEmptyDraft, type BeatDraft } from './beat-draft';
 import { idResolver } from '@/lib/ai/prompts/short-ids';
-import { pauseFactsFor, pausesAllowed, pausesArmProperty } from './pauses';
+import { pauseFactsFor, pausedConversation, pausesAllowed, pausesArmProperty } from './pauses';
 import type { DeepPartial } from '@/lib/ai/prompt';
 import * as storylineReader from '../storylines/storylines.reader';
 import * as tab from '../phone/tab.service';
@@ -107,8 +107,9 @@ export type GenerationDeps = {
   /**
    * True only for a client that can show phone apps (`clientShowsPhoneApps`).
    * With `PHONE_APPS` covering the player too, and an account outside the
-   * first story, the beat may be DMs. Absent, it never is: the reply sweep and
-   * old builds leave it unset.
+   * first story, the beat may be DMs. Absent, it never is (old builds leave it
+   * unset), except for the reply sweep writing the reply to a paused beat of
+   * DMs: that beat was written for an app that shows them, and is trusted.
    */
   phoneApps?: boolean;
   /**
@@ -265,6 +266,14 @@ export async function generateTurn(
   const mayPause =
     deps.pauses === true &&
     pausesAllowed(await pauseFactsFor(userId, storyline.storyline, pausePhase));
+  // This beat is the reply someone owed (pauses.ts): it comes in the app the
+  // paused conversation was in, from the same person. A paused beat of DMs
+  // was written for an app that shows them; the reply sweep, with no request
+  // of its own, trusts that (`phoneApps` below), while a request says for
+  // itself. The other gates are checked again now (`receivableSurfaceKinds`),
+  // and the reply falls back to texts when DMs no longer reach the reader.
+  const owed = session.replyDueAt ? await pausedConversation(db, sessionId) : null;
+  const phoneApps = deps.phoneApps ?? (owed?.channel === 'dms' ? true : undefined);
   // A story for two: something the other player did that this side's reader
   // would hear about opens this beat, as texts from their character. One per
   // beat, oldest first; never on an ending (crossings.service.ts).
@@ -320,9 +329,19 @@ export async function generateTurn(
     // The next story's free first beat lands on the phone in the app's
     // transition ("pick up your phone"), so it is never the laptop's.
     nextStoryOpening: free,
-    phoneApps: deps.phoneApps,
+    phoneApps,
     isGuest: guestBeat !== null,
   });
+  const reply =
+    owed && cast.characters.some((c) => c.id === owed.characterId)
+      ? {
+          channel:
+            owed.channel === 'dms' && surfaceKinds.includes(DM_TYPE)
+              ? ('dms' as const)
+              : ('texts' as const),
+          fromCharacterId: owed.characterId,
+        }
+      : null;
   // One writer built from what applies: the base, the episode rules when the
   // story is told in episodes, and those surfaces. Neither, and it is exactly
   // the usual writer; episodes alone, exactly the episodes writer.
@@ -333,7 +352,9 @@ export async function generateTurn(
   const tabBalance = surfaceKinds.includes(BANK_TYPE)
     ? await tab.tabBalanceCents(userId)
     : undefined;
-  const beatVars = tabBalance === undefined ? vars : { ...vars, tabBalanceCents: tabBalance };
+  const replyVars = reply ? { ...vars, reply } : vars;
+  const beatVars =
+    tabBalance === undefined ? replyVars : { ...replyVars, tabBalanceCents: tabBalance };
   const fit = (written: NewTurnSurface[], ending: boolean) =>
     tabBalance === undefined
       ? { surfaces: written, fitted: false, dropped: [] }
@@ -440,11 +461,10 @@ export async function generateTurn(
         mayPause &&
         !value.isEnding &&
         value.replyLater !== 'none' &&
-        // A pause waits on the texts just answered: never on an email or a pass.
+        // A pause waits on the texts or DMs just answered (its reply comes in
+        // the same app): never on an email or a pass.
         value.surfaceKind !== EMAIL_TYPE &&
         value.surfaceKind !== BOARDING_PASS_TYPE &&
-        // Nor on DMs: the reply comes later, written as texts by the sweep.
-        value.surfaceKind !== DM_TYPE &&
         // Nor on money in tab.
         value.surfaceKind !== BANK_TYPE &&
         // Nor on an invite: its answer is the choice, not a reply.

@@ -14,6 +14,8 @@ import * as sessionReader from '../sessions/sessions.reader';
 import * as sessionWriter from '../sessions/sessions.writer';
 import { energyFor } from '../sessions/energy.service';
 import type { TurnWithChoices } from '../sessions/sessions.types';
+import type { PushMessage } from '../push/push.types';
+import { DM_TYPE } from '@/lib/surfaces/dm.surface';
 import { localHour, timeZoneOf, type ReplyLater } from './pauses';
 import { advanceSession } from './turns.service';
 
@@ -129,6 +131,31 @@ export function textsIn(turn: Pick<TurnWithChoices, 'surfaces'>): number {
   );
 }
 
+/** How many DMs a beat arrives with: a count only, never who or what. */
+export function dmsIn(turn: Pick<TurnWithChoices, 'surfaces'>): number {
+  return turn.surfaces.reduce(
+    (count, surface) => (surface.type === DM_TYPE ? count + surface.messages.length : count),
+    0
+  );
+}
+
+/**
+ * What the reply's notification says: its texts counted ("2 new texts in
+ * your story."), or, for a reply in DMs, its messages ("2 new messages"), so
+ * it never says texts for a conversation that was never texts. No name.
+ */
+export function replyArrivedMessage(turn: Pick<TurnWithChoices, 'surfaces'>): PushMessage {
+  const texts = textsIn(turn);
+  const dms = dmsIn(turn);
+  if (texts === 0 && dms > 0) {
+    return {
+      title: dms === 1 ? '1 new message in your story.' : `${dms} new messages in your story.`,
+      body: 'they’re waiting on your answer.',
+    };
+  }
+  return storyWaitingMessage('texts', texts).message;
+}
+
 /**
  * "2 new texts in your story." Once per reply: the row is claimed before the
  * send, as the push sweep does, and given back if nothing arrived.
@@ -143,8 +170,7 @@ async function announce(userId: string, pushEnabled: boolean, turn: TurnWithChoi
     .returning({ id: pushSends.id });
   if (!claimed) return false;
 
-  const { message } = storyWaitingMessage('texts', textsIn(turn));
-  const sent = await sendToUser(userId, message, 'reply_arrived');
+  const sent = await sendToUser(userId, replyArrivedMessage(turn), 'reply_arrived');
   if (sent.delivered === 0) {
     await db.delete(pushSends).where(eq(pushSends.id, claimed.id));
     return false;

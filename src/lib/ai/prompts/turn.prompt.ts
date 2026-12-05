@@ -61,6 +61,13 @@ export type TurnVars = {
    */
   crossing?: { partnerCharacterId: string; title: string; description: string };
   /**
+   * This beat is the reply someone owed since a beat paused (pauses.ts): who
+   * went quiet, and the app they come back in, the one the conversation was
+   * in (`dms` only when DMs are on offer). Absent on every other beat, and the
+   * prompt is then exactly the usual one.
+   */
+  reply?: { channel: 'texts' | 'dms'; fromCharacterId: string };
+  /**
    * Where the people the reader has already affected stand with them, in
    * words (life state). Absent or empty, and the prompt is exactly the usual
    * one; present, it changes only the user section, after the playthrough, so
@@ -497,7 +504,8 @@ const GROUP_PROMPTS: Record<
       '  same as a text.',
       '- Someone the reader texts keeps texting them. Move a person between texts and',
       '  DMs only for a reason in the story. Most beats are still neither.',
-      '- A beat that pauses (replyLater not none) is texts, never DMs.',
+      '- A beat of DMs can pause too (replyLater not none), as texts can: their',
+      '  reply comes later, in DMs.',
       '',
     ],
     // tab, the bank: after the DMs, with the balance the beat is written
@@ -700,6 +708,7 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
     beatsToEnding,
     pausesAllowed,
     crossing,
+    reply,
     standings,
     surfaceKinds,
     tabBalanceCents,
@@ -917,6 +926,7 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
         ...(pausesAllowed ? PAUSE_RULES : ['- replyLater is none.']),
         '',
         ...(crossing ? crossingLines(storyline, crossing) : []),
+        ...(reply ? replyLines(storyline, reply) : []),
         phase === 'must_end'
           ? 'Write the ending of this story, following on from the choice just made.'
           : session.turns.length
@@ -1284,6 +1294,28 @@ function crossingLines(
     `their own voice: surfaceKind imessage_notifications, with ${name}'s text the newest.`,
     'Say only what they would say to the reader, nothing they would keep to themselves,',
     `and never decide for ${name} what they do next.`,
+    '',
+  ];
+}
+
+/**
+ * The beat that is someone's reply, owed since a beat paused (pauses.ts): it
+ * opens with them coming back, in the app the conversation was in, so a
+ * conversation in DMs never jumps to texts.
+ */
+function replyLines(storyline: StorylineContext, reply: NonNullable<TurnVars['reply']>): string[] {
+  const from = storyline.characters.find((c) => c.id === reply.fromCharacterId);
+  const name = from?.name ?? 'they';
+  const app =
+    reply.channel === 'dms'
+      ? { words: 'DMs', kind: 'dm_messages' }
+      : { words: 'texts', kind: 'imessage_notifications' };
+  return [
+    `## ${name}'s reply`,
+    `${name} [${shortId(reply.fromCharacterId)}] went quiet after the reader's last answer, and is`,
+    `only now getting back to them. Open this beat with that reply, as ${app.words} from`,
+    `${name}: surfaceKind ${app.kind}, every message from ${name}, in their own voice,`,
+    'following on from what the reader said and from why they went quiet.',
     '',
   ];
 }

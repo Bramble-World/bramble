@@ -10,14 +10,32 @@ import { and, eq, inArray } from 'drizzle-orm';
 vi.mock('@/env', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/env')>();
   return {
-    env: { ...actual.env, BRAMBLE_AI_MODE: 'fake', PUSH_ENABLED: 'true', PAUSES_ROLLOUT: 'admins' },
+    env: {
+      ...actual.env,
+      BRAMBLE_AI_MODE: 'fake',
+      PUSH_ENABLED: 'true',
+      PAUSES_ROLLOUT: 'admins',
+      // Phone apps (DMs) only where a test turns them on.
+      PHONE_APPS: 'off',
+    },
   };
 });
 vi.mock('../push/apns', () => ({ apnsConfigured: () => true, sendPush: vi.fn() }));
 
 const { db } = await import('@/index');
-const { pushDevices, pushSends, storyTurns, storylineSessions, turnChoices, users } =
-  await import('@/db/schema/tables');
+const { env: realEnv } = await import('@/env');
+const env = realEnv as { PHONE_APPS: 'admins' | 'on' | 'off' };
+const { shortId } = await import('@/lib/ai/prompts/short-ids');
+const {
+  characters,
+  persons: personRows,
+  pushDevices,
+  pushSends,
+  storyTurns,
+  storylineSessions,
+  turnChoices,
+  users,
+} = await import('@/db/schema/tables');
 const { ReplyPendingError } = await import('@/lib/utils/errors');
 const { createFakeGenerator } = await import('@/lib/ai');
 const { registerFixtures } = await import('@/lib/ai/fixtures');
@@ -107,6 +125,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
+  env.PHONE_APPS = 'off';
   fake = createFakeGenerator();
   registerFixtures(fake);
   await db.delete(storylineSessions).where(inArray(storylineSessions.userId, [adminId, playerId]));
@@ -227,5 +246,126 @@ describe('the reply sweep', () => {
       written: 0,
     });
     expect(apns.sendPush).not.toHaveBeenCalled();
+  });
+});
+
+describe('a reply in the app the conversation was in', () => {
+  type Generator = import('@/lib/ai').Generator;
+  type Beat = { surfaceKind: string; notifications: unknown[]; clockTime: string | null };
+
+  /** Maya's character in the admin's story: the one who goes quiet. */
+  async function maya(): Promise<string> {
+    const [row] = await db
+      .select({ id: characters.id })
+      .from(characters)
+      .innerJoin(personRows, eq(personRows.id, characters.personId))
+      .where(and(eq(characters.storylineId, storylineId), eq(personRows.name, 'Maya')))
+      .limit(1);
+    return row.id;
+  }
+
+  /**
+   * The fake, with the beat that pauses always Maya writing in this app, so a
+   * test chooses which conversation goes quiet. Every other beat is the fake's.
+   */
+  async function pausingIn(channel: 'texts' | 'dms'): Promise<Generator> {
+    const handle = shortId(await maya());
+    const run: Generator['run'] = async (spec, vars, opts) => {
+      const result = await fake.run(spec, vars, opts);
+      if (!(vars as { pausesAllowed?: boolean }).pausesAllowed) return result;
+      const beat = result.value as unknown as Beat;
+      beat.surfaceKind = channel === 'dms' ? 'dm_messages' : 'imessage_notifications';
+      beat.clockTime = '1:47';
+      beat.notifications = [{ senderCharacterId: handle, text: 'brb, tell you later' }];
+      return result;
+    };
+    return { ...fake, run } as Generator;
+  }
+
+  /** Plays to the pause on this app, as from an app that shows DMs; the paused beat's surface type. */
+  async function pauseOn(channel: 'texts' | 'dms'): Promise<{ sessionId: string; type: string }> {
+    const generator = await pausingIn(channel);
+    const session = await sessions.startSession(adminId, storylineId);
+    for (let i = 0; i < PAUSE_MIN_BEATS + 2; i += 1) {
+      const turn = await advanceSession(adminId, session.id, {
+        generator,
+        pauses: true,
+        phoneApps: true,
+      });
+      await commitChoice(adminId, turn.id, turn.choices[0].id);
+      const [row] = await db
+        .select({ replyLater: storyTurns.replyLater })
+        .from(storyTurns)
+        .where(eq(storyTurns.id, turn.id));
+      if (row.replyLater) {
+        await db
+          .update(storylineSessions)
+          .set({ replyDueAt: new Date(AFTERNOON.getTime() - MINUTE), replyDueKind: 'soon' })
+          .where(eq(storylineSessions.id, session.id));
+        return { sessionId: session.id, type: turn.surfaces[0]?.type ?? 'none' };
+      }
+    }
+    throw new Error('never paused');
+  }
+
+  /** The reply the sweep wrote: its surface type and sender's name. */
+  async function sweptReply(sessionId: string) {
+    expect(await sweepReplies({ generator: fake, now: AFTERNOON })).toMatchObject({ written: 1 });
+    const open = await sessions.getOpenTurn(adminId, sessionId);
+    return open!.surfaces[0];
+  }
+
+  const senderName = (surface: { type: string } | undefined) =>
+    surface?.type === 'dm_messages'
+      ? (surface as unknown as { sender: { name: string } }).sender.name
+      : (surface as unknown as { notifications: Array<{ sender: { name: string } }> })
+          .notifications[0].sender.name;
+
+  beforeEach(() => {
+    env.PHONE_APPS = 'admins';
+  });
+
+  it('pauses a beat of DMs, and its reply comes in DMs from the same sender', async () => {
+    const { sessionId, type } = await pauseOn('dms');
+    expect(type).toBe('dm_messages');
+
+    const reply = await sweptReply(sessionId);
+    expect(reply?.type).toBe('dm_messages');
+    expect(senderName(reply)).toBe('Maya');
+    expect(apns.sendPush).toHaveBeenCalledOnce();
+    expect(apns.sendPush.mock.calls[0][1].title).toMatch(/^\d+ new messages? in your story\.$/);
+  });
+
+  it('answers a beat of texts with texts', async () => {
+    const { sessionId, type } = await pauseOn('texts');
+    expect(type).toBe('imessage_notifications');
+
+    const reply = await sweptReply(sessionId);
+    expect(reply?.type).toBe('imessage_notifications');
+    expect(senderName(reply)).toBe('Maya');
+    expect(apns.sendPush.mock.calls[0][1].title).toMatch(/new texts? in your story\./);
+  });
+
+  it('answers in texts an app that asks for the reply and can’t show DMs', async () => {
+    const { sessionId } = await pauseOn('dms');
+
+    // Due, and asked for by an older build before the sweep got to it.
+    await db
+      .update(storylineSessions)
+      .set({ replyDueAt: new Date(Date.now() - MINUTE) })
+      .where(eq(storylineSessions.id, sessionId));
+    const reply = await advanceSession(adminId, sessionId, { generator: fake, phoneApps: false });
+    expect(reply.surfaces[0]?.type).toBe('imessage_notifications');
+    expect(senderName(reply.surfaces[0])).toBe('Maya');
+  });
+
+  it('answers in texts once the switch is off', async () => {
+    const { sessionId } = await pauseOn('dms');
+    env.PHONE_APPS = 'off';
+
+    const reply = await sweptReply(sessionId);
+    expect(reply?.type).toBe('imessage_notifications');
+    expect(senderName(reply)).toBe('Maya');
+    expect(apns.sendPush.mock.calls[0][1].title).toMatch(/new texts? in your story\./);
   });
 });
