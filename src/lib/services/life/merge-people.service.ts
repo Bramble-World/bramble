@@ -25,6 +25,7 @@ import {
   mergedFacts,
   mergedRelationshipType,
   mergedTier,
+  newestRelationshipType,
   normalizeName,
   pickSurvivor,
   type ConflictReason,
@@ -147,11 +148,30 @@ async function peopleOf(tx: Executor, userId: string, ids?: string[]): Promise<P
       storylineId: characters.storylineId,
       duetId: storylines.duetId,
       origin: storyTemplates.origin,
+      storyCreatedAt: storylines.createdAt,
     })
     .from(characters)
     .innerJoin(storylines, eq(storylines.id, characters.storylineId))
     .leftJoin(storyTemplates, eq(storyTemplates.id, storylines.templateId))
     .where(inArray(characters.personId, personIds));
+  const storylineIds = [...new Set(cast.map((c) => c.storylineId))];
+  const played = storylineIds.length
+    ? await tx
+        .select({
+          storylineId: storylineSessions.storylineId,
+          at: sql<Date>`max(${storylineSessions.lastActiveAt})`.mapWith(
+            (v: string | Date) => new Date(v)
+          ),
+        })
+        .from(storylineSessions)
+        .where(
+          and(
+            eq(storylineSessions.userId, userId),
+            inArray(storylineSessions.storylineId, storylineIds)
+          )
+        )
+        .groupBy(storylineSessions.storylineId)
+    : [];
   const changes = await tx
     .select({
       personId: personStandingChanges.personId,
@@ -172,6 +192,13 @@ async function peopleOf(tx: Executor, userId: string, ids?: string[]): Promise<P
   for (const r of relations) toSelf.set(r.a === self?.id ? r.b : r.a, r.type);
   const inDuet = new Set(cast.filter((c) => c.duetId !== null).map((c) => c.personId));
   const lastChange = new Map(changes.map((c) => [c.personId, c.at]));
+  const lastPlayed = new Map(played.map((p) => [p.storylineId, p.at]));
+  const storyActiveAt = (personId: string): Date | null => {
+    const times = cast
+      .filter((c) => c.personId === personId)
+      .map((c) => (lastPlayed.get(c.storylineId) ?? c.storyCreatedAt).getTime());
+    return times.length ? new Date(Math.max(...times)) : null;
+  };
 
   return rows
     .filter((row) => !inDuet.has(row.personId))
@@ -180,6 +207,7 @@ async function peopleOf(tx: Executor, userId: string, ids?: string[]): Promise<P
       relationshipType: toSelf.get(row.personId) ?? null,
       storylineIds: cast.filter((c) => c.personId === row.personId).map((c) => c.storylineId),
       lastChangeAt: lastChange.get(row.personId) ?? null,
+      storyActiveAt: storyActiveAt(row.personId),
       fromChatGPT: cast.some((c) => c.personId === row.personId && c.origin === 'chatgpt'),
     }));
 }
@@ -401,8 +429,9 @@ async function mergeGroup(
     }
 
     // Relationships: each re-sorted (the CHECK a < b) and kept once per pair.
-    // With the player, the survivor keeps what they are, unless it says
-    // nothing and a duplicate's does; between the group itself, none.
+    // With anyone else, the survivor keeps theirs, unless it says nothing and
+    // a duplicate's does (with the player, the newest: below); between the
+    // group itself, none.
     const relations = await tx
       .select({
         id: personRelationships.id,
@@ -448,6 +477,29 @@ async function mergeGroup(
           .set({ personAId: a, personBId: b, updatedAt: sql`now()` })
           .where(eq(personRelationships.id, relation.id));
       }
+    }
+
+    // With the player: what they are in their most recently active story, so
+    // the ex they are now wins over the partner they were.
+    const [self] = await tx
+      .select({ id: persons.id })
+      .from(persons)
+      .where(and(eq(persons.userId, userId), eq(persons.isSelf, true)));
+    const newestType = newestRelationshipType(others);
+    if (self && newestType !== null) {
+      const [a, b] = [self.id, survivor.personId].sort();
+      const updated = await tx
+        .update(personRelationships)
+        .set({ relationshipType: newestType, updatedAt: sql`now()` })
+        .where(
+          and(
+            eq(personRelationships.personAId, a),
+            eq(personRelationships.personBId, b),
+            sql`${personRelationships.relationshipType} is distinct from ${newestType}`
+          )
+        )
+        .returning({ id: personRelationships.id });
+      counts.relationships += updated.length;
     }
 
     // Plans in soon: who invited the player, and who each plan is with

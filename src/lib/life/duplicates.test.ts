@@ -29,6 +29,7 @@ function person(overrides: Partial<PersonRecord> = {}): PersonRecord {
     storylineIds: [`s${next}`],
     fromChatGPT: false,
     lastChangeAt: null,
+    storyActiveAt: null,
     createdAt: day(1),
     ...overrides,
   };

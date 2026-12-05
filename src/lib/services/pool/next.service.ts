@@ -788,7 +788,8 @@ async function copyTemplate(
     used.add(person.id);
 
     // A known person keeps what they already are to the reader; one found by
-    // name gains it if theirs said nothing.
+    // name is now what this story makes them, the newest (last story's
+    // partner is this one's ex), when the role says anything.
     const [pa, pb] = [self.id, person.id].sort();
     await tx
       .insert(personRelationships)
@@ -804,7 +805,7 @@ async function copyTemplate(
         .select({ id: personRelationships.id, type: personRelationships.relationshipType })
         .from(personRelationships)
         .where(and(eq(personRelationships.personAId, pa), eq(personRelationships.personBId, pb)));
-      if (held && relationshipKey(held.type) === null) {
+      if (held && held.type !== member.relationshipType) {
         await tx
           .update(personRelationships)
           .set({ relationshipType: member.relationshipType, updatedAt: sql`now()` })
