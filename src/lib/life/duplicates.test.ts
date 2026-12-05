@@ -27,6 +27,7 @@ function person(overrides: Partial<PersonRecord> = {}): PersonRecord {
     relationshipType: 'your ex',
     sourceContactRef: null,
     storylineIds: [`s${next}`],
+    fromChatGPT: false,
     lastChangeAt: null,
     createdAt: day(1),
     ...overrides,
@@ -230,6 +231,29 @@ describe('findDuplicates', () => {
     expect(
       findDuplicates([person({ pronouns: 'he' }), person({ pronouns: 'they' })]).groups
     ).toEqual([]);
+  });
+
+  it('never merges a ChatGPT story’s real person with an invented one, and says so', () => {
+    const real = person({ fromChatGPT: true });
+    const invented = person();
+    expect(conflictBetween(real, invented)).toBe('chatgpt');
+    expect(findDuplicates([real, invented])).toEqual({
+      groups: [],
+      conflicts: [{ personIds: [real.personId, invented.personId].sort(), reason: 'chatgpt' }],
+    });
+  });
+
+  it('merges ChatGPT people with each other, and pool people with each other, apart', () => {
+    const real1 = person({ fromChatGPT: true, createdAt: day(1) });
+    const real2 = person({ fromChatGPT: true, relationshipType: null, createdAt: day(2) });
+    const pool1 = person({ createdAt: day(3) });
+    const pool2 = person({ createdAt: day(4) });
+    const { groups, conflicts } = findDuplicates([real1, pool1, real2, pool2]);
+    expect(conflicts.map((c) => c.reason)).toEqual(['chatgpt']);
+    expect(groups).toEqual([
+      { survivorId: real2.personId, duplicateIds: [real1.personId] },
+      { survivorId: pool2.personId, duplicateIds: [pool1.personId] },
+    ]);
   });
 
   it('leaves different names alone, and finds nothing in one person', () => {

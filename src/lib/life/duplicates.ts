@@ -26,13 +26,20 @@ export type PersonRecord = {
   sourceContactRef: string | null;
   /** The storylines they are cast in. */
   storylineIds: readonly string[];
+  /**
+   * Cast in a story made from the player's ChatGPT stories: a real person,
+   * by their real name. One is only ever the same person as another such
+   * person, never someone a pool story invented (as `matchByName` holds for
+   * new ChatGPT stories).
+   */
+  fromChatGPT: boolean;
   /** When their newest standing change was recorded; null for none. */
   lastChangeAt: Date | null;
   createdAt: Date;
 };
 
 /** Why two same-name people were kept apart. A code, never text. */
-export type ConflictReason = 'relationship' | 'pronouns' | 'same_story' | 'contact';
+export type ConflictReason = 'relationship' | 'pronouns' | 'same_story' | 'contact' | 'chatgpt';
 
 /** A name as it's compared: any case, no spacing. "Ivo", " ivo " and "I vo" are one name. */
 export function normalizeName(name: string): string {
@@ -98,6 +105,8 @@ export function pronounsCompatible(a: string | null, b: string | null): boolean 
 export function conflictBetween(a: PersonRecord, b: PersonRecord): ConflictReason | null {
   // Two people in one story are two people, whatever they're called.
   if (a.storylineIds.some((id) => b.storylineIds.includes(id))) return 'same_story';
+  // A real person from a ChatGPT story is never someone a pool story made up.
+  if (a.fromChatGPT !== b.fromChatGPT) return 'chatgpt';
   if (a.sourceContactRef && b.sourceContactRef && a.sourceContactRef !== b.sourceContactRef) {
     return 'contact';
   }
@@ -171,24 +180,34 @@ export function findDuplicates(people: readonly PersonRecord[]): {
     });
   };
 
-  for (const named of byName.values()) {
-    if (named.length < 2) continue;
-    const reason = allCompatible(named);
-    if (!reason) {
-      merge(named);
-      continue;
+  for (const sameName of byName.values()) {
+    if (sameName.length < 2) continue;
+    // ChatGPT stories' real people and everyone else are merged apart, never
+    // with each other: a pair across the two is kept apart, and said so.
+    const real = sameName.filter((p) => p.fromChatGPT);
+    const invented = sameName.filter((p) => !p.fromChatGPT);
+    if (real.length && invented.length) {
+      conflicts.push({ personIds: sameName.map((p) => p.personId).sort(), reason: 'chatgpt' });
     }
-    conflicts.push({ personIds: named.map((p) => p.personId).sort(), reason });
+    for (const named of [real, invented]) {
+      if (named.length < 2) continue;
+      const reason = allCompatible(named);
+      if (!reason) {
+        merge(named);
+        continue;
+      }
+      conflicts.push({ personIds: named.map((p) => p.personId).sort(), reason });
 
-    const sure = new Map<string, PersonRecord[]>();
-    for (const person of named) {
-      const relationship = relationshipKey(person.relationshipType);
-      if (relationship === null || person.pronouns === null) continue;
-      const key = `${relationship}\u0000${person.pronouns}`;
-      sure.set(key, [...(sure.get(key) ?? []), person]);
-    }
-    for (const members of sure.values()) {
-      if (members.length >= 2 && !allCompatible(members)) merge(members);
+      const sure = new Map<string, PersonRecord[]>();
+      for (const person of named) {
+        const relationship = relationshipKey(person.relationshipType);
+        if (relationship === null || person.pronouns === null) continue;
+        const key = `${relationship}\u0000${person.pronouns}`;
+        sure.set(key, [...(sure.get(key) ?? []), person]);
+      }
+      for (const members of sure.values()) {
+        if (members.length >= 2 && !allCompatible(members)) merge(members);
+      }
     }
   }
   return { groups, conflicts };

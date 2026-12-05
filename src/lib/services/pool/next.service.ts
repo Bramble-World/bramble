@@ -760,7 +760,10 @@ async function copyTemplate(
   // (`merge-people.service.ts`). Never someone a recast or a match already
   // gave a role in this story.
   const reserved = new Set([...reusable].filter((id) => reuse?.includes(id)));
-  const byName = reuseByName ? await reusablePeople(tx, userId) : [];
+  // Never a ChatGPT story's real person for a role a pool story made up.
+  const byName = reuseByName
+    ? (await reusablePeople(tx, userId)).filter((p) => !p.fromChatGPT)
+    : [];
 
   for (const [i, member] of template.cast.entries()) {
     const known = reuse?.[i];

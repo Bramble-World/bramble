@@ -57,7 +57,7 @@ const { deleteStory } = await import('../chatgpt/chatgpt.service');
 const { purgeUsersByEmail } = await import('../users/users.writer');
 const { createGuest } = await import('../guests/guests.service');
 const { claimGuest } = await import('../guests/guests.claim');
-const { mergeDuplicatePeople, mergePlayerPeople, referencesTo } =
+const { PERSON_REFERENCES, mergeDuplicatePeople, mergePlayerPeople, referencesTo } =
   await import('./merge-people.service');
 
 type StoryTemplate = (typeof SEED_STORIES)[string];
@@ -273,6 +273,19 @@ afterEach(() => {
 afterAll(async () => {
   await db.delete(users).where(like(users.clerkId, `${CLERK}%`));
   await db.delete(storyTemplates).where(like(storyTemplates.slug, `${SLUG}%`));
+});
+
+describe('every reference to a person', () => {
+  it('is one the merge repoints: the live schema has no foreign key to persons it misses', async () => {
+    const result = await db.execute<{ ref: string }>(sql`
+      select kcu.table_name || '.' || kcu.column_name as ref
+      from information_schema.referential_constraints rc
+      join information_schema.key_column_usage kcu on kcu.constraint_name = rc.constraint_name
+      join information_schema.constraint_column_usage ccu on ccu.constraint_name = rc.constraint_name
+      where ccu.table_name = 'persons' and kcu.table_schema = 'public'
+    `);
+    expect(result.rows.map((r) => r.ref).sort()).toEqual([...PERSON_REFERENCES].sort());
+  });
 });
 
 describe('merging a player’s duplicate people', () => {
@@ -635,6 +648,29 @@ describe('merging a player’s duplicate people', () => {
   });
 });
 
+describe('ChatGPT stories’ real people', () => {
+  it('never merges one with a pool story’s person of the same name, and lists the pair as kept apart', async () => {
+    const userId = await makePlayer('real-vs-pool');
+    const poolId = await template(SOFT_LAUNCH);
+    const pool = await copied(userId, poolId, SOFT_LAUNCH, day(3));
+    const chatgptId = await template(SOFT_LAUNCH, { origin: 'chatgpt', userId, slug: null });
+    const real = await copied(userId, chatgptId, SOFT_LAUNCH, day(4));
+
+    const run = await mergeDuplicatePeople({ userId });
+    expect(run).toMatchObject({ players: 1, groups: 0, merged: 0, conflicts: 2 });
+    expect(run.keptApart).toEqual(
+      expect.arrayContaining([
+        {
+          userId,
+          personIds: [pool.of('Jayden').personId, real.of('Jayden').personId].sort(),
+          reason: 'chatgpt',
+        },
+      ])
+    );
+    expect(await peopleOf(userId)).toHaveLength(4);
+  });
+});
+
 describe('stories for two', () => {
   it('never merges anyone in a story for two, nor either player’s people with the other’s', async () => {
     const a = await makePlayer('duet-a');
@@ -713,10 +749,16 @@ describe('the purge cascade after a merge', () => {
 });
 
 describe('deleting a ChatGPT story after a merge', () => {
-  /** A pool story with Jayden and Priya, then a ChatGPT story about the same Jayden and Priya, and Rafe. */
+  /**
+   * A pool story with its own Jayden and Priya; a ChatGPT story about the
+   * player's real Jayden and Priya; then another ChatGPT story about the same
+   * Jayden and Priya, and Rafe.
+   */
   async function withChatGPTStory(name: string) {
     const userId = await makePlayer(name);
-    const poolId = await template(SOFT_LAUNCH);
+    const inventedId = await template(SOFT_LAUNCH);
+    const invented = await copied(userId, inventedId, SOFT_LAUNCH, day(2));
+    const poolId = await template(SOFT_LAUNCH, { origin: 'chatgpt', userId, slug: null });
     const pool = await copied(userId, poolId, SOFT_LAUNCH, day(3));
     const content: StoryTemplate = {
       ...SOFT_LAUNCH,
@@ -728,12 +770,12 @@ describe('deleting a ChatGPT story after a merge', () => {
     };
     const chatgptId = await template(content, { origin: 'chatgpt', userId, slug: null });
     const own = await copied(userId, chatgptId, content, day(4));
-    return { userId, pool, own, chatgptId, poolId };
+    return { userId, invented, pool, own, chatgptId, poolId };
   }
 
   it('keeps someone also in another story, with how they feel and what they know, and deletes the rest', async () => {
     const s = await withChatGPTStory('chatgpt');
-    // The pool Jayden has the newest change, so the older person survives.
+    // The earlier ChatGPT story's Jayden has the newest change, so the older person survives.
     await standing(s.userId, s.own.of('Jayden').personId, s.own.storylineId, {
       closeness: 40,
       memory: 'you met his mom',
@@ -744,7 +786,10 @@ describe('deleting a ChatGPT story after a merge', () => {
       at: day(5),
     });
     await fact(s.userId, s.own.of('Jayden').personId, 'you know his middle name', day(4));
-    await mergePlayerPeople(s.userId);
+    const result = await mergePlayerPeople(s.userId);
+    // Real people merge with each other; the pool story's own Jayden and Priya are kept apart.
+    expect(result.merged).toBe(2);
+    expect(result.conflicts.map((c) => c.reason)).toEqual(['chatgpt', 'chatgpt']);
     const jayden = s.pool.of('Jayden').personId;
     const priya = s.own.of('Priya').personId;
     const rafe = s.own.of('Rafe').personId;
@@ -763,9 +808,11 @@ describe('deleting a ChatGPT story after a merge', () => {
 
     expect(await deleteStory(s.userId, s.chatgptId)).toBe(true);
 
-    // Jayden and Priya stay: they're in the pool story. Rafe was only in the ChatGPT story.
+    // Jayden and Priya stay: they're in the other ChatGPT story. Rafe was only in the deleted one.
     const left = (await peopleOf(s.userId)).map((x) => x.id);
-    expect(left.sort()).toEqual([jayden, priya].sort());
+    expect(left.sort()).toEqual(
+      [jayden, priya, s.invented.of('Jayden').personId, s.invented.of('Priya').personId].sort()
+    );
     expect(left).not.toContain(rafe);
     // They stay with how they feel and what they know.
     const [kept] = await db
@@ -780,7 +827,7 @@ describe('deleting a ChatGPT story after a merge', () => {
     ).toContain('you know his middle name');
     // The rewritten story waiting with them in it is deleted.
     expect(await db.select().from(storyRecasts).where(eq(storyRecasts.id, recast.id))).toEqual([]);
-    // The pool story is untouched and its people are still its cast.
+    // The other ChatGPT story is untouched and its people are still its cast.
     const poolCast = await db
       .select({ personId: characters.personId })
       .from(characters)
@@ -886,6 +933,21 @@ describe('new stories', () => {
     expect(cast.find((c) => c.name === 'Priya')!.personId).toBe(s.first.of('Priya').personId);
     expect(cast.find((c) => c.name === 'Jayden')!.personId).toBe(s.first.of('Jayden').personId);
     expect(await peopleOf(s.userId)).toHaveLength(2);
+  });
+
+  it('never gives a pool story’s role a ChatGPT story’s real person', async () => {
+    const userId = await makePlayer('pool-not-real');
+    const chatgptId = await template(SOFT_LAUNCH, { origin: 'chatgpt', userId, slug: null });
+    const real = await copied(userId, chatgptId, SOFT_LAUNCH, day(3));
+    const nextId = await template(SOFT_LAUNCH);
+    await db
+      .update(storylineSessions)
+      .set({ endedAt: new Date(), nextTemplateId: nextId })
+      .where(eq(storylineSessions.id, real.sessionId));
+    const { sessionId } = await startNextStory(userId, real.sessionId, { how: 'begin_now' });
+    const cast = await castOf(userId, sessionId);
+    expect(cast.find((c) => c.name === 'Jayden')!.personId).not.toBe(real.of('Jayden').personId);
+    expect(await peopleOf(userId)).toHaveLength(4);
   });
 
   it('copies as before with the switch off', async () => {

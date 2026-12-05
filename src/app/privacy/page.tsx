@@ -72,7 +72,9 @@ export default function Privacy() {
           other player in a story for two. Someone in two of your stories with the same name, and no
           different relationship to you, is treated as one person: what we keep about them is
           joined, and your later stories give them back their part rather than a new person of the
-          same name. Deleting your account deletes it.
+          same name. Someone from a story you asked ChatGPT for is only ever joined with someone
+          from another story you asked ChatGPT for, never with someone we made up. Deleting your
+          account deletes it.
         </li>
         <li>
           We also keep how your own character is doing across your stories (their mood and how well

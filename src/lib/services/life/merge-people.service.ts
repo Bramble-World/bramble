@@ -4,6 +4,8 @@ import { env } from '@/env';
 import {
   characters,
   motifParticipants,
+  planPeople,
+  plans,
   personFacts,
   personRelationships,
   personStandingChanges,
@@ -12,6 +14,7 @@ import {
   storylineSessions,
   storylines,
   storyRecasts,
+  storyTemplates,
   storyTurns,
   turnSurfaces,
   users,
@@ -143,9 +146,11 @@ async function peopleOf(tx: Executor, userId: string, ids?: string[]): Promise<P
       personId: characters.personId,
       storylineId: characters.storylineId,
       duetId: storylines.duetId,
+      origin: storyTemplates.origin,
     })
     .from(characters)
     .innerJoin(storylines, eq(storylines.id, characters.storylineId))
+    .leftJoin(storyTemplates, eq(storyTemplates.id, storylines.templateId))
     .where(inArray(characters.personId, personIds));
   const changes = await tx
     .select({
@@ -175,6 +180,7 @@ async function peopleOf(tx: Executor, userId: string, ids?: string[]): Promise<P
       relationshipType: toSelf.get(row.personId) ?? null,
       storylineIds: cast.filter((c) => c.personId === row.personId).map((c) => c.storylineId),
       lastChangeAt: lastChange.get(row.personId) ?? null,
+      fromChatGPT: cast.some((c) => c.personId === row.personId && c.origin === 'chatgpt'),
     }));
 }
 
@@ -198,6 +204,7 @@ export type MergeCounts = {
   standings: number;
   relationships: number;
   motifs: number;
+  plans: number;
   sessions: number;
   recasts: number;
   surfaces: number;
@@ -270,6 +277,7 @@ async function mergeGroup(
       standings: 0,
       relationships: 0,
       motifs: 0,
+      plans: 0,
       sessions: 0,
       recasts: 0,
       surfaces: 0,
@@ -442,6 +450,28 @@ async function mergeGroup(
       }
     }
 
+    // Plans in soon: who invited the player, and who each plan is with
+    // (insert-then-delete, so a plan with two of them keeps one).
+    counts.plans = (
+      await tx
+        .update(plans)
+        .set({ fromPersonId: survivor.personId, updatedAt: sql`now()` })
+        .where(and(eq(plans.userId, userId), inArray(plans.fromPersonId, dupeIds)))
+        .returning({ id: plans.id })
+    ).length;
+    const planRows = await tx
+      .select({ planId: planPeople.planId })
+      .from(planPeople)
+      .where(inArray(planPeople.personId, dupeIds));
+    if (planRows.length) {
+      await tx
+        .insert(planPeople)
+        .values(planRows.map((row) => ({ planId: row.planId, personId: survivor.personId })))
+        .onConflictDoNothing();
+      await tx.delete(planPeople).where(inArray(planPeople.personId, dupeIds));
+      counts.plans += planRows.length;
+    }
+
     // The storyteller's picks: who the next story is for, and who it avoids.
     counts.sessions += (
       await tx
@@ -568,6 +598,24 @@ function uuidArray(ids: string[]): SQL {
   )}]::uuid[]`;
 }
 
+/**
+ * Every foreign key to `persons`, as `table.column`: what a merge repoints and
+ * `referencesTo` checks. A test reads the live schema and fails when a new one
+ * isn't listed here, because a missed one would be cascaded away or nulled.
+ */
+export const PERSON_REFERENCES = [
+  'characters.person_id',
+  'motif_participants.person_id',
+  'person_facts.person_id',
+  'person_relationships.person_a_id',
+  'person_relationships.person_b_id',
+  'person_standing_changes.person_id',
+  'person_standings.person_id',
+  'plan_people.person_id',
+  'plans.from_person_id',
+  'storyline_sessions.next_focus_person_id',
+] as const;
+
 /** Rows anywhere that still name one of `ids`: every foreign key to persons, and the ids kept in arrays and payloads. */
 export async function referencesTo(tx: Executor, userId: string, ids: string[]): Promise<number> {
   if (!ids.length) return 0;
@@ -580,6 +628,8 @@ export async function referencesTo(tx: Executor, userId: string, ids: string[]):
     select (
       (select count(*) from characters where person_id in (${list}))
       + (select count(*) from motif_participants where person_id in (${list}))
+      + (select count(*) from plans where from_person_id in (${list}))
+      + (select count(*) from plan_people where person_id in (${list}))
       + (select count(*) from person_relationships where person_a_id in (${list}) or person_b_id in (${list}))
       + (select count(*) from person_standings where person_id in (${list}))
       + (select count(*) from person_standing_changes where person_id in (${list}))

@@ -798,3 +798,21 @@ A failed model call writes its own line, with the provider's fixed fields only:
 ```
 
 `callerGaveUp` is true when the app had already disconnected. A beat or consequence that fails with a 5xx, or with no status (a dropped connection), is tried once more before the request fails; a 4xx is not.
+
+## Merging duplicate people (one-off)
+
+`merge-duplicate-people` merges each covered player's duplicate people (the same person minted once per story before recasting; rules in `src/lib/life/duplicates.ts`). It covers the players `MERGE_PEOPLE` and `LIFE_STATE` both cover, and prints counts and ids only. It is idempotent. Run it by hand, in this order, once the change is promoted to `main`:
+
+1. **Dry run**, to see the counts and who would be merged or kept apart (writes nothing):
+   `porter app run bramble -- node dist/scripts/merge-duplicate-people.js --dry-run`
+2. **One admin account first**, then check it with `show-life`:
+   `porter app run bramble -- node dist/scripts/merge-duplicate-people.js --user <admin user id>`
+   `porter app run bramble -- node dist/scripts/show-life.js <that admin's email>`
+   Their people should each appear once, with standing, line, memory and tier carried over.
+3. **The rest in batches, off-peak** (a write about a duplicate made during its merge fails and is logged, and a beat written at that instant can keep a stale sender id):
+   `porter app run bramble -- node dist/scripts/merge-duplicate-people.js --limit 50`
+   then carry on from the `lastUserId` the last run printed:
+   `porter app run bramble -- node dist/scripts/merge-duplicate-people.js --limit 50 --after <lastUserId>`
+   until a run reports `"players":0`.
+
+Each merge logs `people_merged` (ids and counts), each pair kept apart `people_merge_skipped` (with a `reason`), and each failure `people_merge_failed` (with a code). A failed group is left exactly as it was and can be run again. A run exits 1 if any group failed.
