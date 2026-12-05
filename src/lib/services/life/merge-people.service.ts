@@ -502,10 +502,7 @@ async function mergeGroup(
       .innerJoin(storyTurns, eq(storyTurns.id, turnSurfaces.turnId))
       .innerJoin(storylineSessions, eq(storylineSessions.id, storyTurns.sessionId))
       .where(
-        and(
-          eq(storylineSessions.userId, userId),
-          sql`jsonb_path_exists(${turnSurfaces.payload}, '$.** ? (@ like_regex $ids)', jsonb_build_object('ids', ${idsPattern(dupeIds)}::text))`
-        )
+        and(eq(storylineSessions.userId, userId), namesAny(sql`${turnSurfaces.payload}`, dupeIds))
       );
     for (const surface of surfaces) {
       await tx
@@ -549,14 +546,18 @@ async function mergeGroup(
 }
 
 /**
- * A `like_regex` matching a JSON string that is exactly one of `ids`: how a
- * payload names a person (a whole value, never part of a longer string), so
- * what is found is what `replaceIds` replaces. Ids are uuids, checked here,
- * so nothing in them is a regex character.
+ * Whether `payload` holds one of `ids` as a whole JSON string value: how a
+ * payload names a person (never part of a longer string), so what is found
+ * is exactly what `replaceIds` replaces.
  */
-function idsPattern(ids: string[]): string {
-  if (!ids.every((id) => /^[0-9a-f-]{36}$/i.test(id))) throw new Error('not a person id');
-  return `^(${ids.join('|')})$`;
+function namesAny(payload: SQL, ids: string[]): SQL {
+  return sql`(${sql.join(
+    ids.map(
+      (id) =>
+        sql`jsonb_path_exists(${payload}, '$.** ? (@ == $id)', jsonb_build_object('id', ${id}::text))`
+    ),
+    sql` or `
+  )})`;
 }
 
 /** `ids` as a Postgres `uuid[]`, each a bound parameter. */
@@ -574,7 +575,7 @@ export async function referencesTo(tx: Executor, userId: string, ids: string[]):
     ids.map((id) => sql`${id}::uuid`),
     sql`, `
   );
-  const like = sql`jsonb_path_exists(ts.payload, '$.** ? (@ like_regex $ids)', jsonb_build_object('ids', ${idsPattern(ids)}::text))`;
+  const like = namesAny(sql`ts.payload`, ids);
   const result = await tx.execute<{ n: number }>(sql`
     select (
       (select count(*) from characters where person_id in (${list}))
