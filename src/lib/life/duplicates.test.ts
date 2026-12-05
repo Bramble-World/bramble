@@ -126,6 +126,44 @@ describe('relationshipsCompatible', () => {
   });
 });
 
+describe('relationshipsCompatible, on harder phrasings', () => {
+  it('reads an in-law, hyphenated or not, as its own relative', () => {
+    expect(relationshipsCompatible('your mother in law', 'your mom')).toBe(false);
+    expect(relationshipsCompatible('your mother-in-law', 'your mother in law')).toBe(true);
+  });
+
+  it('never makes someone else’s relative the player’s own', () => {
+    expect(relationshipsCompatible('your ex’s sister', 'your sister')).toBe(false);
+    expect(relationshipsCompatible("your best friend's mom", 'your mom')).toBe(false);
+    expect(relationshipCategory("your ex's sister")).toBe('other');
+  });
+
+  it('reads an ex-something as what they were, unless that was romance', () => {
+    expect(relationshipsCompatible('your ex-boss', 'your crush')).toBe(false);
+    expect(relationshipsCompatible('your ex-boss', 'your boss')).toBe(true);
+    expect(relationshipsCompatible('your ex-stepbrother', 'your boyfriend')).toBe(false);
+    expect(relationshipsCompatible('your ex-stepbrother', 'your ex')).toBe(false);
+    expect(relationshipsCompatible('your ex-girlfriend', 'your crush')).toBe(true);
+    expect(relationshipsCompatible('your ex from college', 'your partner')).toBe(true);
+  });
+
+  it('never matches someone over the player at work or school with someone under them', () => {
+    expect(relationshipsCompatible('your teacher', 'your student')).toBe(false);
+    expect(relationshipsCompatible('your boss', 'your employee')).toBe(false);
+    expect(relationshipsCompatible('your coworker', 'your intern')).toBe(true);
+  });
+
+  it('never reads a tennis partner as romance', () => {
+    expect(relationshipCategory('your tennis partner')).toBe('other');
+    expect(relationshipsCompatible('your tennis partner', 'your coach')).toBe(true);
+  });
+
+  it('reads a word like "constructor" as nothing in particular, without throwing', () => {
+    expect(relationshipCategory('constructor')).toBe('other');
+    expect(relationshipsCompatible('toString', 'your sister')).toBe(false);
+  });
+});
+
 describe('relationshipCategory', () => {
   it('sorts relationships into the kinds one person can move between', () => {
     for (const type of [
@@ -293,13 +331,21 @@ describe('findDuplicates', () => {
     const sister1 = person({ name: 'Maya', pronouns: 'she', relationshipType: 'your sister' });
     const sister2 = person({ name: 'Maya', pronouns: 'she', relationshipType: 'sibling' });
     const coworker = person({ name: 'Maya', pronouns: 'she', relationshipType: 'your coworker' });
+    const colleague = person({ name: 'Maya', pronouns: 'she', relationshipType: 'colleague' });
     const boss = person({ name: 'Maya', pronouns: 'she', relationshipType: 'your boss' });
     const unknown = person({ name: 'Maya', pronouns: 'she', relationshipType: null });
-    const { groups, conflicts } = findDuplicates([sister1, sister2, coworker, boss, unknown]);
+    const { groups, conflicts } = findDuplicates([
+      sister1,
+      sister2,
+      coworker,
+      colleague,
+      boss,
+      unknown,
+    ]);
     expect(conflicts).toHaveLength(1);
     expect(groups.map((g) => [g.survivorId, ...g.duplicateIds].sort())).toEqual([
       [sister1.personId, sister2.personId].sort(),
-      [coworker.personId, boss.personId].sort(),
+      [coworker.personId, colleague.personId].sort(),
     ]);
   });
 

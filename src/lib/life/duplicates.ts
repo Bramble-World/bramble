@@ -167,8 +167,8 @@ const ROMANTIC_CLOSE = new Set([
 
 /**
  * Work and school. Peers (a coworker, a classmate) are often also a friend or
- * a crush, so they match romance and closeness; someone over the player (a
- * boss, a teacher) never does: your teacher is never also your ex.
+ * a crush, so they match romance and closeness; anyone else at work or school
+ * (a boss, a teacher, a student) never does: your teacher is never also your ex.
  */
 const WORK_SCHOOL_PEERS = new Set([
   'coworker',
@@ -184,93 +184,129 @@ const WORK_SCHOOL_PEERS = new Set([
   'business partner',
   'debate partner',
 ]);
-const WORK_SCHOOL_OTHERS = new Set([
+/** Over the player: a boss, a teacher. Never also someone under them, or someone they're romantic or close with. */
+const WORK_SCHOOL_ABOVE = new Set([
   'boss',
   'manager',
   'supervisor',
   'employer',
-  'employee',
-  'intern',
-  'client',
   'teacher',
   'professor',
   'coach',
   'tutor',
   'mentor',
   'principal',
-  'student',
 ]);
+/** Under the player: an employee, a student. */
+const WORK_SCHOOL_BELOW = new Set(['employee', 'intern', 'student', 'trainee']);
+/** Work and school, neither over nor under. */
+const WORK_SCHOOL_OTHERS = new Set(['client', 'customer']);
 
+/**
+ * A relationship's category, and the kind within it that matters: for
+ * family, which relative; for work and school, `peer`, `above` (a boss, a
+ * teacher) or `below` (an employee, a student).
+ */
 type Category = { category: RelationshipCategory; kind: string | null };
 
-/** A relationship key's category, and the kind within it that matters (a relative's, or whether a peer). */
+const ROMANTIC: Category = { category: 'romantic_close', kind: null };
+const OTHER: Category = { category: 'other', kind: null };
+
+/** One word or phrase, if it's listed. */
+function lookup(word: string): Category | null {
+  if (Object.hasOwn(FAMILY, word)) return { category: 'family', kind: FAMILY[word] || null };
+  if (ROMANTIC_CLOSE.has(word)) return ROMANTIC;
+  if (WORK_SCHOOL_PEERS.has(word)) return { category: 'work_school', kind: 'peer' };
+  if (WORK_SCHOOL_ABOVE.has(word)) return { category: 'work_school', kind: 'above' };
+  if (WORK_SCHOOL_BELOW.has(word)) return { category: 'work_school', kind: 'below' };
+  if (WORK_SCHOOL_OTHERS.has(word)) return { category: 'work_school', kind: null };
+  return null;
+}
+
+/** A relationship key's category: the whole phrase first ("lab partner" isn't a partner), then its last word ("older cousin"). */
 function categoryOfKey(key: string): Category {
-  const lookup = (word: string): Category | null => {
-    if (word in FAMILY) return { category: 'family', kind: FAMILY[word] || null };
-    if (ROMANTIC_CLOSE.has(word)) return { category: 'romantic_close', kind: null };
-    if (WORK_SCHOOL_PEERS.has(word)) return { category: 'work_school', kind: 'peer' };
-    if (WORK_SCHOOL_OTHERS.has(word)) return { category: 'work_school', kind: null };
-    return null;
-  };
-  // "sister-in-law": family, its own kind of relative.
-  const inLaw = /^(.+?)[\s-]in[\s-]law$/.exec(key);
+  const whole = lookup(key);
+  if (whole) return whole;
+  const words = key.split(/\s+/);
+  const last = words[words.length - 1] ?? '';
+  // "your tennis partner": `relationshipKind` already said it isn't romance.
+  if (last === 'partner' && words.length > 1) return OTHER;
+  return lookup(last) ?? OTHER;
+}
+
+/** What a relationship type is, as the duplicate rules sort it, or null when it says nothing. */
+function categorize(relationshipType: string | null | undefined): Category | null {
+  const key = relationshipKey(relationshipType);
+  if (key === null || !relationshipType) return null;
+  const phrase = relationshipType.toLowerCase().replace(/’/g, "'").replace(/_/g, ' ');
+  // "your ex's sister", "your best friend's mom": someone else's, not the player's own.
+  if (key.includes("'")) return OTHER;
+  // "your sister-in-law", "your mother in law": family, their own kind of relative.
+  const inLaw = /([a-z]+)[\s-]+in[\s-]+law\b/.exec(phrase);
   if (inLaw) {
-    const relative = lookup(inLaw[1].split(/[\s-]+/).pop() ?? '');
+    const relative = lookup(relationshipKey(inLaw[1]) ?? inLaw[1]);
     return { category: 'family', kind: `${relative?.kind ?? inLaw[1]}_in_law` };
   }
-  // The whole phrase first ("lab partner" isn't a partner), then its last word ("older cousin").
-  return lookup(key) ?? lookup(key.split(/\s+/).pop() ?? '') ?? { category: 'other', kind: null };
+  // "your ex-boss", "your ex-stepbrother": what they were, unless that was romance.
+  if (key === 'ex') {
+    const was = /\bex[\s-]+([a-z]+)/.exec(phrase)?.[1];
+    const before = was ? categoryOfKey(relationshipKey(was) ?? was) : OTHER;
+    return before.category === 'other' ? ROMANTIC : before;
+  }
+  return categoryOfKey(key);
 }
 
 /**
  * Which broad kind of relationship a relationship type is, or null when it
  * says nothing (no type, or a neutral word like "someone"). Anything not
- * listed (a neighbour, a stranger) is `other`.
+ * listed (a neighbour, a stranger, someone else's sister) is `other`.
  */
 export function relationshipCategory(
   relationshipType: string | null | undefined
 ): RelationshipCategory | null {
-  const key = relationshipKey(relationshipType);
-  return key === null ? null : categoryOfKey(key).category;
+  return categorize(relationshipType)?.category ?? null;
 }
 
 /**
  * Whether one person could be both: unless the relationships clearly make
- * them two people. One unknown or neutral, the same kind, or two kinds one
- * person can move between (`RelationshipCategory`) match. Never: family and
- * anything else, two different kinds of relative, or a boss or teacher and
+ * them two people. One unknown or neutral, or two kinds one person can move
+ * between (`RelationshipCategory`), match. Never: family and anything else,
+ * two different kinds of relative, someone over the player at work or school
+ * and someone under them (a teacher and a student), or a boss or teacher and
  * someone the player is romantic or close with. `other` (a neighbour) matches
  * anything but family.
  */
 export function relationshipsCompatible(a: string | null, b: string | null): boolean {
-  const ka = relationshipKey(a);
-  const kb = relationshipKey(b);
-  if (ka === null || kb === null || ka === kb) return true;
-  const ca = categoryOfKey(ka);
-  const cb = categoryOfKey(kb);
+  const ca = categorize(a);
+  const cb = categorize(b);
+  if (ca === null || cb === null) return true;
   if (ca.category === 'family' || cb.category === 'family') {
     return (
       ca.category === cb.category && (ca.kind === null || cb.kind === null || ca.kind === cb.kind)
     );
   }
-  if (ca.category === cb.category || ca.category === 'other' || cb.category === 'other') {
-    return true;
+  if (ca.category === 'other' || cb.category === 'other') return true;
+  if (ca.category === 'work_school' && cb.category === 'work_school') {
+    const kinds = new Set([ca.kind, cb.kind]);
+    return !(kinds.has('above') && kinds.has('below'));
   }
+  if (ca.category === cb.category) return true;
   // Romance and closeness with work and school: only a peer.
   return (ca.category === 'work_school' ? ca : cb).kind === 'peer';
 }
 
 /**
- * Who the same people surely are in a conflict: the same broad kind of
- * relationship (for family, the same kind of relative), or null when it says
- * too little to tell.
+ * Who the same people surely are in a conflict: the same kind of
+ * relationship within its category (for family, the same relative; for work
+ * and school, the same standing), or null when it says too little to tell.
  */
 function sureRelationship(relationshipType: string | null): string | null {
-  const key = relationshipKey(relationshipType);
-  if (key === null) return null;
-  const { category, kind } = categoryOfKey(key);
-  if (category !== 'family') return category;
-  return kind === null ? null : `family:${kind}`;
+  const found = categorize(relationshipType);
+  if (found === null) return null;
+  const { category, kind } = found;
+  if (category === 'family') return kind === null ? null : `family:${kind}`;
+  if (category === 'work_school') return `work_school:${kind ?? 'other'}`;
+  return category;
 }
 
 /** The same pronouns, or one of them unsaid. */
