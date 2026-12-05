@@ -806,7 +806,7 @@ A failed model call writes its own line, with the provider's fixed fields only:
 1. **Dry run**, to see the counts and who would be merged or kept apart (writes nothing):
    `porter app run bramble -- node dist/scripts/merge-duplicate-people.js --dry-run`
 2. **One admin account first**, then check it with `show-life`:
-   `porter app run bramble -- node dist/scripts/merge-duplicate-people.js --user <admin user id>`
+   `porter app run bramble -- node dist/scripts/merge-duplicate-people.js --user <admin user id>` (or `--email <admin email>`, which refuses any account that is not an admin)
    `porter app run bramble -- node dist/scripts/show-life.js <that admin's email>`
    Their people should each appear once, with standing, line, memory and tier carried over.
 3. **The rest in batches, off-peak** (a write about a duplicate made during its merge fails and is logged, and a beat written at that instant can keep a stale sender id):
