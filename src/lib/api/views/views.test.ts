@@ -21,6 +21,8 @@ import {
   beatDraftView,
   phoneDmThreadSummaryView,
   phoneDmThreadView,
+  postEmailView,
+  surfaceView,
   phoneTabView,
   moneyView,
   phoneSoonView,
@@ -121,6 +123,19 @@ const dmTurn: TurnWithChoices = {
       messages: [{ text: 'saw your post' }, { text: 'hiii' }],
     },
   ],
+};
+
+/** A past email in post (`GET /api/v1/me/post`). */
+const postEmail = {
+  from: 'Maya',
+  fromPerson: { id: 'p1', name: 'Maya', isSelf: false },
+  subject: 'about the key',
+  preview: 'i kept it.',
+  timeLabel: '1:31 am',
+  storylineId: 's1',
+  turnId: 't1',
+  at: new Date('2026-12-01T01:31:00.000Z'),
+  replied: true,
 };
 
 /** A beat with a request in tab (phone apps), and the two choices that answer it. */
@@ -436,6 +451,42 @@ describe('views', () => {
       ['them', 'saw your post', '2026-12-02T01:47:00.000Z'],
     ]);
     expect(view.truncated).toBe(true);
+  });
+
+  it("shows a turn's email with its sender's person, and none for a place", () => {
+    const fromMaya = {
+      type: 'email' as const,
+      from: 'Maya',
+      fromPerson: { id: 'p1', name: 'Maya', isSelf: false },
+      timeLabel: '1:31 am',
+      subject: 'about the key',
+      body: 'i kept it.',
+    };
+    expect(surfaceView(fromMaya)).toStrictEqual(fromMaya);
+    const fromPlace = { ...fromMaya, from: 'housing office', fromPerson: null };
+    expect(surfaceView(fromPlace)).toStrictEqual(fromPlace);
+    // The draft carries it the same way.
+    expect(
+      beatDraftView({ kind: 'email', headline: 'h', surfaces: [fromMaya], narrative: null })
+        .surfaces
+    ).toStrictEqual([fromMaya]);
+  });
+
+  it("shows a past email in post with its sender's person, or none for a place", () => {
+    expect(postEmailView(postEmail)).toStrictEqual({
+      from: 'Maya',
+      fromPerson: { id: 'p1', name: 'Maya', isSelf: false },
+      subject: 'about the key',
+      preview: 'i kept it.',
+      timeLabel: '1:31 am',
+      storylineId: 's1',
+      turnId: 't1',
+      at: '2026-12-01T01:31:00.000Z',
+      replied: true,
+    });
+    expect(
+      postEmailView({ ...postEmail, from: 'housing office', fromPerson: null }).fromPerson
+    ).toBeNull();
   });
 
   // Nullable, not empty-string — the turn schema's own words are "Null if the
@@ -760,6 +811,7 @@ describe('nothing internal escapes any view', () => {
     turnView(inviteTurn),
     phoneSoonView(soonMonth),
     phoneDmThreadView(dmThread, false),
+    postEmailView(postEmail),
     turnView(tabTurn, undefined, { phoneApps: true }),
     turnView(tabTurn),
     phoneTabView({ balanceCents: 19_360, activity: [tabEntry], truncated: false }),

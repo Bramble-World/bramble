@@ -8,7 +8,7 @@ import type { SurfacePerson } from '@/lib/surfaces';
 import { failureCode } from '@/lib/life/shown';
 import type { PublicUser } from '../users/users.types';
 import { storedTimeZone } from '../users/time-zone';
-import { unmetBySession } from './unmet';
+import { unmetBySession } from './dms.service';
 
 /**
  * soon, the phone's calendar (`GET /api/v1/me/phone/soon?month=YYYY-MM`), and

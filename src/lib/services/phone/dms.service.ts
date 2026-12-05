@@ -1,6 +1,9 @@
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, lte, sql } from 'drizzle-orm';
 import { db } from '@/index';
 import {
+  characters,
+  eventParticipants,
+  events,
   persons,
   storylineSessions,
   storyTurns,
@@ -8,6 +11,7 @@ import {
   turnSurfaces,
 } from '@/db/schema/tables';
 import { NotFoundError } from '@/lib/utils/errors';
+import { unmetNames } from '@/lib/life/shown';
 import { phoneAppsCovers } from '@/lib/phone/rollout';
 import { dmThreads, type DmBeat, type DmThread } from '@/lib/phone/dms';
 import { DM_TYPE } from '@/lib/surfaces/dm.surface';
@@ -18,7 +22,6 @@ import {
   type SurfacePerson,
 } from '@/lib/surfaces';
 import type { PublicUser } from '../users/users.types';
-import { unmetBySession } from './unmet';
 
 /**
  * The DM app's history (`GET /api/v1/me/phone/dms`, `…/dms/{personId}`):
@@ -128,4 +131,61 @@ async function dmBeats(userId: string, personId?: string): Promise<DmBeat[]> {
       },
     ];
   });
+}
+
+/**
+ * Per session, the first names of people in its story the player hasn't met
+ * by where they are in it (`unmetNames`), from the timeline alone, so a list
+ * and a thread read the same. A DM's own sender is met by it (`dmThreads`).
+ * post's inbox reads it too (`post.service.ts`).
+ */
+export async function unmetBySession(
+  userId: string,
+  beats: readonly Pick<DmBeat, 'sessionId' | 'storylineId'>[]
+): Promise<Map<string, string[]>> {
+  const sessionIds = [...new Set(beats.map((b) => b.sessionId))];
+  if (sessionIds.length === 0) return new Map();
+  const storylineIds = [...new Set(beats.map((b) => b.storylineId))];
+
+  const [cast, metRows] = await Promise.all([
+    db
+      .select({
+        storylineId: characters.storylineId,
+        characterId: characters.id,
+        personId: characters.personId,
+        name: persons.name,
+        isSelf: persons.isSelf,
+      })
+      .from(characters)
+      .innerJoin(persons, eq(persons.id, characters.personId))
+      .where(and(inArray(characters.storylineId, storylineIds), eq(persons.userId, userId))),
+    db
+      .selectDistinct({
+        sessionId: storylineSessions.id,
+        characterId: eventParticipants.characterId,
+      })
+      .from(storylineSessions)
+      .innerJoin(
+        events,
+        and(
+          eq(events.storylineId, storylineSessions.storylineId),
+          lte(events.narrativeOrder, storylineSessions.playheadOrder)
+        )
+      )
+      .innerJoin(eventParticipants, eq(eventParticipants.eventId, events.id))
+      .where(and(inArray(storylineSessions.id, sessionIds), eq(storylineSessions.userId, userId)))
+      .orderBy(asc(storylineSessions.id)),
+  ]);
+
+  const unmet = new Map<string, string[]>();
+  for (const sessionId of sessionIds) {
+    const storylineId = beats.find((b) => b.sessionId === sessionId)!.storylineId;
+    const everyone = cast.filter((c) => c.storylineId === storylineId);
+    const metIds = new Set(
+      metRows.filter((r) => r.sessionId === sessionId).map((r) => r.characterId)
+    );
+    const met = everyone.filter((c) => c.isSelf || metIds.has(c.characterId));
+    unmet.set(sessionId, unmetNames(everyone, met));
+  }
+  return unmet;
 }

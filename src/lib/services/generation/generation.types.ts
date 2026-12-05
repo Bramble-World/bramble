@@ -118,6 +118,8 @@ export type SessionContext = {
     selectedChoiceLabel: string | null;
     /** The text the reader sent by that choice, word for word. Null for an action. */
     selectedChoiceReply: string | null;
+    /** That reply answered an email (post), not a text. Absent otherwise. */
+    repliedByEmail?: boolean;
     /** This beat ended its episode (an episodic story only; story-phase.ts). */
     endsEpisode?: boolean;
     /** The hook it ended on. */

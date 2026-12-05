@@ -44,7 +44,7 @@ export type ConsequenceVars = {
   decision: {
     headline: string | null;
     narrativeContent: string;
-    /** What was on screen with it — the texts the decision was a reply to. */
+    /** What was on screen with it — the texts or the email the decision answered. */
     surfaceLines: string[];
     chosenLabel: string;
     chosenDescription: string | null;

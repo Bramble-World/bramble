@@ -1079,19 +1079,25 @@ Every turn has three parts, whatever it is shown on:
 
 **A choice** is `{ id, label, description, reply, act }`:
 
-| Field         | What it is                                                                                                                                                                                       |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `label`       | What the choice is, in a few words: `Text back: "tell me."`, `Call Jordan right now`.                                                                                                            |
-| `description` | One clause on what it risks. Often null.                                                                                                                                                         |
-| `reply`       | **The exact words the reader sends as a text by picking it**, lowercase and casual like the story's texts — or **null** when the choice is an action, not a text.                                |
-| `act`         | What picking it does in a phone app (pay a request in tab, accept a calendar invite in soon), or null. Only ever non-null for an app that can show phone apps: see "Choices that act in an app". |
+| Field         | What it is                                                                                                                                                                                                 |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `label`       | What the choice is, in a few words: `Text back: "tell me."`, `Call Jordan right now`.                                                                                                                      |
+| `description` | One clause on what it risks. Often null.                                                                                                                                                                   |
+| `reply`       | **The exact words the reader sends as a text by picking it** (or, on an email beat, as their answer to the email), lowercase and casual like the story's texts — or **null** when the choice is an action. |
+| `act`         | What picking it does in a phone app (pay a request in tab, accept an invite in soon), or null. Only ever non-null for an app that can show phone apps: see "Choices that act in an app".                   |
 
 `reply` is always present. Show a choice with a reply as a message ready to send
 in the thread, and one without as an action button; never parse the words out of
 `label`. It is non-null only when the choice is literally sending a text to someone
 in the scene: a call, putting the phone down, waiting, or saying something in
 person is null; on a DM beat (`dm_messages`) it is the DM the reader sends back.
-**Choices written before replies existed are all null**, so an
+On an email beat (`email`, below) a choice that writes back to the email
+carries the reply, a line or two in the reader's own voice, lowercase like
+their texts, and on such a beat a `reply` is only ever that answer: show it in
+post as sent ("you · just now", then the words) once it's picked. A choice
+that doesn't answer the email (leaving it, calling, texting someone about it)
+is null. Email beats from before email replies (2026-12-04, admins only) may
+hold a text reply instead. **Choices written before replies existed are all null**, so an
 old turn shows every option as an action.
 
 **Stories end.** Each storyline has a soft length of about 20 beats. From four
@@ -1198,7 +1204,7 @@ types are added without a version bump.
 | `type`                   | Fields                                                                                                                                                                                                                                                                                                                                |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `imessage_notifications` | `clockTime` (`"1:47"` or null — show the real clock), `dateLabel` (`"Saturday, June 14"` or null), `notifications`: 1–3 `{ sender: PersonView, text }`, **newest first**, never empty                                                                                                                                                 |
-| `email`                  | `from` (who it's from, as an inbox shows it: `"study abroad office"`, or the name of someone met), `timeLabel` (`"1:31 am"` or null), `subject`, `body`                                                                                                                                                                               |
+| `email`                  | `from` (who it's from, as an inbox shows it: `"study abroad office"`, or the name of someone met), `fromPerson` (that person as a `PersonView` when someone in the cast sent it, **null for a place**; below), `timeLabel` (`"1:31 am"` or null), `subject`, `body`                                                                   |
 | `boarding_pass`          | `fromCode`, `fromCity`, `toCode`, `toCity` (`"JFK"`, `"new york"` → `"LIS"`, `"lisbon"`), `dateLabel` (`"FRI 10/03"`), `boardsLabel` (`"9:40 PM"`), `gate`, `seat`, `flight` (`"BR 214"`), `whenLabel` (how far off it is in the story: `"six days from now"`, or null)                                                               |
 | `dm_messages`            | DMs (gleam) from **one** person: `clockTime`, `dateLabel` (as on texts), `sender: PersonView`, `messages`: 1–3 `{ text }`, **newest first**, never empty. Only to an app that can show DMs (below)                                                                                                                                    |
 | `bank_transaction`       | Money in tab, the bank: `kind` (`received`, `sent`, `request`, `purchase`), `person: PersonView` (null for a purchase), `merchant` (a purchase's place, else null), `amount: { cents, label }`, `note`, `what` and `eventLabel` (tickets, else null), `clockTime`, `dateLabel`. Only to an app that can show phone apps ("The phone") |
@@ -1272,7 +1278,21 @@ haven't met: the sender is checked, and the writer is told to name no one
 else in a place's name, the subject or the body; an email whose sender has since been deleted is dropped. A
 boarding pass names no one. Labels arrive formatted, as `clockTime` does on
 texts. An email's `from` is a string, not a `PersonView`, because a place has
-no person.
+no person: **`fromPerson`** says which it is, so the app can draw a person's
+circle (their initial, their colour) or a place's grey letter from the beat
+itself, on the turn, the session, its history and every streamed draft. It is
+the person the email was stored with (always someone met in this playthrough
+when it was written, and never the reader: an email from anyone else is never
+shown), looked up when read, so a rename flows through, and `from` is then
+their name. In a story for two it is the person on the reader's own side, as
+a text's sender is. Older apps ignore it.
+
+**Answering an email.** Only a reader offered an email is told that a choice
+can answer one, so on their email beats a choice that writes back carries a
+`reply` (see "A choice"), checked and stored as a text's is. Every other
+reader's beat writer is exactly what it was. An email beat never pauses for a
+reply later. The reader's past emails, across stories, are post's inbox
+(`GET /api/v1/me/post`, "The laptop: post").
 
 **Only for an app that can show them.** `email` and `boarding_pass` are written
 only for a beat asked for by an iPhone (`X-Bramble-Client: ios/… (1)` or later,
@@ -2145,6 +2165,72 @@ What the calendar holds, and why:
 - **Only the reader's own side** of a story for two.
 - **Only people the reader has met**: a plan whose words name someone in its
   story the reader hasn't met yet is left out, as on DMs and People.
+
+---
+
+## The laptop: post
+
+The laptop's mail app is **post**. The email on the beat being played is that
+beat's `email` surface; post's inbox adds the reader's own past emails from
+their stories ("from earlier stories"). Free (no battery) and read-only.
+
+### `GET /api/v1/me/post`
+
+The reader's emails across every story, **newest first, at most 50**:
+
+```json
+{
+  "emails": [
+    {
+      "from": "Maya",
+      "fromPerson": { "id": "uuid", "name": "Maya", "isSelf": false },
+      "subject": "about the key",
+      "preview": "i kept it because i thought you would ask for it back in person.",
+      "timeLabel": "1:31 am",
+      "storylineId": "uuid",
+      "turnId": "uuid",
+      "at": "2026-12-04T01:31:12.000Z",
+      "replied": true
+    },
+    {
+      "from": "housing office",
+      "fromPerson": null,
+      "subject": "your room for next term",
+      "preview": "hi, we need your answer about next term by friday. reply to keep your room.",
+      "timeLabel": null,
+      "storylineId": "uuid",
+      "turnId": "uuid",
+      "at": "…",
+      "replied": false
+    }
+  ]
+}
+```
+
+- **`from`** is who it's from as the inbox shows it (as on the surface);
+  **`fromPerson`** is the person when someone in the cast sent it (a circle
+  with their initial), **null** for a place (a grey letter badge).
+- **`preview`**: the body on one line, at most 120 characters, cut at a word
+  with "…". The whole body is on the beat (`turnId`) in `history`.
+- **`timeLabel`**: the story's time it came, or null. **`at`**: when it really
+  arrived (the beat was written), which orders the list.
+- **`replied`**: the reader picked a choice with a `reply` on that beat. The
+  words aren't repeated here: a past email shows as answered, and the words
+  are the chosen choice's `reply` on that beat (`history`).
+- It includes the email on the beat being played, if there is one: leave out
+  the row whose `turnId` is the open beat's.
+- `[]` for a guest, or a reader `MORE_SURFACES` doesn't cover.
+
+What it holds, and why (the same rules as the DM app's history):
+
+- **Built from the story, never stored again.** An email is the `email`
+  surface of one of the reader's own beats, and `replied` is the choice they
+  picked. Deleting a story deletes its emails, and deleting the account
+  deletes them all.
+- **Only the reader's own side** of a story for two.
+- **Only people the reader has met.** An email naming someone the reader
+  hasn't met yet in that story (in who it's from, its subject or its body) is
+  left out; naming its own sender never is.
 
 ---
 

@@ -148,6 +148,7 @@ describe('a beat draft with an email or a boarding pass', () => {
       {
         type: 'email',
         from: 'housing office',
+        fromPerson: null,
         timeLabel: '9:12 am',
         subject: 'your room',
         body: 'we need your answer by friday.',
@@ -160,7 +161,10 @@ describe('a beat draft with an email or a boarding pass', () => {
       { ...emailBeat, emailFromCharacterId: 'c-maya', emailFrom: null, narrative: 'You' },
       cast
     );
-    expect(fromMaya.surfaces[0]).toMatchObject({ from: 'Maya' });
+    expect(fromMaya.surfaces[0]).toMatchObject({
+      from: 'Maya',
+      fromPerson: { name: 'Maya', isSelf: false },
+    });
     const fromStranger = beatDraft(
       { ...emailBeat, emailFromCharacterId: 'c-stranger', narrative: 'You' },
       cast

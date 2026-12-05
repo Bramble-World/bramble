@@ -1140,6 +1140,7 @@ describe('surfaces', () => {
         {
           type: 'email',
           from: 'Maya',
+          fromPerson: { id: expect.any(String), name: 'Maya', isSelf: false },
           timeLabel: '1:31 am',
           subject: 'about the key',
           body: 'i kept it on purpose.',
