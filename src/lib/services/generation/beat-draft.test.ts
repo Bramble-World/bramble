@@ -93,3 +93,91 @@ describe('a beat draft', () => {
     expect(beatDraft({ ...phone, notifications: [] }, cast).kind).toBe('imessage_notifications');
   });
 });
+
+/**
+ * An email or a boarding pass is shown whole or not at all: drafted only once
+ * its last field is finished, and through the same checks as the saved beat.
+ */
+describe('a beat draft with an email or a boarding pass', () => {
+  const nulls = {
+    clockTime: null,
+    dateLabel: null,
+    notifications: [],
+  };
+  const emailBeat = {
+    isEnding: false,
+    headline: 'The housing office wrote back.',
+    surfaceKind: 'email' as const,
+    ...nulls,
+    emailFromCharacterId: null,
+    emailFrom: 'housing office',
+    emailTimeLabel: '9:12 am',
+    emailSubject: 'your room',
+    emailBody: 'we need your answer by friday.',
+  };
+  const tripBeat = {
+    isEnding: false,
+    headline: 'Your flight is booked.',
+    surfaceKind: 'boarding_pass' as const,
+    ...nulls,
+    tripFromCode: 'JFK',
+    tripFromCity: 'new york',
+    tripToCode: 'LIS',
+    tripToCity: 'lisbon',
+    tripDateLabel: 'FRI 10/03',
+    tripBoardsLabel: '9:40 PM',
+    tripGate: 'B12',
+    tripSeat: '14A',
+    tripFlight: 'BR 214',
+    tripWhenLabel: 'six days from now',
+  };
+
+  it('says what the beat is as soon as the model has, before the surface', () => {
+    const draft = beatDraft({ ...emailBeat, emailSubject: undefined, emailBody: undefined }, cast);
+    expect(draft.kind).toBe('email');
+    expect(draft.surfaces).toStrictEqual([]);
+  });
+
+  it('holds an email back while its body is still being written', () => {
+    expect(beatDraft(emailBeat, cast).surfaces).toStrictEqual([]);
+  });
+
+  it('sends the email whole once the model has moved past it', () => {
+    const draft = beatDraft({ ...emailBeat, tripFromCode: null }, cast);
+    expect(draft.surfaces).toStrictEqual([
+      {
+        type: 'email',
+        from: 'housing office',
+        timeLabel: '9:12 am',
+        subject: 'your room',
+        body: 'we need your answer by friday.',
+      },
+    ]);
+  });
+
+  it('shows an email from someone in the cast by their name, and none from a stranger', () => {
+    const fromMaya = beatDraft(
+      { ...emailBeat, emailFromCharacterId: 'c-maya', emailFrom: null, narrative: 'You' },
+      cast
+    );
+    expect(fromMaya.surfaces[0]).toMatchObject({ from: 'Maya' });
+    const fromStranger = beatDraft(
+      { ...emailBeat, emailFromCharacterId: 'c-stranger', narrative: 'You' },
+      cast
+    );
+    expect(fromStranger.surfaces).toStrictEqual([]);
+  });
+
+  it('holds a boarding pass back until its last field is done, then sends it whole', () => {
+    expect(beatDraft(tripBeat, cast).surfaces).toStrictEqual([]);
+    const draft = beatDraft({ ...tripBeat, narrative: 'You' }, cast);
+    expect(draft.surfaces).toHaveLength(1);
+    expect(draft.surfaces[0]).toMatchObject({ type: 'boarding_pass', gate: 'B12', toCode: 'LIS' });
+  });
+
+  it('never sends a boarding pass that would not be saved', () => {
+    expect(
+      beatDraft({ ...tripBeat, tripGate: null, narrative: 'You' }, cast).surfaces
+    ).toStrictEqual([]);
+  });
+});

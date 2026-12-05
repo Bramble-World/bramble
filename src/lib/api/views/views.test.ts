@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PublicPerson } from '@/lib/services/persons/persons.types';
 import type { PublicStoryline } from '@/lib/services/storylines/storylines.types';
+import type { YourLife } from '@/lib/services/life/your-life.service';
 import type { TurnWithChoices } from '@/lib/services/sessions/sessions.types';
 import {
   answeredTurnView,
@@ -9,10 +10,13 @@ import {
   personDetailView,
   personView,
   sessionView,
+  currentPlaythroughView,
+  episodeBreakView,
   storylineDetailView,
   turnView,
   endingView,
   lifeView,
+  yourLifeView,
   worldEventView,
   beatDraftView,
   phoneDmThreadSummaryView,
@@ -176,6 +180,7 @@ describe('views', () => {
         { id: 'c2', label: 'Change the subject', description: null, reply: null, act: null },
       ],
       surfaces: [],
+      episode: null,
     });
   });
 
@@ -546,6 +551,7 @@ describe('nothing internal escapes any view', () => {
     personDetailView({ person, relationshipType: 'your ex', arcs: [], standing }),
     turnView(turn, [remembered]),
     lifeView({ yourPeople: [lifePerson('main')], aroundYou: [lifePerson('supporting')] }),
+    yourLifeView(yourLife),
   ];
 
   it.each(FORBIDDEN)('never serialises %s', (key) => {
@@ -560,6 +566,43 @@ describe('nothing internal escapes any view', () => {
     ['a voice sample', 'i really did think you knew'],
   ])('never serialises %s', (_label, content) => {
     expect(JSON.stringify(everyView())).not.toContain(content);
+  });
+});
+
+/** "your life", with a hidden number riding along on each scale and the current story. */
+const yourLife = {
+  stats: {
+    mood: {
+      cells: 4,
+      word: 'kind of meh',
+      moved: 'down' as const,
+      mood: 37,
+      settledAt: new Date(),
+    },
+    social: { cells: 7, word: 'liked', moved: null, social: 71 },
+  },
+  current: { sessionId: 'sess1', storylineId: 's1', title: 'the wedding', userId: 'u1' },
+  timeline: [
+    {
+      sessionId: 'sess0',
+      storylineId: 's0',
+      title: 'the spare key',
+      line: 'you danced',
+      endedAt: new Date(),
+    },
+  ],
+} as unknown as YourLife;
+
+describe('yourLifeView', () => {
+  it('shows each scale as cells, a word and a direction, and never its number', () => {
+    const view = yourLifeView(yourLife);
+    expect(view.stats).toEqual({
+      mood: { cells: 4, word: 'kind of meh', moved: 'down' },
+      social: { cells: 7, word: 'liked', moved: null },
+    });
+    expect(view.current).toEqual({ sessionId: 'sess1', storylineId: 's1', title: 'the wedding' });
+    expect(view.timeline[0].endedAt).toEqual(expect.any(String));
+    expect(JSON.stringify(view)).not.toMatch(/37|71|settledAt/);
   });
 });
 
@@ -694,5 +737,112 @@ describe('lifeView', () => {
       ],
     });
     expect(JSON.stringify(view)).not.toMatch(/main|supporting|extra|cast/);
+  });
+});
+
+describe('episodes', () => {
+  const answered = (over: Partial<TurnWithChoices>): TurnWithChoices => ({
+    ...turn,
+    id: 'tx',
+    selectedChoiceId: 'c1',
+    ...over,
+  });
+
+  it("says where a beat is in a story told in episodes, and the hook only on an episode's last", () => {
+    expect(
+      turnView({ ...turn, episode: 2, endsEpisode: false, episodeHook: null }).episode
+    ).toStrictEqual({
+      number: 2,
+      of: 4,
+      endsHere: false,
+      hook: null,
+    });
+    expect(
+      turnView({ ...turn, episode: 2, endsEpisode: true, episodeHook: 'the car was hers.' }).episode
+    ).toStrictEqual({ number: 2, of: 4, endsHere: true, hook: 'the car was hers.' });
+  });
+
+  it('is null on a beat outside episodes', () => {
+    expect(turnView({ ...turn, episode: null }).episode).toBeNull();
+  });
+
+  it('is at a break once the beat that ended an episode is answered and nothing is open', () => {
+    const view = sessionView({
+      id: 'sess1',
+      storylineId: 's1',
+      state: 'awaiting_turn',
+      turnsAnswered: 5,
+      turn: null,
+      history: [answered({ episode: 1, endsEpisode: true, episodeHook: 'who was in the car?' })],
+      endedAt: null,
+    });
+    expect(view.episodeBreak).toStrictEqual({ number: 1, of: 4, hook: 'who was in the car?' });
+  });
+
+  it('is not at a break with a beat open, after any other beat, or in a story without episodes', () => {
+    const ended = answered({ episode: 1, endsEpisode: true, episodeHook: null });
+    const base = { id: 'sess1', storylineId: 's1', turnsAnswered: 5, endedAt: null };
+    expect(
+      sessionView({ ...base, state: 'awaiting_answer', turn, history: [ended] }).episodeBreak
+    ).toBeNull();
+    expect(
+      sessionView({
+        ...base,
+        state: 'awaiting_turn',
+        turn: null,
+        history: [ended, answered({ episode: 2, endsEpisode: false })],
+      }).episodeBreak
+    ).toBeNull();
+    expect(
+      sessionView({ ...base, state: 'awaiting_turn', turn: null, history: [answered({})] })
+        .episodeBreak
+    ).toBeNull();
+  });
+
+  it('lets a reply owed come first', () => {
+    const waiting = { until: '2026-12-05T10:00:00.000Z', kind: 'soon' as const };
+    expect(
+      episodeBreakView(
+        {
+          episode: 1,
+          endsEpisode: true,
+          episodeHook: null,
+          isEnding: false,
+          selectedChoiceId: 'c1',
+        },
+        waiting
+      )
+    ).toBeNull();
+  });
+
+  it("puts the break on the world screen's current story too", () => {
+    const view = currentPlaythroughView({
+      sessionId: 'sess1',
+      storylineId: 's1',
+      storylineTitle: 'night bus',
+      turnsAnswered: 10,
+      lastActiveAt: new Date('2026-12-04T10:00:00.000Z'),
+      replyDueAt: null,
+      replyDueKind: null,
+      latestTurn: {
+        episode: 2,
+        endsEpisode: true,
+        episodeHook: 'she knew.',
+        isEnding: false,
+        selectedChoiceId: 'c1',
+      },
+    });
+    expect(view.episodeBreak).toStrictEqual({ number: 2, of: 4, hook: 'she knew.' });
+    expect(
+      currentPlaythroughView({
+        sessionId: 'sess1',
+        storylineId: 's1',
+        storylineTitle: 'night bus',
+        turnsAnswered: 10,
+        lastActiveAt: new Date('2026-12-04T10:00:00.000Z'),
+        replyDueAt: null,
+        replyDueKind: null,
+      }).episodeBreak
+    ).toBeNull();
   });
 });

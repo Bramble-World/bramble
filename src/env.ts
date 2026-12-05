@@ -193,12 +193,15 @@ export const env = createEnv({
      */
     PAUSES_ROLLOUT: z.enum(['admins', 'test', 'off']).default('admins'),
     /**
-     * Who is shown "who's in your life?" (GET /api/v1/people,
-     * src/lib/services/life/your-people.service.ts): the people they've met
-     * across their stories, in "your people" and "around you". `admins` (the
-     * default), `on` (everyone) or `off`, the kill switch: off, the response
-     * says there is nothing to show. Needs `LIFE_STATE` to cover the player
-     * too, or there are no tiers to show.
+     * Who gets the life screens: "who's in your life?" (GET /api/v1/people,
+     * src/lib/services/life/your-people.service.ts), the people they've met
+     * across their stories, and "your life" (GET /api/v1/me/life,
+     * src/lib/services/life/your-life.service.ts), their own mood and social
+     * standing, moved by the consequence step and read by the beat writer,
+     * and a line per finished story. `admins` (the default), `on` (everyone)
+     * or `off`, the kill switch: off, both responses say there is nothing to
+     * show, no prompt carries the stats and the "your life" backfill does
+     * nothing. Needs `LIFE_STATE` to cover the player too.
      */
     LIFE_SCREEN: z.enum(['admins', 'on', 'off']).default('admins'),
     /**
@@ -217,6 +220,16 @@ export const env = createEnv({
      */
     RECAST: z.enum(['admins', 'on', 'off']).default('admins'),
     /**
+     * Who gets their next story picked by the storyteller
+     * (src/lib/services/life/storyteller.service.ts): a repair arc for someone
+     * hurt, relief after a heavy story, a twist after a light one, and a
+     * `teaser` on `next`. `admins` (the default), `on` (everyone) or `off`, the
+     * kill switch: off, the next story is chosen exactly as before and `next`
+     * has no teaser. Needs `LIFE_STATE` to cover the player too, since it reads
+     * their standings; repair arcs need `RECAST` as well.
+     */
+    STORYTELLER: z.enum(['admins', 'on', 'off']).default('admins'),
+    /**
      * Who gets a choice's consequences worked out alongside the next beat
      * rather than after it (src/lib/services/generation/turns.service.ts,
      * `advanceSession`). `admins` (the default), `on` (everyone) or `off`, the
@@ -232,6 +245,23 @@ export const env = createEnv({
      * to cover the player too, or there is nothing recorded to show.
      */
     STANDING_ON_SCREEN: z.enum(['admins', 'on', 'off']).default('admins'),
+    /**
+     * Who may be written a beat that arrives as an email on the laptop or a
+     * boarding pass by the passport, under rules that send a beat through the
+     * phone or the desk whenever it plausibly can (src/lib/surfaces/receivable.ts).
+     * `admins` (the default), `on` (everyone) or `off`, the kill switch: off,
+     * the beat writer's rules and kinds are exactly what they were before.
+     * Only an app that can show them is offered them
+     * (`MIN_IOS_BUILD_FOR_MORE_SURFACES`), and never in the first story.
+     */
+    MORE_SURFACES: z.enum(['admins', 'on', 'off']).default('admins'),
+    /**
+     * Who gets stories told in episodes (story-phase.ts): four of about five
+     * beats, with a break between them. `admins` (the default), `on`
+     * (everyone) or `off`, the kill switch. Read when a pool or ChatGPT story
+     * starts, and kept on its playthrough, so a story never changes mid-way.
+     */
+    EPISODES: z.enum(['admins', 'on', 'off']).default('admins'),
     /**
      * Who gets phone apps (src/lib/phone): DMs written into their story, and
      * the phone's history at /api/v1/me/phone. `admins` (the default), `on`
@@ -300,11 +330,14 @@ export const env = createEnv({
     APNS_PRIVATE_KEY: process.env.APNS_PRIVATE_KEY,
     PUSH_ENABLED: process.env.PUSH_ENABLED,
     PAUSES_ROLLOUT: process.env.PAUSES_ROLLOUT,
-    LIFE_SCREEN: process.env.LIFE_SCREEN,
     LIFE_STATE: process.env.LIFE_STATE,
     RECAST: process.env.RECAST,
+    STORYTELLER: process.env.STORYTELLER,
     SETTLE_ALONGSIDE: process.env.SETTLE_ALONGSIDE,
     STANDING_ON_SCREEN: process.env.STANDING_ON_SCREEN,
+    MORE_SURFACES: process.env.MORE_SURFACES,
+    LIFE_SCREEN: process.env.LIFE_SCREEN,
+    EPISODES: process.env.EPISODES,
     PHONE_APPS: process.env.PHONE_APPS,
     POSTHOG_PERSONAL_API_KEY: process.env.POSTHOG_PERSONAL_API_KEY,
     POSTHOG_PROJECT_ID: process.env.POSTHOG_PROJECT_ID,

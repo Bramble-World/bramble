@@ -58,8 +58,44 @@ export type ResolvedDmMessages = {
   messages: Array<{ text: string }>;
 };
 
+/** An email arriving on the reader's laptop (`email.surface.ts`). */
+export type ResolvedEmail = {
+  type: 'email';
+  /**
+   * Who it's from, as an inbox shows it: the name of someone the reader has
+   * met, or a place ("study abroad office"). Never someone they haven't met.
+   */
+  from: string;
+  /** e.g. "1:31 am". Null when the moment has no particular time. */
+  timeLabel: string | null;
+  subject: string;
+  body: string;
+};
+
+/** A boarding pass for a trip coming up, by the passport (`boarding-pass.surface.ts`). */
+export type ResolvedBoardingPass = {
+  type: 'boarding_pass';
+  /** Airport codes and cities: "JFK" "new york" → "LIS" "lisbon". */
+  fromCode: string;
+  fromCity: string;
+  toCode: string;
+  toCity: string;
+  /** As printed: "FRI 10/03", "9:40 PM". */
+  dateLabel: string;
+  boardsLabel: string;
+  gate: string;
+  seat: string;
+  flight: string;
+  /** How far off it is in the story: "six days from now". Null to leave it out. */
+  whenLabel: string | null;
+};
+
 /** Every surface type the backend can serve. Grows by one member per new type. */
-export type ResolvedSurface = ResolvedImessageNotifications | ResolvedDmMessages;
+export type ResolvedSurface =
+  | ResolvedImessageNotifications
+  | ResolvedDmMessages
+  | ResolvedEmail
+  | ResolvedBoardingPass;
 
 /** A cast member the model may name on a surface. A subset of `CharacterContext`. */
 export type SurfaceCastMember = {

@@ -2,11 +2,18 @@ import { describe, expect, it } from 'vitest';
 import type { SessionContext, StorylineContext } from '@/lib/services/generation/generation.types';
 import {
   turnOutputSchema,
-  turnPhoneAppsOutputSchema,
+  turnOutputSchemaFor,
   turnPhoneAppsPrompt,
   turnPrompt,
+  turnPromptFor,
   type TurnVars,
 } from './turn.prompt';
+import { BOARDING_PASS_TYPE, DM_TYPE, EMAIL_TYPE, SURFACE_KINDS } from '@/lib/surfaces';
+
+const turnPhoneAppsOutputSchema = turnOutputSchemaFor({
+  episode: false,
+  kinds: [...SURFACE_KINDS, DM_TYPE],
+});
 import type { PromptStanding } from './standings';
 
 /**
@@ -177,6 +184,46 @@ describe('the turn schemas', () => {
   it('has the same fields in the same order, so streaming reads both alike', () => {
     expect(Object.keys(turnPhoneAppsOutputSchema.shape)).toEqual(
       Object.keys(turnOutputSchema.shape)
+    );
+  });
+});
+
+describe('composed with the other parts', () => {
+  const MORE = [...SURFACE_KINDS, EMAIL_TYPE, BOARDING_PASS_TYPE] as const;
+
+  it('names each writer by its parts, phone apps last', () => {
+    expect(turnPromptFor({ episode: false, kinds: [...SURFACE_KINDS, DM_TYPE] }).name).toBe(
+      'turn.generate.phone_apps'
+    );
+    expect(turnPromptFor({ episode: true, kinds: [...SURFACE_KINDS, DM_TYPE] }).name).toBe(
+      'turn.episode.phone_apps'
+    );
+    expect(turnPromptFor({ episode: true, kinds: [...MORE, DM_TYPE] }).name).toBe(
+      'turn.episode.more_surfaces.phone_apps'
+    );
+  });
+
+  it('adds only its user-section rules and its kind to any writer', () => {
+    for (const episode of [false, true]) {
+      for (const base of [SURFACE_KINDS, MORE]) {
+        const without = turnPromptFor({ episode, kinds: base });
+        const withDms = turnPromptFor({ episode, kinds: [...base, DM_TYPE] });
+        const a = without.render(vars);
+        const b = withDms.render(vars);
+        expect(b.system).toBe(a.system);
+        expect(b.cacheBreaks).toEqual(a.cacheBreaks);
+        expect(b.prompt.replace(/## DMs[\s\S]*?\n\n/, '')).toBe(a.prompt);
+        expect(Object.keys((withDms.schema as unknown as { shape: object }).shape)).toEqual(
+          Object.keys((without.schema as unknown as { shape: object }).shape)
+        );
+      }
+    }
+  });
+
+  it('lets an episodic writer write DMs', () => {
+    const schema = turnOutputSchemaFor({ episode: true, kinds: [...SURFACE_KINDS, DM_TYPE] });
+    expect((schema.shape.surfaceKind as unknown as { options: string[] }).options).toContain(
+      'dm_messages'
     );
   });
 });

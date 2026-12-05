@@ -634,7 +634,8 @@ Query: `?limit=` — optional, clamped to 20.
     "storylineTitle": "the night before",
     "turnsAnswered": 4,
     "lastActiveAt": "2026-10-30T19:58:00.000Z",
-    "waiting": null
+    "waiting": null,
+    "episodeBreak": null
   },
   "energy": { "remaining": 14, "limit": 20, "resetsAt": "…", "fullAt": "…" }
 }
@@ -655,8 +656,9 @@ Query: `?limit=` — optional, clamped to 20.
 - **`truncated`** — more rankable beats exist than were returned.
 - **`current`** — the story the reader is in now: their most recently active
   session, whatever it was opened from, or `null` if they have never played.
-  `{ "sessionId", "storylineId", "storylineTitle", "turnsAnswered", "lastActiveAt", "waiting" }`,
-  `waiting` as on the session (see "Replies later").
+  `{ "sessionId", "storylineId", "storylineTitle", "turnsAnswered", "lastActiveAt", "waiting", "episodeBreak" }`,
+  `waiting` as on the session (see "Replies later"), `episodeBreak` likewise
+  (see "Stories in episodes").
   The iPhone's desk resumes it (`GET /api/v1/sessions/{id}`) to light the phone
   for its waiting beat. Always present; branch on the value.
 
@@ -813,6 +815,52 @@ How a person sees the reader (life state), on `cast` entries of
 - **Never returned:** trust, tension, the 0–100 numbers behind the bar, and what
   a person knows about the reader.
 
+### `GET /api/v1/me/life`
+
+The notebook's "your life" page: the reader's own mood and social standing,
+the story they're in now, and their finished stories, each with a line about
+how it went for them.
+
+```json
+{
+  "life": {
+    "stats": {
+      "mood": { "cells": 4, "word": "kind of meh", "moved": "down" },
+      "social": { "cells": 7, "word": "liked", "moved": null }
+    },
+    "current": { "sessionId": "uuid", "storylineId": "uuid", "title": "the night before" },
+    "timeline": [
+      {
+        "sessionId": "uuid",
+        "storylineId": "uuid",
+        "title": "the wedding",
+        "line": "you danced",
+        "endedAt": "2026-12-01T23:10:00.000Z"
+      }
+    ]
+  }
+}
+```
+
+| Field      | What it is                                                                                                                                                                                                                                                                          |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `stats`    | `mood` (low ↔ good) and `social` (social standing: out of it ↔ well liked). Each is `cells` (0–10), `word` and `moved` (`up`, `down`, or **null**: which way the latest change in the reader's latest playthrough moved it, never by how much). A new reader starts at 5.           |
+| `word`     | Mood, lowest first: `low`, `kind of meh`, `okay`, `good`, `really good`. Social: `out of it`, `a bit on the outside`, `in the mix`, `liked`, `well liked`. One per two cells' worth of the scale; show it as given.                                                                 |
+| `current`  | The story the reader is in now (their most recently active session, if it hasn't ended), or **null** between stories. **`episode`** (optional, a number) is added once episodes exist; absent until then.                                                                           |
+| `timeline` | Finished stories, newest first, at most 50. `line` is how it went for the reader, lowercase, starting "you" ("the wedding · you danced"); **null** when none was written (older stories, or one the model named someone unmet in). Open `sessionId` for its ending page, as before. |
+
+- **`{ "life": null }`** (200) for a guest, a reader it isn't switched on for
+  (`LIFE_SCREEN`, `admins` by default, and only where `LIFE_STATE` covers the
+  reader too; the same switch as `GET /api/v1/people`), or when it couldn't be
+  read: show the page as before. An older
+  server answers 404; treat that as null too.
+- Accounts only: a guest gets `{ "life": null }`, as with `GET /api/v1/people`
+  (their scales are kept and move into the account they sign up into). Only
+  ever the reader's own: in a story for two, neither player sees the other's.
+- The scales drift back toward the middle over real time, so `cells` and
+  `word` can change between reads with nothing played.
+- **Never returned:** the 0–100 numbers behind the cells.
+
 ---
 
 ## The play loop
@@ -868,6 +916,8 @@ reconstructing state locally.
     "nextStatus": null,
     "ending": null,
     "endingStatus": null,
+    "waiting": null,
+    "episodeBreak": null,
     "turn": {
       "id": "uuid",
       "headline": "Maya just texted you at 1:47 AM.",
@@ -902,7 +952,8 @@ reconstructing state locally.
             { "sender": { "id": "uuid", "name": "Maya", "isSelf": false }, "text": "are you up" }
           ]
         }
-      ]
+      ],
+      "episode": null
     },
     "history": [
       {
@@ -920,7 +971,8 @@ reconstructing state locally.
               "act": null
             }
           ],
-          "surfaces": []
+          "surfaces": [],
+          "episode": null
         },
         "chosenChoiceId": "uuid"
       }
@@ -948,7 +1000,9 @@ Four states, one remedy each:
 
 With `awaiting_turn`, check **`waiting`** first: when it isn't null, someone in
 the story replies later and `POST .../turn` answers `409 REPLY_PENDING` until
-then. See "Replies later".
+then. See "Replies later". Then **`episodeBreak`**: when it isn't null, the story
+is between two episodes, so show the break before asking for the next beat. See
+"Stories in episodes".
 
 **`ending`** is the notebook's ending page, once the story has ended:
 
@@ -1004,6 +1058,7 @@ Every turn has three parts, whatever it is shown on:
 | `narrative` | What you do or feel now. On a turn with no headline, the whole beat.                       |
 | `isEnding`  | True on the story's last beat. An ending has **no choices** and is never answered.         |
 | `choices`   | 2–4 options, in display order. `[]` on an ending.                                          |
+| `episode`   | In a story told in episodes, where this beat is (below). **Null in every other story.**    |
 
 **A choice** is `{ id, label, description, reply, act }`:
 
@@ -1073,19 +1128,62 @@ is a budget, not a promise.
   reader hasn't met yet counts as none: it isn't shown, and alone it doesn't
   make a decision worth telling.
 
-**`surfaces`** is what the beat is _shown on_ — texts on a lock screen today, an
-email or a boarding pass later. Always present; `[]` for a text-only beat, which
-is most of them. Each entry is discriminated by `type` and carries only that
-type's fields; none of them repeats the headline or the narrative, and the
-narrative never repeats the words on a surface.
+#### Stories in episodes
+
+A pool or ChatGPT story **started** while episodes are on for the reader (the
+server's `EPISODES` switch: admins first) is a season of **four episodes of
+about five beats**. Each episode ends when its moment lands, in its beats 4–6,
+on a hook; the fourth ends the story with its real ending, so the story is still
+about 20 beats (16–24). Stories already going keep their length, as do stories
+for two and the first story, which never have episodes. Each beat says where it
+is:
+
+```json
+"episode": { "number": 2, "of": 4, "endsHere": true, "hook": "nobody has said who was in the car." }
+```
+
+- **`number`**, **`of`** — this beat's episode, 1-based, and how many (4).
+- **`endsHere`** — this beat ends its episode. It has choices like any beat and
+  lands like one. **Once it's answered, don't ask for the next beat**: show the
+  break ("end of episode 2", the hook, "next episode" and "not now"). Never true
+  on the last episode, whose end is `isEnding`.
+- **`hook`** — with `endsHere`, what it leaves hanging: one short lowercase line
+  (at most 80 characters), or null when none was written (show the break
+  without it). Null when `endsHere` is false.
+
+While the reader is at a break, the session (and `current` on `GET /world`)
+carries **`episodeBreak`**, so a relaunched app knows:
+
+```json
+"episodeBreak": { "number": 2, "of": 4, "hook": "nobody has said who was in the car." }
+```
+
+`number` is the episode that just ended. It is set only in `awaiting_turn`, when
+the last answered beat ended an episode and nothing is owed first (`waiting` is
+null: a beat that may end an episode never pauses, so the two never come
+together), and null everywhere else. Going on is the usual `POST .../turn`, with
+`{ "how": "countdown" }` when the break's countdown ran out or `{ "how": "tap" }`
+for "next episode" (analytics only; no body is the same as `tap`). The next
+episode's first beat costs a point like any beat (it isn't free, unlike a next
+story's), so at 0 it's a `429 RATE_LIMITED` and the session stays at the break.
+Clients that don't know episodes just ask for the next beat, and play on with
+no break.
+
+**`surfaces`** is what the beat is _shown on_: texts on the lock screen, an
+email on the laptop, a boarding pass by the passport. Always present; `[]` for a
+plain beat, one in person. Each entry is discriminated by `type` and carries
+only that type's fields; none of them repeats the headline or the narrative,
+and the narrative never repeats the words on a surface.
 
 **Skip any `type` you do not recognise** and render the rest of the turn. New
 types are added without a version bump.
 
-| `type`                   | Fields                                                                                                                                                                                |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `imessage_notifications` | `clockTime` (`"1:47"` or null — show the real clock), `dateLabel` (`"Saturday, June 14"` or null), `notifications`: 1–3 `{ sender: PersonView, text }`, **newest first**, never empty |
-| `dm_messages`            | DMs from **one** person: `clockTime`, `dateLabel` (as on texts), `sender: PersonView`, `messages`: 1–3 `{ text }`, **newest first**, never empty. Phone apps only                     |
+| `type`                   | Fields                                                                                                                                                                                                                                                                  |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `imessage_notifications` | `clockTime` (`"1:47"` or null — show the real clock), `dateLabel` (`"Saturday, June 14"` or null), `notifications`: 1–3 `{ sender: PersonView, text }`, **newest first**, never empty                                                                                   |
+| `email`                  | `from` (who it's from, as an inbox shows it: `"study abroad office"`, or the name of someone met), `timeLabel` (`"1:31 am"` or null), `subject`, `body`                                                                                                                 |
+| `boarding_pass`          | `fromCode`, `fromCity`, `toCode`, `toCity` (`"JFK"`, `"new york"` → `"LIS"`, `"lisbon"`), `dateLabel` (`"FRI 10/03"`), `boardsLabel` (`"9:40 PM"`), `gate`, `seat`, `flight` (`"BR 214"`), `whenLabel` (how far off it is in the story: `"six days from now"`, or null) |
+| `dm_messages`            | DMs (gleam) from **one** person: `clockTime`, `dateLabel` (as on texts), `sender: PersonView`, `messages`: 1–3 `{ text }`, **newest first**, never empty. Only to an app that can show DMs (below)                                                                      |
 
 Senders are always people the reader has already met in this playthrough, and
 never the reader. A sender whose person has since been deleted is dropped, and a
@@ -1112,22 +1210,22 @@ older app meets one only when the same reader played the beat on a newer one.
 `messages` are objects so a message can later carry more than its text (a
 photo, a reaction) without a version bump.
 
-#### Proposed surfaces (not served yet)
+An email is from someone the reader has met (`from` is their name, as it is
+now, so a rename flows through) or from a place, never from a person they
+haven't met: the sender is checked, and the writer is told to name no one
+else in a place's name, the subject or the body; an email whose sender has since been deleted is dropped. A
+boarding pass names no one. Labels arrive formatted, as `clockTime` does on
+texts. An email's `from` is a string, not a `PersonView`, because a place has
+no person.
 
-The iPhone's desk has close-ups for an email on the laptop and a boarding pass
-by the passport, built against these shapes from debug data. **Neither is
-generated or served yet.** When the backend adds them, it should match these
-fields, or update the iPhone in the same change: a payload in another shape is
-skipped like an unknown type, so the beat falls back to the notebook rather
-than failing.
-
-| `type`          | Fields                                                                                                                                                                                                                                                                  |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `email`         | `from` (who it's from, as an inbox shows it: `"study abroad office"`), `timeLabel` (`"1:31 am"` or null), `subject`, `body`                                                                                                                                             |
-| `boarding_pass` | `fromCode`, `fromCity`, `toCode`, `toCity` (`"JFK"`, `"new york"` → `"LIS"`, `"lisbon"`), `dateLabel` (`"FRI 10/03"`), `boardsLabel` (`"9:40 PM"`), `gate`, `seat`, `flight` (`"BR 214"`), `whenLabel` (how far off it is in the story: `"six days from now"`, or null) |
-
-Labels arrive formatted, as `clockTime` does on texts. An email's `from` is a
-name in the story, not a person the reader has met, so it is not a `PersonView`.
+**Only for an app that can show them.** `email` and `boarding_pass` are written
+only for a beat asked for by an iPhone (`X-Bramble-Client: ios/… (1)` or later,
+`MIN_IOS_BUILD_FOR_MORE_SURFACES`: every iPhone build has the desk's email and
+boarding-pass close-ups), for a player `MORE_SURFACES` covers (`admins` by
+default), and never in the first story (onboarding plays it on the phone
+alone). A story told in episodes gets them too, on any beat including one that ends an episode. The Mac, a request without the header, and the server's own beats (a
+reply that comes later, the next story's first beat) never get either. Their
+shapes are the ones the iPhone was built against, unchanged.
 
 The phone's next apps (phases 2 and 3, "The phone") are proposed the same way.
 Unlike the email and the boarding pass, their senders are people the reader has
@@ -1147,7 +1245,9 @@ reader waits for the beat alone. That work starts after the beat, or alongside
 its model call for readers `SETTLE_ALONGSIDE` covers; either way it is written
 after the beat, and the response never waits for it.
 
-No body. Returns `{ "turn": TurnView }` — the same shape nested in `SessionView`
+Body optional: `{ "how": "countdown" | "tap" }`, only on the first beat of a
+new episode, for analytics (see "Stories in episodes"); ignored on any other
+beat. Returns `{ "turn": TurnView }` — the same shape nested in `SessionView`
 above. Narrative and choices arrive **together**, so you hold the decision screen
 before the reader has finished reading the beat above it.
 
@@ -1201,13 +1301,13 @@ header nothing changes (older builds and the Mac app keep the JSON above).
 
 Server-sent events, each `event: <name>` and one `data: <json>` line:
 
-| Event        | Data                                                       | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| ------------ | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `draft`      | `BeatDraftView`: `{ kind, headline, surfaces, narrative }` | The beat so far, **finished pieces only**, growing with each event: the headline, then each text (a whole one, never half), then the narrative. `surfaces` has the same shape as on `TurnView`. Show it as it grows; play a message's arrival when a new one appears. `kind` is `imessage_notifications`, `dm_messages` (phone apps only) or `none` once the model has written it (null before): show a plain beat from its headline, a texts or DMs beat from its first message. No choices yet.                   |
-| `restart`    | `{}`                                                       | The beat sent so far is being written again (it broke a rule only the finished beat shows, or the provider failed mid-way). Clear the draft; new `draft`s follow.                                                                                                                                                                                                                                                                                                                                                   |
-| `done`       | `{ turn: TurnView, energy }`                               | The finished beat, exactly the JSON response above. It replaces the draft and brings the choices.                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `error`      | `{ status, error: { code, message, … } }`                  | What the JSON response's error would have been, with its HTTP status.                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `remembered` | `{ remembered: [RememberedView] }`                         | **After `done`, optional.** "{name} will remember that" for the choice this beat led on from, sent as soon as that choice's consequences settle, at most about 15 s after `done`; then the stream closes. Never on a beat whose `done` already carries a note, never on an ending, never for a reader standing isn't shown to. The beat is complete at `done`: show it then and don't wait for this. Drop it if the reader has already answered the beat. A choice told here is never told again with a later beat. |
+| Event        | Data                                                       | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ------------ | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `draft`      | `BeatDraftView`: `{ kind, headline, surfaces, narrative }` | The beat so far, **finished pieces only**, growing with each event: the headline, then each text (a whole one, never half), then the narrative. `surfaces` has the same shape as on `TurnView`. Show it as it grows; play a text's arrival when a new one appears. `kind` is `imessage_notifications`, `dm_messages`, `email`, `boarding_pass` (each only for an app that can show it) or `none` once the model has written it (null before): show a plain beat (`none`) from its headline, a texts or DMs beat from its first message. An email or a boarding pass is in `surfaces` only whole, once every field of it is written, never half. No choices yet. |
+| `restart`    | `{}`                                                       | The beat sent so far is being written again (it broke a rule only the finished beat shows, or the provider failed mid-way). Clear the draft; new `draft`s follow.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `done`       | `{ turn: TurnView, energy }`                               | The finished beat, exactly the JSON response above. It replaces the draft and brings the choices.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `error`      | `{ status, error: { code, message, … } }`                  | What the JSON response's error would have been, with its HTTP status.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `remembered` | `{ remembered: [RememberedView] }`                         | **After `done`, optional.** "{name} will remember that" for the choice this beat led on from, sent as soon as that choice's consequences settle, at most about 15 s after `done`; then the stream closes. Never on a beat whose `done` already carries a note, never on an ending, never for a reader standing isn't shown to. The beat is complete at `done`: show it then and don't wait for this. Drop it if the reader has already answered the beat. A choice told here is never told again with a later beat.                                                                                                                                             |
 
 A refusal decided before anything is written (`429 RATE_LIMITED`,
 `403 SIGNUP_REQUIRED`, `404`, …) is an ordinary JSON error response with its
@@ -1264,7 +1364,8 @@ story is going):
   ],
   "fromPool": false,
   "fromChatGPT": false,
-  "withPartner": null
+  "withPartner": null,
+  "teaser": "something you said is about to come back."
 }
 ```
 
@@ -1281,6 +1382,22 @@ story is going):
   two" below): the other player's first name, as they gave it. Null for every
   other story. A story for two is offered before anything else, like one from
   ChatGPT.
+- **`teaser`** — the storyteller's one line of what's coming ("ivo hasn't
+  forgotten the wedding."): lowercase, one short line (at most 90 characters,
+  usually far less), naming only people the reader has already met. **Its
+  presence picks the hand-off.** Non-null for readers the storyteller covers: the
+  next story begins like the next episode, with an 8 s card showing "next" and
+  this line, in place of the next-story card, the title page and the 12 s
+  transition. Null for everyone else: show those as before. Never null for a
+  covered reader when `next` is there.
+
+For readers the storyteller covers, the server picks the next story for where
+their life is: someone in the people they keep meeting who is hurt or drifting
+gets a story where they matter (and is cast in it), a heavy story is followed by
+a lighter one and a light one by a twist, and nobody goes through two crises in
+a row. Their own stories from ChatGPT and for two still come first, and the
+wait for one being written is unchanged. The reader gets no choice; nothing else
+in this section changes.
 
 Pool stories are already written, so `next` is ready as soon as the story ends
 whenever the pool has one for the reader, unless it is being recast with the
@@ -1432,9 +1549,9 @@ Poll every ~5s while `queued` or `running`. One indexed row read, no Redis.
   retryable; stop and show the error otherwise.
 
 **No response ever carries message content.** Surface text is not an
-exception: a notification is generated fiction written for the story, in a met
-character's voice — the same kind of thing the narrative says about them — and
-never a message from the imported conversation. The `imports` row holds none
+exception: a notification or an email is generated fiction written for the
+story, in a met character's voice or a place's — the same kind of thing the
+narrative says about them — and never a message from the imported conversation. The `imports` row holds none
 either — the transcript lives encrypted in Redis for at most 30 minutes and in
 the memory of the worker reading it, and nowhere else.
 
@@ -1626,7 +1743,9 @@ in them do. Browsing the apps is free (no battery) and read-only.
   (`X-Bramble-Client: ios/… (60)`, `MIN_IOS_BUILD_FOR_PHONE_APPS`). Only a
   `POST .../turn` from such a build, for a covered reader with an account (never
   a guest), may be written as DMs: the writer is offered `dm_messages` beside
-  texts then and only then. A reply that comes later (written by the server,
+  texts (and beside an email and a boarding pass when those are on offer, in
+  any story, episodes too) then and only then. Never in the first story, which
+  onboarding plays as texts, and a beat of DMs never pauses. A reply that comes later (written by the server,
   with no request in hand) is texts, even from someone who DMed. A DM already
   written is sent to any older app as texts (see "TurnView and story
   surfaces").
@@ -1762,17 +1881,18 @@ choice's `act` is null, and DMs need only `reply`. The shape each phase adds:
 
 Not oversights. Each is a field a client might expect and must not get.
 
-| Field                                                        | Why                                                                                                                                                                                                                            |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `stakes`                                                     | What is at risk in a beat — the lever the model writes with, and most of every beat the reader has not reached                                                                                                                 |
-| `generationRationale`                                        | The model explaining its own trick                                                                                                                                                                                             |
-| `arcSummary`                                                 | Describes the whole arc, including beats above the playhead. (The ended session's `ending.summary` _is_ returned: it is written after the final beat from that playthrough alone, so it describes only what the reader lived.) |
-| `narrativeOrder`, `playheadOrder`                            | Internal ordering keys. Start sessions from `eventId`                                                                                                                                                                          |
-| `voiceProfile` / `sampleTurns`                               | Model-authored imitation of a real person's messages, learned from the conversation. (A surface's notification `text` is returned: it is a line of the story, like the narrative, not a sample of how someone writes.)         |
-| `want` / `avoids`                                            | The authoring levers behind each character                                                                                                                                                                                     |
-| `clerkId`, `userId`, `sourceContactRef`, `appAttestKeyId`    | Identity and contact join keys                                                                                                                                                                                                 |
-| `closeness`, `trust`, `tension`, a person's facts            | Life state's hidden scales and what a person knows about the reader. The screen gets closeness only, as a 10-cell bar (`standing.cells`) and which way it moved (`moved`), and never the facts                                 |
-| `durationMinutes`, `coverImageUrl`, any progress denominator | No honest backing — a story's length is a soft budget the model may overrun, so "3 of 20" is both a lie and a spoiler                                                                                                          |
+| Field                                                        | Why                                                                                                                                                                                                                                      |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `stakes`                                                     | What is at risk in a beat — the lever the model writes with, and most of every beat the reader has not reached                                                                                                                           |
+| `generationRationale`                                        | The model explaining its own trick                                                                                                                                                                                                       |
+| `arcSummary`                                                 | Describes the whole arc, including beats above the playhead. (The ended session's `ending.summary` _is_ returned: it is written after the final beat from that playthrough alone, so it describes only what the reader lived.)           |
+| `narrativeOrder`, `playheadOrder`                            | Internal ordering keys. Start sessions from `eventId`                                                                                                                                                                                    |
+| `voiceProfile` / `sampleTurns`                               | Model-authored imitation of a real person's messages, learned from the conversation. (A surface's text, a notification's or an email's, is returned: it is a line of the story, like the narrative, not a sample of how someone writes.) |
+| `want` / `avoids`                                            | The authoring levers behind each character                                                                                                                                                                                               |
+| `clerkId`, `userId`, `sourceContactRef`, `appAttestKeyId`    | Identity and contact join keys                                                                                                                                                                                                           |
+| `closeness`, `trust`, `tension`, a person's facts            | Life state's hidden scales and what a person knows about the reader. The screen gets closeness only, as a 10-cell bar (`standing.cells`) and which way it moved (`moved`), and never the facts                                           |
+| `mood`, `social` as numbers                                  | "Your life"'s hidden 0–100 scales. `GET /api/v1/me/life` gives each as 10 cells, a word from a fixed scale and which way it moved                                                                                                        |
+| `durationMinutes`, `coverImageUrl`, any progress denominator | No honest backing — a story's length is a soft budget the model may overrun, so "3 of 20" is both a lie and a spoiler                                                                                                                    |
 
 A unit test stringifies every view and asserts none of these appear, so adding a
 field by spreading a database row fails the build rather than shipping.

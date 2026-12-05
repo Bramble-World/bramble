@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  PHONE_APP_SURFACE_KINDS,
+  ALL_SURFACE_KINDS,
+  SURFACE_GROUPS,
   resolveSurfaces,
   SURFACE_KINDS,
   surfaceHistoryLine,
@@ -35,9 +36,10 @@ const dms = (
 });
 
 describe('the kinds the writer may choose', () => {
-  it('leaves the usual list exactly as it was, and adds DMs only with phone apps', () => {
+  it('leaves the usual list exactly as it was, and adds DMs only as the phone apps group', () => {
     expect(SURFACE_KINDS).toEqual(['none', 'imessage_notifications']);
-    expect(PHONE_APP_SURFACE_KINDS).toEqual(['none', 'imessage_notifications', 'dm_messages']);
+    expect(SURFACE_GROUPS.find((g) => g.name === 'phone_apps')?.kinds).toEqual(['dm_messages']);
+    expect(ALL_SURFACE_KINDS).toContain('dm_messages');
   });
 });
 

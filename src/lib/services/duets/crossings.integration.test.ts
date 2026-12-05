@@ -23,6 +23,7 @@ const {
   storyTemplates,
   users,
   storyTurns,
+  storylineSessions,
   turnSurfaces,
 } = await import('@/db/schema/tables');
 const { createFakeGenerator } = await import('@/lib/ai');
@@ -30,6 +31,9 @@ const { registerFixtures } = await import('@/lib/ai/fixtures');
 const { duetConsequencePrompt } = await import('@/lib/ai/prompts/consequence.prompt');
 const { SEED_STORIES } = await import('@/lib/pool/seeds');
 const { shortId } = await import('@/lib/ai/prompts/short-ids');
+const { turnMoreSurfacesPrompt } = await import('@/lib/ai/prompts/turn.prompt');
+const { assembleStorylineContext } = await import('../generation/context.reader');
+const { contextAsOf } = await import('../generation/playhead');
 const { advanceSession, commitChoice, generateConsequences } =
   await import('../generation/turns.service');
 const sessions = await import('../sessions/sessions.service');
@@ -244,6 +248,71 @@ describe('a crossing', () => {
     const first = await advanceSession(sam, samSession, { generator: fake });
     const [delivered] = (await crossingsTo(sam)).filter((r) => r.status === 'delivered');
     expect(delivered.deliveredTurnId).toBe(first.id);
+  });
+
+  // A partner can text before this side has met them, as the crossing's own
+  // texts; an email only ever comes from someone met on the page.
+  it('never lets a partner this side has not met send an email', async () => {
+    env.MORE_SURFACES = 'on';
+    try {
+      const { maya, sam, mayaSession, samSession } = await pair();
+      const samFirst = await advanceSession(sam, samSession!, { generator: fake });
+      await commitChoice(sam, samFirst.id, samFirst.choices[0].id);
+      await choose(maya, mayaSession!, crosses);
+
+      let partnerId = '';
+      fake.register(turnMoreSurfacesPrompt, ({ vars }) => {
+        partnerId = vars.crossing!.partnerCharacterId;
+        return {
+          isEnding: false,
+          headline: 'An email arrives.',
+          surfaceKind: 'email' as const,
+          clockTime: null,
+          dateLabel: null,
+          notifications: [],
+          emailFromCharacterId: shortId(partnerId),
+          emailFrom: null,
+          emailTimeLabel: null,
+          emailSubject: 'the plan',
+          emailBody: 'so here it is.',
+          tripFromCode: null,
+          tripFromCity: null,
+          tripToCode: null,
+          tripToCity: null,
+          tripDateLabel: null,
+          tripBoardsLabel: null,
+          tripGate: null,
+          tripSeat: null,
+          tripFlight: null,
+          tripWhenLabel: null,
+          narrative: 'You read it twice.',
+          replyLater: 'none' as const,
+          choices: [
+            { label: 'Answer', description: null, reply: null },
+            { label: 'Wait', description: null, reply: null },
+          ],
+        };
+      });
+      // Back before anyone is met on Sam's page, so Maya's character isn't.
+      await db
+        .update(storylineSessions)
+        .set({ playheadOrder: 0 })
+        .where(eq(storylineSessions.id, samSession!));
+      const session = await sessions.getSession(sam, samSession!);
+      const story = await assembleStorylineContext(sam, session.storylineId);
+      const met = (id: string) =>
+        contextAsOf(story, session.playheadOrder).characters.some((c) => c.id === id);
+
+      const next = await advanceSession(sam, samSession!, { generator: fake, moreSurfaces: true });
+      expect(partnerId).not.toBe('');
+      expect(met(partnerId)).toBe(false);
+      expect(next.surfaces).toStrictEqual([]);
+      // An email is not the crossing's texts: it waits for the next beat.
+      expect((await crossingsTo(sam)).some((r) => r.status === 'queued')).toBe(true);
+    } finally {
+      env.MORE_SURFACES = 'admins';
+      registerFixtures(fake);
+    }
   });
 
   it('goes with the player it came from, and stays as story text on the other side', async () => {

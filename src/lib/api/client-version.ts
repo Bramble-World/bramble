@@ -89,6 +89,23 @@ export function clientShowsPauses(request: Request): boolean {
 }
 
 /**
+ * The first iPhone build that shows an `email` on the laptop and a
+ * `boarding_pass` by the passport. Both were built against the proposed
+ * shapes in the desk's close-ups (iOS #17, merged 2026-10-30), before the
+ * first TestFlight build (1, 2026-10-31), so every iPhone build has them:
+ * this is 1, and the gate is in effect "an iPhone, not the Mac or a request
+ * that doesn't say". Below it, or anywhere else, a reader is never written
+ * either kind, whatever `MORE_SURFACES` says.
+ */
+export const MIN_IOS_BUILD_FOR_MORE_SURFACES = 1;
+
+/** Whether the requesting app can show an email and a boarding pass (`MIN_IOS_BUILD_FOR_MORE_SURFACES`). */
+export function clientShowsMoreSurfaces(request: Request): boolean {
+  const client = parseClientHeader(request.headers.get(CLIENT_HEADER));
+  return client?.platform === 'ios' && client.build >= MIN_IOS_BUILD_FOR_MORE_SURFACES;
+}
+
+/**
  * The first iPhone build that can show phone apps (DMs first, then the bank
  * and the calendar): an app built before them would get a surface type it
  * doesn't know. Below it a reader is never written a DM, whatever `PHONE_APPS`

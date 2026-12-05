@@ -46,11 +46,31 @@ const { advanceSession, commitChoice } = await import('@/lib/services/generation
 const { TURN_ENERGY_PER_DAY } = await import('@/lib/services/sessions/energy.service');
 const { createFakeGenerator } = await import('@/lib/ai');
 const { registerFixtures } = await import('@/lib/ai/fixtures');
+const { env } = await import('@/env');
+const { turnPrompt, turnMoreSurfacesPrompt } = await import('@/lib/ai/prompts/turn.prompt');
+const { shortId } = await import('@/lib/ai/prompts/short-ids');
 
 const CLERK = 'user_analytics_owner';
 let userId: string;
 let storylineId: string;
 let fake: Awaited<ReturnType<typeof createFakeGenerator>>;
+let mayaCharacterId: string;
+/** A whole beat from the usual writer, plain unless told otherwise. */
+const beat = (over: Record<string, unknown> = {}) => ({
+  isEnding: false,
+  headline: 'Everything has gone quiet.',
+  surfaceKind: 'none' as const,
+  clockTime: null,
+  dateLabel: null,
+  notifications: [] as Array<{ senderCharacterId: string; text: string }>,
+  narrative: 'You read it twice.',
+  replyLater: 'none' as const,
+  choices: [
+    { label: 'Answer it', description: null, reply: null },
+    { label: 'Leave it', description: null, reply: null },
+  ],
+  ...over,
+});
 
 const only = (name: string) => captured.filter((c) => c.event.name === name);
 
@@ -103,6 +123,7 @@ beforeEach(async () => {
   const maya = await persons.createPerson(userId, { name: 'Maya' });
   const a = await storylines.castCharacter(userId, storylineId, self.id, { role: 'protagonist' });
   const b = await storylines.castCharacter(userId, storylineId, maya.id);
+  mayaCharacterId = b.id;
   await storylines.relateCharacters(userId, storylineId, a.id, b.id, { closeness: 'was close' });
   await timeline.appendEvent(userId, storylineId, {
     origin: 'extracted',
@@ -212,6 +233,88 @@ describe('beat_played', () => {
     const streamed = await sessions.startSession(userId, storylineId);
     await advanceSession(userId, streamed.id, { generator: fake, onDraft: () => {} });
     expect(only('beat_played')[0].event.properties.first_part_ms).toEqual(expect.any(Number));
+  });
+
+  /** How much stories use surfaces: what the beat arrived on, never what it said. */
+  it('says what the beat arrived on: none for a plain beat, the type for texts', async () => {
+    fake.register(turnPrompt, () =>
+      beat({
+        headline: 'Maya just texted you.',
+        surfaceKind: 'imessage_notifications',
+        clockTime: '1:47',
+        notifications: [{ senderCharacterId: shortId(mayaCharacterId), text: 'are you up' }],
+      })
+    );
+    const texts = await sessions.startSession(userId, storylineId);
+    await advanceSession(userId, texts.id, { generator: fake });
+    expect(only('beat_played')[0].event.properties).toMatchObject({
+      surface: 'imessage_notifications',
+      more_surfaces: false,
+    });
+
+    captured.length = 0;
+    fake.register(turnPrompt, () => beat());
+    const plain = await sessions.startSession(userId, storylineId);
+    await advanceSession(userId, plain.id, { generator: fake });
+    expect(only('beat_played')[0].event.properties).toMatchObject({
+      surface: 'none',
+      more_surfaces: false,
+    });
+  });
+
+  it('says when an email was the beat, with the switch on, and never a word of it', async () => {
+    env.MORE_SURFACES = 'on';
+    try {
+      fake.register(turnMoreSurfacesPrompt, () => ({
+        ...beat({ headline: 'The housing office wrote.' }),
+        surfaceKind: 'email' as const,
+        emailFromCharacterId: null,
+        emailFrom: 'housing office',
+        emailTimeLabel: '9:12 am',
+        emailSubject: 'SECRET-SUBJECT',
+        emailBody: 'SECRET-BODY',
+        tripFromCode: null,
+        tripFromCity: null,
+        tripToCode: null,
+        tripToCity: null,
+        tripDateLabel: null,
+        tripBoardsLabel: null,
+        tripGate: null,
+        tripSeat: null,
+        tripFlight: null,
+        tripWhenLabel: null,
+      }));
+      const session = await sessions.startSession(userId, storylineId);
+      await advanceSession(userId, session.id, { generator: fake, moreSurfaces: true });
+
+      const properties = only('beat_played')[0].event.properties;
+      expect(properties).toMatchObject({
+        surface: 'email',
+        surfaces: ['email'],
+        more_surfaces: true,
+      });
+      const sent = JSON.stringify(properties);
+      for (const words of ['SECRET-SUBJECT', 'SECRET-BODY', 'housing office']) {
+        expect(sent).not.toContain(words);
+      }
+    } finally {
+      env.MORE_SURFACES = 'admins';
+    }
+  });
+
+  // Recorded for everyone, whatever the switch says.
+  it('says what the beat arrived on with the switch off too', async () => {
+    env.MORE_SURFACES = 'off';
+    try {
+      const session = await sessions.startSession(userId, storylineId);
+      await advanceSession(userId, session.id, { generator: fake, moreSurfaces: true });
+      expect(only('beat_played')[0].event.properties).toMatchObject({
+        surface: expect.stringMatching(/^(none|imessage_notifications)$/),
+        more_surfaces: false,
+      });
+    } finally {
+      env.MORE_SURFACES = 'admins';
+    }
   });
 
   it('says which kind of pool story it is, never which one', async () => {

@@ -1,0 +1,2 @@
+ALTER TABLE "storyline_sessions" ADD COLUMN "standings_backfilled_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "storyline_sessions" ADD COLUMN "standings_backfill_attempted_at" timestamp with time zone;

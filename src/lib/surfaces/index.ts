@@ -10,6 +10,25 @@ import {
   type ImessageModelFields,
 } from './imessage.surface';
 import {
+  EMAIL_TYPE,
+  EMAIL_VERSION,
+  emailFromModel,
+  emailHistoryLine,
+  emailPayloadSchema,
+  emailPersonIds,
+  resolveEmail,
+  type EmailModelFields,
+} from './email.surface';
+import {
+  BOARDING_PASS_TYPE,
+  BOARDING_PASS_VERSION,
+  boardingPassFromModel,
+  boardingPassHistoryLine,
+  boardingPassPayloadSchema,
+  resolveBoardingPass,
+  type BoardingPassModelFields,
+} from './boarding-pass.surface';
+import {
   DM_TYPE,
   DM_VERSION,
   dmFromModel,
@@ -65,6 +84,18 @@ const REGISTRY: Record<string, ReturnType<typeof define>> = {
     personIds: imessagePersonIds,
     resolve: resolveImessage,
   }),
+  [EMAIL_TYPE]: define({
+    version: EMAIL_VERSION,
+    schema: emailPayloadSchema,
+    personIds: emailPersonIds,
+    resolve: resolveEmail,
+  }),
+  [BOARDING_PASS_TYPE]: define({
+    version: BOARDING_PASS_VERSION,
+    schema: boardingPassPayloadSchema,
+    personIds: () => [],
+    resolve: resolveBoardingPass,
+  }),
   [DM_TYPE]: define({
     version: DM_VERSION,
     schema: dmPayloadSchema,
@@ -73,19 +104,50 @@ const REGISTRY: Record<string, ReturnType<typeof define>> = {
   }),
 };
 
-/** What the turn prompt lets the model choose from. `none` means text only. */
+/**
+ * What the turn prompt lets the model choose from by default: every reader,
+ * every app. `none` means text only. Which further kinds a reader may be
+ * written is `receivableSurfaceKinds` (receivable.ts).
+ */
 export const SURFACE_KINDS = ['none', IMESSAGE_TYPE] as const;
 
 /**
- * With phone apps (`PHONE_APPS`, and an app that can show them:
- * `clientShowsPhoneApps`): DMs too. A separate list, so the usual turn schema
- * is exactly what it was for everyone else.
+ * The gated surface kinds, in groups that come and go together: each is
+ * offered only through `receivableSurfaceKinds` (its own switch and client
+ * gate), and adds `.<name>` to the beat writer's name (`turnPromptFor`).
+ *
+ * **The extension point** for a new gated kind (`dm_messages` next): a group
+ * here (`{ name: 'phone_apps', kinds: [DM_TYPE] }`), its gate in
+ * receivable.ts, its prompt part in turn.prompt.ts (`GROUP_PROMPTS`: how it is
+ * described and its rules), its fixture in fixtures.ts, plus what any new kind
+ * needs: its `*.surface.ts`, a case in `surfacesFromModel`, and its fields in
+ * the schema and beat-draft.ts if it has its own.
  */
-export const PHONE_APP_SURFACE_KINDS = [...SURFACE_KINDS, DM_TYPE] as const;
-export type SurfaceKind = (typeof PHONE_APP_SURFACE_KINDS)[number];
+export const SURFACE_GROUPS = [
+  { name: 'more_surfaces', kinds: [EMAIL_TYPE, BOARDING_PASS_TYPE] },
+  // Phone apps: DMs (gleam). Gated by `PHONE_APPS` and the app's build.
+  { name: 'phone_apps', kinds: [DM_TYPE] },
+] as const;
+export type SurfaceGroupName = (typeof SURFACE_GROUPS)[number]['name'];
 
-/** The flattened surface fields of the turn output. */
-export type SurfaceModelFields = ImessageModelFields & { surfaceKind: SurfaceKind };
+/**
+ * Every kind the writer can ever be offered, whatever the switches and the
+ * app: `SURFACE_KINDS`, then every group's.
+ */
+export const ALL_SURFACE_KINDS = [
+  ...SURFACE_KINDS,
+  ...SURFACE_GROUPS.flatMap((group) => group.kinds),
+] as const;
+export type SurfaceKind = (typeof ALL_SURFACE_KINDS)[number];
+
+export { EMAIL_TYPE, BOARDING_PASS_TYPE, DM_TYPE };
+
+/**
+ * The flattened surface fields of the turn output. A kind's own fields are
+ * optional: the writer has them only when that kind was offered.
+ */
+export type SurfaceModelFields = ImessageModelFields &
+  Partial<EmailModelFields & BoardingPassModelFields> & { surfaceKind: SurfaceKind };
 
 /**
  * What the model asked to show, validated, ready to store.
@@ -103,6 +165,34 @@ export function surfacesFromModel(
       return [];
     case IMESSAGE_TYPE: {
       const surface = imessageFromModel(fields, cast);
+      return surface ? [surface] : [];
+    }
+    case EMAIL_TYPE: {
+      const surface = emailFromModel(
+        {
+          emailFromCharacterId: fields.emailFromCharacterId ?? null,
+          emailFrom: fields.emailFrom ?? null,
+          emailTimeLabel: fields.emailTimeLabel ?? null,
+          emailSubject: fields.emailSubject ?? null,
+          emailBody: fields.emailBody ?? null,
+        },
+        cast
+      );
+      return surface ? [surface] : [];
+    }
+    case BOARDING_PASS_TYPE: {
+      const surface = boardingPassFromModel({
+        tripFromCode: fields.tripFromCode ?? null,
+        tripFromCity: fields.tripFromCity ?? null,
+        tripToCode: fields.tripToCode ?? null,
+        tripToCity: fields.tripToCity ?? null,
+        tripDateLabel: fields.tripDateLabel ?? null,
+        tripBoardsLabel: fields.tripBoardsLabel ?? null,
+        tripGate: fields.tripGate ?? null,
+        tripSeat: fields.tripSeat ?? null,
+        tripFlight: fields.tripFlight ?? null,
+        tripWhenLabel: fields.tripWhenLabel ?? null,
+      });
       return surface ? [surface] : [];
     }
     case DM_TYPE: {
@@ -143,6 +233,10 @@ export function surfaceHistoryLine(surface: ResolvedSurface): string {
   switch (surface.type) {
     case IMESSAGE_TYPE:
       return imessageHistoryLine(surface);
+    case EMAIL_TYPE:
+      return emailHistoryLine(surface);
+    case BOARDING_PASS_TYPE:
+      return boardingPassHistoryLine(surface);
     case DM_TYPE:
       return dmHistoryLine(surface);
   }
