@@ -31,6 +31,7 @@ import * as userReader from '../users/users.reader';
 import { ClerkIdentity } from '../users/users.identity';
 import { Executor } from '../executor';
 import { lockPlayerLife } from '../life/your-life.service';
+import { mergePeopleQuietly } from '../life/merge-people.service';
 import { makeRoomForGuestAnswers } from '../onboarding/reborn-answers.service';
 
 /**
@@ -131,6 +132,10 @@ export async function claimGuest(input: {
   }
 
   await mergeInto(guestId, account.id);
+  // The guest's story may have named someone the account already has (the
+  // same name and relationship): one person, not two. After the claim has
+  // committed, and never failing it.
+  await mergePeopleQuietly(account.id);
   await trackAlias(account.id, guestId);
   await reportSignup(account.id, { merged: true, method: input.method });
   return { merged: true, userId: account.id };
