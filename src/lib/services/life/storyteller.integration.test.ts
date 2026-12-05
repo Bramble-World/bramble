@@ -5,13 +5,17 @@ import { and, eq, inArray, isNull, like, ne, notInArray, or } from 'drizzle-orm'
 const flags = vi.hoisted(() => ({
   STORYTELLER: 'admins' as 'admins' | 'on' | 'off',
   LIFE_STATE: 'admins' as 'admins' | 'on' | 'off',
+  // "Your life" (unit 7): off here unless a test turns it on.
+  LIFE_SCREEN: 'off' as 'admins' | 'on' | 'off',
 }));
 vi.mock('@/env', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/env')>();
   return {
     env: new Proxy(actual.env, {
       get: (target, key) =>
-        key === 'STORYTELLER' || key === 'LIFE_STATE' ? flags[key] : Reflect.get(target, key),
+        key === 'STORYTELLER' || key === 'LIFE_STATE' || key === 'LIFE_SCREEN'
+          ? flags[key]
+          : Reflect.get(target, key),
     }),
   };
 });
@@ -21,6 +25,7 @@ import {
   characters,
   personRelationships,
   persons,
+  playerLife,
   personStandingChanges,
   personStandings,
   storylines,
@@ -236,6 +241,7 @@ beforeEach(async () => {
   await clearRecasts();
   flags.STORYTELLER = 'admins';
   flags.LIFE_STATE = 'admins';
+  flags.LIFE_SCREEN = 'off';
   fake = createFakeGenerator();
   registerFixtures(fake);
   const rows = await db
@@ -280,6 +286,52 @@ describe('the switch', () => {
     expect(vars!.focus).toBeNull();
     const next = await nextStoryFor(me.userId, me.sessionId);
     expect(next).toMatchObject({ templateId: seeds['soft-launch'], teaser: null });
+  });
+});
+
+describe("the player's life (unit 7)", () => {
+  /** Out of it socially (below `RECONNECT_BELOW`), mood in the middle. */
+  async function lonely(userId: string) {
+    await db.insert(playerLife).values({ userId, mood: 50, social: 20, source: 'consequence' });
+  }
+
+  it('at low social standing, someone of theirs reaches out, and recasting casts them', async () => {
+    flags.LIFE_SCREEN = 'admins';
+    const me = await player('reconnect');
+    await lonely(me.userId);
+    // Nobody is hurt. Ivo (an ex) starts further off than Nessa (a best
+    // friend), and soft-launch has an ex in it.
+    await deckOf(me.userId, ['two-tickets', 'soft-launch']);
+    const logged = vi.spyOn(console, 'log');
+
+    expect(await nextStoryFor(me.userId, me.sessionId)).toBeNull(); // recast being written
+    expect(await pickOf(me.sessionId)).toEqual({
+      next: seeds['soft-launch'],
+      reason: 'reconnect',
+      focus: me.ivo,
+      avoid: null,
+    });
+    const line = logged.mock.calls
+      .map((c) => String(c[0]))
+      .find((l) => l.includes('storyteller_picked'))!;
+    expect(JSON.parse(line)).toMatchObject({ reason: `reconnect:${me.ivo}` });
+    expect(line).not.toMatch(/Ivo|Nessa/i);
+    logged.mockRestore();
+
+    const { outcome, vars } = await recastOnce();
+    expect(outcome).toBe('ready');
+    expect(vars!.focus).toBe(me.ivo);
+  });
+
+  it('reads nothing of their life where "your life" does not cover them', async () => {
+    const me = await player('reconnect-off');
+    await lonely(me.userId);
+    await deckOf(me.userId, ['two-tickets', 'soft-launch']);
+
+    await nextStoryFor(me.userId, me.sessionId);
+    const pick = await pickOf(me.sessionId);
+    expect(pick.reason).not.toBe('reconnect');
+    expect(pick.focus).toBeNull();
   });
 });
 

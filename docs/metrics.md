@@ -185,7 +185,10 @@ share with `how = countdown` is the autoplay rate. The app sends
 For players the storyteller covers (`STORYTELLER`), it also carries `storyteller`,
 why the story was picked: `chatgpt` or `duet` (their own, first as always),
 `repair` (a story for someone in their main cast who is hurt or drifting; never
-who), `relief` (lighter after a heavy story), `twist` (after a light one), `fit`
+who), `reconnect` (someone in their main cast reaches out while the player's
+social standing is low, for players "your life" covers too; never who),
+`relief` (lighter after a heavy story, or while the player's mood is low),
+`twist` (after a light one), `fit`
 (the best fit for their cast) or `deck` (the usual order). Absent for everyone
 else, so `storyteller is set` splits the two groups when comparing how often
 players go on.

@@ -13,9 +13,15 @@
  *    a story with a role for them (the repair arc), and recasting puts them in
  *    it. Never without recasting, never the same person twice in a row, and
  *    nobody new is invented when nothing fits.
- * 3. Tension then relief: after a heavy story something lighter, after a light
- *    one a twist. Never two crises on the same person in a row: after a heavy
- *    story, anyone who was in it is kept out of a story that may be heavy.
+ * 3. Reconnect (unit 7, where "your life" covers the player too): when their
+ *    social standing is low, a story with a role for someone in their main
+ *    cast they haven't just seen, so that person reaches out. Recasting puts
+ *    them in it. Never without recasting, never someone a repair arc is for.
+ * 4. Tension then relief: after a heavy story something lighter, after a light
+ *    one a twist; and while the player's mood is low, something light, as
+ *    after a heavy story. Never two crises on the same person in a row: after
+ *    a heavy story, anyone who was in it is kept out of a story that may be
+ *    heavy.
  *
  * Then the usual order: players' stories before seeds, the best fit for the
  * main cast, and the deck's own (random) order.
@@ -36,6 +42,7 @@ export const PICK_REASONS = [
   'chatgpt',
   'duet',
   'repair',
+  'reconnect',
   'relief',
   'twist',
   'fit',
@@ -159,6 +166,17 @@ export type LastStory = {
   repairedPersonId: string | null;
 };
 
+/**
+ * What the storyteller reads of the player's own life (`lifeStatsFor`), or
+ * null when "your life" doesn't cover them: then it picks exactly as before.
+ */
+export type LifeSteer = {
+  /** Social standing is low (`favoursReconnect`): someone of theirs reaches out. */
+  reconnect: boolean;
+  /** Mood is low (`moodIsLow`): something light next. */
+  lowMood: boolean;
+};
+
 export type StorytellerState = {
   /** A story written for this player and waiting: it goes first, whatever else. */
   own: { templateId: string; origin: 'chatgpt' | 'duet' } | null;
@@ -168,6 +186,8 @@ export type StorytellerState = {
   recasts: boolean;
   /** The pool's candidates, in the usual order (players' stories first, then random). */
   deck: DeckStory[];
+  /** The player's mood and social standing, when "your life" covers them. */
+  life?: LifeSteer | null;
 };
 
 export type StoryPick = {
@@ -186,8 +206,13 @@ const AFTER: Record<StoryWeight, (StoryWeight | null)[]> = {
   twist: [],
 };
 
-function toneRank(last: StoryWeight | null, weight: StoryWeight | null): number {
-  const order = last ? AFTER[last] : [];
+/**
+ * How well a story's weight follows the last: lower is better. While the
+ * player's mood is low, something light comes first whatever came before, as
+ * after a heavy story.
+ */
+function toneRank(last: StoryWeight | null, weight: StoryWeight | null, lowMood: boolean): number {
+  const order = lowMood ? AFTER.heavy : last ? AFTER[last] : [];
   return order.length ? order.indexOf(weight) : 0;
 }
 
@@ -236,35 +261,81 @@ function repairArc(state: StorytellerState): { personId: string; stories: Set<st
 }
 
 /**
+ * Who reaches out when the player's social standing is low, and the stories
+ * that can carry it, or null: someone in the main cast with a story that has a
+ * role of their kind, not the person a repair arc is for, those not in the
+ * story that just ended first, then the furthest off. As with a repair, never
+ * a story that may be heavy right after a heavy one they were in.
+ */
+function reconnectArc(
+  state: StorytellerState,
+  repairing: string | null
+): { personId: string; stories: Set<string> } | null {
+  if (!state.recasts || !state.life?.reconnect) return null;
+  const closeness = (m: CastMember) => (m.standing ?? m.baseline).closeness;
+  const seen = (m: CastMember) => (state.last.personIds.includes(m.personId) ? 1 : 0);
+  const candidates = state.mainCast
+    .filter((m) => m.kind && m.personId !== repairing)
+    .sort(
+      (a, b) =>
+        seen(a) - seen(b) ||
+        closeness(a) - closeness(b) ||
+        (a.personId < b.personId ? -1 : a.personId > b.personId ? 1 : 0)
+    );
+  for (const member of candidates) {
+    const crisisJustNow =
+      state.last.weight === 'heavy' && state.last.personIds.includes(member.personId);
+    const stories = state.deck.filter(
+      (story) => story.kinds.includes(member.kind) && !(crisisJustNow && mayBeHeavy(story.weight))
+    );
+    if (stories.length) {
+      return { personId: member.personId, stories: new Set(stories.map((s) => s.templateId)) };
+    }
+  }
+  return null;
+}
+
+/**
  * Every story in the deck, best first, each with why and who it's for. The
  * player's own story isn't here: `pickNext` puts it first.
  */
 export function rankDeck(state: StorytellerState): StoryPick[] {
   const repair = repairArc(state);
+  const reconnect = reconnectArc(state, repair?.personId ?? null);
   const last = state.last.weight;
+  const lowMood = state.life?.lowMood ?? false;
   return state.deck
     .map((story, index) => {
       const repairs = repair?.stories.has(story.templateId) ?? false;
+      const reconnects = !repairs && (reconnect?.stories.has(story.templateId) ?? false);
       const avoid = last === 'heavy' && mayBeHeavy(story.weight) ? state.last.personIds : [];
-      const tone = toneRank(last, story.weight);
+      const tone = toneRank(last, story.weight, lowMood);
       const fits = state.recasts ? fit(story, state.mainCast, avoid) : 0;
       const reason: PickReason = repairs
         ? 'repair'
-        : last === 'heavy' && tone <= 1
-          ? 'relief'
-          : last === 'light' && tone === 0
-            ? 'twist'
-            : fits > 0
-              ? 'fit'
-              : 'deck';
+        : reconnects
+          ? 'reconnect'
+          : (last === 'heavy' && tone <= 1) || (lowMood && story.weight === 'light')
+            ? 'relief'
+            : !lowMood && last === 'light' && tone === 0
+              ? 'twist'
+              : fits > 0
+                ? 'fit'
+                : 'deck';
       return {
         pick: {
           templateId: story.templateId,
           reason,
-          focusPersonId: repairs ? repair!.personId : null,
+          focusPersonId: repairs ? repair!.personId : reconnects ? reconnect!.personId : null,
           avoidPersonIds: [...avoid],
         },
-        keys: [repairs ? 0 : 1, tone, story.origin === 'reborn' ? 0 : 1, -fits, index],
+        keys: [
+          repairs ? 0 : reconnects ? 1 : 2,
+          tone,
+          story.origin === 'reborn' ? 0 : 1,
+          -fits,
+          index,
+        ],
       };
     })
     .sort((a, b) => {
@@ -289,10 +360,10 @@ export function pickNext(state: StorytellerState): StoryPick | null {
   return rankDeck(state)[0] ?? null;
 }
 
-/** What's logged for a pick: the reason, and for a repair the person's id. Never a name. */
+/** What's logged for a pick: the reason, and for a repair or a reconnect the person's id. Never a name. */
 export function reasonCode(pick: Pick<StoryPick, 'reason' | 'focusPersonId'>): string {
-  return pick.reason === 'repair' && pick.focusPersonId
-    ? `repair:${pick.focusPersonId}`
+  return (pick.reason === 'repair' || pick.reason === 'reconnect') && pick.focusPersonId
+    ? `${pick.reason}:${pick.focusPersonId}`
     : pick.reason;
 }
 
