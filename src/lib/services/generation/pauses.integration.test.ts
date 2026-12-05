@@ -251,7 +251,13 @@ describe('the reply sweep', () => {
 
 describe('a reply in the app the conversation was in', () => {
   type Generator = import('@/lib/ai').Generator;
-  type Beat = { surfaceKind: string; notifications: unknown[]; clockTime: string | null };
+  type Beat = {
+    surfaceKind: string;
+    notifications: unknown[];
+    clockTime: string | null;
+    replyLater: string;
+    choices: Array<{ act?: string }>;
+  };
 
   /** Maya's character in the admin's story: the one who goes quiet. */
   async function maya(): Promise<string> {
@@ -277,6 +283,11 @@ describe('a reply in the app the conversation was in', () => {
       beat.surfaceKind = channel === 'dms' ? 'dm_messages' : 'imessage_notifications';
       beat.clockTime = '1:47';
       beat.notifications = [{ senderCharacterId: handle, text: 'brb, tell you later' }];
+      // Always a pause, whatever the fake wrote: its seed comes from the
+      // story's random ids, and on some runs it makes this beat an invite,
+      // which never pauses (replyLater none), so the test never got one.
+      beat.replyLater = 'soon';
+      beat.choices = beat.choices.map((choice) => ({ ...choice, act: 'none' }));
       return result;
     };
     return { ...fake, run } as Generator;
