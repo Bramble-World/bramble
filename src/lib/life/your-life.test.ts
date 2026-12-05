@@ -4,6 +4,7 @@ import {
   band,
   clampStatStep,
   cleanLine,
+  currentEpisode,
   describeLife,
   DRIFT_HALF_LIFE_MS,
   drifted,
@@ -198,5 +199,32 @@ describe('a timeline line', () => {
     expect(cleanLine('you '.repeat(40))!.length).toBeLessThanOrEqual(80);
     expect(cleanLine('   ')).toBeNull();
     expect(cleanLine(null)).toBeNull();
+  });
+});
+
+describe('the episode the reader is in', () => {
+  it('is nothing in a story not told in episodes', () => {
+    expect(currentEpisode({ episodic: false, latestEpisode: null }, 4)).toBeNull();
+    // A stray number on a beat never makes a story episodic.
+    expect(currentEpisode({ episodic: false, latestEpisode: 2 }, 4)).toBeNull();
+  });
+
+  it('is the latest beat’s episode, and how many there are', () => {
+    expect(currentEpisode({ episodic: true, latestEpisode: 3 }, 4)).toEqual({
+      episode: 3,
+      episodes: 4,
+    });
+  });
+
+  it('is the first before any beat is written', () => {
+    expect(currentEpisode({ episodic: true, latestEpisode: null }, 4)).toEqual({
+      episode: 1,
+      episodes: 4,
+    });
+  });
+
+  it('stays within the season', () => {
+    expect(currentEpisode({ episodic: true, latestEpisode: 7 }, 4)?.episode).toBe(4);
+    expect(currentEpisode({ episodic: true, latestEpisode: 0 }, 4)?.episode).toBe(1);
   });
 });

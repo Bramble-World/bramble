@@ -852,7 +852,13 @@ how it went for them.
       "mood": { "cells": 4, "word": "kind of meh", "moved": "down" },
       "social": { "cells": 7, "word": "liked", "moved": null }
     },
-    "current": { "sessionId": "uuid", "storylineId": "uuid", "title": "the night before" },
+    "current": {
+      "sessionId": "uuid",
+      "storylineId": "uuid",
+      "title": "the night before",
+      "episode": 3,
+      "episodes": 4
+    },
     "timeline": [
       {
         "sessionId": "uuid",
@@ -866,12 +872,12 @@ how it went for them.
 }
 ```
 
-| Field      | What it is                                                                                                                                                                                                                                                                          |
-| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `stats`    | `mood` (low ↔ good) and `social` (social standing: out of it ↔ well liked). Each is `cells` (0–10), `word` and `moved` (`up`, `down`, or **null**: which way the latest change in the reader's latest playthrough moved it, never by how much). A new reader starts at 5.           |
-| `word`     | Mood, lowest first: `low`, `kind of meh`, `okay`, `good`, `really good`. Social: `out of it`, `a bit on the outside`, `in the mix`, `liked`, `well liked`. One per two cells' worth of the scale; show it as given.                                                                 |
-| `current`  | The story the reader is in now (their most recently active session, if it hasn't ended), or **null** between stories. **`episode`** (optional, a number) is added once episodes exist; absent until then.                                                                           |
-| `timeline` | Finished stories, newest first, at most 50. `line` is how it went for the reader, lowercase, starting "you" ("the wedding · you danced"); **null** when none was written (older stories, or one the model named someone unmet in). Open `sessionId` for its ending page, as before. |
+| Field      | What it is                                                                                                                                                                                                                                                                                                                                                                                                           |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `stats`    | `mood` (low ↔ good) and `social` (social standing: out of it ↔ well liked). Each is `cells` (0–10), `word` and `moved` (`up`, `down`, or **null**: which way the latest change in the reader's latest playthrough moved it, never by how much). A new reader starts at 5.                                                                                                                                            |
+| `word`     | Mood, lowest first: `low`, `kind of meh`, `okay`, `good`, `really good`. Social: `out of it`, `a bit on the outside`, `in the mix`, `liked`, `well liked`. One per two cells' worth of the scale; show it as given.                                                                                                                                                                                                  |
+| `current`  | The story the reader is in now (their most recently active session, if it hasn't ended), or **null** between stories. In a story told in episodes (see "Stories in episodes"), **`episode`** is the one the reader is in, 1-based (the latest beat's; at a break, the one that just ended, as `episodeBreak.number`), and **`episodes`** how many there are (4): "episode 3 of 4". Both **null** in any other story. |
+| `timeline` | Finished stories, newest first, at most 50. `line` is how it went for the reader, lowercase, starting "you" ("the wedding · you danced"); **null** when none was written (older stories, or one the model named someone unmet in). Open `sessionId` for its ending page, as before.                                                                                                                                  |
 
 - **`{ "life": null }`** (200) for a guest, a reader it isn't switched on for
   (`LIFE_SCREEN`, `admins` by default, and only where `LIFE_STATE` covers the

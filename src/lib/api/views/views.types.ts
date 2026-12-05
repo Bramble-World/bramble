@@ -884,10 +884,17 @@ export type LifeStatView = {
 export type YourLifeView = {
   stats: { mood: LifeStatView; social: LifeStatView };
   /**
-   * The story the player is in now, or null between stories. `episode` is
-   * absent until episodes exist.
+   * The story the player is in now, or null between stories. In a story told
+   * in episodes, `episode` (1-based, the latest beat's) and `episodes` (how
+   * many, 4): "episode 3 of 4". Both null in any other story.
    */
-  current: { sessionId: string; storylineId: string; title: string; episode?: number } | null;
+  current: {
+    sessionId: string;
+    storylineId: string;
+    title: string;
+    episode: number | null;
+    episodes: number | null;
+  } | null;
   /** Finished stories, newest first, at most 50. */
   timeline: Array<{
     sessionId: string;
