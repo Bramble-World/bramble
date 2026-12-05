@@ -588,7 +588,8 @@ const yourLife = {
       storylineId: 's0',
       title: 'the spare key',
       line: 'you danced',
-      endedAt: new Date(),
+      // A fixed time: a clock reading such as 00:37 would trip the check below.
+      endedAt: new Date('2026-12-01T10:00:00.000Z'),
     },
   ],
 } as unknown as YourLife;
@@ -602,7 +603,7 @@ describe('yourLifeView', () => {
     });
     expect(view.current).toEqual({ sessionId: 'sess1', storylineId: 's1', title: 'the wedding' });
     expect(view.timeline[0].endedAt).toEqual(expect.any(String));
-    expect(JSON.stringify(view)).not.toMatch(/37|71|settledAt/);
+    expect(JSON.stringify(view)).not.toMatch(/\b(37|71)\b|settledAt/);
   });
 });
 
