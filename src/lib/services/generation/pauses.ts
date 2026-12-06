@@ -54,7 +54,7 @@ const USUAL_EARLIEST = 10;
 const USUAL_LATEST = 20;
 const USUAL_DEFAULT = 10;
 
-export type PausesRollout = 'admins' | 'test' | 'off';
+export type PausesRollout = 'admins' | 'test' | 'on' | 'off';
 export type PausesArm = 'pauses' | 'none';
 
 /** Half of players, fixed by their id. Its own salt, so it's independent of other tests. */
@@ -65,7 +65,7 @@ export function pausesArm(userId: string): PausesArm {
 /** Whether this reader gets pauses at all under the rollout. Admins always do, unless off. */
 export function inPauses(userId: string, admin: boolean, rollout: PausesRollout): boolean {
   if (rollout === 'off') return false;
-  if (admin) return true;
+  if (admin || rollout === 'on') return true;
   return rollout === 'test' && pausesArm(userId) === 'pauses';
 }
 
