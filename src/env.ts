@@ -189,9 +189,9 @@ export const env = createEnv({
     /**
      * Who gets stories that pause for a reply in real time (pauses.ts):
      * `admins` (the default), `test` (half of players, by a hash of their id,
-     * and every admin) or `off`.
+     * and every admin), `on` (everyone) or `off`.
      */
-    PAUSES_ROLLOUT: z.enum(['admins', 'test', 'off']).default('admins'),
+    PAUSES_ROLLOUT: z.enum(['admins', 'test', 'on', 'off']).default('admins'),
     /**
      * Who gets the life screens: "who's in your life?" (GET /api/v1/people,
      * src/lib/services/life/your-people.service.ts), the people they've met

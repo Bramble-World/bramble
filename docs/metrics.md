@@ -384,7 +384,8 @@ story_waiting` (recorded on cold launches too from iOS build 38) and a
 **The pauses test** (the story texts you; `pauses.ts`): with
 `PAUSES_ROLLOUT=test`, half of players (by a hash of their id, its own salt) get
 stories that pause for a reply in real time, and every admin does. Their
-`beat_played` carries `pauses_arm` (`pauses` or `none`) while the test runs,
+`beat_played` carries `pauses_arm` (`pauses` or `none`) while the test runs
+(not with `PAUSES_ROLLOUT=on`, everyone, which ends the test),
 and `pauses_rule: required` since 2026-11-29, when the server began choosing
 the beat that pauses (once a day for a player who qualifies). Before that the
 model only proposed pauses and almost never did (3–7 a day across about 100
