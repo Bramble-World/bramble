@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   decidePush,
+  storyReadyMessage,
   MESSAGES,
   storyWaitingArm,
   storyWaitingMessage,
@@ -187,5 +188,15 @@ describe('at an episode break', () => {
 describe('a reply owed', () => {
   it('holds back "story waiting": the reply sends its own', () => {
     expect(decidePush(facts({ replyOwed: true }), NOW)).toBeNull();
+  });
+});
+
+describe('story_ready and the season swap', () => {
+  it('says it starts after this episode when the player is mid-season', () => {
+    expect(storyReadyMessage({ midSeason: true })).toEqual({
+      title: 'your story’s ready.',
+      body: 'it starts after this episode.',
+    });
+    expect(storyReadyMessage({ midSeason: false })).toEqual(MESSAGES.story_ready);
   });
 });

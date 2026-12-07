@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ARE_YOU_UP, PRONOUNS, type Naming } from './openings';
-import { choosePremise, PREMISE_IDS, romanticPremises } from './premises';
+import { choosePremise, PREMISE_IDS, romanticPremises, SEASON_ARCS, seasonArc } from './premises';
 
 const premises = romanticPremises(ARE_YOU_UP);
 const naming = (relationship: Naming['relationship'], pronouns: Naming['pronouns'] = 'she') => ({
@@ -156,5 +156,22 @@ describe('choosing a premise', () => {
     for (const relationship of ['old_friend', 'boss', 'sibling'] as const) {
       expect(choosePremise(ARE_YOU_UP, 'guest-1', naming(relationship)).id).toBe('wedding');
     }
+  });
+});
+
+describe('season arcs', () => {
+  it('has one for every premise, written for episodes 2–4', () => {
+    for (const id of PREMISE_IDS) {
+      const arc = seasonArc(id);
+      expect(arc).not.toBeNull();
+      expect(arc).toContain('Episode 2');
+      expect(arc).toContain('Episode 4');
+      expect(arc).toBe(SEASON_ARCS[id]);
+    }
+  });
+
+  it('has none for a story without a recorded premise', () => {
+    expect(seasonArc(null)).toBeNull();
+    expect(seasonArc('nope')).toBeNull();
   });
 });

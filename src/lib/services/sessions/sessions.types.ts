@@ -17,6 +17,12 @@ export type PublicSession = {
   replyDueKind: string | null;
   /** Told in episodes (story-phase.ts), decided when it started. */
   episodic: boolean;
+  /** On the shelf for the player's own story (the season swap); never `current` while set. */
+  shelvedAt: Date | null;
+  /** When a shelved season was taken up again: its break is over, and the next beat free. */
+  resumedAt: Date | null;
+  /** Replaced (a first story) or dropped from the shelf: never played again. */
+  droppedAt: Date | null;
 };
 
 export type PublicChoice = {

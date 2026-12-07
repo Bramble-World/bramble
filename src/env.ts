@@ -280,6 +280,15 @@ export const env = createEnv({
      */
     EPISODES: z.enum(['admins', 'on', 'off']).default('admins'),
     /**
+     * The first iPhone build whose first story is a season (story-phase.ts,
+     * `clientPlaysFirstSeason`): episode 1 of the player's life, with a break
+     * after its fifth beat, then episodes 2–4. Not a rollout switch: only a
+     * build threshold, for the build that brings the first story's break card
+     * (55 when unset: `MIN_IOS_BUILD_FOR_FIRST_SEASON` in client-version.ts). Below
+     * it the first story is 5 beats with an ending.
+     */
+    MIN_IOS_BUILD_FOR_FIRST_SEASON: z.coerce.number().int().min(1).optional(),
+    /**
      * Who gets phone apps (src/lib/phone): DMs written into their story, and
      * the phone's history at /api/v1/me/phone. `admins` (the default), `on`
      * (everyone) or `off`, the kill switch: off, the beat writer is exactly
@@ -287,6 +296,14 @@ export const env = createEnv({
      * app that can show them is written them (`MIN_IOS_BUILD_FOR_PHONE_APPS`).
      */
     PHONE_APPS: z.enum(['admins', 'on', 'off']).default('admins'),
+    /**
+     * The first iPhone build that shows the season swap: the player's own
+     * story offered at an episode break (`episodeBreak.next`, next.service.ts).
+     * A capability gate, not a feature switch: an older app is never offered
+     * it, and plays on through the break as before. Default 55, the TestFlight
+     * build that ships it; set it only if that build number changes.
+     */
+    MIN_IOS_BUILD_FOR_SEASON_SWAP: z.coerce.number().int().min(1).default(55),
     /**
      * PostHog's private API, for deleting a person and their events when their
      * account is deleted. A personal API key with `person:write` on this one
@@ -357,7 +374,9 @@ export const env = createEnv({
     MORE_SURFACES: process.env.MORE_SURFACES,
     LIFE_SCREEN: process.env.LIFE_SCREEN,
     EPISODES: process.env.EPISODES,
+    MIN_IOS_BUILD_FOR_FIRST_SEASON: process.env.MIN_IOS_BUILD_FOR_FIRST_SEASON,
     PHONE_APPS: process.env.PHONE_APPS,
+    MIN_IOS_BUILD_FOR_SEASON_SWAP: process.env.MIN_IOS_BUILD_FOR_SEASON_SWAP,
     POSTHOG_PERSONAL_API_KEY: process.env.POSTHOG_PERSONAL_API_KEY,
     POSTHOG_PROJECT_ID: process.env.POSTHOG_PROJECT_ID,
     POSTHOG_API_HOST: process.env.POSTHOG_API_HOST,
