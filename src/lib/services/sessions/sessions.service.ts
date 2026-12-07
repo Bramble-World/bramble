@@ -4,6 +4,7 @@ import {
   ConflictError,
   InternalServerError,
   NotFoundError,
+  SetAsideLostError,
   ValidationError,
 } from '@/lib/utils/errors';
 import * as storylineReader from '../storylines/storylines.reader';
@@ -240,16 +241,23 @@ export async function openTurn(
   await getSession(userId, sessionId);
 
   return db.transaction(async (tx) => {
+    // Setting a beat aside: the session first, as answering takes it first
+    // (`answerTurn`: the session, then the turn), so the two never deadlock.
+    if (deps.setAside) await writer.lockSession(tx, sessionId);
+
     // An ended story has nothing more to write; whoever asks gets its ending.
     const ending = await reader.getEndingTurn(tx, sessionId);
     if (ending) return ending;
 
-    const open = await reader.getOpenTurn(tx, sessionId);
-    if (open && open.id === deps.setAside) {
-      await writer.setTurnAside(tx, open.id);
-    } else if (open) {
-      return open;
+    // The beat to set aside must still be unanswered: if the reader answered it
+    // while the reply was being written, the reply would ignore their answer.
+    // Rolled back; their own request writes the reply after it (pauses.ts).
+    if (deps.setAside && (await writer.setTurnAside(tx, deps.setAside)) === 0) {
+      throw new SetAsideLostError();
     }
+
+    const open = await reader.getOpenTurn(tx, sessionId);
+    if (open) return open;
 
     const turnOrder = await reader.nextTurnOrder(tx, sessionId);
     const turnId = await writer.insertTurn(tx, sessionId, turnOrder, turn);

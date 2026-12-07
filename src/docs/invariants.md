@@ -215,8 +215,10 @@ type's schema is skipped on read, so the turn plays as text rather than failing
 is never the open turn (the partial unique index and `getOpenTurn` exclude it),
 never answered (`answerTurnGuarded`), and never in the story told (history,
 `assembleSessionContext`, the phone apps' lists, `/world`'s latest beat, episode
-and beat counts). Its row stays, so its battery, `beat_played`, plans, reports
-and delivered crossings stand, and it goes with the account like any turn. A new
+and beat counts). Its row stays, so its battery, `beat_played`, plans and reports
+stand, and it goes with the account like any turn; a crossing delivered on it is
+re-queued in the same transaction, since it was never seen. Setting aside locks
+the session before the turn, as answering does. A new
 reader of a session's turns must filter `setAsideAt IS NULL` unless it is
 counting what was spent.
 

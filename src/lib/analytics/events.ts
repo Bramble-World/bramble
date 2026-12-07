@@ -144,7 +144,7 @@ export type AnalyticsEvent =
        * The reply owed since a pause was written, with the story going on
        * meanwhile (PAUSE_STORY_GOES_ON). `beats_during_wait`: beats written
        * between the pause and the reply. `set_aside`: an unanswered beat was
-       * set aside for it (always false: the reply waits for the next answer).
+       * set aside for it, the reader having been away from it 10 minutes.
        */
       name: 'reply_landed';
       properties: {

@@ -1,6 +1,11 @@
 import { db } from '@/index';
 import { env } from '@/env';
-import { NotFoundError, ReplyPendingError, ValidationError } from '@/lib/utils/errors';
+import {
+  NotFoundError,
+  ReplyPendingError,
+  SetAsideLostError,
+  ValidationError,
+} from '@/lib/utils/errors';
 import { Generator, getGenerator } from '@/lib/ai';
 import { turnIsUsable, turnPromptFor, type TurnOutput } from '@/lib/ai/prompts/turn.prompt';
 import { receivableSurfaceKinds } from '@/lib/surfaces/receivable';
@@ -224,6 +229,8 @@ export async function generateTurn(
   const open = await sessionReader.getOpenTurn(db, sessionId);
   // The beat set aside for a due reply is still open until the reply is saved.
   const settingAside = deps.dueReply && open && open.id === deps.setAside ? open : null;
+  // Answered (or gone) since the sweep chose it: the reader's own request writes the reply.
+  if (deps.setAside && !settingAside) throw new SetAsideLostError();
   if (open && !settingAside) return open;
 
   // Someone replies later and it isn't time yet: nothing to write, nothing spent.

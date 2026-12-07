@@ -175,23 +175,31 @@ export const SET_ASIDE_AFTER_MS = 10 * MINUTE_MS;
 
 /**
  * What the reply sweep does with a due reply. Between beats it writes it (and
- * notifies). With a beat open: off the switch that beat is the reply the
- * reader asked for first, so only the stamp is cleared. On it, the open beat
- * was written during the wait. A reader away from it for `SET_ASIDE_AFTER_MS`
- * (no answer or beat since: the later of the beat's writing and the session's
- * last answer) has it set aside, and the reply written in its place and
+ * notifies). With a beat open, it was written during the wait. Off the switch,
+ * the reply waits for the reader's answer to it. On it, a reader away from it
+ * for `SET_ASIDE_AFTER_MS` (no answer, beat or read since: the latest of the
+ * beat's writing, the session's last answer and its last read) has it set aside, and the reply written in its place and
  * notified (`set_aside`). A reader still with it gets the reply as the beat
  * after their next answer, written by their request, with no notification.
  */
 export function sweepAction(input: {
   openTurnAt: Date | null;
   lastActiveAt: Date;
+  /** When the reader last read the playthrough (`markSeen`), or null. */
+  lastSeenAt?: Date | null;
   now: Date;
   goesOn: StoryGoesOn;
-}): 'write' | 'clear' | 'wait' | 'set_aside' {
+}): 'write' | 'wait' | 'set_aside' {
   if (!input.openTurnAt) return 'write';
-  if (input.goesOn === 'off') return 'clear';
-  const lastSeen = Math.max(input.openTurnAt.getTime(), input.lastActiveAt.getTime());
+  // Off the switch, the open beat is one written during the wait while it was
+  // on (off clears the stamp on any beat): the reply follows the reader's
+  // answer to it (`replyIsDue` is true when off), never dropped.
+  if (input.goesOn === 'off') return 'wait';
+  const lastSeen = Math.max(
+    input.openTurnAt.getTime(),
+    input.lastActiveAt.getTime(),
+    input.lastSeenAt?.getTime() ?? 0
+  );
   return input.now.getTime() - lastSeen >= SET_ASIDE_AFTER_MS ? 'set_aside' : 'wait';
 }
 

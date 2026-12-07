@@ -32,6 +32,8 @@ const env = realEnv as {
 const { shortId } = await import('@/lib/ai/prompts/short-ids');
 const {
   characters,
+  duetCrossings,
+  duets,
   persons: personRows,
   pushDevices,
   pushSends,
@@ -40,7 +42,7 @@ const {
   turnChoices,
   users,
 } = await import('@/db/schema/tables');
-const { ConflictError, ReplyPendingError } = await import('@/lib/utils/errors');
+const { ConflictError, ReplyPendingError, SetAsideLostError } = await import('@/lib/utils/errors');
 const sessionReader = await import('../sessions/sessions.reader');
 const { assembleSessionContext } = await import('./context.reader');
 const { createFakeGenerator } = await import('@/lib/ai');
@@ -293,6 +295,29 @@ describe('the reply sweep', () => {
       .update(storylineSessions)
       .set({ lastActiveAt: away })
       .where(eq(storylineSessions.id, session.id));
+    // A story-for-two crossing delivered on the beat about to be set aside.
+    const [duet] = await db
+      .insert(duets)
+      .values({
+        premise: 'Two sides.',
+        sideAPartnerIndex: 0,
+        sideBPartnerIndex: 0,
+        sideAName: 'Sam',
+        sideBName: 'Blossom',
+      })
+      .returning({ id: duets.id });
+    const [crossing] = await db
+      .insert(duetCrossings)
+      .values({
+        duetId: duet.id,
+        toUserId: adminId,
+        fromSide: 'a',
+        title: 'Sam called',
+        description: 'Sam called about the party.',
+        status: 'delivered',
+        deliveredTurnId: during.id,
+      })
+      .returning({ id: duetCrossings.id });
 
     expect(await sweepReplies({ generator: fake, now: AFTERNOON })).toMatchObject({
       due: 1,
@@ -300,6 +325,15 @@ describe('the reply sweep', () => {
       setAside: 1,
       notified: 1,
     });
+
+    // The crossing it carried was never seen: queued again for a later beat.
+    const [requeued] = await db
+      .select()
+      .from(duetCrossings)
+      .where(eq(duetCrossings.id, crossing.id));
+    expect(requeued.status).toBe('queued');
+    expect(requeued.deliveredTurnId).toBeNull();
+    await db.delete(duets).where(eq(duets.id, duet.id));
 
     // The row stays, marked; the reply is the open turn; it's out of the story told.
     const [aside] = await db.select().from(storyTurns).where(eq(storyTurns.id, during.id));
@@ -316,6 +350,66 @@ describe('the reply sweep', () => {
     await expect(commitChoice(adminId, during.id, during.choices[0].id)).rejects.toBeInstanceOf(
       ConflictError
     );
+  });
+
+  /** A pause, a beat written during the wait left open since `at`, and the reply due. */
+  async function openDuringWait(at: Date) {
+    const session = await sessions.startSession(adminId, storylineId);
+    await playToPause(session.id);
+    const during = await advanceSession(adminId, session.id, { generator: fake, pauses: true });
+    await due(session.id);
+    await db.update(storyTurns).set({ createdAt: at }).where(eq(storyTurns.id, during.id));
+    await db
+      .update(storylineSessions)
+      .set({ lastActiveAt: at })
+      .where(eq(storylineSessions.id, session.id));
+    return { session, during };
+  }
+
+  it('never sets aside a beat the reader read in the last 10 minutes', async () => {
+    const { session, during } = await openDuringWait(new Date(AFTERNOON.getTime() - 60 * MINUTE));
+    await db
+      .update(storylineSessions)
+      .set({ lastSeenAt: new Date(AFTERNOON.getTime() - 2 * MINUTE) })
+      .where(eq(storylineSessions.id, session.id));
+
+    expect(await sweepReplies({ generator: fake, now: AFTERNOON })).toMatchObject({
+      written: 0,
+      waiting: 1,
+    });
+    expect(apns.sendPush).not.toHaveBeenCalled();
+    expect((await sessionReader.getOpenTurn(db, session.id))?.id).toBe(during.id);
+  });
+
+  it('rolls back a set-aside whose beat the reader answered meanwhile', async () => {
+    const { session, during } = await openDuringWait(new Date(AFTERNOON.getTime() - 60 * MINUTE));
+    await commitChoice(adminId, during.id, during.choices[0].id);
+
+    await expect(
+      advanceSession(adminId, session.id, { generator: fake, dueReply: true, setAside: during.id })
+    ).rejects.toBeInstanceOf(SetAsideLostError);
+    const [row] = await db.select().from(storyTurns).where(eq(storyTurns.id, during.id));
+    expect(row.setAsideAt).toBeNull();
+    expect(await sessionReader.getOpenTurn(db, session.id)).toBeNull();
+    // Still owed: the reader's own request writes it, after their answer.
+    expect((await sessionRow(session.id)).replyDueAt).not.toBeNull();
+    await advanceSession(adminId, session.id, { generator: fake });
+    expect((await sessionRow(session.id)).replyDueAt).toBeNull();
+  });
+
+  it('with the switch turned off, keeps a reply owed past an open beat, for the next answer', async () => {
+    const { session, during } = await openDuringWait(new Date(AFTERNOON.getTime() - 60 * MINUTE));
+    env.PAUSE_STORY_GOES_ON = 'off';
+
+    expect(await sweepReplies({ generator: fake, now: AFTERNOON })).toMatchObject({
+      written: 0,
+      waiting: 1,
+    });
+    expect((await sessionRow(session.id)).replyDueAt).not.toBeNull();
+
+    await commitChoice(adminId, during.id, during.choices[0].id);
+    await advanceSession(adminId, session.id, { generator: fake });
+    expect((await sessionRow(session.id)).replyDueAt).toBeNull();
   });
 
   it('waits for the morning in the reader’s quiet hours', async () => {

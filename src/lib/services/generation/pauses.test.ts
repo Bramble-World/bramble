@@ -231,27 +231,37 @@ describe('the story goes on around the wait', () => {
 
   describe('the sweep', () => {
     const at = (minutesAgo: number) => new Date(now.getTime() - minutesAgo * 60 * 1000);
-    const sweep = (open: Date | null, active: Date, goesOn: 'on' | 'off' = 'on') =>
-      sweepAction({ openTurnAt: open, lastActiveAt: active, now, goesOn });
+    const sweep = (
+      open: Date | null,
+      active: Date,
+      goesOn: 'on' | 'off' = 'on',
+      seen: Date | null = null
+    ) => sweepAction({ openTurnAt: open, lastActiveAt: active, lastSeenAt: seen, now, goesOn });
 
     it('writes the reply between beats', () => {
       expect(sweep(null, at(1))).toBe('write');
       expect(sweep(null, at(1), 'off')).toBe('write');
     });
 
-    it('off the switch, only clears the stamp with a beat open', () => {
-      expect(sweep(at(60), at(60), 'off')).toBe('clear');
+    it('off the switch, keeps the reply owed for the next answer, never dropping it', () => {
+      expect(sweep(at(60), at(60), 'off')).toBe('wait');
     });
 
     it('sets the open beat aside once the reader has been away 10 minutes', () => {
       expect(sweep(at(10), at(30))).toBe('set_aside');
       expect(sweep(at(45), at(50))).toBe('set_aside');
+      expect(sweep(at(45), at(50), 'on', at(10))).toBe('set_aside');
     });
 
     it('waits for the next answer while the reader is active', () => {
       expect(sweep(at(9), at(30))).toBe('wait');
       // Answered more recently than the beat was written (clock skew): the later counts.
       expect(sweep(at(30), at(5))).toBe('wait');
+    });
+
+    it('never sets aside a beat the reader read in the last 10 minutes', () => {
+      expect(sweep(at(600), at(600), 'on', at(2))).toBe('wait');
+      expect(sweep(at(600), at(600), 'on', at(9))).toBe('wait');
     });
   });
 

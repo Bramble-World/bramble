@@ -1,3 +1,5 @@
+import { markSeen } from '@/lib/services/sessions/sessions.writer';
+import { db } from '@/index';
 import { after } from 'next/server';
 import { z } from 'zod';
 import { withUser } from '@/lib/api/with-user';
@@ -71,6 +73,8 @@ export const POST = withUser(async (user, request, { params }: Params) => {
   // wait again (seen in production, 2026-11-13: every failure was the app
   // leaving). Finished, the beat is saved, and the app's next call gets it
   // instantly from the open turn, at no extra cost.
+  // Read now: a due reply won't set aside a beat they're reading (pauses.ts).
+  await markSeen(db, user.id, sessionId);
   const phoneApps = clientShowsPhoneApps(request);
   const client = { phoneApps };
   const advance = (stream: Pick<AdvanceDeps, 'onDraft' | 'onRestart'> = {}) =>

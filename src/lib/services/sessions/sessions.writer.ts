@@ -1,5 +1,6 @@
 import { and, eq, exists, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import {
+  duetCrossings,
   events,
   storylineSessions,
   storyTurns,
@@ -382,8 +383,8 @@ export async function clearReplyDue(tx: Executor, sessionId: string): Promise<vo
  * Sets an unanswered beat aside for a reply that came due while the reader was
  * away (pauses.ts). The row stays; it is no longer the open turn, nor history.
  */
-export async function setTurnAside(tx: Executor, turnId: string): Promise<void> {
-  await tx
+export async function setTurnAside(tx: Executor, turnId: string): Promise<number> {
+  const changed = await tx
     .update(storyTurns)
     .set({ setAsideAt: new Date() })
     .where(
@@ -391,6 +392,44 @@ export async function setTurnAside(tx: Executor, turnId: string): Promise<void> 
         eq(storyTurns.id, turnId),
         isNull(storyTurns.selectedChoiceId),
         isNull(storyTurns.setAsideAt)
+      )
+    )
+    .returning({ id: storyTurns.id });
+  if (changed.length) {
+    // A crossing delivered on it was never seen: it waits for a later beat.
+    await tx
+      .update(duetCrossings)
+      .set({ status: 'queued', deliveredTurnId: null })
+      .where(and(eq(duetCrossings.deliveredTurnId, turnId), eq(duetCrossings.status, 'delivered')));
+  }
+  return changed.length;
+}
+
+/** How stale `lastSeenAt` may get before a read writes it again. */
+const SEEN_EVERY_MS = 60 * 1000;
+
+/**
+ * The reader is reading this playthrough now (pauses.ts: a due reply never
+ * sets aside a beat they read in the last 10 minutes). Their own session
+ * only, and at most once a minute, so frequent reads cost a no-op UPDATE.
+ */
+export async function markSeen(
+  tx: Executor,
+  userId: string,
+  sessionId: string,
+  now = new Date()
+): Promise<void> {
+  await tx
+    .update(storylineSessions)
+    .set({ lastSeenAt: now })
+    .where(
+      and(
+        eq(storylineSessions.id, sessionId),
+        eq(storylineSessions.userId, userId),
+        or(
+          isNull(storylineSessions.lastSeenAt),
+          lt(storylineSessions.lastSeenAt, new Date(now.getTime() - SEEN_EVERY_MS))
+        )
       )
     );
 }
