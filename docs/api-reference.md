@@ -86,7 +86,9 @@ one error whose remedy the reader performs themselves.
 needs build 40 (`MIN_IOS_BUILD_FOR_PAUSES`, "Replies later"), and phone apps
 (DMs) build 49 (`MIN_IOS_BUILD_FOR_PHONE_APPS`, "The phone"), and a story told
 in episodes build 49 (`MIN_IOS_BUILD_FOR_EPISODES`, "Stories in episodes",
-read from the request that starts the story). Below those, or
+read from the request that starts the story), and a first story told as a
+season build 55 (`MIN_IOS_BUILD_FOR_FIRST_SEASON`, read from
+`POST /api/v1/onboarding/story`). Below those, or
 without the header, the feature is simply never given; nothing is refused.
 
 ### The player's time zone
@@ -515,6 +517,22 @@ arrives, not a bundled copy of it.
 
 `turn` is the same `TurnView` the play loop returns; from here, play with
 `POST /api/v1/sessions/{sessionId}/answer` and `.../turn` as usual.
+
+**The first story as a season (iPhone build 55 and later,
+`MIN_IOS_BUILD_FOR_FIRST_SEASON`, read from this request).** From that build the
+first story is **episode 1 of the player's life**, told in episodes (see
+"Stories in episodes"): every beat, beat 1 included, carries
+`"episode": { "number": 1, "of": 4, … }`. Episode 1 is **exactly five beats**,
+the same five as before (beat 1 scripted, the guest's beats 2–4, the call, and
+after sign-up beat 5). **Beat 5 is no longer the ending**: it has choices,
+`episode.endsHere` true and a `hook`, and once it's answered the session carries
+`episodeBreak` `{ "number": 1, "of": 4, "hook": … }`. Show the first story's
+break card there, then go on with `POST .../turn` (`how` as for any break) to
+episode 2. Episodes 2–4 are any season's (each 4–6 beats); the fourth ends the
+story with its real ending (`isEnding`), so the ending page and the next story
+move to the end of episode 4. Below build 55, or without the header, the first
+story is as before: not episodic, five beats, beat 5 the ending. Stories
+already written keep their shape.
 
 **One story per guest.** Calling again returns the story that exists, **200**
 with the same shape — safe to retry after a lost response. It is the story as
@@ -1173,8 +1191,10 @@ break (build 49 and later, `MIN_IOS_BUILD_FOR_EPISODES`, read from the
 about five beats**. Each episode ends when its moment lands, in its beats 4–6,
 on a hook; the fourth ends the story with its real ending, so the story is still
 about 20 beats (16–24). Stories already going keep their length, as do stories
-for two and the first story, which never have episodes. Each beat says where it
-is:
+for two, which never have episodes. The first story is a season from iPhone
+build 55 (`MIN_IOS_BUILD_FOR_FIRST_SEASON`, read from
+`POST /api/v1/onboarding/story`), whatever `EPISODES` says, with its episode 1
+pinned to exactly five beats (see that route). Each beat says where it is:
 
 ```json
 "episode": { "number": 2, "of": 4, "endsHere": true, "hook": "nobody has said who was in the car." }

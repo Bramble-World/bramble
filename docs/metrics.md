@@ -152,6 +152,26 @@ server sends `episode_ended` when an episode's last beat is written (`episode`
 anything that didn't say). `beat_played` carries `episode` in an episodic story.
 The app sends `episode_next_started` and `episode_countdown_paused` itself.
 
+**The first story as a season** (iPhone build 55 and later, 2026-12-07): the
+first story is episode 1 of the player's life, five beats, then a break.
+`episode_ended` and `episode_started` carry `first_season: true` for it (absent
+on every other story), and `beat_played` still carries `first_story_beats` (5).
+
+- **"Episode 2 started" for new players:** `episode_started` where
+  `first_season = true` and `episode = 2`, against `episode_ended` where
+  `first_season = true` and `episode = 1`: the share who go on past the first
+  break. It replaces "reached a second story" as the first story's measure
+  (until build 55, 29% of new players left at the first story's ending).
+  ```sql
+  select count(distinct person_id) filter (where event = 'episode_started') /
+         nullif(count(distinct person_id) filter (where event = 'episode_ended'), 0)
+  from events
+  where event in ('episode_started', 'episode_ended')
+    and properties.first_season = true
+    and ((event = 'episode_ended' and properties.episode = 1)
+      or (event = 'episode_started' and properties.episode = 2))
+    and timestamp > now() - interval 14 day
+  ```
 - **Going on from a break:** `episode_started` against `episode_ended` with
   `episode` 1–3, by `episode`. The share with `how = countdown` is the autoplay
   rate.
