@@ -20,7 +20,15 @@ const captured: Array<{
 vi.mock('@/env', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/env')>();
   return {
-    env: { ...actual.env, BRAMBLE_AI_MODE: 'fake', EPISODES: 'on', PAUSES_ROLLOUT: 'admins' },
+    env: {
+      ...actual.env,
+      BRAMBLE_AI_MODE: 'fake',
+      EPISODES: 'on',
+      PAUSES_ROLLOUT: 'admins',
+      // The blocking pause, which a break must never fall on; the story going
+      // on around the wait is pauses.integration.test.ts's.
+      PAUSE_STORY_GOES_ON: 'off',
+    },
   };
 });
 vi.mock('@/lib/analytics/analytics', async (importOriginal) => {
