@@ -444,9 +444,10 @@ const EMAIL_REPLY_RULES = [
  */
 const PHONE_APPS_RULES = [
   '## Phone apps',
-  "The Surfaces rules above name only texts and none. This reader's phone also",
-  'has apps, and a beat can arrive in any of them: DMs, money in tab, or a',
-  'calendar invite. They are as much a part of the phone as texts.',
+  "The Surfaces rules above leave out the phone's apps. This reader's phone has",
+  'them, and a beat can arrive in any of them: DMs, money in tab, or a calendar',
+  'invite. They are as much a part of the phone as texts, and the surfaceKind',
+  'choices include them.',
   '- When this beat reaches the reader through their phone, pick the app it would',
   '  really come in. Of the beats on the phone, about one in five should be an',
   '  app when the story allows it: money owed, paid back or spent together, a plan',

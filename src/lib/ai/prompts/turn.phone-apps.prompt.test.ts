@@ -426,10 +426,10 @@ describe('how often the writer reaches for a phone app', () => {
   const TEXTS = ['imessage_notifications'];
   const NUDGE = 'none of the last';
 
-  it('says the apps widen the texts-or-none rule above, and how often to use them', () => {
+  it('says the apps widen the surface rules above, and how often to use them', () => {
     const { prompt } = turnPhoneAppsPrompt.render(vars);
     expect(prompt).toContain('## Phone apps');
-    expect(prompt).toContain('The Surfaces rules above name only texts and none.');
+    expect(prompt).toContain("The Surfaces rules above leave out the phone's apps.");
     expect(prompt).toContain('about one in five');
     expect(prompt).toContain('Never force one');
     expect(prompt.indexOf('## Phone apps')).toBeLessThan(prompt.indexOf('## DMs'));
