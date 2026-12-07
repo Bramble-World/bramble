@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { and, desc, eq, gte, isNotNull } from 'drizzle-orm';
+import { and, desc, eq, gte, isNotNull, min } from 'drizzle-orm';
 import { db } from '@/index';
 import { env } from '@/env';
 import { pushDevices, storylineSessions, storyTurns, turnSurfaces } from '@/db/schema/tables';
@@ -18,7 +18,14 @@ import type { StoryPhase } from './story-phase';
  *
  * The server decides which beat pauses, by `pausesAllowed`: once the reader
  * has played a good session (`PAUSE_MIN_BEATS` beats in a day), at most once a
- * day, never in the first story, and never as the story closes. That beat's
+ * day, never in the first story, never as the story closes, and never on the
+ * reader's first day (2026-12-07: onboarding's 5 beats in 2 minutes met the
+ * day's minimum at once, and a new player was paused 15 minutes after
+ * installing). The first day runs from their earliest beat on any story,
+ * guest beats included: a guest's sessions keep their turns' `created_at`
+ * when they're claimed, whether the guest row becomes the account or is
+ * merged into an older one, where the account's own `created_at` would
+ * be wrong. That beat's
  * prompt tells the model it pauses (someone texting goes quiet), and the model
  * picks how long (`replyLater`). Until 2026-11-29 the model was only told it
  * *may* pause, and it took fewer than 1 in 100 beats it was offered; if it
@@ -64,6 +71,9 @@ export const PAUSES_RULE = 'required' as const;
 export const REPLY_LATER = ['soon', 'tonight', 'tomorrow'] as const;
 export type ReplyLater = (typeof REPLY_LATER)[number];
 
+/** How long after their first beat a reader may first be paused. */
+export const PAUSE_FIRST_DAY_MS = 24 * 60 * 60 * 1000;
+
 /** Beats played in the last 24 hours before a pause may come. */
 export const PAUSE_MIN_BEATS = 6;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -104,6 +114,8 @@ export type PauseFacts = {
   phase: StoryPhase;
   /** A reply from an earlier pause is still pending in this playthrough. */
   replyPending?: boolean;
+  /** How long ago the reader's first beat on any story was written, in ms; null before any. */
+  sinceFirstBeatMs: number | null;
 };
 
 /** Whether the beat about to be written may pause. Pure, so every rule is testable. */
@@ -114,7 +126,9 @@ export function pausesAllowed(facts: PauseFacts): boolean {
     facts.phase === 'open' &&
     facts.beatsInDay >= PAUSE_MIN_BEATS &&
     !facts.pausedInDay &&
-    !facts.replyPending
+    !facts.replyPending &&
+    facts.sinceFirstBeatMs !== null &&
+    facts.sinceFirstBeatMs >= PAUSE_FIRST_DAY_MS
   );
 }
 
@@ -341,7 +355,7 @@ export async function pauseFactsFor(
 ): Promise<PauseFacts> {
   const admin = await userReader.isAdmin(userId);
   const since = new Date(Date.now() - DAY_MS);
-  const [{ used }, [paused]] = await Promise.all([
+  const [{ used }, [paused], [first]] = await Promise.all([
     sessionReader.turnsCreatedSince(userId, since),
     db
       .select({ id: storyTurns.id })
@@ -355,6 +369,12 @@ export async function pauseFactsFor(
         )
       )
       .limit(1),
+    // Their first beat on any story, guest beats claimed with the account included.
+    db
+      .select({ at: min(storyTurns.createdAt) })
+      .from(storyTurns)
+      .innerJoin(storylineSessions, eq(storylineSessions.id, storyTurns.sessionId))
+      .where(eq(storylineSessions.userId, userId)),
   ]);
   return {
     inFeature: inPauses(userId, admin, rollout),
@@ -363,6 +383,7 @@ export async function pauseFactsFor(
     pausedInDay: paused !== undefined,
     phase,
     replyPending,
+    sinceFirstBeatMs: first?.at ? Date.now() - new Date(first.at).getTime() : null,
   };
 }
 

@@ -102,6 +102,22 @@ async function playToPause(sessionId: string, max = PAUSE_MIN_BEATS + 2, pauses 
   return null;
 }
 
+/**
+ * A first beat three days ago, so the reader is past their first day (no pause
+ * before it). Set aside, so it's never the open turn nor in any story told.
+ */
+async function playedLongAgo(userId: string, storyId: string) {
+  const old = await sessions.startSession(userId, storyId);
+  const longAgo = new Date(Date.now() - 3 * 24 * 60 * MINUTE);
+  await db.insert(storyTurns).values({
+    sessionId: old.id,
+    turnOrder: 0,
+    narrativeContent: 'Long ago.',
+    createdAt: longAgo,
+    setAsideAt: longAgo,
+  });
+}
+
 const sessionRow = async (id: string) =>
   (await db.select().from(storylineSessions).where(eq(storylineSessions.id, id)))[0];
 
@@ -136,11 +152,18 @@ beforeEach(async () => {
   fake = createFakeGenerator();
   registerFixtures(fake);
   await db.delete(storylineSessions).where(inArray(storylineSessions.userId, [adminId, playerId]));
+  await playedLongAgo(adminId, storylineId);
   apns.sendPush.mockReset();
   apns.sendPush.mockResolvedValue({ kind: 'delivered' });
 });
 
 describe('a story that pauses', () => {
+  it('never on the reader’s first day, however many beats they play', async () => {
+    await db.delete(storylineSessions).where(eq(storylineSessions.userId, adminId));
+    const session = await sessions.startSession(adminId, storylineId);
+    expect(await playToPause(session.id)).toBeNull();
+  });
+
   it('pauses only once the reader has played a good session, and stores why', async () => {
     const session = await sessions.startSession(adminId, storylineId);
     const paused = await playToPause(session.id);

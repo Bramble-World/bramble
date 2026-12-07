@@ -18,6 +18,7 @@ const {
   pausesArmProperty,
   replyDueAt,
   usualHourOf,
+  PAUSE_FIRST_DAY_MS,
   PAUSE_MIN_BEATS,
 } = await import('./pauses');
 
@@ -27,6 +28,7 @@ const facts = (change: Partial<PauseFacts> = {}): PauseFacts => ({
   beatsInDay: PAUSE_MIN_BEATS,
   pausedInDay: false,
   phase: 'open',
+  sinceFirstBeatMs: 3 * PAUSE_FIRST_DAY_MS,
   ...change,
 });
 
@@ -45,8 +47,23 @@ describe('when a beat may pause', () => {
     ['after a pause today', { pausedInDay: true }],
     ['as the story closes', { phase: 'closing' as const }],
     ['on the last beat', { phase: 'must_end' as const }],
+    ['on the first day', { sinceFirstBeatMs: 15 * MINUTE }],
+    ['a moment before 24 hours', { sinceFirstBeatMs: PAUSE_FIRST_DAY_MS - 1 }],
+    ['before any beat', { sinceFirstBeatMs: null }],
   ])('never %s', (_why, change) => {
     expect(pausesAllowed(facts(change))).toBe(false);
+  });
+
+  it('from 24 hours after the first beat', () => {
+    expect(PAUSE_FIRST_DAY_MS).toBe(24 * 60 * MINUTE);
+    expect(pausesAllowed(facts({ sinceFirstBeatMs: PAUSE_FIRST_DAY_MS }))).toBe(true);
+  });
+
+  it('keeps the other rules on a later day', () => {
+    const later = { sinceFirstBeatMs: 2 * PAUSE_FIRST_DAY_MS };
+    expect(pausesAllowed(facts({ ...later, beatsInDay: PAUSE_MIN_BEATS - 1 }))).toBe(false);
+    expect(pausesAllowed(facts({ ...later, firstStory: true }))).toBe(false);
+    expect(pausesAllowed(facts({ ...later, pausedInDay: true }))).toBe(false);
   });
 });
 
@@ -206,6 +223,7 @@ describe('the story goes on around the wait', () => {
       beatsInDay: 10,
       pausedInDay: false,
       phase: 'open' as const,
+      sinceFirstBeatMs: PAUSE_FIRST_DAY_MS,
     };
     expect(pausesAllowed(facts)).toBe(true);
     expect(pausesAllowed({ ...facts, replyPending: true })).toBe(false);

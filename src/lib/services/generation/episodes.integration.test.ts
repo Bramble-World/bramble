@@ -492,6 +492,16 @@ describe('a break and the rest of the loop', () => {
     // Six beats today elsewhere, so a pause is due as soon as one is allowed.
     const elsewhere = await poolSession(admin, false);
     for (let i = 0; i < 4; i += 1) await play(admin, elsewhere);
+    // Past their first day (no pause before it): a first beat three days ago,
+    // set aside so it's in no story told.
+    const longAgo = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
+    await db.insert(storyTurns).values({
+      sessionId: elsewhere,
+      turnOrder: 0,
+      narrativeContent: 'Long ago.',
+      createdAt: longAgo,
+      setAsideAt: longAgo,
+    });
     const sessionId = await poolSession(admin, true);
     for (let i = 0; i < 2; i += 1) await play(admin, sessionId);
 
