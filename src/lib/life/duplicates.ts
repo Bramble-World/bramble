@@ -13,6 +13,7 @@
  * one, your ex in the next), and to the player that's one person, whose
  * relationship is now the newest (`newestRelationshipType`).
  */
+import { isRoleName } from '@/lib/people/role-name';
 import { MAX_FACTS_PER_PERSON, relationshipKind, tidyFact } from './standing';
 import { highestTier, type CastTier } from './cast';
 
@@ -379,6 +380,9 @@ export function findDuplicates(people: readonly PersonRecord[]): {
 } {
   const byName = new Map<string, PersonRecord[]>();
   for (const person of people) {
+    // Someone known only by their role is never merged by it: two "your ex"
+    // are two people (role-name.ts).
+    if (isRoleName(person.name)) continue;
     const key = normalizeName(person.name);
     if (!key) continue;
     byName.set(key, [...(byName.get(key) ?? []), person]);
@@ -442,9 +446,10 @@ export type RoleRecord = Pick<PersonRecord, 'name' | 'pronouns' | 'relationshipT
  */
 export function findReusable(role: RoleRecord, people: readonly PersonRecord[]): string | null {
   const name = normalizeName(role.name);
-  if (!name) return null;
+  if (!name || isRoleName(role.name)) return null;
   const candidates = people.filter(
     (person) =>
+      !isRoleName(person.name) &&
       normalizeName(person.name) === name &&
       pronounsCompatible(person.pronouns, role.pronouns) &&
       relationshipsCompatible(person.relationshipType, role.relationshipType)

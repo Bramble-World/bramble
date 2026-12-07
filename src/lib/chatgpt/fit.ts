@@ -3,8 +3,10 @@ import {
   CONTEXT_DETAIL_MAX_CHARS,
   CONTEXT_MAX_PEOPLE,
   chatgptContextSchema,
+  isUnnamed,
   type ChatGPTContext,
 } from './context';
+import { roleName } from '@/lib/people/role-name';
 
 /** The longest a person's name or relationship may be (`contextPersonSchema`). */
 const SHORT_MAX_CHARS = 40;
@@ -18,7 +20,8 @@ export type FitNote =
   | 'details'
   | 'you'
   | 'no_text'
-  | 'no_people';
+  | 'no_people'
+  | 'unnamed';
 
 type RawPerson = { name?: string | null; relationship?: string | null; details?: string | null };
 type RawSituation = {
@@ -36,8 +39,15 @@ type RawSituation = {
  * situations answered "chatgpt didn't find a story there". Now it keeps the
  * first three people and shortens what's long at a sentence or word, and only
  * a situation with no text or no named person is dropped.
+ *
+ * With `unnamed` (only the link's fallback, chatgpt.service.ts), a person with
+ * no name but a relationship is kept by their role (`roleName`: "your ex"),
+ * never with a name made up for them, and noted as `unnamed`.
  */
-export function fitSituation(raw: RawSituation): {
+export function fitSituation(
+  raw: RawSituation,
+  { unnamed = false }: { unnamed?: boolean } = {}
+): {
   context: ChatGPTContext | null;
   notes: FitNote[];
 } {
@@ -47,11 +57,16 @@ export function fitSituation(raw: RawSituation): {
 
   const named = (raw.people ?? []).flatMap((person) => {
     const name = shorten(person?.name, SHORT_MAX_CHARS, () => notes.push('name'));
-    if (!name) return [];
+    const role = !name && unnamed ? roleName(person?.relationship) : '';
+    if (!name && !role) return [];
+    const details = shorten(person?.details, CONTEXT_DETAIL_MAX_CHARS, () => notes.push('details'));
+    if (role) {
+      notes.push('unnamed');
+      return [{ name: role, relationship: role, details }];
+    }
     const relationship =
       shorten(person?.relationship, SHORT_MAX_CHARS, () => notes.push('relationship')) ||
       'someone in their life';
-    const details = shorten(person?.details, CONTEXT_DETAIL_MAX_CHARS, () => notes.push('details'));
     return [{ name, relationship, details }];
   });
   if (named.length === 0) return { context: null, notes: [...notes, 'no_people'] };
@@ -64,6 +79,55 @@ export function fitSituation(raw: RawSituation): {
     you,
   });
   return { context: parsed.success ? parsed.data : null, notes };
+}
+
+/** How a link's fallback was used: its people all named, or someone kept by role. */
+export type FallbackKind = 'named' | 'unnamed';
+
+/**
+ * What a link makes stories from, out of `chatgpt.situations`' answer: the
+ * situations it kept, fitted, at most `max`; or, when none fits, its fallback.
+ *
+ * A fallback with someone given only by their role is used only when every
+ * situation left out was `too_thin` (the user's call, 2026-12-07): a note that
+ * also had something from the Drop list (health, mental_health, …) is still
+ * declined exactly as before. A fallback with everyone named is used as before.
+ */
+export function situationsFromLink(
+  value: {
+    situations: readonly RawSituation[];
+    fallback: RawSituation | null | undefined;
+    skipped?: readonly string[] | null;
+  },
+  max: number
+): {
+  returned: number;
+  situations: ChatGPTContext[];
+  fallback: FallbackKind | null;
+  notes: Partial<Record<FitNote, number>>;
+} {
+  const notes: Partial<Record<FitNote, number>> = {};
+  const fit = (list: readonly RawSituation[], options?: { unnamed?: boolean }) =>
+    list.flatMap((situation) => {
+      const fitted = fitSituation(situation, options);
+      for (const note of fitted.notes) notes[note] = (notes[note] ?? 0) + 1;
+      return fitted.context ? [fitted.context] : [];
+    });
+  const returned = value.situations.slice(0, max);
+  const situations = fit(returned);
+  if (situations.length > 0 || !value.fallback) {
+    return { returned: returned.length, situations, fallback: null, notes };
+  }
+  const skipped = value.skipped ?? [];
+  const onlyThin = skipped.length > 0 && skipped.every((code) => code === 'too_thin');
+  const [fallback] = fit([value.fallback], { unnamed: onlyThin });
+  if (!fallback) return { returned: returned.length, situations: [], fallback: null, notes };
+  return {
+    returned: returned.length,
+    situations: [fallback],
+    fallback: fallback.people.some(isUnnamed) ? 'unnamed' : 'named',
+    notes,
+  };
 }
 
 /**

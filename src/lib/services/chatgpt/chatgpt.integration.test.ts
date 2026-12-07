@@ -10,6 +10,7 @@ import { memoryLinks } from './link-once.memory';
 import { advanceSession, commitChoice } from '../generation/turns.service';
 import * as sessions from '../sessions/sessions.service';
 import { personalCheckPrompt } from '@/lib/ai/prompts/personal.prompt';
+import { situationsPrompt } from '@/lib/ai/prompts/situations.prompt';
 import { claimNextTemplate } from '../pool/pool.writer';
 import { runTemplate, type TemplateReport } from '../pool/pool.job';
 import {
@@ -343,6 +344,55 @@ describe('stories from a link', () => {
     const contexts = await contextsOf(player);
     expect(contexts).toHaveLength(1);
     expect(JSON.stringify(contexts[0])).toContain('Jordan');
+  });
+
+  describe('with no one named in it', () => {
+    const thin = (skipped: ('too_thin' | 'mental_health')[]) =>
+      fake.register(situationsPrompt, () => ({
+        situations: [],
+        fallback: {
+          about: 'a guy from class keeps sitting next to the user and they have never talked.',
+          people: [{ name: null, relationship: 'a guy from class', details: 'quiet, funny' }],
+          you: null,
+        },
+        skipped,
+      }));
+
+    it('writes the fallback with them kept by their role, when every skip is too_thin', async () => {
+      thin(['too_thin', 'too_thin']);
+      const player = await newUser('player');
+      const answer = await requestStoriesFromLink(player, 'a guy from class\n\nidk', {
+        generator: fake,
+        safety: pass,
+      });
+      expect(answer).toMatchObject({ outcome: 'queued', stories: 1 });
+      const [kept] = await contextsOf(player);
+      expect(kept.content.people).toEqual([
+        { name: 'a guy from class', relationship: 'a guy from class', details: 'quiet, funny' },
+      ]);
+
+      // Written with that role as their name, and told there is none.
+      expect(await writeNext()).toBe('ready');
+      const rewrite = fake.calls.find((c) => c.promptName === 'personal.rewrite');
+      expect(JSON.stringify(rewrite)).toContain('a guy from class (no name given)');
+      const [story] = await db
+        .select()
+        .from(storyTemplates)
+        .where(eq(storyTemplates.userId, player));
+      expect(story.content!.cast.map((c) => c.name)).toEqual(['a guy from class']);
+    });
+
+    it('still writes nothing when something was left out as mental_health', async () => {
+      thin(['too_thin', 'mental_health']);
+      const player = await newUser('player');
+      expect(
+        await requestStoriesFromLink(player, 'a guy from class\n\nsomething else', {
+          generator: fake,
+          safety: pass,
+        })
+      ).toEqual({ outcome: 'not_written', reason: 'not_a_story' });
+      expect(await contextsOf(player)).toHaveLength(0);
+    });
   });
 
   it('keeps nothing when moderation flags every situation', async () => {

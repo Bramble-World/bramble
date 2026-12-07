@@ -215,10 +215,16 @@ the model found before they were fitted to a story's limits (`fit.ts`), so
 can be told from a full one; and `skipped`, the codes the model gave for each
 situation it left out (`health`, `mental_health`, `money_or_legal`,
 `identifying`, `logistics`, `sexual`, `religion_or_sexuality`, `too_thin`,
-`repeat`, `other`), so a strict filter can be told from thin notes. Never what was sent. Each
-link also logs `{"event":"chatgpt_situations","returned":n,"kept":k,"fitted":{…}}`:
-counts, and which limits were trimmed (`people`, `relationship`, `details`, …),
-never the text. Before 2026-11-26 a situation over any limit was dropped whole,
+`repeat`, `other`), so a strict filter can be told from thin notes. A link
+whose story is the model's fallback (nothing else kept: the strongest thin
+situation) carries `fallback`: `named`, or `unnamed` when someone in it is kept
+only by who they are to the player ("a guy from class"; since 2026-12-07, and
+only when every situation left out was `too_thin`). Never what was sent. Each
+link also logs `{"event":"chatgpt_situations","returned":n,"kept":k,"fallback":"named"|"unnamed","fitted":{…}}`:
+counts, `fallback` when it was used, and which limits were trimmed (`people`,
+`relationship`, `details`, …, and `unnamed` for each person kept by role),
+never the text. Before 2026-12-07 `fallback` was `true`/`false` and never
+appeared: the fallback needed a named person, and the thin notes had none. Before 2026-11-26 a situation over any limit was dropped whole,
 and a link the app left mid-request was lost; the fix trims instead and lets
 the request finish. The same link from the same account within 30 minutes is
 answered from Redis (`link-once.ts`: a SHA-256 of the account and note, and the

@@ -68,3 +68,23 @@ describe('failureCode', () => {
     expect(failureCode('boom')).toBe('unknown');
   });
 });
+
+describe('someone known only by their role', () => {
+  it('has the whole role as their first name, never its first word', () => {
+    expect(firstName('a guy from class')).toBe('a guy from class');
+    expect(firstName('your ex')).toBe('your ex');
+    expect(firstName('Maya Lee')).toBe('Maya');
+  });
+
+  it('is unmet by the whole role, and never matches someone met by its first word', () => {
+    expect(
+      unmetNames(
+        [
+          { name: 'a guy from class', isSelf: false },
+          { name: 'Maya', isSelf: false },
+        ],
+        [{ name: 'Maya' }]
+      )
+    ).toEqual(['a guy from class']);
+  });
+});
