@@ -143,6 +143,7 @@ One envelope, every failure:
 | 409    | `GENERATION_IN_PROGRESS`    | Another generation holds this session                                                                                                                                                                                                                                                                                                                  |
 | 409    | `REPLY_PENDING`             | Someone in the story replies later and it isn't time yet (see "Replies later"; not sent while the story goes on around the wait, the default). Nothing written or spent. `Retry-After`                                                                                                                                                                 |
 | 409    | `NEXT_STORY_READY`          | `POST .../turn` at an episode break whose `episodeBreak.replaces` is true (the season swap): the reader's own story takes over here, start it with `POST .../next`. With `Retry-After` it's still being written (`nextStatus: preparing`): read the session again. Nothing written or spent. Only to builds `MIN_IOS_BUILD_FOR_SEASON_SWAP` and later. |
+| 409    | `STORY_NOT_CURRENT`         | `POST .../turn`, `POST .../answer` or `POST /storylines/{id}/sessions` (resuming) on a playthrough put away for the reader's own story (the season swap): shelved (it comes back later as a `next` with `resumes: true`) or replaced. Nothing written or spent. Read `GET /world`'s `current` and go there.                                            |
 | 410    | `TRANSCRIPT_EXPIRED`        | Transcript gone before the worker read it. Re-send                                                                                                                                                                                                                                                                                                     |
 | 413    | `TRANSCRIPT_TOO_LARGE`      | Over 400,000 characters                                                                                                                                                                                                                                                                                                                                |
 | 429    | `RATE_LIMITED`              | Out of energy — or, on the guest routes, too many from one address; or no stories from ChatGPT left today. `Retry-After`                                                                                                                                                                                                                               |
@@ -1243,7 +1244,8 @@ changes.
   usual, about 90 s after the ChatGPT story was asked for at most). This happens
   in a story begun from a scripted opening, at any of its breaks; nothing the app
   is sent says why, and the app must not either: to a reader without ChatGPT it
-  is a story like any other. False everywhere else, including every pool story.
+  is a story like any other. False everywhere else, including every pool story. A reply owed comes first: while one is pending `/turn` answers it (or
+  `409 REPLY_PENDING`) as before, not `NEXT_STORY_READY`.
 
 Otherwise it's an offer: **"keep going"** (the default) is `POST .../next` on this session,
 which starts it; **"not now"** is the usual `POST .../turn`, the next episode. An
@@ -1652,7 +1654,9 @@ from the notebook).
 session. `409 CONFLICT` if the story hasn't ended and isn't at an episode break
 that offers `episodeBreak.next` (the season swap, above: there it starts that
 story, shelving a pool story or replacing a first story, and is just as safe to
-retry); `404 NOT_FOUND` if there is no next story. For a `next` with
+retry; only for builds `MIN_IOS_BUILD_FOR_SEASON_SWAP` and later, any other
+gets the 409); `404 NOT_FOUND` if there is no next story. Once it has started,
+re-reading the ended session's `next` keeps naming what started. For a `next` with
 `resumes: true` it returns the shelved session itself.
 
 The new session becomes the reader's `current` story in `GET /world`.

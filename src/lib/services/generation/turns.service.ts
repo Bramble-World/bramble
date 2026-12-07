@@ -4,6 +4,7 @@ import {
   NotFoundError,
   ReplyPendingError,
   SetAsideLostError,
+  StoryNotCurrentError,
   ValidationError,
 } from '@/lib/utils/errors';
 import { Generator, getGenerator } from '@/lib/ai';
@@ -221,6 +222,9 @@ export async function generateTurn(
 ): Promise<TurnWithChoices> {
   const waitFrom = Date.now();
   const session = await sessions.getSession(userId, sessionId);
+  // Put away for the player's own story (the season swap): nothing is written
+  // into it, before any model call. `openTurn` checks again under the lock.
+  if (session.shelvedAt || session.droppedAt) throw new StoryNotCurrentError();
 
   // A finished story has nothing more to write. Its ending is free to read
   // again, like an open turn, and is what a retry of the last call gets.
@@ -1189,6 +1193,9 @@ export async function advanceSession(
 ): Promise<TurnWithChoices> {
   const waitStartedAt = Date.now();
   const session = await sessions.getSession(userId, sessionId);
+  // Put away for the player's own story (the season swap): nothing is written
+  // into it, before any model call. `openTurn` checks again under the lock.
+  if (session.shelvedAt || session.droppedAt) throw new StoryNotCurrentError();
 
   // Nothing is owed and nothing is written after the ending, so this is free.
   if (session.endedAt) return endingOf(sessionId);

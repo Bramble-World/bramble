@@ -231,7 +231,12 @@ be resumed (when it's the first beat). A shelved season hasn't ended (CHECK
 `storyline_sessions_shelved_not_ended`). A resumed one can be the
 `nextSessionId` of two sessions, so a reader of "the session that led here"
 orders by `createdAt` and takes the newest. A new reader of a player's "current"
-or "latest" session must skip both.
+or "latest" session must skip both. Nothing is written into or answered in a
+shelved or dropped playthrough: `advanceSession`/`generateTurn` refuse it before
+the model call, and `openTurn` and `answerTurn` again under the session's lock
+(`assertSessionCurrent`, 409 `STORY_NOT_CURRENT`), which `openTurn` now always
+takes, so a beat written while the season is being shelved is never saved or
+charged; `resumeOrStart` refuses to resume one.
 
 These _could_ become CHECK constraints later — e.g.
 `CHECK ((status = 'failed') = (failure_reason IS NOT NULL))`. Worth doing if any
@@ -254,6 +259,11 @@ session — and exists so the idle sweep is one indexed scan instead of a join a
 aggregate over every session's turns. **Forget to touch it and a session looks
 idle while someone is actively playing**, so the arc summary recomputes
 underneath them.
+
+One exception: taking a shelved season up again (the season swap,
+`resumeShelved` in `next.service.ts`) sets `lastActiveAt` with no answer, so the
+resumed season is the player's `current` story at once (it is ordered by
+`lastActiveAt`) rather than the story that just ended.
 
 **Forget the third and the playthrough's view of its own story freezes.** Every
 later turn is then generated against the same history, the reader never advances

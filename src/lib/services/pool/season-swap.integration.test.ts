@@ -46,8 +46,19 @@ const { sessionResponse: respond } = await import('@/lib/api/session-response');
 const { clientShowsSeasonSwap, CLIENT_HEADER } = await import('@/lib/api/client-version');
 const { getUserById } = await import('../users/users.reader');
 const sessionReader = await import('../sessions/sessions.reader');
-const { assertMayGoOnAtBreak, instantiateTemplate, nextStoryAndStatus, startNextStory } =
-  await import('./next.service');
+const {
+  assertMayGoOnAtBreak,
+  instantiateTemplate,
+  nextStoryAndStatus,
+  startNextStory: startNext,
+} = await import('./next.service');
+/** From an app that shows the season swap, unless said otherwise. */
+const startNextStory = (
+  userId: string,
+  sessionId: string,
+  opts: { how: 'countdown' | 'begin_now' | 'later'; clientShowsEpisodes?: boolean }
+) => startNext(userId, sessionId, { clientShowsSeasonSwap: true, ...opts });
+const sessionsService = await import('../sessions/sessions.service');
 const { advanceSession, commitChoice } = await import('../generation/turns.service');
 const { sweepReplies } = await import('../generation/reply.sweep');
 
@@ -455,6 +466,122 @@ describe('a story begun from a scripted opening', () => {
     await ownStory(player);
     await toBreak(player, sessionId);
     expect((await read(player, sessionId)).episodeBreak).toMatchObject({ replaces: false });
+    await expect(assertMayGoOnAtBreak(player, sessionId)).resolves.toBeUndefined();
+  });
+});
+
+describe('review fixes', () => {
+  /** A pool season at its first break, with the player's own story ready. */
+  async function atBreak(name: string) {
+    const player = await newUser(name);
+    const sessionId = await poolSeason(player);
+    await ownStory(player);
+    await toBreak(player, sessionId);
+    return { player, sessionId };
+  }
+
+  const turnsOf = async (sessionId: string) =>
+    db.select({ id: storyTurns.id }).from(storyTurns).where(eq(storyTurns.sessionId, sessionId));
+
+  it('takes the swap at a break only from an app that shows it', async () => {
+    const { player, sessionId } = await atBreak('ungated');
+    await expect(
+      startNext(player, sessionId, { how: 'begin_now', clientShowsSeasonSwap: false })
+    ).rejects.toMatchObject({ statusCode: 409 });
+    expect((await session(sessionId)).shelvedAt).toBeNull();
+  });
+
+  it('refuses to write into, answer in or resume a shelved season', async () => {
+    const { player, sessionId } = await atBreak('refuse');
+    await startNextStory(player, sessionId, { how: 'begin_now' });
+    const before = (await turnsOf(sessionId)).length;
+    await expect(advanceSession(player, sessionId, { generator: fake })).rejects.toMatchObject({
+      code: 'STORY_NOT_CURRENT',
+      statusCode: 409,
+    });
+    expect(await turnsOf(sessionId)).toHaveLength(before);
+    const { storylineId } = await session(sessionId);
+    await expect(sessionsService.resumeOrStart(player, storylineId)).rejects.toMatchObject({
+      code: 'STORY_NOT_CURRENT',
+    });
+  });
+
+  it('a beat written first takes the break away: the swap is refused, nothing shelved', async () => {
+    const { player, sessionId } = await atBreak('turn-first');
+    await advanceSession(player, sessionId, { generator: fake });
+    await expect(startNextStory(player, sessionId, { how: 'begin_now' })).rejects.toMatchObject({
+      statusCode: 409,
+    });
+    expect(await session(sessionId)).toMatchObject({ shelvedAt: null, nextSessionId: null });
+  });
+
+  it('a swap taken while a beat is being written: the beat is never saved or charged', async () => {
+    const { player, sessionId } = await atBreak('swap-first');
+    const before = await turnsOf(sessionId);
+    let swapped: Promise<{ sessionId: string }> | null = null;
+    // The swap lands while the model is writing the beat.
+    const racing = new Proxy(fake, {
+      get(target, prop, receiver) {
+        const value = Reflect.get(target, prop, receiver);
+        if (prop !== 'run') return value;
+        return async (...args: unknown[]) => {
+          swapped ??= startNextStory(player, sessionId, { how: 'begin_now' });
+          await swapped;
+          return (value as (...a: unknown[]) => unknown).apply(target, args);
+        };
+      },
+    });
+    await expect(advanceSession(player, sessionId, { generator: racing })).rejects.toMatchObject({
+      code: 'STORY_NOT_CURRENT',
+    });
+    expect(swapped).not.toBeNull();
+    expect((await session(sessionId)).shelvedAt).not.toBeNull();
+    expect(await turnsOf(sessionId)).toHaveLength(before.length);
+  });
+
+  it('keeps naming what started after a resume, on a re-read and a second tap', async () => {
+    const { player, sessionId } = await atBreak('stable');
+    const started = await startNextStory(player, sessionId, { how: 'begin_now' });
+    const own = await session(started.sessionId);
+    await db
+      .update(storylineSessions)
+      .set({ episodic: false })
+      .where(eq(storylineSessions.id, started.sessionId));
+    await db.update(storylines).set({ targetBeats: 6 }).where(eq(storylines.id, own.storylineId));
+    let turn;
+    do turn = await play(player, started.sessionId);
+    while (!turn.isEnding);
+    // A second season on the shelf, which a re-choice would name instead.
+    const other = await poolSeason(player);
+    await db
+      .update(storylineSessions)
+      .set({ shelvedAt: new Date(), shelvedEpisode: 1, nextSessionId: started.sessionId })
+      .where(eq(storylineSessions.id, other));
+
+    const first = await nextStoryAndStatus(player, started.sessionId);
+    const resumed = await startNextStory(player, started.sessionId, { how: 'begin_now' });
+    const again = await startNextStory(player, started.sessionId, { how: 'begin_now' });
+    expect(again.sessionId).toBe(resumed.sessionId);
+    const reread = await nextStoryAndStatus(player, started.sessionId);
+    expect(reread.next?.resumeSessionId).toBe(resumed.sessionId);
+    expect(reread.next?.teaser).toBe(first.next?.teaser);
+    expect((await session(started.sessionId)).nextTemplateId).toBeNull();
+  });
+
+  it('lets a pending reply go first, ahead of NEXT_STORY_READY', async () => {
+    const player = await newUser('reply-first');
+    const sessionId = await poolSeason(player);
+    const { storylineId } = await session(sessionId);
+    await db
+      .update(storylines)
+      .set({ openingId: 'ARE_YOU_UP' })
+      .where(eq(storylines.id, storylineId));
+    await ownStory(player);
+    await toBreak(player, sessionId);
+    await db
+      .update(storylineSessions)
+      .set({ replyDueAt: new Date(Date.now() + 60_000), replyDueKind: 'soon' })
+      .where(eq(storylineSessions.id, sessionId));
     await expect(assertMayGoOnAtBreak(player, sessionId)).resolves.toBeUndefined();
   });
 });

@@ -214,8 +214,10 @@ export const storylineSessions = pgTable(
      * story at this pool season's episode break, so the season waits on the
      * shelf to be resumed later (`resume`). Never `current`, and skipped by
      * the reply and push sweeps while shelved (invariants.md). Cleared when it
-     * is resumed or dropped (more than `MAX_SHELVED` on the shelf, or past
-     * `SHELF_DAYS`). A shelved season hasn't ended (the CHECK below).
+     * is resumed, or dropped when shelving another leaves more than
+     * `MAX_SHELVED` on the shelf (the oldest goes). One shelved longer than
+     * `SHELF_DAYS` stays shelved but is never offered again, and goes when two
+     * newer ones push it off. A shelved season hasn't ended (the CHECK below).
      * `shelved_episode` is the episode it was shelved after.
      */
     shelvedAt: timestamp('shelved_at', { withTimezone: true }),

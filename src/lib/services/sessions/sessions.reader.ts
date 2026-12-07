@@ -166,6 +166,31 @@ export async function storylineIdOfSession(
 }
 
 /**
+ * Whether a playthrough (by id, or the one a turn is in) was put away for the
+ * player's own story (the season swap): shelved or dropped.
+ */
+export async function isPutAway(
+  tx: Executor,
+  of: { sessionId: string } | { turnId: string }
+): Promise<boolean> {
+  const sessionId =
+    'sessionId' in of
+      ? of.sessionId
+      : sql`(select ${storyTurns.sessionId} from ${storyTurns} where ${storyTurns.id} = ${of.turnId})`;
+  const [row] = await tx
+    .select({ id: storylineSessions.id })
+    .from(storylineSessions)
+    .where(
+      and(
+        eq(storylineSessions.id, sessionId),
+        sql`(${storylineSessions.shelvedAt} is not null or ${storylineSessions.droppedAt} is not null)`
+      )
+    )
+    .limit(1);
+  return row !== undefined;
+}
+
+/**
  * Whether a beat (not set aside) was written in this playthrough after `since`:
  * a resumed season's first beat after it was taken up again is free.
  */

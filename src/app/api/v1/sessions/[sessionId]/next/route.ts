@@ -35,6 +35,7 @@ export const POST = withUser(async (user, request, { params }: Params) => {
   const started = await startNextStory(user.id, sessionId, {
     how,
     clientShowsEpisodes: clientShowsEpisodes(request),
+    clientShowsSeasonSwap: clientShowsSeasonSwap(request),
   });
 
   return json(
