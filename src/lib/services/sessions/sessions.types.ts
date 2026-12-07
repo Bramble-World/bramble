@@ -48,6 +48,8 @@ export type PublicTurn = {
   respondedAt: Date | null;
   /** The reply to this beat's answer comes later (pauses.ts). Null for nearly every beat. */
   replyLater?: string | null;
+  /** Set aside by the reply sweep for a reply that came due (pauses.ts). Null for nearly every beat. */
+  setAsideAt?: Date | null;
   /** In an episodic playthrough, this beat's episode (1–4). Null otherwise. */
   episode?: number | null;
   /** This beat ends its episode: the app shows the break once it's answered. */

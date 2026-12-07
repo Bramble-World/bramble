@@ -1,7 +1,7 @@
 import { and, asc, eq, isNotNull, isNull, lte } from 'drizzle-orm';
 import { db } from '@/index';
 import { env } from '@/env';
-import { pushSends, storylineSessions, users } from '@/db/schema/tables';
+import { pushSends, storylineSessions, storyTurns, users } from '@/db/schema/tables';
 import type { Generator } from '@/lib/ai';
 import { TURN_DEADLINE_MS, withDeadline } from '@/lib/ai/deadline';
 import { failureFields } from '@/lib/ai/failure';
@@ -11,12 +11,12 @@ import { apnsConfigured } from '../push/apns';
 import { storyWaitingMessage } from '../push/push.policy';
 import { sendToUser } from '../push/push.service';
 import * as sessionReader from '../sessions/sessions.reader';
-import * as sessionWriter from '../sessions/sessions.writer';
 import { energyFor } from '../sessions/energy.service';
 import type { TurnWithChoices } from '../sessions/sessions.types';
 import type { PushMessage } from '../push/push.types';
 import { DM_TYPE } from '@/lib/surfaces/dm.surface';
-import { localHour, timeZoneOf, type ReplyLater } from './pauses';
+import { SetAsideLostError } from '@/lib/utils/errors';
+import { localHour, sweepAction, timeZoneOf, type ReplyLater } from './pauses';
 import { advanceSession } from './turns.service';
 
 /** At most this many replies a run. Usually a handful. */
@@ -34,7 +34,10 @@ const QUIET_UNTIL = 9;
  * One that finds the reader out of battery waits for the next run with some,
  * and one that would arrive in the reader's quiet hours waits for the morning.
  * A reader who asked for it once it was due already has it: the open turn
- * cleared the due time, and nothing is sent.
+ * cleared the due time, and nothing is sent. An open turn with the stamp still
+ * set is a beat written during the wait (`PAUSE_STORY_GOES_ON`): set aside for
+ * the reply if the reader is away from it, otherwise the reply follows their
+ * answer to it (`sweepAction`).
  */
 export async function sweepReplies(
   deps: { generator?: Generator; now?: Date; limit?: number } = {}
@@ -46,6 +49,8 @@ export async function sweepReplies(
       userId: storylineSessions.userId,
       dueAt: storylineSessions.replyDueAt,
       kind: storylineSessions.replyDueKind,
+      lastActiveAt: storylineSessions.lastActiveAt,
+      lastSeenAt: storylineSessions.lastSeenAt,
       role: users.role,
       pushEnabled: users.pushEnabled,
     })
@@ -61,12 +66,39 @@ export async function sweepReplies(
     .orderBy(asc(storylineSessions.replyDueAt))
     .limit(deps.limit ?? LIMIT);
 
-  const result = { due: due.length, written: 0, notified: 0, quiet: 0, noBattery: 0, failed: 0 };
+  const result = {
+    due: due.length,
+    written: 0,
+    notified: 0,
+    quiet: 0,
+    noBattery: 0,
+    failed: 0,
+    waiting: 0,
+    setAside: 0,
+    setAsideLost: 0,
+  };
 
   for (const reply of due) {
-    if (await sessionReader.getOpenTurn(db, reply.sessionId)) {
-      // Written already (the reader asked first); only the stamp was left.
-      await sessionWriter.clearReplyDue(db, reply.sessionId);
+    const open = await sessionReader.getOpenTurn(db, reply.sessionId);
+    const [written] = open
+      ? await db
+          .select({ at: storyTurns.createdAt })
+          .from(storyTurns)
+          .where(eq(storyTurns.id, open.id))
+      : [];
+    const action = sweepAction({
+      openTurnAt: written?.at ?? null,
+      lastActiveAt: reply.lastActiveAt,
+      lastSeenAt: reply.lastSeenAt,
+      now,
+      goesOn: env.PAUSE_STORY_GOES_ON,
+    });
+    if (action === 'wait') {
+      // A beat written during the wait is open and the reader is with it (or
+      // the switch is off): the reply is the beat after their next answer,
+      // written by their request, with no push. Never cleared here: a stamp
+      // left with a beat open is a reply still owed.
+      result.waiting += 1;
       continue;
     }
 
@@ -89,10 +121,18 @@ export async function sweepReplies(
             generator: deps.generator,
             signal,
             dueReply: true,
+            // The reader is away from the open beat: the reply takes its place.
+            ...(action === 'set_aside' && open ? { setAside: open.id } : {}),
           }),
         TURN_DEADLINE_MS
       );
     } catch (error) {
+      // The reader answered the beat it was to set aside meanwhile: rolled
+      // back, and their own request writes the reply after their answer.
+      if (error instanceof SetAsideLostError) {
+        result.setAsideLost += 1;
+        continue;
+      }
       // Ids and codes only. The due time stays, so the next run tries again.
       console.warn(
         JSON.stringify({
@@ -105,6 +145,7 @@ export async function sweepReplies(
       continue;
     }
     result.written += 1;
+    if (action === 'set_aside') result.setAside += 1;
 
     const kind = (reply.kind ?? 'soon') as ReplyLater;
     await withIosClient(() =>

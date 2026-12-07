@@ -41,6 +41,7 @@ const GROUP = 'bramble-prd';
 const PUBLIC = new Set([
   'PUSH_ENABLED',
   'PAUSES_ROLLOUT',
+  'PAUSE_STORY_GOES_ON',
   'LIFE_SCREEN',
   'LIFE_STATE',
   'RECAST',
@@ -104,6 +105,7 @@ const KNOWN = new Set([
   'APNS_PRIVATE_KEY',
   'PUSH_ENABLED',
   'PAUSES_ROLLOUT',
+  'PAUSE_STORY_GOES_ON',
   'LIFE_SCREEN',
   'LIFE_STATE',
   'RECAST',

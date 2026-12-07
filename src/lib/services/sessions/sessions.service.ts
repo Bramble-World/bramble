@@ -4,6 +4,7 @@ import {
   ConflictError,
   InternalServerError,
   NotFoundError,
+  SetAsideLostError,
   ValidationError,
 } from '@/lib/utils/errors';
 import * as storylineReader from '../storylines/storylines.reader';
@@ -198,6 +199,17 @@ export type OpenTurnDeps = {
    * same reason. Awaited, and whatever it does must not throw.
    */
   onCreated?: (turn: TurnWithChoices) => Promise<void>;
+  /**
+   * A beat written while a reply is pending and not yet due (the story goes
+   * on, pauses.ts): the reply stays owed. Every other beat written is the reply.
+   */
+  keepsReplyDue?: boolean;
+  /**
+   * The open beat to set aside for this one, the reply that came due while
+   * the reader was away (pauses.ts): marked here, in the same transaction.
+   * Any other open beat is returned as usual.
+   */
+  setAside?: string;
 };
 
 export async function openTurn(
@@ -229,9 +241,20 @@ export async function openTurn(
   await getSession(userId, sessionId);
 
   return db.transaction(async (tx) => {
+    // Setting a beat aside: the session first, as answering takes it first
+    // (`answerTurn`: the session, then the turn), so the two never deadlock.
+    if (deps.setAside) await writer.lockSession(tx, sessionId);
+
     // An ended story has nothing more to write; whoever asks gets its ending.
     const ending = await reader.getEndingTurn(tx, sessionId);
     if (ending) return ending;
+
+    // The beat to set aside must still be unanswered: if the reader answered it
+    // while the reply was being written, the reply would ignore their answer.
+    // Rolled back; their own request writes the reply after it (pauses.ts).
+    if (deps.setAside && (await writer.setTurnAside(tx, deps.setAside)) === 0) {
+      throw new SetAsideLostError();
+    }
 
     const open = await reader.getOpenTurn(tx, sessionId);
     if (open) return open;
@@ -241,7 +264,7 @@ export async function openTurn(
     if (turn.isEnding) await writer.markSessionEnded(tx, sessionId);
     // A beat written is the reply that was owed, whoever wrote it: the reply
     // sweep, or the reader asking once it was due and before the sweep ran.
-    await writer.clearReplyDue(tx, sessionId);
+    if (!deps.keepsReplyDue) await writer.clearReplyDue(tx, sessionId);
     // Read back rather than assembled here, so a fresh turn and a resumed one
     // are the same shape by construction — surfaces resolved, choices ordered.
     const written = await reader.getTurn(tx, turnId);
@@ -285,8 +308,13 @@ export async function answerTurn(
       // read costs nothing and a clear error is worth a lot.
       // An ending is never answered. Refused as a conflict rather than a bad
       // choice: the request is well-formed, the story is just over.
-      if ((await reader.getTurnForUser(tx, userId, turnId))?.isEnding) {
+      const refused = await reader.getTurnForUser(tx, userId, turnId);
+      if (refused?.isEnding) {
         throw new ConflictError('This story has ended');
+      }
+      // Set aside for a reply that came due while the reader was away (pauses.ts).
+      if (refused?.setAsideAt) {
+        throw new ConflictError('This beat was set aside for a reply');
       }
       if (!(await reader.turnIsUnanswered(tx, turnId))) {
         // Self-reconciling: a retry of a request whose response was lost finds

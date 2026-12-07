@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, lte, ne } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, lte, ne } from 'drizzle-orm';
 import { db } from '@/index';
 import {
   characters,
@@ -138,7 +138,13 @@ async function tabBeats(userId: string): Promise<TabBeat[]> {
     .innerJoin(storyTurns, eq(storyTurns.id, turnSurfaces.turnId))
     .innerJoin(storylineSessions, eq(storylineSessions.id, storyTurns.sessionId))
     .leftJoin(turnChoices, eq(turnChoices.id, storyTurns.selectedChoiceId))
-    .where(and(eq(storylineSessions.userId, userId), eq(turnSurfaces.type, BANK_TYPE)))
+    .where(
+      and(
+        eq(storylineSessions.userId, userId),
+        eq(turnSurfaces.type, BANK_TYPE),
+        isNull(storyTurns.setAsideAt)
+      )
+    )
     .orderBy(asc(storyTurns.createdAt), asc(storyTurns.turnOrder), asc(turnSurfaces.position))
     .limit(MAX_BEATS);
 

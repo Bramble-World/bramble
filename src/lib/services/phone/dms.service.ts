@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, lte, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { db } from '@/index';
 import {
   characters,
@@ -97,6 +97,7 @@ async function dmBeats(userId: string, personId?: string): Promise<DmBeat[]> {
       and(
         eq(storylineSessions.userId, userId),
         eq(turnSurfaces.type, DM_TYPE),
+        isNull(storyTurns.setAsideAt),
         personId ? sql`${turnSurfaces.payload} ->> 'personId' = ${personId}` : undefined
       )
     )

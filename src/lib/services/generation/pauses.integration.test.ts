@@ -17,6 +17,7 @@ vi.mock('@/env', async (importOriginal) => {
       PAUSES_ROLLOUT: 'admins',
       // Phone apps (DMs) only where a test turns them on.
       PHONE_APPS: 'off',
+      PAUSE_STORY_GOES_ON: 'on',
     },
   };
 });
@@ -24,10 +25,15 @@ vi.mock('../push/apns', () => ({ apnsConfigured: () => true, sendPush: vi.fn() }
 
 const { db } = await import('@/index');
 const { env: realEnv } = await import('@/env');
-const env = realEnv as { PHONE_APPS: 'admins' | 'on' | 'off' };
+const env = realEnv as {
+  PHONE_APPS: 'admins' | 'on' | 'off';
+  PAUSE_STORY_GOES_ON: 'on' | 'off';
+};
 const { shortId } = await import('@/lib/ai/prompts/short-ids');
 const {
   characters,
+  duetCrossings,
+  duets,
   persons: personRows,
   pushDevices,
   pushSends,
@@ -36,7 +42,9 @@ const {
   turnChoices,
   users,
 } = await import('@/db/schema/tables');
-const { ReplyPendingError } = await import('@/lib/utils/errors');
+const { ConflictError, ReplyPendingError, SetAsideLostError } = await import('@/lib/utils/errors');
+const sessionReader = await import('../sessions/sessions.reader');
+const { assembleSessionContext } = await import('./context.reader');
 const { createFakeGenerator } = await import('@/lib/ai');
 const { registerFixtures } = await import('@/lib/ai/fixtures');
 const apns = vi.mocked(await import('../push/apns'));
@@ -96,6 +104,22 @@ async function playToPause(sessionId: string, max = PAUSE_MIN_BEATS + 2, pauses 
   return null;
 }
 
+/**
+ * A first beat three days ago, so the reader is past their first day (no pause
+ * before it). Set aside, so it's never the open turn nor in any story told.
+ */
+async function playedLongAgo(userId: string, storyId: string) {
+  const old = await sessions.startSession(userId, storyId);
+  const longAgo = new Date(Date.now() - 3 * 24 * 60 * MINUTE);
+  await db.insert(storyTurns).values({
+    sessionId: old.id,
+    turnOrder: 0,
+    narrativeContent: 'Long ago.',
+    createdAt: longAgo,
+    setAsideAt: longAgo,
+  });
+}
+
 const sessionRow = async (id: string) =>
   (await db.select().from(storylineSessions).where(eq(storylineSessions.id, id)))[0];
 
@@ -126,14 +150,22 @@ afterAll(async () => {
 
 beforeEach(async () => {
   env.PHONE_APPS = 'off';
+  env.PAUSE_STORY_GOES_ON = 'on';
   fake = createFakeGenerator();
   registerFixtures(fake);
   await db.delete(storylineSessions).where(inArray(storylineSessions.userId, [adminId, playerId]));
+  await playedLongAgo(adminId, storylineId);
   apns.sendPush.mockReset();
   apns.sendPush.mockResolvedValue({ kind: 'delivered' });
 });
 
 describe('a story that pauses', () => {
+  it('never on the reader’s first day, however many beats they play', async () => {
+    await db.delete(storylineSessions).where(eq(storylineSessions.userId, adminId));
+    const session = await sessions.startSession(adminId, storylineId);
+    expect(await playToPause(session.id)).toBeNull();
+  });
+
   it('pauses only once the reader has played a good session, and stores why', async () => {
     const session = await sessions.startSession(adminId, storylineId);
     const paused = await playToPause(session.id);
@@ -142,7 +174,8 @@ describe('a story that pauses', () => {
     expect(paused?.kind).toBe('soon');
   });
 
-  it('sets the reply due on the answer, and refuses the next beat until then', async () => {
+  it('with the switch off, sets the reply due on the answer, and refuses the next beat until then', async () => {
+    env.PAUSE_STORY_GOES_ON = 'off';
     const session = await sessions.startSession(adminId, storylineId);
     const before = Date.now();
     await playToPause(session.id);
@@ -160,6 +193,33 @@ describe('a story that pauses', () => {
       .from(storyTurns)
       .where(eq(storyTurns.sessionId, session.id));
     expect(turns).toHaveLength(PAUSE_MIN_BEATS + 1);
+  });
+
+  it('goes on around the wait: beats are written, never pause, and keep the reply owed', async () => {
+    const session = await sessions.startSession(adminId, storylineId);
+    await playToPause(session.id);
+    const owed = await sessionRow(session.id);
+    expect(owed.replyDueAt).not.toBeNull();
+
+    for (let i = 0; i < 2; i += 1) {
+      const turn = await advanceSession(adminId, session.id, { generator: fake, pauses: true });
+      const [row] = await db
+        .select({ replyLater: storyTurns.replyLater })
+        .from(storyTurns)
+        .where(eq(storyTurns.id, turn.id));
+      expect(row.replyLater).toBeNull();
+      await commitChoice(adminId, turn.id, turn.choices[0].id);
+    }
+    const during = await sessionRow(session.id);
+    expect(during.replyDueAt?.getTime()).toBe(owed.replyDueAt?.getTime());
+
+    // Once it's due, the next beat written is the reply, and clears it.
+    await db
+      .update(storylineSessions)
+      .set({ replyDueAt: new Date(Date.now() - MINUTE) })
+      .where(eq(storylineSessions.id, session.id));
+    await advanceSession(adminId, session.id, { generator: fake, pauses: true });
+    expect((await sessionRow(session.id)).replyDueAt).toBeNull();
   });
 
   it("never pauses for an app that can't show it", async () => {
@@ -207,6 +267,149 @@ describe('the reply sweep', () => {
 
     expect(await sweepReplies({ generator: fake, now: AFTERNOON })).toMatchObject({ due: 0 });
     expect(apns.sendPush).toHaveBeenCalledOnce();
+  });
+
+  it('with a beat written during the wait open, leaves the reply for after the answer, without a push', async () => {
+    const session = await sessions.startSession(adminId, storylineId);
+    await playToPause(session.id);
+    await advanceSession(adminId, session.id, { generator: fake, pauses: true });
+    await due(session.id);
+
+    expect(await sweepReplies({ generator: fake, now: AFTERNOON })).toMatchObject({
+      due: 1,
+      written: 0,
+      waiting: 1,
+    });
+    expect(apns.sendPush).not.toHaveBeenCalled();
+    expect((await sessionRow(session.id)).replyDueAt).not.toBeNull();
+  });
+
+  it('sets aside an open beat the reader has been away from, and writes the reply in its place', async () => {
+    const session = await sessions.startSession(adminId, storylineId);
+    await playToPause(session.id);
+    const during = await advanceSession(adminId, session.id, { generator: fake, pauses: true });
+    await due(session.id);
+    const away = new Date(AFTERNOON.getTime() - 15 * MINUTE);
+    await db.update(storyTurns).set({ createdAt: away }).where(eq(storyTurns.id, during.id));
+    await db
+      .update(storylineSessions)
+      .set({ lastActiveAt: away })
+      .where(eq(storylineSessions.id, session.id));
+    // A story-for-two crossing delivered on the beat about to be set aside.
+    const [duet] = await db
+      .insert(duets)
+      .values({
+        premise: 'Two sides.',
+        sideAPartnerIndex: 0,
+        sideBPartnerIndex: 0,
+        sideAName: 'Sam',
+        sideBName: 'Blossom',
+      })
+      .returning({ id: duets.id });
+    const [crossing] = await db
+      .insert(duetCrossings)
+      .values({
+        duetId: duet.id,
+        toUserId: adminId,
+        fromSide: 'a',
+        title: 'Sam called',
+        description: 'Sam called about the party.',
+        status: 'delivered',
+        deliveredTurnId: during.id,
+      })
+      .returning({ id: duetCrossings.id });
+
+    expect(await sweepReplies({ generator: fake, now: AFTERNOON })).toMatchObject({
+      due: 1,
+      written: 1,
+      setAside: 1,
+      notified: 1,
+    });
+
+    // The crossing it carried was never seen: queued again for a later beat.
+    const [requeued] = await db
+      .select()
+      .from(duetCrossings)
+      .where(eq(duetCrossings.id, crossing.id));
+    expect(requeued.status).toBe('queued');
+    expect(requeued.deliveredTurnId).toBeNull();
+    await db.delete(duets).where(eq(duets.id, duet.id));
+
+    // The row stays, marked; the reply is the open turn; it's out of the story told.
+    const [aside] = await db.select().from(storyTurns).where(eq(storyTurns.id, during.id));
+    expect(aside.setAsideAt).not.toBeNull();
+    const open = await sessionReader.getOpenTurn(db, session.id);
+    expect(open?.id).not.toBe(during.id);
+    expect(open?.turnOrder).toBeGreaterThan(during.turnOrder);
+    expect((await sessionRow(session.id)).replyDueAt).toBeNull();
+    const told = await assembleSessionContext(adminId, session.id);
+    expect(told.turns.map((t) => t.turnOrder)).not.toContain(during.turnOrder);
+    expect(told.turns).toHaveLength(PAUSE_MIN_BEATS + 2);
+    const history = await sessionReader.listAnsweredTurns(db, session.id);
+    expect(history.map((t) => t.id)).not.toContain(during.id);
+    await expect(commitChoice(adminId, during.id, during.choices[0].id)).rejects.toBeInstanceOf(
+      ConflictError
+    );
+  });
+
+  /** A pause, a beat written during the wait left open since `at`, and the reply due. */
+  async function openDuringWait(at: Date) {
+    const session = await sessions.startSession(adminId, storylineId);
+    await playToPause(session.id);
+    const during = await advanceSession(adminId, session.id, { generator: fake, pauses: true });
+    await due(session.id);
+    await db.update(storyTurns).set({ createdAt: at }).where(eq(storyTurns.id, during.id));
+    await db
+      .update(storylineSessions)
+      .set({ lastActiveAt: at })
+      .where(eq(storylineSessions.id, session.id));
+    return { session, during };
+  }
+
+  it('never sets aside a beat the reader read in the last 10 minutes', async () => {
+    const { session, during } = await openDuringWait(new Date(AFTERNOON.getTime() - 60 * MINUTE));
+    await db
+      .update(storylineSessions)
+      .set({ lastSeenAt: new Date(AFTERNOON.getTime() - 2 * MINUTE) })
+      .where(eq(storylineSessions.id, session.id));
+
+    expect(await sweepReplies({ generator: fake, now: AFTERNOON })).toMatchObject({
+      written: 0,
+      waiting: 1,
+    });
+    expect(apns.sendPush).not.toHaveBeenCalled();
+    expect((await sessionReader.getOpenTurn(db, session.id))?.id).toBe(during.id);
+  });
+
+  it('rolls back a set-aside whose beat the reader answered meanwhile', async () => {
+    const { session, during } = await openDuringWait(new Date(AFTERNOON.getTime() - 60 * MINUTE));
+    await commitChoice(adminId, during.id, during.choices[0].id);
+
+    await expect(
+      advanceSession(adminId, session.id, { generator: fake, dueReply: true, setAside: during.id })
+    ).rejects.toBeInstanceOf(SetAsideLostError);
+    const [row] = await db.select().from(storyTurns).where(eq(storyTurns.id, during.id));
+    expect(row.setAsideAt).toBeNull();
+    expect(await sessionReader.getOpenTurn(db, session.id)).toBeNull();
+    // Still owed: the reader's own request writes it, after their answer.
+    expect((await sessionRow(session.id)).replyDueAt).not.toBeNull();
+    await advanceSession(adminId, session.id, { generator: fake });
+    expect((await sessionRow(session.id)).replyDueAt).toBeNull();
+  });
+
+  it('with the switch turned off, keeps a reply owed past an open beat, for the next answer', async () => {
+    const { session, during } = await openDuringWait(new Date(AFTERNOON.getTime() - 60 * MINUTE));
+    env.PAUSE_STORY_GOES_ON = 'off';
+
+    expect(await sweepReplies({ generator: fake, now: AFTERNOON })).toMatchObject({
+      written: 0,
+      waiting: 1,
+    });
+    expect((await sessionRow(session.id)).replyDueAt).not.toBeNull();
+
+    await commitChoice(adminId, during.id, during.choices[0].id);
+    await advanceSession(adminId, session.id, { generator: fake });
+    expect((await sessionRow(session.id)).replyDueAt).toBeNull();
   });
 
   it('waits for the morning in the reader’s quiet hours', async () => {

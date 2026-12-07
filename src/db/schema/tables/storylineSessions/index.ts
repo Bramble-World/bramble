@@ -51,6 +51,13 @@ export const storylineSessions = pgTable(
       .references(() => users.id, { onDelete: 'cascade' }),
     lastActiveAt: timestamp('last_active_at', { withTimezone: true }).notNull().defaultNow(),
     /**
+     * When the reader last read this playthrough (`GET /sessions/{id}`, `/world`
+     * returning it as `current`, `POST .../turn`), at most once a minute
+     * (`markSeen`). A due reply never sets aside a beat they read in the last
+     * 10 minutes (pauses.ts). Null until first read after it was added.
+     */
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
+    /**
      * How far this playthrough has advanced through the storyline's timeline.
      *
      * Holds a `events.narrativeOrder`, and the turn prompt is shown only beats at

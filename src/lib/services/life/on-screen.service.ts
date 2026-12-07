@@ -282,7 +282,7 @@ async function readRemembered(
       toldAt: storyTurns.rememberedToldAt,
     })
     .from(storyTurns)
-    .where(eq(storyTurns.sessionId, session.id))
+    .where(and(eq(storyTurns.sessionId, session.id), isNull(storyTurns.setAsideAt)))
     .orderBy(asc(storyTurns.turnOrder));
   const index = turns.findIndex((t) => t.id === turnId);
   if (index <= 0) return [];

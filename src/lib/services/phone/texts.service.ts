@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { db } from '@/index';
 import {
   persons,
@@ -116,6 +116,7 @@ async function textBeats(
       and(
         eq(storylineSessions.userId, userId),
         eq(turnSurfaces.type, IMESSAGE_TYPE),
+        isNull(storyTurns.setAsideAt),
         personId
           ? sql`${turnSurfaces.payload} -> 'notifications' @> ${JSON.stringify([{ personId }])}::jsonb`
           : undefined
