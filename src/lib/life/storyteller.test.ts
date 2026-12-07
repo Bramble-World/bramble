@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   chooseTeaser,
   cleanTeaser,
+  daysShelvedBucket,
+  MAX_SHELVED,
+  nextInOrder,
+  resumable,
+  resumeTeaser,
+  shelfOverflow,
   GENERIC_TEASER,
   hurt,
   pickNext,
@@ -598,5 +604,50 @@ describe('seed cards', () => {
         slug
       ).toBe(card.teaser);
     }
+  });
+});
+
+describe('the shelf (the season swap)', () => {
+  const now = new Date('2026-12-07T12:00:00Z');
+  const daysAgo = (d: number) => new Date(now.getTime() - d * 24 * 60 * 60 * 1000);
+
+  it('puts their own story first, then the newest shelved season, then the deck', () => {
+    const shelf = [
+      { sessionId: 'old', shelvedAt: daysAgo(5) },
+      { sessionId: 'new', shelvedAt: daysAgo(1) },
+    ];
+    expect(nextInOrder({ own: true, shelf }, now)).toEqual({ kind: 'own' });
+    expect(nextInOrder({ own: false, shelf }, now)).toEqual({ kind: 'resume', sessionId: 'new' });
+    expect(nextInOrder({ own: false, shelf: [] }, now)).toEqual({ kind: 'deck' });
+  });
+
+  it('takes up a season only within 30 days', () => {
+    expect(resumable([{ sessionId: 'a', shelvedAt: daysAgo(30) }], now)?.sessionId).toBe('a');
+    expect(resumable([{ sessionId: 'a', shelvedAt: daysAgo(31) }], now)).toBeNull();
+    expect(
+      nextInOrder({ own: false, shelf: [{ sessionId: 'a', shelvedAt: daysAgo(31) }] }, now)
+    ).toEqual({ kind: 'deck' });
+  });
+
+  it('keeps at most two on the shelf, dropping the oldest', () => {
+    const shelf = [
+      { sessionId: 'b', shelvedAt: daysAgo(2) },
+      { sessionId: 'a', shelvedAt: daysAgo(3) },
+      { sessionId: 'c', shelvedAt: daysAgo(0) },
+    ];
+    expect(MAX_SHELVED).toBe(2);
+    expect(shelfOverflow(shelf)).toEqual(['a']);
+    expect(shelfOverflow(shelf.slice(0, 2))).toEqual([]);
+  });
+
+  it('says what came before, and buckets the days shelved', () => {
+    expect(resumeTeaser('maya saw the text.')).toBe('previously: maya saw the text.');
+    expect(daysShelvedBucket(daysAgo(0), now)).toBe('0');
+    expect(daysShelvedBucket(daysAgo(3), now)).toBe('2-6');
+    expect(daysShelvedBucket(daysAgo(20), now)).toBe('14-30');
+  });
+
+  it('lists resume among the pick reasons', () => {
+    expect(PICK_REASONS).toContain('resume');
   });
 });

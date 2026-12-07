@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { db } from '@/index';
 import {
   characterRelationships,
@@ -11,6 +11,7 @@ import {
   storylines,
   storylineSessions,
   storyTemplates,
+  storyTurns,
 } from '@/db/schema/tables';
 import { track } from '@/lib/analytics/analytics';
 import { storyTemplateSchema, type StoryTemplate } from '@/lib/pool/template';
@@ -24,7 +25,19 @@ import * as userReader from '../users/users.reader';
 import { startsEpisodic } from '../generation/episodes';
 import { fitScore, matchByName, RECAST_WAIT_MS } from '@/lib/life/recast';
 import { findReusable, relationshipKey } from '@/lib/life/duplicates';
-import { chooseTeaser, reasonCode, type PickReason, type StoryPick } from '@/lib/life/storyteller';
+import {
+  chooseTeaser,
+  daysShelvedBucket,
+  nextInOrder,
+  reasonCode,
+  resumable,
+  resumeTeaser,
+  shelfOverflow,
+  type PickReason,
+  type ShelvedSeason,
+  type StoryPick,
+} from '@/lib/life/storyteller';
+import { episodeBreakView } from '@/lib/api/views';
 import { storytellerFor, storytellerPick } from '../life/storyteller.service';
 import { mergesPeopleFor, reusablePeople } from '../life/merge-people.service';
 import {
@@ -56,7 +69,8 @@ import {
  */
 
 export type NextStory = {
-  templateId: string;
+  /** The pool story to copy; null for a shelved season taken up again (`resumeSessionId`). */
+  templateId: string | null;
   origin: 'seed' | 'reborn' | 'reddit' | 'chatgpt' | 'duet';
   title: string;
   hook: string;
@@ -78,6 +92,10 @@ export type NextStory = {
    * knows which hand-off to show.
    */
   teaser: string | null;
+  /** A season shelved for the player's own story, taken up again (the season swap). */
+  resumes: boolean;
+  /** That season's playthrough: `POST .../next` goes back to it. Null otherwise. */
+  resumeSessionId: string | null;
 };
 
 /**
@@ -122,6 +140,43 @@ async function ownFromChatGPT(
   return row ? { id: row.id, origin: row.origin === 'duet' ? 'duet' : 'chatgpt' } : null;
 }
 
+/** The oldest story written for this reader from ChatGPT, ready and not yet started. Never a story for two. */
+async function ownChatGPTReady(tx: Executor, userId: string): Promise<string | null> {
+  const [row] = await tx
+    .select({ id: storyTemplates.id })
+    .from(storyTemplates)
+    .where(
+      sql`"story_templates"."status" = 'ready'
+        and "story_templates"."origin" = 'chatgpt'
+        and "story_templates"."user_id" = ${userId}
+        and not exists (
+          select 1 from "storylines" "played"
+          where "played"."user_id" = ${userId} and "played"."template_id" = "story_templates"."id"
+        )`
+    )
+    .orderBy(storyTemplates.createdAt)
+    .limit(1);
+  return row?.id ?? null;
+}
+
+/** This player's seasons on the shelf (the season swap). */
+async function shelfOf(tx: Executor, userId: string): Promise<ShelvedSeason[]> {
+  const rows = await tx
+    .select({ sessionId: storylineSessions.id, shelvedAt: storylineSessions.shelvedAt })
+    .from(storylineSessions)
+    .where(
+      and(
+        eq(storylineSessions.userId, userId),
+        isNotNull(storylineSessions.shelvedAt),
+        isNull(storylineSessions.droppedAt),
+        isNull(storylineSessions.endedAt)
+      )
+    );
+  return rows.flatMap((r) =>
+    r.shelvedAt ? [{ sessionId: r.sessionId, shelvedAt: r.shelvedAt }] : []
+  );
+}
+
 /** The steer the storyteller stored on a session with its pick, as it stands now. */
 async function steerOf(userId: string, sessionId: string): Promise<RecastSteer> {
   const [row] = await db
@@ -135,8 +190,11 @@ async function steerOf(userId: string, sessionId: string): Promise<RecastSteer> 
   return storedSteer(userId, row ?? { pick: null, focus: null, avoid: null });
 }
 
-/** What `choose` chose: the story, and the storyteller's pick when it picked it. */
-type Chosen = { templateId: string; pick: StoryPick | null };
+/**
+ * What `choose` chose: the story, and the storyteller's pick when it picked it;
+ * or a shelved season to take up again.
+ */
+type Chosen = { templateId: string; pick: StoryPick | null } | { resumeSessionId: string };
 
 /**
  * Picks the next story for this reader. Their own stories from ChatGPT first.
@@ -166,6 +224,11 @@ async function choose(
         : null,
     };
   }
+  // Then a season they shelved for their own story (the season swap): the
+  // newest, shelved within `SHELF_DAYS`, whether or not the storyteller covers
+  // them, and before its repair arcs.
+  const order = nextInOrder({ own: false, shelf: await shelfOf(tx, userId) }, new Date());
+  if (order.kind === 'resume') return { resumeSessionId: order.sessionId };
   const lastAuthor = await authorOf(tx, ended.storylineId);
 
   // With a main cast to bring back, the stories whose roles fit them come
@@ -361,9 +424,30 @@ async function offer(
   if (!session.endedAt) return nothing;
 
   const [row] = await db
-    .select({ next: storylineSessions.nextTemplateId })
+    .select({ next: storylineSessions.nextTemplateId, reason: storylineSessions.nextPickReason })
     .from(storylineSessions)
     .where(eq(storylineSessions.id, sessionId));
+
+  // A shelved season chosen to be taken up again (the season swap): offered
+  // while it's still on the shelf, unless a story they asked ChatGPT for has
+  // been written since, which goes first.
+  if (row && !row.next && row.reason === 'resume') {
+    const ownReady = await ownFromChatGPT(db, userId);
+    if (waitForOwn && !ownReady && (await ownFromChatGPTWorthWaitingFor(userId))) return holding;
+    const resume = ownReady ? null : resumable(await shelfOf(db, userId), new Date());
+    if (resume) return { next: await resumeView(userId, resume.sessionId), holding: false };
+    await db
+      .update(storylineSessions)
+      .set({ nextPickReason: null })
+      .where(
+        and(
+          eq(storylineSessions.id, sessionId),
+          isNull(storylineSessions.nextTemplateId),
+          eq(storylineSessions.nextPickReason, 'resume')
+        )
+      );
+    row.reason = null;
+  }
 
   let template = row?.next ? await templateIfReady(db, row.next) : null;
   const theirsChosen = template?.origin === 'chatgpt' || template?.origin === 'duet';
@@ -383,6 +467,20 @@ async function offer(
       { storyteller }
     );
     if (!chosen) return nothing;
+    if ('resumeSessionId' in chosen) {
+      // Remembered as the reason alone: the shelf says which season.
+      await db
+        .update(storylineSessions)
+        .set({ nextPickReason: 'resume' })
+        .where(
+          and(
+            eq(storylineSessions.id, sessionId),
+            isNull(storylineSessions.nextTemplateId),
+            isNull(storylineSessions.nextPickReason)
+          )
+        );
+      return { next: await resumeView(userId, chosen.resumeSessionId), holding: false };
+    }
     // Only over what this read saw: two reads choosing at once keep the first
     // one's pick, and ask for one recast, not two. Why it was picked goes with
     // it, in the same write.
@@ -532,7 +630,46 @@ async function offer(
             ],
           })
         : null,
+      resumes: false,
+      resumeSessionId: null,
     },
+  };
+}
+
+/**
+ * The card for a shelved season taken up again: its title, and "previously:"
+ * with the hook its last episode ended on. Nothing new is copied.
+ */
+async function resumeView(userId: string, resumeSessionId: string): Promise<NextStory> {
+  const [row] = await db
+    .select({
+      title: storylines.title,
+      origin: storyTemplates.origin,
+    })
+    .from(storylineSessions)
+    .innerJoin(storylines, eq(storylines.id, storylineSessions.storylineId))
+    .leftJoin(storyTemplates, eq(storyTemplates.id, storylines.templateId))
+    .where(and(eq(storylineSessions.id, resumeSessionId), eq(storylineSessions.userId, userId)));
+  const [hookRow] = await db
+    .select({ hook: storyTurns.episodeHook })
+    .from(storyTurns)
+    .where(and(eq(storyTurns.sessionId, resumeSessionId), isNull(storyTurns.setAsideAt)))
+    .orderBy(desc(storyTurns.turnOrder))
+    .limit(1);
+  const origin = row?.origin ?? 'seed';
+  const hook = hookRow?.hook ?? null;
+  return {
+    templateId: null,
+    origin,
+    title: row?.title ?? '',
+    hook: hook ?? '',
+    openingLines: [],
+    fromPool: origin === 'reborn' || origin === 'reddit',
+    fromChatGPT: false,
+    withPartner: null,
+    teaser: resumeTeaser(hook),
+    resumes: true,
+    resumeSessionId,
   };
 }
 
@@ -570,12 +707,18 @@ export async function startNextStory(
   { how, clientShowsEpisodes = false }: { how: NextStoryHow; clientShowsEpisodes?: boolean }
 ): Promise<{ sessionId: string }> {
   const session = await sessions.getSession(userId, sessionId);
-  if (!session.endedAt) throw new ConflictError('This story has not ended');
+  if (!session.endedAt) {
+    // The season swap: allowed at an episode break that offers their own story.
+    return startAtBreak(userId, sessionId, { how, clientShowsEpisodes });
+  }
 
   const [offered, isAdmin] = await Promise.all([
     offeredAfter(userId, sessionId, { waitForOwn: false }),
     userReader.isAdmin(userId),
   ]);
+  if (offered?.resumeSessionId) {
+    return resumeShelved(userId, sessionId, offered.resumeSessionId, how);
+  }
   // Off since the pick: no steer, and nothing said about it.
   const storyteller = await storytellerFor(userId);
   // A role whose name the reader already has, as the same person, is them.
@@ -606,7 +749,7 @@ export async function startNextStory(
       };
     }
 
-    if (!offered) throw new NotFoundError('Next story', sessionId);
+    if (!offered?.templateId) throw new NotFoundError('Next story', sessionId);
     const template = await templateIfReady(tx, offered.templateId);
     if (!template) throw new NotFoundError('Next story', sessionId);
 
@@ -672,7 +815,329 @@ export async function startNextStory(
         recast: started.recast,
         ...(started.pick ? { storyteller: started.pick } : {}),
         episodic: started.episodic,
+        from: 'ending',
+        resumed: false,
       },
+    });
+  }
+  return { sessionId: started.sessionId };
+}
+
+// ---------------------------------------------------------------------------
+// The season swap (the user's calls, 2026-12-07): the player's own story from
+// ChatGPT starts at the next episode break of a pool season or their first
+// story, if they take it. A pool season is shelved, never dropped, and taken up
+// again after a later story ends (`resume`); a first story is replaced for good.
+
+/** The kinds of season the swap cuts into. Never a ChatGPT season or a story for two. */
+type SwapSeason = { kind: 'pool'; origin: 'seed' | 'reborn' | 'reddit' } | { kind: 'first' };
+
+/** What the break offers: their own story, still being written (a first story only), or nothing. */
+export type BreakOffer = {
+  next: NextStory | null;
+  nextStatus: 'ready' | 'preparing' | null;
+};
+
+const NO_OFFER: BreakOffer = { next: null, nextStatus: null };
+
+/**
+ * Where a playthrough stands for the swap: the season it is (or null when the
+ * swap never cuts into it), and the episode that just ended when it's at a
+ * break (or null mid-episode). Never for one ended, shelved, dropped or
+ * already gone on from.
+ */
+async function swapPosition(
+  tx: Executor,
+  userId: string,
+  sessionId: string
+): Promise<{ season: SwapSeason; breakEpisode: number | null; replyPending: boolean } | null> {
+  const [row] = await tx
+    .select({
+      episodic: storylineSessions.episodic,
+      endedAt: storylineSessions.endedAt,
+      shelvedAt: storylineSessions.shelvedAt,
+      droppedAt: storylineSessions.droppedAt,
+      resumedAt: storylineSessions.resumedAt,
+      nextSessionId: storylineSessions.nextSessionId,
+      replyDueAt: storylineSessions.replyDueAt,
+      openingId: storylines.openingId,
+      origin: storyTemplates.origin,
+    })
+    .from(storylineSessions)
+    .innerJoin(storylines, eq(storylines.id, storylineSessions.storylineId))
+    .leftJoin(storyTemplates, eq(storyTemplates.id, storylines.templateId))
+    .where(and(eq(storylineSessions.id, sessionId), eq(storylineSessions.userId, userId)));
+  if (!row || !row.episodic) return null;
+  if (row.endedAt || row.shelvedAt || row.droppedAt || row.nextSessionId) return null;
+  const season: SwapSeason | null =
+    row.openingId !== null
+      ? { kind: 'first' }
+      : row.origin === 'seed' || row.origin === 'reborn' || row.origin === 'reddit'
+        ? { kind: 'pool', origin: row.origin }
+        : null;
+  if (!season) return null;
+  const [latest] = await tx
+    .select({
+      episode: storyTurns.episode,
+      endsEpisode: storyTurns.endsEpisode,
+      episodeHook: storyTurns.episodeHook,
+      isEnding: storyTurns.isEnding,
+      selectedChoiceId: storyTurns.selectedChoiceId,
+      respondedAt: storyTurns.respondedAt,
+    })
+    .from(storyTurns)
+    .where(and(eq(storyTurns.sessionId, sessionId), isNull(storyTurns.setAsideAt)))
+    .orderBy(desc(storyTurns.turnOrder))
+    .limit(1);
+  // The break as the app reads it, but whatever is owed: a reply pending is
+  // kept on the shelf for when the season is taken up again.
+  const atBreak = episodeBreakView(latest, null, row.resumedAt);
+  return { season, breakEpisode: atBreak?.number ?? null, replyPending: row.replyDueAt !== null };
+}
+
+/**
+ * The player's own story offered at this playthrough's episode break, or
+ * nothing. Only a story written from ChatGPT and ready, never a story for two
+ * (which starts at a season's end); while one from the onboarding ask is still
+ * being written (within `OWN_STORY_WAIT_MS`), a first story's break says
+ * `preparing`. The pick is remembered on the session as `chatgpt`.
+ */
+export async function breakOfferFor(userId: string, sessionId: string): Promise<BreakOffer> {
+  const position = await swapPosition(db, userId, sessionId);
+  if (!position || position.breakEpisode === null) return NO_OFFER;
+  const ownId = await ownChatGPTReady(db, userId);
+  if (!ownId) {
+    return position.season.kind === 'first' && (await ownFromChatGPTWorthWaitingFor(userId))
+      ? { next: null, nextStatus: 'preparing' }
+      : NO_OFFER;
+  }
+  const template = await templateIfReady(db, ownId);
+  if (!template) return NO_OFFER;
+  await db
+    .update(storylineSessions)
+    .set({
+      nextTemplateId: template.id,
+      nextPickReason: 'chatgpt',
+      nextFocusPersonId: null,
+      nextAvoidPersonIds: null,
+    })
+    .where(
+      and(
+        eq(storylineSessions.id, sessionId),
+        sql`${storylineSessions.nextTemplateId} is distinct from ${template.id}`
+      )
+    );
+  const storyteller = await storytellerFor(userId);
+  return {
+    nextStatus: 'ready',
+    next: {
+      templateId: template.id,
+      origin: 'chatgpt',
+      title: template.content.title,
+      hook: template.content.hook,
+      openingLines: template.content.openingLines,
+      fromPool: false,
+      fromChatGPT: true,
+      withPartner: null,
+      teaser: storyteller
+        ? chooseTeaser({
+            recastTeaser: null,
+            templateTeaser: template.teaser,
+            content: template.content,
+            metNames: [],
+          })
+        : null,
+      resumes: false,
+      resumeSessionId: null,
+    },
+  };
+}
+
+/**
+ * Whether the player is mid-episode in a season their own story would cut
+ * into at the next break: what the `story_ready` notification says.
+ */
+export async function midSeasonForSwap(userId: string, sessionId: string): Promise<boolean> {
+  const position = await swapPosition(db, userId, sessionId);
+  return position !== null && position.breakEpisode === null;
+}
+
+/**
+ * Takes the player's own story at an episode break: a pool season is shelved,
+ * a first story replaced for good, and the story is copied as any next story
+ * is (its first beat free). One locked transaction; idempotent, so a retry or
+ * a second tap returns the same story. 409 anywhere else.
+ */
+async function startAtBreak(
+  userId: string,
+  sessionId: string,
+  { how, clientShowsEpisodes }: { how: NextStoryHow; clientShowsEpisodes: boolean }
+): Promise<{ sessionId: string }> {
+  // Gone on already: the same story again.
+  const [already] = await db
+    .select({ next: storylineSessions.nextSessionId })
+    .from(storylineSessions)
+    .where(and(eq(storylineSessions.id, sessionId), eq(storylineSessions.userId, userId)));
+  if (already?.next) return { sessionId: already.next };
+
+  const offer = await breakOfferFor(userId, sessionId);
+  if (!offer.next?.templateId) {
+    throw new ConflictError('This story has not ended, and nothing is offered at this point');
+  }
+  const templateId = offer.next.templateId;
+  const isAdmin = await userReader.isAdmin(userId);
+
+  const started = await db.transaction(async (tx) => {
+    const [locked] = await tx
+      .select({ nextSessionId: storylineSessions.nextSessionId })
+      .from(storylineSessions)
+      .where(eq(storylineSessions.id, sessionId))
+      .for('update');
+    if (locked?.nextSessionId) return { sessionId: locked.nextSessionId, swap: null };
+    // Read again under the lock: still at that break, and still a season the swap cuts into.
+    const position = await swapPosition(tx, userId, sessionId);
+    if (!position || position.breakEpisode === null) {
+      throw new ConflictError('This story has not ended, and nothing is offered at this point');
+    }
+    const template = await templateIfReady(tx, templateId);
+    if (!template) throw new NotFoundError('Next story', sessionId);
+    const reuse = (await recastsFor(userId))
+      ? matchByName(template.content.cast, await matchablePeople(tx, userId))
+      : undefined;
+    const episodic = startsEpisodic('chatgpt', isAdmin, { clientShowsEpisodes });
+    const copied = await copyTemplate(tx, userId, template.id, template.content, {
+      reuse,
+      episodic,
+    });
+    const now = new Date();
+    await tx
+      .update(storylineSessions)
+      .set(
+        position.season.kind === 'pool'
+          ? {
+              nextSessionId: copied.sessionId,
+              shelvedAt: now,
+              shelvedEpisode: position.breakEpisode,
+            }
+          : { nextSessionId: copied.sessionId, droppedAt: now }
+      )
+      .where(eq(storylineSessions.id, sessionId));
+    // At most `MAX_SHELVED` on the shelf: shelving another drops the oldest.
+    if (position.season.kind === 'pool') {
+      const drop = shelfOverflow(await shelfOf(tx, userId));
+      if (drop.length) {
+        await tx
+          .update(storylineSessions)
+          .set({ shelvedAt: null, droppedAt: now })
+          .where(and(eq(storylineSessions.userId, userId), inArray(storylineSessions.id, drop)));
+      }
+    }
+    return { sessionId: copied.sessionId, swap: { ...position, episodic } };
+  });
+
+  if (started.swap) {
+    const { season, breakEpisode, replyPending, episodic } = started.swap;
+    const episode = breakEpisode ?? 0;
+    await track(
+      userId,
+      season.kind === 'pool'
+        ? {
+            name: 'season_shelved',
+            properties: { episode, origin: season.origin, reply_pending: replyPending },
+          }
+        : { name: 'season_replaced', properties: { episode } }
+    );
+    await track(userId, {
+      name: 'next_story_started',
+      properties: {
+        origin: 'chatgpt',
+        how,
+        recast: false,
+        episodic,
+        from: 'episode_break',
+        resumed: false,
+      },
+    });
+  }
+  return { sessionId: started.sessionId };
+}
+
+/**
+ * Takes a shelved season up again after a story ended: the ended session goes
+ * on to it, it leaves the shelf, and it's the player's current story again.
+ * Nothing is copied. Its next beat is the next episode's first, free
+ * (turns.service.ts); a reply still owed is that beat (pauses.ts).
+ */
+async function resumeShelved(
+  userId: string,
+  sessionId: string,
+  resumeSessionId: string,
+  how: NextStoryHow
+): Promise<{ sessionId: string }> {
+  const started = await db.transaction(async (tx) => {
+    const [locked] = await tx
+      .select({ nextSessionId: storylineSessions.nextSessionId })
+      .from(storylineSessions)
+      .where(eq(storylineSessions.id, sessionId))
+      .for('update');
+    if (locked?.nextSessionId) return { sessionId: locked.nextSessionId, resumed: null };
+    const [shelved] = await tx
+      .select({
+        shelvedAt: storylineSessions.shelvedAt,
+        episode: storylineSessions.shelvedEpisode,
+        origin: storyTemplates.origin,
+      })
+      .from(storylineSessions)
+      .innerJoin(storylines, eq(storylines.id, storylineSessions.storylineId))
+      .leftJoin(storyTemplates, eq(storyTemplates.id, storylines.templateId))
+      .where(
+        and(
+          eq(storylineSessions.id, resumeSessionId),
+          eq(storylineSessions.userId, userId),
+          isNotNull(storylineSessions.shelvedAt),
+          isNull(storylineSessions.droppedAt)
+        )
+      )
+      .for('update', { of: storylineSessions });
+    if (!shelved?.shelvedAt) throw new NotFoundError('Next story', sessionId);
+    const now = new Date();
+    // Off the shelf, and what it chose at its break forgotten: it has been played.
+    await tx
+      .update(storylineSessions)
+      .set({
+        shelvedAt: null,
+        resumedAt: now,
+        lastActiveAt: now,
+        nextTemplateId: null,
+        nextPickReason: null,
+        nextFocusPersonId: null,
+        nextAvoidPersonIds: null,
+        nextSessionId: null,
+      })
+      .where(eq(storylineSessions.id, resumeSessionId));
+    await tx
+      .update(storylineSessions)
+      .set({ nextSessionId: resumeSessionId })
+      .where(eq(storylineSessions.id, sessionId));
+    return {
+      sessionId: resumeSessionId,
+      resumed: {
+        shelvedAt: shelved.shelvedAt,
+        episode: shelved.episode ?? 0,
+        origin: shelved.origin ?? 'seed',
+        now,
+      },
+    };
+  });
+  if (started.resumed) {
+    const { shelvedAt, episode, origin, now } = started.resumed;
+    await track(userId, {
+      name: 'season_resumed',
+      properties: { episodes_done: episode, days_shelved: daysShelvedBucket(shelvedAt, now) },
+    });
+    await track(userId, {
+      name: 'next_story_started',
+      properties: { origin, how, recast: false, episodic: true, from: 'ending', resumed: true },
     });
   }
   return { sessionId: started.sessionId };

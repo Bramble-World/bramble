@@ -269,7 +269,12 @@ export async function generateTurn(
         turns: assembledContext.turns.filter((t) => t.turnOrder !== settingAside.turnOrder),
       }
     : assembledContext;
-  const free = isNextStory && sessionContext.turns.length === 0;
+  // So is the first beat of a shelved season taken up again (the season swap):
+  // the next episode's first, or the reply it was owed, like a next story's.
+  const resumedFree =
+    session.resumedAt !== null &&
+    !(await sessionReader.hasTurnSince(db, sessionId, session.resumedAt));
+  const free = (isNextStory && sessionContext.turns.length === 0) || resumedFree;
 
   const generator = deps.generator ?? getGenerator();
   // The cut happens here rather than inside the prompt's render, so that what

@@ -1,5 +1,6 @@
 import {
   boolean,
+  check,
   index,
   integer,
   jsonb,
@@ -25,8 +26,8 @@ import { persons } from '../persons';
  * `PICK_REASONS` must match): the player's own story from ChatGPT or for two,
  * a repair arc, someone of theirs reaching out while their social standing is
  * low (reconnect), relief after a heavy story or while their mood is low, a
- * twist after a light one, the best fit for their cast, or the deck's usual
- * order.
+ * twist after a light one, the best fit for their cast, the deck's usual
+ * order, or a season the player shelved for their own story (`resume`).
  */
 export const nextPickReasonEnum = pgEnum('next_pick_reason', [
   'chatgpt',
@@ -37,6 +38,7 @@ export const nextPickReasonEnum = pgEnum('next_pick_reason', [
   'twist',
   'fit',
   'deck',
+  'resume',
 ]);
 
 export const storylineSessions = pgTable(
@@ -207,9 +209,42 @@ export const storylineSessions = pgTable(
      */
     episodic: boolean().notNull().default(false),
 
+    /**
+     * The season swap (next.service.ts): the player took their own ChatGPT
+     * story at this pool season's episode break, so the season waits on the
+     * shelf to be resumed later (`resume`). Never `current`, and skipped by
+     * the reply and push sweeps while shelved (invariants.md). Cleared when it
+     * is resumed or dropped (more than `MAX_SHELVED` on the shelf, or past
+     * `SHELF_DAYS`). A shelved season hasn't ended (the CHECK below).
+     * `shelved_episode` is the episode it was shelved after.
+     */
+    shelvedAt: timestamp('shelved_at', { withTimezone: true }),
+    shelvedEpisode: smallint('shelved_episode'),
+    /**
+     * When a shelved season was taken up again. Its break (the beat it was
+     * shelved at) is read as over once this is after that beat, so the app
+     * shows no second break card, and the next beat (episode N+1, beat 1) is
+     * free, like a next story's first.
+     */
+    resumedAt: timestamp('resumed_at', { withTimezone: true }),
+    /**
+     * Never to be played again: a first story replaced by the player's own
+     * story at its episode break, or a shelved season dropped from the shelf.
+     * Never `current`, never resumed, skipped by the sweeps.
+     */
+    droppedAt: timestamp('dropped_at', { withTimezone: true }),
+
     ...timestamps,
   },
   (table) => [
+    check(
+      'storyline_sessions_shelved_not_ended',
+      sql`${table.shelvedAt} IS NULL OR ${table.endedAt} IS NULL`
+    ),
+    // The shelf: this player's shelved seasons, newest first. Partial: a handful.
+    index('idx_storyline_sessions_shelved')
+      .on(table.userId, table.shelvedAt)
+      .where(sql`${table.shelvedAt} IS NOT NULL`),
     index('idx_storyline_sessions_storyline').on(table.storylineId),
     index('idx_storyline_sessions_user').on(table.userId),
     // Supports the idle sweep: WHERE last_active_at < now() - <threshold>.

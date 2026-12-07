@@ -30,6 +30,9 @@ export async function insertSession(
       replyDueAt: storylineSessions.replyDueAt,
       replyDueKind: storylineSessions.replyDueKind,
       episodic: storylineSessions.episodic,
+      shelvedAt: storylineSessions.shelvedAt,
+      resumedAt: storylineSessions.resumedAt,
+      droppedAt: storylineSessions.droppedAt,
     });
   return session;
 }

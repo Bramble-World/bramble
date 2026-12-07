@@ -222,6 +222,17 @@ the session before the turn, as answering does. A new
 reader of a session's turns must filter `setAsideAt IS NULL` unless it is
 counting what was spent.
 
+**A shelved or dropped playthrough** (`storyline_sessions.shelvedAt`,
+`droppedAt`: the season swap, next.service.ts) is never the player's current
+story: `currentPlaythrough` (`/world`'s `current`), your-life's latest session
+and the push sweep's latest beat skip it, and the reply sweep and the push
+sweep's `replyOwed` skip it, so a reply owed on a shelved season waits for it to
+be resumed (when it's the first beat). A shelved season hasn't ended (CHECK
+`storyline_sessions_shelved_not_ended`). A resumed one can be the
+`nextSessionId` of two sessions, so a reader of "the session that led here"
+orders by `createdAt` and takes the newest. A new reader of a player's "current"
+or "latest" session must skip both.
+
 These _could_ become CHECK constraints later — e.g.
 `CHECK ((status = 'failed') = (failure_reason IS NOT NULL))`. Worth doing if any
 of them actually drifts.

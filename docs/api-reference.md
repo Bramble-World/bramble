@@ -1209,6 +1209,53 @@ above); a story already in episodes stays so whatever app plays it next, and
 such an app just asks for the next beat and plays on with no break. A story
 started without a request (none today) is never told in episodes.
 
+#### Your own story at the next break (the season swap)
+
+When the reader has a story written for them from ChatGPT, ready, and they're
+at an episode break of a **pool story** (seed, reborn or reddit) or **their
+first story**, the break offers it. Only an iOS build that shows it is sent this
+(`MIN_IOS_BUILD_FOR_SEASON_SWAP`, default build 55): for it, `episodeBreak`
+always carries two more fields; for any other app they're absent and nothing
+changes.
+
+```json
+"episodeBreak": {
+  "number": 1, "of": 4, "hook": "nobody has said who was in the car.",
+  "next": { "title": "…", "hook": "…", "openingLines": ["…"], "fromPool": false,
+            "fromChatGPT": true, "withPartner": null, "teaser": "…", "resumes": false },
+  "nextStatus": "ready"
+}
+```
+
+- **`next`** — a `NextStory` (as on an ended session), always `fromChatGPT`, or
+  null when nothing is offered.
+- **`nextStatus`** — `ready` with `next`; `preparing` only at a **first story's**
+  break while the story asked for in ChatGPT (the onboarding ask, within 90 s of
+  the request) is still being written: read the session again shortly; null when
+  nothing is offered (play on as before).
+
+It's an offer: **"keep going"** (the default) is `POST .../next` on this session,
+which starts it; **"not now"** is the usual `POST .../turn`, the next episode. An
+app that doesn't know the swap just calls `/turn` and plays on. Mid-episode
+nothing is offered (it waits for the break), and it's never offered inside a
+ChatGPT story or a story for two, nor for a waiting story for two (that one
+starts at a story's end, as before).
+
+Taking it: a **pool story is shelved**, never dropped, and offered again later
+(below). A **first story is replaced for good**: it's never resumed. Either way
+the new story is the reader's `current` story, and its first beat is free.
+
+After a later story ends, a shelved story comes back as `next` (after the
+reader's own ChatGPT stories, before anything else): the newest shelved in the
+last 30 days (at most 2 are kept: shelving a third drops the oldest). It carries
+**`resumes: true`**, `openingLines: []`, `hook` the line its last episode ended
+on and `teaser` `"previously: {that line}"`. `POST .../next` goes back to the
+same session (nothing new is copied; its `id` is the shelved session's); it has
+no `episodeBreak` (the break was seen before it was shelved), and its next
+`POST .../turn` is the next episode's first beat, **free**. A reply that was
+owed when it was shelved is kept and is that first beat. `resumes` is false on
+every other `NextStory`.
+
 **`surfaces`** is what the beat is _shown on_: texts on the lock screen, an
 email on the laptop, a boarding pass by the passport. Always present; `[]` for a
 plain beat, one in person. Each entry is discriminated by `type` and carries
@@ -1591,8 +1638,11 @@ battery: at 0 it's a 429 like any other turn (see _Energy_).
 from the notebook).
 
 **Safe to retry:** asking again for the same ended session returns the same new
-session. `409 CONFLICT` if the story hasn't ended; `404 NOT_FOUND` if there is no
-next story.
+session. `409 CONFLICT` if the story hasn't ended and isn't at an episode break
+that offers `episodeBreak.next` (the season swap, above: there it starts that
+story, shelving a pool story or replacing a first story, and is just as safe to
+retry); `404 NOT_FOUND` if there is no next story. For a `next` with
+`resumes: true` it returns the shelved session itself.
 
 The new session becomes the reader's `current` story in `GET /world`.
 

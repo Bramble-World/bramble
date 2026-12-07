@@ -288,6 +288,14 @@ export const env = createEnv({
      */
     PHONE_APPS: z.enum(['admins', 'on', 'off']).default('admins'),
     /**
+     * The first iPhone build that shows the season swap: the player's own
+     * story offered at an episode break (`episodeBreak.next`, next.service.ts).
+     * A capability gate, not a feature switch: an older app is never offered
+     * it, and plays on through the break as before. Default 55, the TestFlight
+     * build that ships it; set it only if that build number changes.
+     */
+    MIN_IOS_BUILD_FOR_SEASON_SWAP: z.coerce.number().int().min(1).default(55),
+    /**
      * PostHog's private API, for deleting a person and their events when their
      * account is deleted. A personal API key with `person:write` on this one
      * project, and the project's numeric id. The private API lives on the app
@@ -358,6 +366,7 @@ export const env = createEnv({
     LIFE_SCREEN: process.env.LIFE_SCREEN,
     EPISODES: process.env.EPISODES,
     PHONE_APPS: process.env.PHONE_APPS,
+    MIN_IOS_BUILD_FOR_SEASON_SWAP: process.env.MIN_IOS_BUILD_FOR_SEASON_SWAP,
     POSTHOG_PERSONAL_API_KEY: process.env.POSTHOG_PERSONAL_API_KEY,
     POSTHOG_PROJECT_ID: process.env.POSTHOG_PROJECT_ID,
     POSTHOG_API_HOST: process.env.POSTHOG_API_HOST,
