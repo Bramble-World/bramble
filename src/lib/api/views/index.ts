@@ -1,3 +1,4 @@
+import { env } from '@/env';
 import type { PublicPerson } from '@/lib/services/persons/persons.types';
 import type { CharacterRole, PublicStoryline } from '@/lib/services/storylines/storylines.types';
 import type { TurnWithChoices } from '@/lib/services/sessions/sessions.types';
@@ -490,13 +491,17 @@ export function currentPlaythroughView(current: {
 
 /**
  * A reply owed and not yet due, or null. Once it's due the reader may ask for
- * it (`POST .../turn` writes it), so it no longer reads as waiting.
+ * it (`POST .../turn` writes it), so it no longer reads as waiting. Always
+ * null with the story going on (`PAUSE_STORY_GOES_ON` on): nothing is blocked.
  */
 export function waitingView(
   dueAt: Date | null,
   kind: string | null,
-  now = new Date()
+  now = new Date(),
+  goesOn: 'on' | 'off' = env.PAUSE_STORY_GOES_ON
 ): WaitingView | null {
+  // The story goes on around the wait (pauses.ts): nothing to wait for.
+  if (goesOn === 'on') return null;
   if (!dueAt || dueAt.getTime() <= now.getTime()) return null;
   if (kind !== 'soon' && kind !== 'tonight' && kind !== 'tomorrow') return null;
   return { until: dueAt.toISOString(), kind };

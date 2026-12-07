@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { PromptSpec } from '../prompt';
 import { personalTemplateSchema, type StoryTemplate } from '@/lib/pool/template';
-import type { ChatGPTContext } from '@/lib/chatgpt/context';
+import { isUnnamed, type ChatGPTContext } from '@/lib/chatgpt/context';
 import { DECLINE_CODES, QUALITY_BAR } from './pool.prompt';
 import { ENGAGEMENT_RUBRIC } from './timeline';
 
@@ -27,13 +27,28 @@ function contextBlock(context: ChatGPTContext): string[] {
     context.about,
     '',
     'The people in it:',
-    ...context.people.map(
-      (p) => `- ${p.name}, ${p.relationship}${p.details ? `: ${p.details}` : ''}`
+    ...context.people.map((p) =>
+      isUnnamed(p)
+        ? `- ${p.name} (no name given)${p.details ? `: ${p.details}` : ''}`
+        : `- ${p.name}, ${p.relationship}${p.details ? `: ${p.details}` : ''}`
     ),
     ...(context.you ? ['', `Who they are: ${context.you}`] : []),
     '---',
   ];
 }
+
+/**
+ * For someone the player gave no name (a link's fallback, fit.ts): only in a
+ * prompt that has one, so every other story's prompt is unchanged. Their role
+ * is their name everywhere (the cast, the person, the phone's sender), and the
+ * story never makes one up: real people are never given invented names.
+ */
+const UNNAMED_RULE = [
+  '- Someone marked "(no name given)" has no name. Never give them one. Their',
+  '  name in the cast is exactly the words given ("a guy from class"), and the',
+  '  story calls them by who they are to you, or "someone" until it reveals',
+  '  who they are.',
+];
 
 export const personalRewriteOutputSchema = z.object({
   verdict: z
@@ -93,6 +108,7 @@ export const personalRewritePrompt: PromptSpec<
       '',
       'The people are real:',
       '- Keep their names and who they are to the player, exactly as given.',
+      ...(context.people.some(isUnnamed) ? UNNAMED_RULE : []),
       '- Keep the situation and the feeling. Do not quote what they shared; write',
       '  it in your own words.',
       '- Never have a named person do anything sexual, criminal, violent or',

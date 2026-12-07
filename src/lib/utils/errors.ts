@@ -79,6 +79,17 @@ export class ConflictError extends AppError {
   }
 }
 
+/**
+ * The reply sweep's set-aside lost a race (pauses.ts): the beat it meant to set
+ * aside was answered, or is gone, while the reply was written. Rolled back; the
+ * reader's own request writes the reply after their answer.
+ */
+export class SetAsideLostError extends ConflictError {
+  constructor() {
+    super('The beat to set aside was answered first');
+  }
+}
+
 export class RateLimitError extends AppError {
   constructor(public retryAfter: number) {
     super('Rate limit exceeded', 'RATE_LIMITED', 429);

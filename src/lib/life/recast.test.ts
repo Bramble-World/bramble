@@ -289,3 +289,22 @@ describe('withExactNames', () => {
     expect(exact.cast[1].name).toBe('Tom');
   });
 });
+
+describe('matchByName with someone known only by their role', () => {
+  const unnamedEx: CastPerson = {
+    personId: 'p-unnamed-ex',
+    name: 'your ex',
+    pronouns: 'he',
+    relationshipType: 'your ex',
+    tier: 'main',
+  };
+
+  it('never matches two of them on the role alone: two "your ex" are two people', () => {
+    expect(matchByName([member('your ex', 'your ex', 'he')], [unnamedEx])).toEqual([null]);
+  });
+
+  it('never matches a named person to one, nor one to a named person', () => {
+    expect(matchByName([member('Ivo', 'your ex', 'he')], [unnamedEx, ivo])).toEqual(['p-ivo']);
+    expect(matchByName([member('your ex', 'your ex', 'he')], [ivo])).toEqual([null]);
+  });
+});

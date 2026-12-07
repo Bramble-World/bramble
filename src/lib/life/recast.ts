@@ -8,6 +8,7 @@
  * ChatGPT story's people already are (`matchByName`), and when to stop trying
  * for a while (`breakerTripped`).
  */
+import { isRoleName } from '@/lib/people/role-name';
 import type { StoryTemplate } from '@/lib/pool/template';
 import { templateText } from '@/lib/pool/template';
 import { relationshipKind } from './standing';
@@ -71,6 +72,9 @@ export function fitScore(template: Pick<StoryTemplate, 'cast'>, mainCast: CastPe
 
 /** A name's words, lowercased: first name first, surname last. */
 function nameWords(name: string): string[] {
+  // Someone known only by their role is one word, the whole role: "a guy from
+  // class" has no first name "a" to share with anyone (role-name.ts).
+  if (isRoleName(name)) return [name.trim().toLowerCase()];
   return name.trim().toLowerCase().split(/\s+/).filter(Boolean);
 }
 
@@ -90,6 +94,9 @@ export function matchByName(
 ): (string | null)[] {
   const taken = new Set<string>();
   return cast.map((member) => {
+    // Someone known only by their role is never matched by it: two "your ex"
+    // from two ChatGPT stories are two people (role-name.ts).
+    if (isRoleName(member.name)) return null;
     const [first, ...rest] = nameWords(member.name);
     const surname = rest.at(-1);
     const kind = relationshipKind(member.relationshipType);
@@ -97,7 +104,9 @@ export function matchByName(
     const candidates = people
       .map((person, order) => ({ person, order, words: nameWords(person.name) }))
       .filter(({ person, words }) => {
-        if (taken.has(person.personId) || words[0] !== first) return false;
+        if (taken.has(person.personId) || isRoleName(person.name) || words[0] !== first) {
+          return false;
+        }
         const theirSurname = words.length > 1 ? words.at(-1) : undefined;
         if (surname && theirSurname && surname !== theirSurname) return false;
         if (person.pronouns !== member.pronouns) return false;

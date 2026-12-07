@@ -78,6 +78,8 @@ export type AnalyticsEvent =
         pauses_arm?: 'pauses' | 'none';
         /** With `pauses_arm`: the pause rule (`required` since 2026-11-29: the server picks the beat). */
         pauses_rule?: 'required';
+        /** Written while a reply was pending and not yet due: the story going on around the wait (pauses.ts). */
+        reply_pending?: true;
       };
     }
   | {
@@ -136,6 +138,20 @@ export type AnalyticsEvent =
       /** The reply sweep wrote a reply that was owed. `late_ms`: how long after it was due. */
       name: 'reply_arrived';
       properties: { delay: 'soon' | 'tonight' | 'tomorrow'; late_ms: number };
+    }
+  | {
+      /**
+       * The reply owed since a pause was written, with the story going on
+       * meanwhile (PAUSE_STORY_GOES_ON). `beats_during_wait`: beats written
+       * between the pause and the reply. `set_aside`: an unanswered beat was
+       * set aside for it, the reader having been away from it 10 minutes.
+       */
+      name: 'reply_landed';
+      properties: {
+        delay: 'soon' | 'tonight' | 'tomorrow';
+        beats_during_wait: number;
+        set_aside: boolean;
+      };
     }
   | {
       name: 'import_completed';
@@ -291,6 +307,11 @@ export type AnalyticsEvent =
         paragraphs?: number;
         /** Why the model left situations out, as codes (situations.prompt.ts `SKIP_REASONS`). */
         skipped?: string[];
+        /**
+         * A link whose story is its fallback (nothing else kept): `named`, or
+         * `unnamed` when someone in it is kept only by their role (fit.ts).
+         */
+        fallback?: 'named' | 'unnamed';
       };
     }
   | {

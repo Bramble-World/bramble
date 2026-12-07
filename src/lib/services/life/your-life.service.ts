@@ -403,7 +403,7 @@ async function latestEpisodeIn(sessionId: string): Promise<number | null> {
   const [row] = await db
     .select({ episode: storyTurns.episode })
     .from(storyTurns)
-    .where(eq(storyTurns.sessionId, sessionId))
+    .where(and(eq(storyTurns.sessionId, sessionId), isNull(storyTurns.setAsideAt)))
     .orderBy(desc(storyTurns.turnOrder))
     .limit(1);
   return row?.episode ?? null;

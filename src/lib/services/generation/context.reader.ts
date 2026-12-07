@@ -203,6 +203,8 @@ export async function assembleSessionContext(
     where: { id: sessionId, userId },
     with: {
       turns: {
+        // A beat set aside for a reply (pauses.ts) is not part of the story told.
+        where: { setAsideAt: { isNull: true } },
         orderBy: { turnOrder: 'asc' },
         with: {
           choices: { orderBy: { orderIndex: 'asc' } },

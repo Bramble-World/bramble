@@ -5,6 +5,11 @@ vi.mock('@/index', () => ({ db: {} }));
 vi.mock('@/env', () => ({ env: { PAUSES_ROLLOUT: 'admins' } }));
 
 const {
+  beatsSincePause,
+  phaseWhileReplyPending,
+  replyBlocks,
+  replyIsDue,
+  sweepAction,
   inPauses,
   localHour,
   pausedConversationOf,
@@ -13,6 +18,8 @@ const {
   pausesArmProperty,
   replyDueAt,
   usualHourOf,
+  PAUSE_FIRST_DAY_MS,
+  PAUSE_FROM_BEAT,
   PAUSE_MIN_BEATS,
 } = await import('./pauses');
 
@@ -22,6 +29,8 @@ const facts = (change: Partial<PauseFacts> = {}): PauseFacts => ({
   beatsInDay: PAUSE_MIN_BEATS,
   pausedInDay: false,
   phase: 'open',
+  sinceFirstBeatMs: 3 * PAUSE_FIRST_DAY_MS,
+  beatInStory: 10,
   ...change,
 });
 
@@ -40,8 +49,38 @@ describe('when a beat may pause', () => {
     ['after a pause today', { pausedInDay: true }],
     ['as the story closes', { phase: 'closing' as const }],
     ['on the last beat', { phase: 'must_end' as const }],
+    ['on the first day', { sinceFirstBeatMs: 15 * MINUTE }],
+    ['a moment before 24 hours', { sinceFirstBeatMs: PAUSE_FIRST_DAY_MS - 1 }],
+    ['before any beat', { sinceFirstBeatMs: null }],
+    ["on a story's first beat", { beatInStory: 1 }],
+    ["on a story's second beat", { beatInStory: 2 }],
+    ["on a story's third beat", { beatInStory: 3 }],
   ])('never %s', (_why, change) => {
     expect(pausesAllowed(facts(change))).toBe(false);
+  });
+
+  it('from 24 hours after the first beat', () => {
+    expect(PAUSE_FIRST_DAY_MS).toBe(24 * 60 * MINUTE);
+    expect(pausesAllowed(facts({ sinceFirstBeatMs: PAUSE_FIRST_DAY_MS }))).toBe(true);
+  });
+
+  it("from a story's fourth beat", () => {
+    expect(PAUSE_FROM_BEAT).toBe(4);
+    expect(pausesAllowed(facts({ beatInStory: 4 }))).toBe(true);
+  });
+
+  it('keeps the other rules from the fourth beat', () => {
+    const fourth = { beatInStory: 4 };
+    expect(pausesAllowed(facts({ ...fourth, beatsInDay: PAUSE_MIN_BEATS - 1 }))).toBe(false);
+    expect(pausesAllowed(facts({ ...fourth, sinceFirstBeatMs: 15 * MINUTE }))).toBe(false);
+    expect(pausesAllowed(facts({ ...fourth, phase: 'closing' }))).toBe(false);
+  });
+
+  it('keeps the other rules on a later day', () => {
+    const later = { sinceFirstBeatMs: 2 * PAUSE_FIRST_DAY_MS };
+    expect(pausesAllowed(facts({ ...later, beatsInDay: PAUSE_MIN_BEATS - 1 }))).toBe(false);
+    expect(pausesAllowed(facts({ ...later, firstStory: true }))).toBe(false);
+    expect(pausesAllowed(facts({ ...later, pausedInDay: true }))).toBe(false);
   });
 });
 
@@ -159,5 +198,95 @@ describe('the paused conversation', () => {
     expect(pausedConversationOf(undefined)).toBeNull();
     expect(pausedConversationOf({ type: 'email', payload: {} })).toBeNull();
     expect(pausedConversationOf({ type: 'dm_messages', payload: {} })).toBeNull();
+  });
+});
+
+describe('the story goes on around the wait', () => {
+  const now = new Date('2026-12-07T15:00:00Z');
+  const later = new Date('2026-12-07T17:00:00Z');
+  const earlier = new Date('2026-12-07T14:00:00Z');
+
+  it('blocks only with the switch off', () => {
+    expect(replyBlocks('on')).toBe(false);
+    expect(replyBlocks('off')).toBe(true);
+  });
+
+  it('writes the reply once it is due, and not before', () => {
+    expect(replyIsDue({ dueAt: later, now, phase: 'open', goesOn: 'on' })).toBe(false);
+    expect(replyIsDue({ dueAt: earlier, now, phase: 'open', goesOn: 'on' })).toBe(true);
+    expect(replyIsDue({ dueAt: now, now, phase: 'open', goesOn: 'on' })).toBe(true);
+  });
+
+  it('brings the reply forward at the beat the story must end on', () => {
+    expect(replyIsDue({ dueAt: later, now, phase: 'must_end', goesOn: 'on' })).toBe(true);
+    expect(replyIsDue({ dueAt: later, now, phase: 'closing', goesOn: 'on' })).toBe(false);
+  });
+
+  it('off the switch, any beat written while one is owed is the reply', () => {
+    expect(replyIsDue({ dueAt: later, now, phase: 'open', goesOn: 'off' })).toBe(true);
+  });
+
+  it('holds the ending while a reply is pending', () => {
+    expect(phaseWhileReplyPending('closing', true, 'on')).toBe('open');
+    expect(phaseWhileReplyPending('must_end', true, 'on')).toBe('open');
+    expect(phaseWhileReplyPending('must_end', false, 'on')).toBe('must_end');
+    expect(phaseWhileReplyPending('closing', true, 'off')).toBe('closing');
+  });
+
+  it('never pauses again while a reply is pending', () => {
+    const facts = {
+      inFeature: true,
+      firstStory: false,
+      beatsInDay: 10,
+      pausedInDay: false,
+      phase: 'open' as const,
+      sinceFirstBeatMs: PAUSE_FIRST_DAY_MS,
+      beatInStory: 7,
+    };
+    expect(pausesAllowed(facts)).toBe(true);
+    expect(pausesAllowed({ ...facts, replyPending: true })).toBe(false);
+  });
+
+  describe('the sweep', () => {
+    const at = (minutesAgo: number) => new Date(now.getTime() - minutesAgo * 60 * 1000);
+    const sweep = (
+      open: Date | null,
+      active: Date,
+      goesOn: 'on' | 'off' = 'on',
+      seen: Date | null = null
+    ) => sweepAction({ openTurnAt: open, lastActiveAt: active, lastSeenAt: seen, now, goesOn });
+
+    it('writes the reply between beats', () => {
+      expect(sweep(null, at(1))).toBe('write');
+      expect(sweep(null, at(1), 'off')).toBe('write');
+    });
+
+    it('off the switch, keeps the reply owed for the next answer, never dropping it', () => {
+      expect(sweep(at(60), at(60), 'off')).toBe('wait');
+    });
+
+    it('sets the open beat aside once the reader has been away 10 minutes', () => {
+      expect(sweep(at(10), at(30))).toBe('set_aside');
+      expect(sweep(at(45), at(50))).toBe('set_aside');
+      expect(sweep(at(45), at(50), 'on', at(10))).toBe('set_aside');
+    });
+
+    it('waits for the next answer while the reader is active', () => {
+      expect(sweep(at(9), at(30))).toBe('wait');
+      // Answered more recently than the beat was written (clock skew): the later counts.
+      expect(sweep(at(30), at(5))).toBe('wait');
+    });
+
+    it('never sets aside a beat the reader read in the last 10 minutes', () => {
+      expect(sweep(at(600), at(600), 'on', at(2))).toBe('wait');
+      expect(sweep(at(600), at(600), 'on', at(9))).toBe('wait');
+    });
+  });
+
+  it('counts the beats written during the wait', () => {
+    const turns = [{ turnOrder: 1 }, { turnOrder: 2 }, { turnOrder: 3 }, { turnOrder: 4 }];
+    expect(beatsSincePause(turns, 2)).toBe(2);
+    expect(beatsSincePause(turns, 4)).toBe(0);
+    expect(beatsSincePause(turns, null)).toBe(0);
   });
 });

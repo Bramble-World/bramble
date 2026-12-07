@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { and, desc, eq, gte, isNotNull } from 'drizzle-orm';
+import { and, desc, eq, gte, isNotNull, min } from 'drizzle-orm';
 import { db } from '@/index';
 import { env } from '@/env';
 import { pushDevices, storylineSessions, storyTurns, turnSurfaces } from '@/db/schema/tables';
@@ -18,7 +18,16 @@ import type { StoryPhase } from './story-phase';
  *
  * The server decides which beat pauses, by `pausesAllowed`: once the reader
  * has played a good session (`PAUSE_MIN_BEATS` beats in a day), at most once a
- * day, never in the first story, and never as the story closes. That beat's
+ * day, never in the first story, never in a story's first three beats
+ * (`PAUSE_FROM_BEAT`; 2026-12-07: a countdown started a pool story at 3:52 am
+ * and it paused on its first beat), never as the story closes, and never on the
+ * reader's first day (2026-12-07: onboarding's 5 beats in 2 minutes met the
+ * day's minimum at once, and a new player was paused 15 minutes after
+ * installing). The first day runs from their earliest beat on any story,
+ * guest beats included: a guest's sessions keep their turns' `created_at`
+ * when they're claimed, whether the guest row becomes the account or is
+ * merged into an older one, where the account's own `created_at` would
+ * be wrong. That beat's
  * prompt tells the model it pauses (someone texting goes quiet), and the model
  * picks how long (`replyLater`). Until 2026-11-29 the model was only told it
  * *may* pause, and it took fewer than 1 in 100 beats it was offered; if it
@@ -32,6 +41,30 @@ import type { StoryPhase } from './story-phase';
  * decision, made while there was a request. The reply sweep has none, and
  * trusts it; anything that no longer holds then (the switch, the account) puts
  * the reply back on texts (`generateTurn`).
+ *
+ * The wait is part of the story (2026-12-07, the user's call, after 67% of
+ * paused players tapped a dead desk; `PAUSE_STORY_GOES_ON`, on by default):
+ * only the paused person goes quiet. While the reply is pending, `POST .../turn`
+ * writes the next beat as normal (no 409 REPLY_PENDING, no `waiting`), and
+ * those beats are told who hasn't replied (never write them texting or
+ * appearing; the story moves on through the rest of the reader's life). They
+ * never pause again (`replyPending` in `pausesAllowed`). The first beat written
+ * once the reply is due is the reply, its prompt holding the beats written
+ * meanwhile. The story can't end while a reply is pending (`phaseWhileReplyPending`):
+ * at its last beat the reply is brought forward (`replyIsDue`), and it may end
+ * after. An episode can still end during the wait, on the silence; a reply
+ * that is an episode's first beat opens it from the hook.
+ *
+ * The sweep writes a due reply between beats. With a beat written during the
+ * wait sitting unanswered (`sweepAction`): a reader away from it for 10
+ * minutes has it set aside (`story_turns.set_aside_at`, marked in the
+ * transaction that writes the reply) and the reply written in its place, with
+ * the notification. Marked, never deleted: its battery, `beat_played`, plans,
+ * reports and delivered crossings stand, but it is no longer the open turn,
+ * nor in history or the model's context (invariants.md §4). A reader still
+ * with it gets the reply as the beat after their next answer, with no
+ * notification. `off` is the old block: nothing written until the reply is
+ * due, and the sweep writes it.
  */
 
 /** Which pause rule a beat ran under, on `beat_played` while the test runs: read the test from its start. */
@@ -39,6 +72,12 @@ export const PAUSES_RULE = 'required' as const;
 
 export const REPLY_LATER = ['soon', 'tonight', 'tomorrow'] as const;
 export type ReplyLater = (typeof REPLY_LATER)[number];
+
+/** The first beat of a story that may pause: never its first three. */
+export const PAUSE_FROM_BEAT = 4;
+
+/** How long after their first beat a reader may first be paused. */
+export const PAUSE_FIRST_DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Beats played in the last 24 hours before a pause may come. */
 export const PAUSE_MIN_BEATS = 6;
@@ -78,6 +117,12 @@ export type PauseFacts = {
   /** A beat that paused was written in the last 24 hours. */
   pausedInDay: boolean;
   phase: StoryPhase;
+  /** A reply from an earlier pause is still pending in this playthrough. */
+  replyPending?: boolean;
+  /** How long ago the reader's first beat on any story was written, in ms; null before any. */
+  sinceFirstBeatMs: number | null;
+  /** The beat about to be written in this story, 1-based, set-aside beats not counted. */
+  beatInStory: number;
 };
 
 /** Whether the beat about to be written may pause. Pure, so every rule is testable. */
@@ -87,8 +132,92 @@ export function pausesAllowed(facts: PauseFacts): boolean {
     !facts.firstStory &&
     facts.phase === 'open' &&
     facts.beatsInDay >= PAUSE_MIN_BEATS &&
-    !facts.pausedInDay
+    !facts.pausedInDay &&
+    !facts.replyPending &&
+    facts.beatInStory >= PAUSE_FROM_BEAT &&
+    facts.sinceFirstBeatMs !== null &&
+    facts.sinceFirstBeatMs >= PAUSE_FIRST_DAY_MS
   );
+}
+
+// ── The story goes on ────────────────────────────────────────────────────────
+
+export type StoryGoesOn = 'on' | 'off';
+
+/** Whether a pending reply, not yet due, refuses the next beat: only with the switch off. */
+export function replyBlocks(goesOn: StoryGoesOn): boolean {
+  return goesOn === 'off';
+}
+
+/**
+ * Whether the beat about to be written is the pending reply: once it's due, or
+ * brought forward because the story has reached the beat it must end on. Off
+ * the switch, any beat written while one is owed is it (the block let none
+ * through before it was due).
+ */
+export function replyIsDue(input: {
+  dueAt: Date;
+  now: Date;
+  phase: StoryPhase;
+  goesOn: StoryGoesOn;
+}): boolean {
+  if (input.goesOn === 'off') return true;
+  return input.dueAt.getTime() <= input.now.getTime() || input.phase === 'must_end';
+}
+
+/**
+ * The story can't end while a reply is pending: the beats during the wait, and
+ * the reply itself, are written as the story's open middle. The beat after the
+ * reply has its real phase again.
+ */
+export function phaseWhileReplyPending(
+  phase: StoryPhase,
+  pending: boolean,
+  goesOn: StoryGoesOn
+): StoryPhase {
+  return pending && goesOn === 'on' ? 'open' : phase;
+}
+
+/** How long the reader must have been away from an open beat for a due reply to set it aside. */
+export const SET_ASIDE_AFTER_MS = 10 * MINUTE_MS;
+
+/**
+ * What the reply sweep does with a due reply. Between beats it writes it (and
+ * notifies). With a beat open, it was written during the wait. Off the switch,
+ * the reply waits for the reader's answer to it. On it, a reader away from it
+ * for `SET_ASIDE_AFTER_MS` (no answer, beat or read since: the latest of the
+ * beat's writing, the session's last answer and its last read) has it set aside, and the reply written in its place and
+ * notified (`set_aside`). A reader still with it gets the reply as the beat
+ * after their next answer, written by their request, with no notification.
+ */
+export function sweepAction(input: {
+  openTurnAt: Date | null;
+  lastActiveAt: Date;
+  /** When the reader last read the playthrough (`markSeen`), or null. */
+  lastSeenAt?: Date | null;
+  now: Date;
+  goesOn: StoryGoesOn;
+}): 'write' | 'wait' | 'set_aside' {
+  if (!input.openTurnAt) return 'write';
+  // Off the switch, the open beat is one written during the wait while it was
+  // on (off clears the stamp on any beat): the reply follows the reader's
+  // answer to it (`replyIsDue` is true when off), never dropped.
+  if (input.goesOn === 'off') return 'wait';
+  const lastSeen = Math.max(
+    input.openTurnAt.getTime(),
+    input.lastActiveAt.getTime(),
+    input.lastSeenAt?.getTime() ?? 0
+  );
+  return input.now.getTime() - lastSeen >= SET_ASIDE_AFTER_MS ? 'set_aside' : 'wait';
+}
+
+/** Beats written after the beat that paused (at `pausedOrder`): the beats during the wait. */
+export function beatsSincePause(
+  turns: ReadonlyArray<{ turnOrder: number }>,
+  pausedOrder: number | null
+): number {
+  if (pausedOrder === null) return 0;
+  return turns.filter((turn) => turn.turnOrder > pausedOrder).length;
 }
 
 // ── Time ─────────────────────────────────────────────────────────────────────
@@ -237,11 +366,13 @@ export async function pauseFactsFor(
   userId: string,
   story: { openingId: string | null },
   phase: StoryPhase,
-  rollout: PausesRollout = env.PAUSES_ROLLOUT
+  rollout: PausesRollout = env.PAUSES_ROLLOUT,
+  replyPending = false,
+  beatInStory = 1
 ): Promise<PauseFacts> {
   const admin = await userReader.isAdmin(userId);
   const since = new Date(Date.now() - DAY_MS);
-  const [{ used }, [paused]] = await Promise.all([
+  const [{ used }, [paused], [first]] = await Promise.all([
     sessionReader.turnsCreatedSince(userId, since),
     db
       .select({ id: storyTurns.id })
@@ -255,6 +386,12 @@ export async function pauseFactsFor(
         )
       )
       .limit(1),
+    // Their first beat on any story, guest beats claimed with the account included.
+    db
+      .select({ at: min(storyTurns.createdAt) })
+      .from(storyTurns)
+      .innerJoin(storylineSessions, eq(storylineSessions.id, storyTurns.sessionId))
+      .where(eq(storylineSessions.userId, userId)),
   ]);
   return {
     inFeature: inPauses(userId, admin, rollout),
@@ -262,6 +399,9 @@ export async function pauseFactsFor(
     beatsInDay: used,
     pausedInDay: paused !== undefined,
     phase,
+    replyPending,
+    beatInStory,
+    sinceFirstBeatMs: first?.at ? Date.now() - new Date(first.at).getTime() : null,
   };
 }
 
@@ -324,4 +464,15 @@ export async function pausedConversation(
     .orderBy(desc(storyTurns.turnOrder))
     .limit(1);
   return pausedConversationOf(row);
+}
+
+/** The position of the newest beat that paused in this playthrough, or null. */
+export async function pausedTurnOrder(tx: Executor, sessionId: string): Promise<number | null> {
+  const [row] = await tx
+    .select({ turnOrder: storyTurns.turnOrder })
+    .from(storyTurns)
+    .where(and(eq(storyTurns.sessionId, sessionId), isNotNull(storyTurns.replyLater)))
+    .orderBy(desc(storyTurns.turnOrder))
+    .limit(1);
+  return row?.turnOrder ?? null;
 }

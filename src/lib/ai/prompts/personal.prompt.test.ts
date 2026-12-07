@@ -76,3 +76,25 @@ describe('the prompts for a player’s own story', () => {
     expect(weak.system).toContain('An earlier version scored low as a story to play');
   });
 });
+
+describe('someone the player gave no name', () => {
+  const unnamed: ChatGPTContext = {
+    about: 'a guy from class keeps sitting next to them and they have never talked.',
+    people: [{ name: 'a guy from class', relationship: 'a guy from class', details: 'quiet' }],
+    you: null,
+  };
+
+  it('is shown to the writer and the check as having no name', () => {
+    const writer = personalRewritePrompt.render({ context: unnamed, targetBeats: 20 });
+    expect(writer.prompt).toContain('- a guy from class (no name given): quiet');
+    expect(writer.system).toContain('Never give them one.');
+    expect(writer.system).toContain('"someone" until it reveals');
+    expect(writer.system).toContain('name in the cast is exactly the words given');
+  });
+
+  it('changes nothing in the prompt for a story whose people are named', () => {
+    const writer = personalRewritePrompt.render({ context, targetBeats: 20 });
+    expect(writer.system).not.toContain('no name given');
+    expect(writer.prompt).toContain('- Priya, best friend');
+  });
+});
