@@ -80,7 +80,17 @@ export function beatsToEnding(beat: number, bounds: EndingBounds): number | null
  * one; the fourth ends the story with its real ending, so a story is still
  * 16–24 beats. Whether a playthrough is episodic is fixed when it starts
  * (`storyline_sessions.episodic`), so flipping the switch never changes a
- * story mid-way. The first story and stories for two never have episodes.
+ * story mid-way. Stories for two never have episodes.
+ *
+ * The first story as a season (2026-12-07, the user's call): on an app that
+ * can show its break (`clientPlaysFirstSeason`), the first story is episode 1
+ * of the player's life. Its episode 1 is pinned to exactly
+ * `FIRST_EPISODE_BEATS` (the 5 beats the first story was), counting the
+ * scripted beat, and ends on a hook. Its beats before the fifth are written
+ * exactly as the short first story's (`turn.generate`, `beatsToEnding`; the
+ * turn service tells the writer no episode until the fifth); episodes 2–4 are any season's (4–6 beats),
+ * and the fourth ends the story. Below that build the first story is not
+ * episodic, and ends on beat 5 as before.
  *
  * The same shape as the ending window: the model decides when an episode
  * ends; this only bounds it.
@@ -110,13 +120,20 @@ export type EpisodePlan = {
 };
 
 /**
+ * The first season's episode 1: exactly this many beats, the scripted one
+ * included, as the short first story was (`FIRST_STORY_BEATS`).
+ */
+export const FIRST_EPISODE_BEATS = FIRST_STORY_BEATS;
+
+/**
  * The plan for the next beat, from the beats already written, oldest first.
  * Pure. An episode is counted from the beat after the last one that ended an
  * episode; past the fourth (which can't happen: the fourth ends the story) it
  * stays the fourth.
  */
 export function episodePlan(
-  written: ReadonlyArray<{ endsEpisode?: boolean; episodeHook?: string | null }>
+  written: ReadonlyArray<{ endsEpisode?: boolean; episodeHook?: string | null }>,
+  { firstSeason = false }: { firstSeason?: boolean } = {}
 ): EpisodePlan {
   let ended = 0;
   let lastEnd = 0;
@@ -129,14 +146,35 @@ export function episodePlan(
   });
   const number = Math.min(ended + 1, EPISODES_PER_STORY);
   const beat = written.length + 1 - lastEnd;
+  // The first season's episode 1 ends on its fifth beat exactly, as the short
+  // first story did; every other episode in its 4–6 window.
+  const pinned = firstSeason && number === 1;
+  const bounds = pinned
+    ? { earliest: FIRST_EPISODE_BEATS, latest: FIRST_EPISODE_BEATS }
+    : { earliest: EPISODE_EARLIEST, latest: EPISODE_LATEST };
   return {
     number,
     of: EPISODES_PER_STORY,
     beat,
-    phase: storyPhase(beat, { earliest: EPISODE_EARLIEST, latest: EPISODE_LATEST }),
+    phase: storyPhase(beat, bounds),
     last: number === EPISODES_PER_STORY,
     previousHook: beat === 1 ? hook : null,
   };
+}
+
+/**
+ * Whether the first story's gates hold for a beat: no pauses, no email or
+ * boarding pass, no phone apps, no plans. The first story is played on the
+ * phone in onboarding, as texts. As a season (2026-12-07), only its episode 1
+ * is: from episode 2 it's any season, and the other rules (a pause's first
+ * day and first beats, an account for phone apps) still apply as they would.
+ * `episode` is the beat's episode in an episodic playthrough, null otherwise.
+ */
+export function firstStoryGatesHold(
+  story: { openingId: string | null },
+  episode: number | null
+): boolean {
+  return story.openingId !== null && (episode === null || episode <= 1);
 }
 
 /**

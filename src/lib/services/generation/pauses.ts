@@ -110,7 +110,10 @@ export function inPauses(userId: string, admin: boolean, rollout: PausesRollout)
 
 export type PauseFacts = {
   inFeature: boolean;
-  /** The story was written from a scripted opening: the first one. */
+  /**
+   * The first story's gates hold (`firstStoryGatesHold`): the story was written
+   * from a scripted opening, and isn't past episode 1 of a first season.
+   */
   firstStory: boolean;
   /** Paid beats in the last 24 hours, the one about to be written not counted. */
   beatsInDay: number;
@@ -364,7 +367,7 @@ export async function dueFor(
 /** `pausesAllowed`'s facts for the beat about to be written, read from the database. */
 export async function pauseFactsFor(
   userId: string,
-  story: { openingId: string | null },
+  story: { firstStory: boolean },
   phase: StoryPhase,
   rollout: PausesRollout = env.PAUSES_ROLLOUT,
   replyPending = false,
@@ -395,7 +398,7 @@ export async function pauseFactsFor(
   ]);
   return {
     inFeature: inPauses(userId, admin, rollout),
-    firstStory: story.openingId !== null,
+    firstStory: story.firstStory,
     beatsInDay: used,
     pausedInDay: paused !== undefined,
     phase,

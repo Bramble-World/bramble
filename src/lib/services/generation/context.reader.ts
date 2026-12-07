@@ -133,6 +133,7 @@ export async function assembleStorylineContext(
       arcSummary: storyline.arcSummary,
       targetBeats: storyline.targetBeats,
       openingId: storyline.openingId,
+      premiseId: storyline.premiseId,
     },
     characters,
     relationships,

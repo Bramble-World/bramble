@@ -1,3 +1,4 @@
+import { firstStoryGatesHold } from '@/lib/services/generation/story-phase';
 import { and, eq, sql } from 'drizzle-orm';
 import { db } from '@/index';
 import { plans as plansTable, users } from '@/db/schema/tables';
@@ -25,9 +26,12 @@ export type PlanGate = {
 /** Whether this decision may make plans, and in which zone; null when not. Never throws. */
 export async function consequencePlanGate(
   userId: string,
-  storyline: StorylineContext
+  storyline: StorylineContext,
+  /** The decided beat's episode in an episodic playthrough, null otherwise. */
+  episode: number | null = null
 ): Promise<PlanGate | null> {
-  if (storyline.storyline.openingId !== null) return null;
+  // Not in the first story, except past a first season's episode 1.
+  if (firstStoryGatesHold(storyline.storyline, episode)) return null;
   try {
     const [user] = await db
       .select({ role: users.role, isGuest: users.isGuest, timeZone: users.timeZone })
