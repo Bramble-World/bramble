@@ -113,6 +113,12 @@ export type SessionContext = {
     narrativeContent: string;
     /** One line per surface the turn was shown on, so the next beat remembers the texts. */
     surfaceLines: string[];
+    /**
+     * The type of each surface it was shown on (`turn_surfaces.type`), so the
+     * writer can tell how long since a beat came in a phone app. Absent where
+     * a caller doesn't read it.
+     */
+    surfaceTypes?: string[];
     /** What was offered, and which was taken. Null while awaiting an answer. */
     choices: Array<{ id: string; label: string; description: string | null }>;
     selectedChoiceLabel: string | null;

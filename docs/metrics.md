@@ -70,6 +70,9 @@ beat of DMs, `bank_transaction` for money in tab and `calendar_invite` for one
 of soon's invites, and `phone_apps` says whether the phone's apps were on offer
 (`PHONE_APPS` covers the player, their app is iOS build 60 or later, an
 account, and it isn't the first story).
+`surface_written` is the kind the writer chose for the beat, before any check:
+it differs from `surface` only when what it wrote failed its checks and the beat
+played as `none` (since 2026-12-07).
 
 - **Share of beats with a surface:** `beat_played` where `surface != 'none'`
   over all `beat_played`, by week. Before `MORE_SURFACES`, nearly all of them
@@ -78,6 +81,10 @@ account, and it isn't the first story).
   aren't the first (the first story never has it on). Also `surface` broken down
   within `more_surfaces = true`, to see whether emails and passes are used or
   everything is still texts.
+- **Phone apps used:** `surface` in (`dm_messages`, `bank_transaction`,
+  `calendar_invite`) over beats with `phone_apps = true` and `surface != 'none'`.
+  The writer aims for about one in five beats on the phone. `surface_written`
+  in those kinds with `surface = 'none'` counts app beats lost to their checks.
 - **Whether it keeps players:** beats per player per week and day-7 return for
   players whose beats are mostly `more_surfaces = true` against the rest. With
   the switch at `admins` this is only the team; read it once it is `on`.

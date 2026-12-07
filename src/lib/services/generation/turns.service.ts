@@ -438,6 +438,9 @@ export async function generateTurn(
     value.isEnding
   );
   const { fitted, dropped } = fitting;
+  if (value.surfaceKind !== 'none' && fitting.surfaces.length === 0) {
+    logDroppedSurface(sessionId, value.surfaceKind);
+  }
   // A ticket in tab is linked to the plan in soon it's for, if the story
   // already has one (src/lib/phone/tab/tickets.ts). Read only for a ticket.
   const surfaces = surfaceKinds.includes(BANK_TYPE)
@@ -528,6 +531,9 @@ export async function generateTurn(
             // What the beat arrived on, or none: the measure of how much stories
             // use surfaces, recorded whatever MORE_SURFACES says.
             surface: (surfaces[0]?.type ?? 'none') as SurfaceKind,
+            // What the writer chose, before the checks: a surface it wrote that
+            // failed them plays as none, and this tells the two apart.
+            surface_written: value.surfaceKind,
             // Whether an email and a boarding pass were on offer (MORE_SURFACES,
             // an app that shows them, not the first story).
             more_surfaces: surfaceKinds.includes(EMAIL_TYPE),
@@ -1239,6 +1245,14 @@ export async function settleConsequences(
     await sessionWriter.abandonConsequences(db, turnId);
     return true;
   }
+}
+
+/**
+ * A surface the writer chose whose fields failed their checks, so the beat
+ * plays as none. The session and the kind only, never a word of the story.
+ */
+function logDroppedSurface(sessionId: string, kind: SurfaceKind): void {
+  console.warn(JSON.stringify({ event: 'beat_surface_dropped', sessionId, kind }));
 }
 
 /** Ids and codes only: the error can echo the prompt, which holds the story. */

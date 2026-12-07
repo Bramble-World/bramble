@@ -225,6 +225,7 @@ export async function assembleSessionContext(
       headline: turn.headline,
       narrativeContent: turn.narrativeContent,
       surfaceLines: turn.surfaces.map(surfaceHistoryLine),
+      surfaceTypes: turn.surfaces.map((surface) => surface.type),
       choices: turn.choices.map((choice) => ({
         id: choice.id,
         label: choice.label,
