@@ -19,6 +19,7 @@ const {
   replyDueAt,
   usualHourOf,
   PAUSE_FIRST_DAY_MS,
+  PAUSE_FROM_BEAT,
   PAUSE_MIN_BEATS,
 } = await import('./pauses');
 
@@ -29,6 +30,7 @@ const facts = (change: Partial<PauseFacts> = {}): PauseFacts => ({
   pausedInDay: false,
   phase: 'open',
   sinceFirstBeatMs: 3 * PAUSE_FIRST_DAY_MS,
+  beatInStory: 10,
   ...change,
 });
 
@@ -50,6 +52,9 @@ describe('when a beat may pause', () => {
     ['on the first day', { sinceFirstBeatMs: 15 * MINUTE }],
     ['a moment before 24 hours', { sinceFirstBeatMs: PAUSE_FIRST_DAY_MS - 1 }],
     ['before any beat', { sinceFirstBeatMs: null }],
+    ["on a story's first beat", { beatInStory: 1 }],
+    ["on a story's second beat", { beatInStory: 2 }],
+    ["on a story's third beat", { beatInStory: 3 }],
   ])('never %s', (_why, change) => {
     expect(pausesAllowed(facts(change))).toBe(false);
   });
@@ -57,6 +62,18 @@ describe('when a beat may pause', () => {
   it('from 24 hours after the first beat', () => {
     expect(PAUSE_FIRST_DAY_MS).toBe(24 * 60 * MINUTE);
     expect(pausesAllowed(facts({ sinceFirstBeatMs: PAUSE_FIRST_DAY_MS }))).toBe(true);
+  });
+
+  it("from a story's fourth beat", () => {
+    expect(PAUSE_FROM_BEAT).toBe(4);
+    expect(pausesAllowed(facts({ beatInStory: 4 }))).toBe(true);
+  });
+
+  it('keeps the other rules from the fourth beat', () => {
+    const fourth = { beatInStory: 4 };
+    expect(pausesAllowed(facts({ ...fourth, beatsInDay: PAUSE_MIN_BEATS - 1 }))).toBe(false);
+    expect(pausesAllowed(facts({ ...fourth, sinceFirstBeatMs: 15 * MINUTE }))).toBe(false);
+    expect(pausesAllowed(facts({ ...fourth, phase: 'closing' }))).toBe(false);
   });
 
   it('keeps the other rules on a later day', () => {
@@ -224,6 +241,7 @@ describe('the story goes on around the wait', () => {
       pausedInDay: false,
       phase: 'open' as const,
       sinceFirstBeatMs: PAUSE_FIRST_DAY_MS,
+      beatInStory: 7,
     };
     expect(pausesAllowed(facts)).toBe(true);
     expect(pausesAllowed({ ...facts, replyPending: true })).toBe(false);

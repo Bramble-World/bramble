@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { and, eq, like, sql } from 'drizzle-orm';
+import { and, eq, like } from 'drizzle-orm';
 
 /**
  * Episodes (story-phase.ts) against a real database and the fake model: a pool
@@ -503,13 +503,20 @@ describe('a break and the rest of the loop', () => {
       setAsideAt: longAgo,
     });
     const sessionId = await poolSession(admin, true);
-    for (let i = 0; i < 2; i += 1) await play(admin, sessionId);
+    // No pause in a story's first three beats.
+    for (let i = 0; i < 3; i += 1) await play(admin, sessionId, { pauses: true });
+    expect((await rows(sessionId)).every((row) => row.replyLater === null)).toBe(true);
 
-    // Beat 3 of the episode can't end it: it pauses, as any beat would.
-    const third = await play(admin, sessionId, { pauses: true });
-    expect(third.endsEpisode).toBe(false);
-    const [paused] = (await rows(sessionId)).slice(-1);
-    expect(paused.replyLater).toBe('soon');
+    // Beat 4 may end the episode: a pause would be due, and it doesn't pause.
+    const fourth = await play(admin, sessionId, { pauses: true });
+    expect(fourth).toMatchObject({ episode: 1, endsEpisode: true });
+    expect((await rows(sessionId)).at(-1)!.replyLater).toBeNull();
+    expect((await sessionResponse(admin, sessionId)).episodeBreak?.number).toBe(1);
+
+    // Episode 2's first beat can't end it: it pauses, as any beat would.
+    const fifth = await play(admin, sessionId, { pauses: true });
+    expect(fifth).toMatchObject({ episode: 2, endsEpisode: false });
+    expect((await rows(sessionId)).at(-1)!.replyLater).toBe('soon');
     await expect(advanceSession(admin, sessionId, { generator: fake })).rejects.toBeInstanceOf(
       ReplyPendingError
     );
@@ -517,21 +524,6 @@ describe('a break and the rest of the loop', () => {
     const waiting = await sessionResponse(admin, sessionId);
     expect(waiting.waiting).not.toBeNull();
     expect(waiting.episodeBreak).toBeNull();
-
-    // Its reply arrives as beat 4, which may end the episode. A pause would be
-    // due (the one today is moved to two days ago), and it doesn't pause.
-    await db
-      .update(storylineSessions)
-      .set({ replyDueAt: new Date(Date.now() - 1000) })
-      .where(eq(storylineSessions.id, sessionId));
-    await db.execute(
-      sql`update story_turns set reply_later = null, created_at = created_at - interval '2 days' where reply_later is not null and session_id = ${sessionId}`
-    );
-    const fourth = await play(admin, sessionId, { pauses: true });
-    expect(fourth).toMatchObject({ episode: 1, endsEpisode: true });
-    const after = (await rows(sessionId)).at(-1)!;
-    expect(after.replyLater).toBeNull();
-    expect((await sessionResponse(admin, sessionId)).episodeBreak?.number).toBe(1);
   });
 
   it('keeps the break when the next beat is refused for battery', async () => {

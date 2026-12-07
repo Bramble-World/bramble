@@ -311,7 +311,8 @@ export async function generateTurn(
   const mayPause =
     deps.pauses === true &&
     pausesAllowed(
-      await pauseFactsFor(userId, storyline.storyline, pausePhase, undefined, replyPending)
+      // `beat` counts the story's beats as the episode logic does, set-aside ones not.
+      await pauseFactsFor(userId, storyline.storyline, pausePhase, undefined, replyPending, beat)
     );
   // This beat is the reply someone owed (pauses.ts): it comes in the app the
   // paused conversation was in, from the same person. A paused beat of DMs

@@ -18,7 +18,9 @@ import type { StoryPhase } from './story-phase';
  *
  * The server decides which beat pauses, by `pausesAllowed`: once the reader
  * has played a good session (`PAUSE_MIN_BEATS` beats in a day), at most once a
- * day, never in the first story, never as the story closes, and never on the
+ * day, never in the first story, never in a story's first three beats
+ * (`PAUSE_FROM_BEAT`; 2026-12-07: a countdown started a pool story at 3:52 am
+ * and it paused on its first beat), never as the story closes, and never on the
  * reader's first day (2026-12-07: onboarding's 5 beats in 2 minutes met the
  * day's minimum at once, and a new player was paused 15 minutes after
  * installing). The first day runs from their earliest beat on any story,
@@ -71,6 +73,9 @@ export const PAUSES_RULE = 'required' as const;
 export const REPLY_LATER = ['soon', 'tonight', 'tomorrow'] as const;
 export type ReplyLater = (typeof REPLY_LATER)[number];
 
+/** The first beat of a story that may pause: never its first three. */
+export const PAUSE_FROM_BEAT = 4;
+
 /** How long after their first beat a reader may first be paused. */
 export const PAUSE_FIRST_DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -116,6 +121,8 @@ export type PauseFacts = {
   replyPending?: boolean;
   /** How long ago the reader's first beat on any story was written, in ms; null before any. */
   sinceFirstBeatMs: number | null;
+  /** The beat about to be written in this story, 1-based, set-aside beats not counted. */
+  beatInStory: number;
 };
 
 /** Whether the beat about to be written may pause. Pure, so every rule is testable. */
@@ -127,6 +134,7 @@ export function pausesAllowed(facts: PauseFacts): boolean {
     facts.beatsInDay >= PAUSE_MIN_BEATS &&
     !facts.pausedInDay &&
     !facts.replyPending &&
+    facts.beatInStory >= PAUSE_FROM_BEAT &&
     facts.sinceFirstBeatMs !== null &&
     facts.sinceFirstBeatMs >= PAUSE_FIRST_DAY_MS
   );
@@ -359,7 +367,8 @@ export async function pauseFactsFor(
   story: { openingId: string | null },
   phase: StoryPhase,
   rollout: PausesRollout = env.PAUSES_ROLLOUT,
-  replyPending = false
+  replyPending = false,
+  beatInStory = 1
 ): Promise<PauseFacts> {
   const admin = await userReader.isAdmin(userId);
   const since = new Date(Date.now() - DAY_MS);
@@ -391,6 +400,7 @@ export async function pauseFactsFor(
     pausedInDay: paused !== undefined,
     phase,
     replyPending,
+    beatInStory,
     sinceFirstBeatMs: first?.at ? Date.now() - new Date(first.at).getTime() : null,
   };
 }
