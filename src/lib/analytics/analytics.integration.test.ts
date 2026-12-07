@@ -262,6 +262,37 @@ describe('beat_played', () => {
     });
   });
 
+  /**
+   * What the writer chose, before any check: so a surface the model wrote but
+   * that failed its checks (and played as none) can be told from one it never
+   * chose (phone apps, 2026-12-07). The kind only, never a word of it.
+   */
+  it('says what the writer chose, even when its surface failed its checks', async () => {
+    fake.register(turnPrompt, () =>
+      beat({
+        headline: 'Someone texted you.',
+        surfaceKind: 'imessage_notifications',
+        clockTime: '1:47',
+        notifications: [{ senderCharacterId: 'nobody-in-the-cast', text: 'are you up' }],
+      })
+    );
+    const dropped = await sessions.startSession(userId, storylineId);
+    await advanceSession(userId, dropped.id, { generator: fake });
+    expect(only('beat_played')[0].event.properties).toMatchObject({
+      surface: 'none',
+      surface_written: 'imessage_notifications',
+    });
+
+    captured.length = 0;
+    fake.register(turnPrompt, () => beat());
+    const plain = await sessions.startSession(userId, storylineId);
+    await advanceSession(userId, plain.id, { generator: fake });
+    expect(only('beat_played')[0].event.properties).toMatchObject({
+      surface: 'none',
+      surface_written: 'none',
+    });
+  });
+
   it('says when an email was the beat, with the switch on, and never a word of it', async () => {
     env.MORE_SURFACES = 'on';
     try {
