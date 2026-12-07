@@ -16,7 +16,7 @@ import { energyFor } from '../sessions/energy.service';
 import type { TurnWithChoices } from '../sessions/sessions.types';
 import type { PushMessage } from '../push/push.types';
 import { DM_TYPE } from '@/lib/surfaces/dm.surface';
-import { localHour, timeZoneOf, type ReplyLater } from './pauses';
+import { localHour, sweepAction, timeZoneOf, type ReplyLater } from './pauses';
 import { advanceSession } from './turns.service';
 
 /** At most this many replies a run. Usually a handful. */
@@ -34,7 +34,9 @@ const QUIET_UNTIL = 9;
  * One that finds the reader out of battery waits for the next run with some,
  * and one that would arrive in the reader's quiet hours waits for the morning.
  * A reader who asked for it once it was due already has it: the open turn
- * cleared the due time, and nothing is sent.
+ * cleared the due time, and nothing is sent. With the story going on
+ * (`PAUSE_STORY_GOES_ON`), an open turn is a beat written during the wait:
+ * the reply waits to follow the reader's answer to it (`sweepAction`).
  */
 export async function sweepReplies(
   deps: { generator?: Generator; now?: Date; limit?: number } = {}
@@ -61,12 +63,30 @@ export async function sweepReplies(
     .orderBy(asc(storylineSessions.replyDueAt))
     .limit(deps.limit ?? LIMIT);
 
-  const result = { due: due.length, written: 0, notified: 0, quiet: 0, noBattery: 0, failed: 0 };
+  const result = {
+    due: due.length,
+    written: 0,
+    notified: 0,
+    quiet: 0,
+    noBattery: 0,
+    failed: 0,
+    waiting: 0,
+  };
 
   for (const reply of due) {
-    if (await sessionReader.getOpenTurn(db, reply.sessionId)) {
+    const action = sweepAction({
+      hasOpenTurn: (await sessionReader.getOpenTurn(db, reply.sessionId)) !== null,
+      goesOn: env.PAUSE_STORY_GOES_ON,
+    });
+    if (action === 'clear') {
       // Written already (the reader asked first); only the stamp was left.
       await sessionWriter.clearReplyDue(db, reply.sessionId);
+      continue;
+    }
+    if (action === 'wait') {
+      // A beat written during the wait is open: the reply is the beat after
+      // the reader's next answer, written by their request, with no push.
+      result.waiting += 1;
       continue;
     }
 

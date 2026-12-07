@@ -198,6 +198,11 @@ export type OpenTurnDeps = {
    * same reason. Awaited, and whatever it does must not throw.
    */
   onCreated?: (turn: TurnWithChoices) => Promise<void>;
+  /**
+   * A beat written while a reply is pending and not yet due (the story goes
+   * on, pauses.ts): the reply stays owed. Every other beat written is the reply.
+   */
+  keepsReplyDue?: boolean;
 };
 
 export async function openTurn(
@@ -241,7 +246,7 @@ export async function openTurn(
     if (turn.isEnding) await writer.markSessionEnded(tx, sessionId);
     // A beat written is the reply that was owed, whoever wrote it: the reply
     // sweep, or the reader asking once it was due and before the sweep ran.
-    await writer.clearReplyDue(tx, sessionId);
+    if (!deps.keepsReplyDue) await writer.clearReplyDue(tx, sessionId);
     // Read back rather than assembled here, so a fresh turn and a resumed one
     // are the same shape by construction — surfaces resolved, choices ordered.
     const written = await reader.getTurn(tx, turnId);

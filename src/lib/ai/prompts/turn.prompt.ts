@@ -76,6 +76,12 @@ export type TurnVars = {
    */
   reply?: { channel: 'texts' | 'dms'; fromCharacterId: string };
   /**
+   * This beat is written while someone hasn't replied yet (pauses.ts: the
+   * story goes on around the wait). Absent on every other beat, and the
+   * prompt is then exactly the usual one.
+   */
+  waitingOn?: { characterId: string };
+  /**
    * Where the people the reader has already affected stand with them, in
    * words (life state). Absent or empty, and the prompt is exactly the usual
    * one; present, it changes only the user section, after the playthrough, so
@@ -773,6 +779,7 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
     pausesAllowed,
     crossing,
     reply,
+    waitingOn,
     standings,
     surfaceKinds,
     tabBalanceCents,
@@ -991,6 +998,7 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
         '',
         ...(crossing ? crossingLines(storyline, crossing) : []),
         ...(reply ? replyLines(storyline, reply) : []),
+        ...(waitingOn ? waitingLines(storyline, waitingOn) : []),
         phase === 'must_end'
           ? 'Write the ending of this story, following on from the choice just made.'
           : session.turns.length
@@ -1363,6 +1371,25 @@ function crossingLines(
 }
 
 /**
+ * A beat written while someone hasn't replied (pauses.ts): only they go
+ * quiet, and the story moves on around the wait.
+ */
+function waitingLines(
+  storyline: StorylineContext,
+  waiting: NonNullable<TurnVars['waitingOn']>
+): string[] {
+  const name = storyline.characters.find((c) => c.id === waiting.characterId)?.name ?? 'they';
+  return [
+    `## Waiting on ${name}`,
+    `${name} [${shortId(waiting.characterId)}] hasn't replied to the reader yet, and won't in`,
+    `this beat. Never write ${name} texting, messaging, calling or appearing. Move the story`,
+    'on through the rest of the reader’s life: other people, the phone’s apps, plans,',
+    `something happening. You may touch the wait lightly ("still nothing from ${name}").`,
+    '',
+  ];
+}
+
+/**
  * The beat that is someone's reply, owed since a beat paused (pauses.ts): it
  * opens with them coming back, in the app the conversation was in, so a
  * conversation in DMs never jumps to texts.
@@ -1379,7 +1406,8 @@ function replyLines(storyline: StorylineContext, reply: NonNullable<TurnVars['re
     `${name} [${shortId(reply.fromCharacterId)}] went quiet after the reader's last answer, and is`,
     `only now getting back to them. Open this beat with that reply, as ${app.words} from`,
     `${name}: surfaceKind ${app.kind}, every message from ${name}, in their own voice,`,
-    'following on from what the reader said and from why they went quiet.',
+    'following on from what the reader said and from why they went quiet. If the story',
+    `went on while ${name} was quiet, the reply never contradicts those beats.`,
     '',
   ];
 }

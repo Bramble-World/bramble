@@ -17,6 +17,7 @@ vi.mock('@/env', async (importOriginal) => {
       PAUSES_ROLLOUT: 'admins',
       // Phone apps (DMs) only where a test turns them on.
       PHONE_APPS: 'off',
+      PAUSE_STORY_GOES_ON: 'on',
     },
   };
 });
@@ -24,7 +25,10 @@ vi.mock('../push/apns', () => ({ apnsConfigured: () => true, sendPush: vi.fn() }
 
 const { db } = await import('@/index');
 const { env: realEnv } = await import('@/env');
-const env = realEnv as { PHONE_APPS: 'admins' | 'on' | 'off' };
+const env = realEnv as {
+  PHONE_APPS: 'admins' | 'on' | 'off';
+  PAUSE_STORY_GOES_ON: 'on' | 'off';
+};
 const { shortId } = await import('@/lib/ai/prompts/short-ids');
 const {
   characters,
@@ -126,6 +130,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   env.PHONE_APPS = 'off';
+  env.PAUSE_STORY_GOES_ON = 'on';
   fake = createFakeGenerator();
   registerFixtures(fake);
   await db.delete(storylineSessions).where(inArray(storylineSessions.userId, [adminId, playerId]));
@@ -142,7 +147,8 @@ describe('a story that pauses', () => {
     expect(paused?.kind).toBe('soon');
   });
 
-  it('sets the reply due on the answer, and refuses the next beat until then', async () => {
+  it('with the switch off, sets the reply due on the answer, and refuses the next beat until then', async () => {
+    env.PAUSE_STORY_GOES_ON = 'off';
     const session = await sessions.startSession(adminId, storylineId);
     const before = Date.now();
     await playToPause(session.id);
@@ -160,6 +166,33 @@ describe('a story that pauses', () => {
       .from(storyTurns)
       .where(eq(storyTurns.sessionId, session.id));
     expect(turns).toHaveLength(PAUSE_MIN_BEATS + 1);
+  });
+
+  it('goes on around the wait: beats are written, never pause, and keep the reply owed', async () => {
+    const session = await sessions.startSession(adminId, storylineId);
+    await playToPause(session.id);
+    const owed = await sessionRow(session.id);
+    expect(owed.replyDueAt).not.toBeNull();
+
+    for (let i = 0; i < 2; i += 1) {
+      const turn = await advanceSession(adminId, session.id, { generator: fake, pauses: true });
+      const [row] = await db
+        .select({ replyLater: storyTurns.replyLater })
+        .from(storyTurns)
+        .where(eq(storyTurns.id, turn.id));
+      expect(row.replyLater).toBeNull();
+      await commitChoice(adminId, turn.id, turn.choices[0].id);
+    }
+    const during = await sessionRow(session.id);
+    expect(during.replyDueAt?.getTime()).toBe(owed.replyDueAt?.getTime());
+
+    // Once it's due, the next beat written is the reply, and clears it.
+    await db
+      .update(storylineSessions)
+      .set({ replyDueAt: new Date(Date.now() - MINUTE) })
+      .where(eq(storylineSessions.id, session.id));
+    await advanceSession(adminId, session.id, { generator: fake, pauses: true });
+    expect((await sessionRow(session.id)).replyDueAt).toBeNull();
   });
 
   it("never pauses for an app that can't show it", async () => {
@@ -207,6 +240,21 @@ describe('the reply sweep', () => {
 
     expect(await sweepReplies({ generator: fake, now: AFTERNOON })).toMatchObject({ due: 0 });
     expect(apns.sendPush).toHaveBeenCalledOnce();
+  });
+
+  it('with a beat written during the wait open, leaves the reply for after the answer, without a push', async () => {
+    const session = await sessions.startSession(adminId, storylineId);
+    await playToPause(session.id);
+    await advanceSession(adminId, session.id, { generator: fake, pauses: true });
+    await due(session.id);
+
+    expect(await sweepReplies({ generator: fake, now: AFTERNOON })).toMatchObject({
+      due: 1,
+      written: 0,
+      waiting: 1,
+    });
+    expect(apns.sendPush).not.toHaveBeenCalled();
+    expect((await sessionRow(session.id)).replyDueAt).not.toBeNull();
   });
 
   it('waits for the morning in the reader’s quiet hours', async () => {

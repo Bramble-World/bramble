@@ -62,7 +62,17 @@ import { IMESSAGE_TYPE } from '@/lib/surfaces/imessage.surface';
 import { beatDraft, isEmptyDraft, type BeatDraft } from './beat-draft';
 import { idResolver } from '@/lib/ai/prompts/short-ids';
 import { withTicketPlans } from '@/lib/phone/soon/plans';
-import { pauseFactsFor, pausedConversation, pausesAllowed, pausesArmProperty } from './pauses';
+import {
+  beatsSincePause,
+  pauseFactsFor,
+  pausedConversation,
+  pausedTurnOrder,
+  pausesAllowed,
+  pausesArmProperty,
+  phaseWhileReplyPending,
+  replyBlocks,
+  replyIsDue,
+} from './pauses';
 import type { DeepPartial } from '@/lib/ai/prompt';
 import * as storylineReader from '../storylines/storylines.reader';
 import * as tab from '../phone/tab.service';
@@ -253,12 +263,22 @@ export async function generateTurn(
   // episode, whose window is the ending's.
   const episode =
     session.episodic && deps.endings !== false ? episodePlan(sessionContext.turns) : null;
-  const phase =
+  const storyPhaseNow =
     deps.endings === false
       ? 'open'
       : episode
         ? episodicStoryPhase(episode)
         : storyPhase(beat, bounds);
+  // The story goes on while someone hasn't replied (pauses.ts): is this beat
+  // the reply (due, or brought forward at the story's last beat), or one
+  // written during the wait? The story can't end while it's pending.
+  const goesOn = env.PAUSE_STORY_GOES_ON;
+  const replyPending = session.replyDueAt !== null;
+  const replyNow =
+    session.replyDueAt !== null &&
+    (deps.dueReply === true ||
+      replyIsDue({ dueAt: session.replyDueAt, now: new Date(), phase: storyPhaseNow, goesOn }));
+  const phase = phaseWhileReplyPending(storyPhaseNow, replyPending, goesOn);
   // Whether this beat may end with someone replying later (pauses.ts). Never
   // for a guest in practice: their story is the first one. A beat that may
   // end its episode never pauses, as one that may end the story doesn't, so a
@@ -266,14 +286,20 @@ export async function generateTurn(
   const pausePhase = episode && !episode.last ? episode.phase : phase;
   const mayPause =
     deps.pauses === true &&
-    pausesAllowed(await pauseFactsFor(userId, storyline.storyline, pausePhase));
+    pausesAllowed(
+      await pauseFactsFor(userId, storyline.storyline, pausePhase, undefined, replyPending)
+    );
   // This beat is the reply someone owed (pauses.ts): it comes in the app the
   // paused conversation was in, from the same person. A paused beat of DMs
   // was written for an app that shows them; the reply sweep, with no request
   // of its own, trusts that (`phoneApps` below), while a request says for
   // itself. The other gates are checked again now (`receivableSurfaceKinds`),
   // and the reply falls back to texts when DMs no longer reach the reader.
-  const owed = session.replyDueAt ? await pausedConversation(db, sessionId) : null;
+  const quiet = replyPending ? await pausedConversation(db, sessionId) : null;
+  const owed = replyNow ? quiet : null;
+  // Written during the wait: who hasn't replied, so the beat never has them
+  // text or appear (only with the story going on; off, no beat is written then).
+  const waitingOnId = replyPending && !replyNow ? (quiet?.characterId ?? null) : null;
   const phoneApps = deps.phoneApps ?? (owed?.channel === 'dms' ? true : undefined);
   // A story for two: something the other player did that this side's reader
   // would hear about opens this beat, as texts from their character. One per
@@ -307,6 +333,9 @@ export async function generateTurn(
     phase,
     beatsToEnding: deps.endings === false || episode ? null : beatsToEnding(beat, bounds),
     pausesAllowed: mayPause,
+    ...(waitingOnId && cast.characters.some((c) => c.id === waitingOnId)
+      ? { waitingOn: { characterId: waitingOnId } }
+      : {}),
     ...(episode ? { episode } : {}),
     ...(crossing
       ? {
@@ -509,6 +538,8 @@ export async function generateTurn(
       surfaces,
     },
     {
+      // A beat written during the wait leaves the reply owed; any other clears it.
+      keepsReplyDue: replyPending && !replyNow,
       // Only when this call wrote the turn. Get-or-create returns a perfectly
       // good turn on the resumed branch and to a race loser, and counting those
       // would inflate every figure derived from beats played.
@@ -550,8 +581,21 @@ export async function generateTurn(
             ...firstStory,
             ...(episode ? { episode: episode.number } : {}),
             ...(await pausesArmProperty(userId)),
+            ...(replyPending && !replyNow ? { reply_pending: true } : {}),
           },
         });
+        // The reply landed, with the story having gone on around the wait.
+        if (replyNow && goesOn === 'on') {
+          const pausedOrder = await pausedTurnOrder(db, sessionId);
+          await track(userId, {
+            name: 'reply_landed',
+            properties: {
+              delay: (session.replyDueKind ?? 'soon') as 'soon' | 'tonight' | 'tomorrow',
+              beats_during_wait: beatsSincePause(sessionContext.turns, pausedOrder),
+              set_aside: false,
+            },
+          });
+        }
         // Episodes (story-phase.ts): the reader went on from a break, and an
         // episode ended (the last one with the story).
         if (episode && episode.number > 1 && episode.beat === 1) {
@@ -1317,6 +1361,8 @@ function carriesMessagesFrom(surfaces: NewTurnSurface[], characterId: string): b
 
 /** Refuses a beat while someone in the story is still to reply (pauses.ts). */
 function assertNoReplyPending(session: { replyDueAt: Date | null }): void {
+  // The story goes on around the wait (PAUSE_STORY_GOES_ON): nothing refused.
+  if (!replyBlocks(env.PAUSE_STORY_GOES_ON)) return;
   if (!session.replyDueAt) return;
   const left = session.replyDueAt.getTime() - Date.now();
   if (left > 0) throw new ReplyPendingError(Math.max(1, Math.ceil(left / 1000)));

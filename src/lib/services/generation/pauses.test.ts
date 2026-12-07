@@ -5,6 +5,11 @@ vi.mock('@/index', () => ({ db: {} }));
 vi.mock('@/env', () => ({ env: { PAUSES_ROLLOUT: 'admins' } }));
 
 const {
+  beatsSincePause,
+  phaseWhileReplyPending,
+  replyBlocks,
+  replyIsDue,
+  sweepAction,
   inPauses,
   localHour,
   pausedConversationOf,
@@ -159,5 +164,64 @@ describe('the paused conversation', () => {
     expect(pausedConversationOf(undefined)).toBeNull();
     expect(pausedConversationOf({ type: 'email', payload: {} })).toBeNull();
     expect(pausedConversationOf({ type: 'dm_messages', payload: {} })).toBeNull();
+  });
+});
+
+describe('the story goes on around the wait', () => {
+  const now = new Date('2026-12-07T15:00:00Z');
+  const later = new Date('2026-12-07T17:00:00Z');
+  const earlier = new Date('2026-12-07T14:00:00Z');
+
+  it('blocks only with the switch off', () => {
+    expect(replyBlocks('on')).toBe(false);
+    expect(replyBlocks('off')).toBe(true);
+  });
+
+  it('writes the reply once it is due, and not before', () => {
+    expect(replyIsDue({ dueAt: later, now, phase: 'open', goesOn: 'on' })).toBe(false);
+    expect(replyIsDue({ dueAt: earlier, now, phase: 'open', goesOn: 'on' })).toBe(true);
+    expect(replyIsDue({ dueAt: now, now, phase: 'open', goesOn: 'on' })).toBe(true);
+  });
+
+  it('brings the reply forward at the beat the story must end on', () => {
+    expect(replyIsDue({ dueAt: later, now, phase: 'must_end', goesOn: 'on' })).toBe(true);
+    expect(replyIsDue({ dueAt: later, now, phase: 'closing', goesOn: 'on' })).toBe(false);
+  });
+
+  it('off the switch, any beat written while one is owed is the reply', () => {
+    expect(replyIsDue({ dueAt: later, now, phase: 'open', goesOn: 'off' })).toBe(true);
+  });
+
+  it('holds the ending while a reply is pending', () => {
+    expect(phaseWhileReplyPending('closing', true, 'on')).toBe('open');
+    expect(phaseWhileReplyPending('must_end', true, 'on')).toBe('open');
+    expect(phaseWhileReplyPending('must_end', false, 'on')).toBe('must_end');
+    expect(phaseWhileReplyPending('closing', true, 'off')).toBe('closing');
+  });
+
+  it('never pauses again while a reply is pending', () => {
+    const facts = {
+      inFeature: true,
+      firstStory: false,
+      beatsInDay: 10,
+      pausedInDay: false,
+      phase: 'open' as const,
+    };
+    expect(pausesAllowed(facts)).toBe(true);
+    expect(pausesAllowed({ ...facts, replyPending: true })).toBe(false);
+  });
+
+  it('the sweep writes between beats, and with a beat open waits (on) or clears (off)', () => {
+    expect(sweepAction({ hasOpenTurn: false, goesOn: 'on' })).toBe('write');
+    expect(sweepAction({ hasOpenTurn: false, goesOn: 'off' })).toBe('write');
+    expect(sweepAction({ hasOpenTurn: true, goesOn: 'on' })).toBe('wait');
+    expect(sweepAction({ hasOpenTurn: true, goesOn: 'off' })).toBe('clear');
+  });
+
+  it('counts the beats written during the wait', () => {
+    const turns = [{ turnOrder: 1 }, { turnOrder: 2 }, { turnOrder: 3 }, { turnOrder: 4 }];
+    expect(beatsSincePause(turns, 2)).toBe(2);
+    expect(beatsSincePause(turns, 4)).toBe(0);
+    expect(beatsSincePause(turns, null)).toBe(0);
   });
 });
