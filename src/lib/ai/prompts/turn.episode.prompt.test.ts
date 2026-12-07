@@ -141,3 +141,33 @@ describe('the episodic output', () => {
     expect(episodeTurnPrompt.stage).toBe(turnPrompt.stage);
   });
 });
+
+describe('the first season in the turn prompt', () => {
+  const arc = 'Episode 2: the wedding day.\nEpisode 4: the story ends there.';
+
+  it('counts episode 1 down to its break, and only a pinned episode does', () => {
+    const pinned = episodeTurnPrompt.render(
+      vars({ episode: episodePlan([{}, {}], { firstSeason: true }) })
+    ).prompt;
+    expect(pinned).toContain('Episode 1 ends 2 beats after this one');
+    const usual = episodeTurnPrompt.render(vars({ episode: episodePlan([{}, {}]) })).prompt;
+    expect(usual).not.toContain('ends 2 beats after this one');
+  });
+
+  it('gives the arc from episode 2 on, and nowhere without an episode', () => {
+    const two = episodePlan(
+      [{}, {}, {}, {}, { endsEpisode: true, episodeHook: 'who was at the door' }],
+      { firstSeason: true }
+    );
+    const { prompt, system } = episodeTurnPrompt.render(vars({ episode: two, seasonArc: arc }));
+    expect(prompt).toContain('goes on as a season');
+    expect(prompt).toContain('  Episode 2: the wedding day.');
+    expect(prompt).toContain('It ended on: who was at the door');
+    // In the user section: the system prompt, and its cache, stay the same.
+    expect(system).toBe(turnPrompt.render(vars()).system);
+    // Without an episode the arc isn't rendered, and the usual writer is unchanged.
+    expect(turnPrompt.render(vars({ seasonArc: arc })).prompt).toBe(
+      turnPrompt.render(vars()).prompt
+    );
+  });
+});

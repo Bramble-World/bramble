@@ -69,7 +69,17 @@ export async function createGuestStory(
   userId: string,
   openingId: string,
   naming: Naming,
-  options: { pronounsGiven: boolean }
+  options: {
+    pronounsGiven: boolean;
+    /**
+     * The app can show the first story's break (`clientPlaysFirstSeason`, iOS
+     * build 55 and later): the story is a season, episode 1 of the player's
+     * life (story-phase.ts). Otherwise it is the short first story, ending on
+     * beat 5. Decided here, when the story is written, and kept on the
+     * playthrough (`episodic`), so it never changes mid-way.
+     */
+    firstSeason?: boolean;
+  }
 ): Promise<{ story: GuestStory; created: boolean }> {
   const opening = openingById(openingId);
   if (!opening) {
@@ -91,7 +101,7 @@ export async function createGuestStory(
 
     const premise = choosePremise(opening, userId, naming);
     return {
-      story: await writeStory(tx, userId, opening, naming, premise),
+      story: await writeStory(tx, userId, opening, naming, premise, options.firstSeason === true),
       created: true,
       premise: premise.id,
     };
@@ -120,7 +130,8 @@ async function writeStory(
   userId: string,
   opening: Opening,
   naming: Naming,
-  premise: { beat1: Opening['beat1']; setup: Opening['setup'] }
+  premise: { id: string; beat1: Opening['beat1']; setup: Opening['setup'] },
+  firstSeason: boolean
 ): Promise<GuestStory> {
   const setup = premise.setup(naming);
   const beat = premise.beat1(naming);
@@ -169,6 +180,8 @@ async function writeStory(
       // The first story, and so the short one: it ends exactly on its target
       // (`FIRST_STORY_BEATS`, `endingBounds`).
       openingId: opening.id,
+      // Which premise, for its season arc when the story is a season.
+      premiseId: premise.id,
       targetBeats: FIRST_STORY_BEATS,
     })
     .returning({ id: storylines.id, title: storylines.title });
@@ -241,7 +254,11 @@ async function writeStory(
   // the moment the texts arrive, and the model at beat 2 sees the whole setup.
   // Recording it as the beat the session started from also means the world
   // screen offers "continue" on that moment once the story is saved.
-  const session = await sessionWriter.insertSession(tx, userId, storyline.id, last.id);
+  // A season when the app can show its break: episode 1 is pinned to the same
+  // five beats, and ends on a hook rather than an ending (story-phase.ts).
+  const session = await sessionWriter.insertSession(tx, userId, storyline.id, last.id, {
+    episodic: firstSeason,
+  });
   await sessionWriter.raisePlayheadTo(tx, session.id, last.narrativeOrder);
 
   // Through the same validation a generated text goes through, so a scripted
@@ -266,6 +283,8 @@ async function writeStory(
       reply: choice.reply ?? undefined,
     })),
     surfaces: surface ? [surface] : [],
+    // In a season, the scripted beat is episode 1's first, like the rest.
+    ...(firstSeason ? { episode: 1 } : {}),
   });
   const turn = await sessionReader.getTurn(tx, turnId);
   if (!turn) throw new InternalServerError(`Turn ${turnId} vanished inside its own transaction`);

@@ -26,6 +26,8 @@ export type StorylineContext = {
     targetBeats: number;
     /** The scripted opening it was written from: set only on the first story, which ends exactly on its `targetBeats` (`FIRST_STORY_BEATS`). */
     openingId: string | null;
+    /** With `openingId`, the premise behind the opening (premises.ts), when recorded: its season arc. */
+    premiseId?: string | null;
   };
   characters: CharacterContext[];
   relationships: RelationshipContext[];

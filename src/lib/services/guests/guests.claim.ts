@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull, sql } from 'drizzle-orm';
+import { and, eq, gt, isNotNull, isNull, sql } from 'drizzle-orm';
 import { db } from '@/index';
 import {
   characters,
@@ -32,6 +32,7 @@ import { ClerkIdentity } from '../users/users.identity';
 import { Executor } from '../executor';
 import { lockPlayerLife } from '../life/your-life.service';
 import { mergePeopleQuietly } from '../life/merge-people.service';
+import { promoteFirstStoryCast } from '../life/cast.service';
 import { makeRoomForGuestAnswers } from '../onboarding/reborn-answers.service';
 
 /**
@@ -109,6 +110,9 @@ export async function claimGuest(input: {
   method?: ClaimMethod;
 }): Promise<{ merged: boolean; userId: string }> {
   const { guestId, clerkId } = input;
+  // The guest's first story, read before it moves: its named person becomes
+  // main cast once the claim has committed (`promoteFirstStoryCast`).
+  const firstStories = await guestFirstStories(guestId);
 
   let account = await userReader.getUserByClerkId(clerkId);
 
@@ -116,6 +120,7 @@ export async function claimGuest(input: {
     const identity = await input.fetchIdentity();
     try {
       await becomeAccount(guestId, clerkId, identity);
+      await promoteNamedQuietly(guestId, firstStories);
       await reportSignup(guestId, { merged: false, method: input.method });
       return { merged: false, userId: guestId };
     } catch (error) {
@@ -136,9 +141,38 @@ export async function claimGuest(input: {
   // same name and relationship): one person, not two. After the claim has
   // committed, and never failing it.
   await mergePeopleQuietly(account.id);
+  await promoteNamedQuietly(account.id, firstStories);
   await trackAlias(account.id, guestId);
   await reportSignup(account.id, { merged: true, method: input.method });
   return { merged: true, userId: account.id };
+}
+
+/** The guest's first stories (`storylines.opening_id`): one, in practice. */
+async function guestFirstStories(guestId: string): Promise<string[]> {
+  const rows = await db
+    .select({ id: storylines.id })
+    .from(storylines)
+    .where(and(eq(storylines.userId, guestId), isNotNull(storylines.openingId)));
+  return rows.map((row) => row.id);
+}
+
+/**
+ * The person the guest named is main cast (`promoteFirstStoryCast`). After the
+ * claim has committed, and never failing it: a failure is logged (ids and the
+ * error's name only) and the tiers are left to the cast judge.
+ */
+async function promoteNamedQuietly(userId: string, storylineIds: string[]): Promise<void> {
+  try {
+    await promoteFirstStoryCast(userId, storylineIds);
+  } catch (error) {
+    console.warn(
+      JSON.stringify({
+        event: 'first_story_cast_failed',
+        userId,
+        as: error instanceof Error ? error.name : 'unknown',
+      })
+    );
+  }
 }
 
 async function reportSignup(

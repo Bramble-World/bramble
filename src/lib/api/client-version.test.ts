@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  clientPlaysFirstSeason,
   CLIENT_HEADER,
   clientShowsEndings,
   clientShowsMoreSurfaces,
@@ -205,5 +206,19 @@ describe('clientShowsEpisodes', () => {
   it('is false with no header or a broken one', () => {
     expect(clientShowsEpisodes(from())).toBe(false);
     expect(clientShowsEpisodes(from('not a header'))).toBe(false);
+  });
+});
+
+describe('clientPlaysFirstSeason', () => {
+  const asking = (header?: string) =>
+    new Request('http://x', header ? { headers: { 'X-Bramble-Client': header } } : {});
+
+  it('is the first season from the build gate on, 55 by default', () => {
+    expect(clientPlaysFirstSeason(asking('ios/1.2 (55)'))).toBe(true);
+    expect(clientPlaysFirstSeason(asking('ios/1.2 (60)'))).toBe(true);
+    expect(clientPlaysFirstSeason(asking('ios/1.2 (54)'))).toBe(false);
+    expect(clientPlaysFirstSeason(asking())).toBe(false);
+    expect(clientPlaysFirstSeason(asking('macos/1.0 (99)'))).toBe(false);
+    expect(clientPlaysFirstSeason(asking('ios/1.2 (54)'), 50)).toBe(true);
   });
 });
