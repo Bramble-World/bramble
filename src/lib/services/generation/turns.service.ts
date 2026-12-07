@@ -16,6 +16,7 @@ import {
   endingBounds,
   episodePlan,
   episodicStoryPhase,
+  firstStoryGatesHold,
   storyPhase,
 } from './story-phase';
 import {
@@ -86,6 +87,7 @@ import { actsFor } from '@/lib/phone/acts';
 import { bankPayloadSchema } from '@/lib/surfaces/bank.surface';
 import { storedTimeZone } from '../users/time-zone';
 import { consequencePlanGate, recordConsequencePlans } from '@/lib/phone/soon/consequence';
+import { seasonArc } from '@/lib/onboarding/premises';
 
 /** Injected so a test can supply the fake without touching process env. */
 /**
@@ -285,13 +287,31 @@ export async function generateTurn(
   // A story told in episodes (story-phase.ts), as decided when it started:
   // where this beat is in its episode. Its story phase is open until the last
   // episode, whose window is the ending's.
+  // The first story as a season (story-phase.ts): its episode 1 is pinned to
+  // five beats, and its gates (`firstStoryGatesHold`) lift from episode 2.
+  const firstSeason = session.episodic && storyline.storyline.openingId !== null;
   const episode =
-    session.episodic && deps.endings !== false ? episodePlan(sessionContext.turns) : null;
+    session.episodic && deps.endings !== false
+      ? episodePlan(sessionContext.turns, { firstSeason })
+      : null;
+  const firstStoryGates = firstStoryGatesHold(storyline.storyline, episode?.number ?? null);
+  // Its hand-written arc, from episode 2 on (premises.ts).
+  const arc =
+    firstSeason && episode && episode.number > 1
+      ? seasonArc(storyline.storyline.premiseId ?? null)
+      : null;
+  // The episode as the writer is told it. A first season's episode 1 is the
+  // short first story's five beats, and its beats before the fifth are
+  // written exactly as they were (`turn.generate`, counting down with
+  // `beatsToEnding`): the five beats won the 2026-11-27 length test. Only its
+  // fifth is told the episode, to end it on a hook rather than end the story.
+  const toldEpisode =
+    episode && firstSeason && episode.number === 1 && episode.phase === 'open' ? null : episode;
   const storyPhaseNow =
     deps.endings === false
       ? 'open'
-      : episode
-        ? episodicStoryPhase(episode)
+      : toldEpisode
+        ? episodicStoryPhase(toldEpisode)
         : storyPhase(beat, bounds);
   // The story goes on while someone hasn't replied (pauses.ts): is this beat
   // the reply (due, or brought forward at the story's last beat), or one
@@ -312,7 +332,14 @@ export async function generateTurn(
     deps.pauses === true &&
     pausesAllowed(
       // `beat` counts the story's beats as the episode logic does, set-aside ones not.
-      await pauseFactsFor(userId, storyline.storyline, pausePhase, undefined, replyPending, beat)
+      await pauseFactsFor(
+        userId,
+        { firstStory: firstStoryGates },
+        pausePhase,
+        undefined,
+        replyPending,
+        beat
+      )
     );
   // This beat is the reply someone owed (pauses.ts): it comes in the app the
   // paused conversation was in, from the same person. A paused beat of DMs
@@ -356,12 +383,13 @@ export async function generateTurn(
     ...(you ? { you } : {}),
     beyondScript,
     phase,
-    beatsToEnding: deps.endings === false || episode ? null : beatsToEnding(beat, bounds),
+    beatsToEnding: deps.endings === false || toldEpisode ? null : beatsToEnding(beat, bounds),
     pausesAllowed: mayPause,
     ...(waitingOnId && cast.characters.some((c) => c.id === waitingOnId)
       ? { waitingOn: { characterId: waitingOnId } }
       : {}),
-    ...(episode ? { episode } : {}),
+    ...(toldEpisode ? { episode: toldEpisode } : {}),
+    ...(arc ? { seasonArc: arc } : {}),
     ...(crossing
       ? {
           crossing: {
@@ -382,7 +410,7 @@ export async function generateTurn(
   const surfaceKinds = receivableSurfaceKinds({
     isAdmin,
     moreSurfaces: deps.moreSurfaces,
-    firstStory: storyline.storyline.openingId !== null || guestBeat !== null,
+    firstStory: firstStoryGates || guestBeat !== null,
     // The next story's free first beat lands on the phone in the app's
     // transition ("pick up your phone"), so it is never the laptop's.
     nextStoryOpening: free,
@@ -406,7 +434,7 @@ export async function generateTurn(
   // One writer built from what applies: the base, the episode rules when the
   // story is told in episodes, and those surfaces. Neither, and it is exactly
   // the usual writer; episodes alone, exactly the episodes writer.
-  const spec = turnPromptFor({ episode: episode !== null, kinds: surfaceKinds });
+  const spec = turnPromptFor({ episode: toldEpisode !== null, kinds: surfaceKinds });
   // tab (phone apps): the balance this beat is written against, told to the
   // model and held to when it's stored (`fitToBalance`). Read only when tab
   // is on offer, so every other beat costs nothing more.
@@ -631,13 +659,24 @@ export async function generateTurn(
         if (episode && episode.number > 1 && episode.beat === 1) {
           await track(userId, {
             name: 'episode_started',
-            properties: { episode: episode.number, how: deps.episodeStart ?? 'tap', origin },
+            properties: {
+              episode: episode.number,
+              how: deps.episodeStart ?? 'tap',
+              origin,
+              ...(firstSeason ? { first_season: true } : {}),
+            },
           });
         }
         if (episode && (written.endsEpisode || (written.isEnding && episode.last))) {
           await track(userId, {
             name: 'episode_ended',
-            properties: { episode: episode.number, of: episode.of, beats: episode.beat, origin },
+            properties: {
+              episode: episode.number,
+              of: episode.of,
+              beats: episode.beat,
+              origin,
+              ...(firstSeason ? { first_season: true } : {}),
+            },
           });
         }
         // tab: what kind of money moved, and whether the balance changed what
@@ -673,7 +712,13 @@ export async function generateTurn(
         if (written.isEnding && phase !== 'open') {
           await track(userId, {
             name: 'story_ended',
-            properties: { turns: written.turnOrder, phase, origin, ...firstStory },
+            properties: {
+              turns: written.turnOrder,
+              phase,
+              origin,
+              ...firstStory,
+              ...(firstSeason ? { first_season: true } : {}),
+            },
           });
         }
       },
@@ -827,7 +872,7 @@ async function workOutConsequences(
     // act), and asking again would put it on the calendar twice.
     turn.surfaces.some((surface) => surface.type === CALENDAR_INVITE_TYPE)
       ? Promise.resolve(null)
-      : consequencePlanGate(userId, storyline),
+      : consequencePlanGate(userId, storyline, turn.episode ?? null),
   ]);
   const you = standings ? youRead : undefined;
 

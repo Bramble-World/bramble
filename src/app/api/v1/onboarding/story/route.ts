@@ -4,6 +4,7 @@ import { json } from '@/lib/api/respond';
 import { parseBody } from '@/lib/api/params';
 import { personView, turnView } from '@/lib/api/views';
 import { PRONOUNS, RELATIONSHIPS } from '@/lib/onboarding/openings';
+import { clientPlaysFirstSeason } from '@/lib/api/client-version';
 import { createGuestStory } from '@/lib/services/onboarding/onboarding.service';
 
 /** The naming screen's own limit. A first name or a nickname, not a sentence. */
@@ -49,7 +50,7 @@ export const POST = withGuest(async (user, request) => {
     user.id,
     body.openingId,
     { name: body.name, relationship: body.relationship, pronouns: body.pronouns ?? 'they' },
-    { pronounsGiven: body.pronouns !== undefined }
+    { pronounsGiven: body.pronouns !== undefined, firstSeason: clientPlaysFirstSeason(request) }
   );
 
   return json(

@@ -429,3 +429,50 @@ export function coveredUsers(rollout: LifeStateRollout = env.LIFE_STATE) {
   const live = isNull(users.deletedAt);
   return rollout === 'on' ? live : and(live, eq(users.role, 'admin'));
 }
+
+/**
+ * The person a guest named in their first story is main cast once the story is
+ * claimed (2026-12-07, the user's call): the first story is episode 1 of the
+ * player's life, and the ex or crush they named is who it's about. Every
+ * non-self person cast in those storylines (the first story casts only the one
+ * they named) is raised to main, then the main cast is cut back to
+ * `MAIN_CAST_MAX` as a judgment would. Only for players `LIFE_STATE` covers,
+ * as every tier write is; the persons are locked in id order, as
+ * `recordTiers` locks them. Returns who was raised.
+ */
+export async function promoteFirstStoryCast(
+  userId: string,
+  storylineIds: string[],
+  rollout?: LifeStateRollout
+): Promise<string[]> {
+  if (storylineIds.length === 0) return [];
+  if (!(await recordsLifeState(userId, rollout))) return [];
+  return db.transaction(async (tx) => {
+    await tx
+      .select({ id: persons.id })
+      .from(persons)
+      .where(eq(persons.userId, userId))
+      .orderBy(asc(persons.id))
+      .for('no key update');
+    const named = await tx
+      .selectDistinct({ id: persons.id, castTier: persons.castTier })
+      .from(characters)
+      .innerJoin(persons, eq(persons.id, characters.personId))
+      .where(
+        and(
+          inArray(characters.storylineId, storylineIds),
+          eq(persons.userId, userId),
+          eq(persons.isSelf, false)
+        )
+      );
+    const raised = named.filter((p) => p.castTier !== 'main').map((p) => p.id);
+    if (raised.length > 0) {
+      await tx
+        .update(persons)
+        .set({ castTier: 'main', castTierAt: sql`now()` })
+        .where(and(eq(persons.userId, userId), inArray(persons.id, raised)));
+    }
+    await capPlayerMainCast(tx, userId);
+    return raised;
+  });
+}

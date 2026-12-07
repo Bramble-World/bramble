@@ -123,6 +123,14 @@ export type TurnVars = {
    * episode and on what hook.
    */
   episode?: EpisodePlan;
+  /**
+   * The first story as a season (story-phase.ts), from its episode 2 on: the
+   * hand-written arc of the premise it was written from (`seasonArc`,
+   * premises.ts), what beat 5 left open and where episodes 2–4 can go. Absent
+   * everywhere else, episode 1 included, and the prompt is then exactly the
+   * usual one.
+   */
+  seasonArc?: string;
 };
 
 /**
@@ -792,6 +800,7 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
     tabBalanceCents,
     you,
     episode,
+    seasonArc,
   }) => {
     const stage = onStage(storyline);
 
@@ -991,6 +1000,7 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
         ...userRules(surfaceKinds ?? SURFACE_KINDS, { tabBalanceCents, session, phase, reply }),
         '## Where the story is',
         ...(episode ? episodeRules(episode) : []),
+        ...(episode && seasonArc ? seasonArcLines(seasonArc) : []),
         ...PHASE_RULES[phase],
         ...(phase === 'open' && beatsToEnding !== null ? buildUpRules(beatsToEnding) : []),
         ...(beyondScript
@@ -1293,6 +1303,19 @@ export function episodeRules(plan: EpisodePlan): string[] {
     ],
   };
   return [...where, ...opens, ...rules[plan.phase]];
+}
+
+/**
+ * The first season's arc, from episode 2 on: the first story was written as a
+ * short story from a scripted opening, so this says where the season can go
+ * from there. A direction, not a script.
+ */
+function seasonArcLines(arc: string): string[] {
+  return [
+    '- This story began as a short story and goes on as a season. Where it can go',
+    '  from here, as a direction rather than a script (follow the choices made):',
+    ...arc.split('\n').map((line) => `  ${line}`),
+  ];
 }
 
 const EPISODE_END_SHAPE = [

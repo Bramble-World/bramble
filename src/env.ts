@@ -280,6 +280,15 @@ export const env = createEnv({
      */
     EPISODES: z.enum(['admins', 'on', 'off']).default('admins'),
     /**
+     * The first iPhone build whose first story is a season (story-phase.ts,
+     * `clientPlaysFirstSeason`): episode 1 of the player's life, with a break
+     * after its fifth beat, then episodes 2–4. Not a rollout switch: only a
+     * build threshold, for the build that brings the first story's break card
+     * (55 when unset: `MIN_IOS_BUILD_FOR_FIRST_SEASON` in client-version.ts). Below
+     * it the first story is 5 beats with an ending.
+     */
+    MIN_IOS_BUILD_FOR_FIRST_SEASON: z.coerce.number().int().min(1).optional(),
+    /**
      * Who gets phone apps (src/lib/phone): DMs written into their story, and
      * the phone's history at /api/v1/me/phone. `admins` (the default), `on`
      * (everyone) or `off`, the kill switch: off, the beat writer is exactly
@@ -357,6 +366,7 @@ export const env = createEnv({
     MORE_SURFACES: process.env.MORE_SURFACES,
     LIFE_SCREEN: process.env.LIFE_SCREEN,
     EPISODES: process.env.EPISODES,
+    MIN_IOS_BUILD_FOR_FIRST_SEASON: process.env.MIN_IOS_BUILD_FOR_FIRST_SEASON,
     PHONE_APPS: process.env.PHONE_APPS,
     POSTHOG_PERSONAL_API_KEY: process.env.POSTHOG_PERSONAL_API_KEY,
     POSTHOG_PROJECT_ID: process.env.POSTHOG_PROJECT_ID,

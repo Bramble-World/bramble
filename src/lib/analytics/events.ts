@@ -233,6 +233,8 @@ export type AnalyticsEvent =
         origin: 'seed' | 'reborn' | 'reddit' | 'chatgpt' | 'duet' | 'none';
         /** On the first story only: its length in the 5-or-10 test (story-phase.ts). */
         first_story_beats?: number;
+        /** The first story told as a season (ends at episode 4, not beat 5). Absent otherwise. */
+        first_season?: true;
       };
     }
   | {
@@ -269,6 +271,8 @@ export type AnalyticsEvent =
         beats: number;
         /** Where the story came from: `seed`, `reborn`, `reddit` or `chatgpt`. Never which one. */
         origin: 'seed' | 'reborn' | 'reddit' | 'chatgpt' | 'duet' | 'none';
+        /** The first story told as a season (story-phase.ts); absent on every other story. */
+        first_season?: true;
       };
     }
   | {
@@ -280,6 +284,8 @@ export type AnalyticsEvent =
         /** The break's countdown ran out, or the reader tapped "next episode" (the default). */
         how: 'countdown' | 'tap';
         origin: 'seed' | 'reborn' | 'reddit' | 'chatgpt' | 'duet' | 'none';
+        /** The first story told as a season: "episode 2 started" for new players. Absent otherwise. */
+        first_season?: true;
       };
     }
   | {
@@ -428,6 +434,7 @@ export const ALLOWED_PROPERTY_KEYS = [
   'episode',
   'of',
   'beats',
+  'first_season',
   'episodic',
   'fitted',
   'acts',
