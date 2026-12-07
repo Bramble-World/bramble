@@ -24,7 +24,8 @@ const turnPhoneAppsOutputSchema = turnOutputSchemaFor({
 });
 
 /** The phone-apps rules in the user section: DMs, then tab, then soon, each ending on a blank line. */
-const PHONE_RULES = /## DMs[\s\S]*?\n\n## tab[\s\S]*?\n\n## Calendar invites[\s\S]*?\n\n/;
+const PHONE_RULES =
+  /## Phone apps[\s\S]*?\n\n## DMs[\s\S]*?\n\n## tab[\s\S]*?\n\n## Calendar invites[\s\S]*?\n\n/;
 import type { PromptStanding } from './standings';
 
 /**
@@ -131,7 +132,7 @@ describe('the beat writer with phone apps', () => {
       }
       // Everything up to the rules is the usual prompt, word for word, and the
       // rest is the usual prompt's rest.
-      const at = phone.prompt.indexOf('## DMs');
+      const at = phone.prompt.indexOf('## Phone apps');
       expect(at).toBeGreaterThan(0);
       expect(usual.prompt.startsWith(phone.prompt.slice(0, at))).toBe(true);
       const after = phone.prompt.slice(phone.prompt.indexOf('## Where the story is'));
@@ -151,7 +152,6 @@ describe('the beat writer with phone apps', () => {
       'set\n  surfaceKind to dm_messages',
       'Every message in a DM beat is from that one person.',
       'carries reply, the words you send',
-      'Most beats are still neither.',
     ]) {
       expect(prompt).toContain(rule);
     }
@@ -403,5 +403,73 @@ describe('composed with the other parts', () => {
     expect(options).toContain('dm_messages');
     expect(options).toContain('bank_transaction');
     expect(options).toContain('calendar_invite');
+  });
+});
+
+/**
+ * Why no app beat was ever written (2026-12-07): the system prompt the
+ * phone-apps writer shares with the usual one says a beat is texts or none,
+ * and every app's own rules said it was rare ("Most beats are still neither",
+ * "An invite is rare", "most beats are not money"). Since PHONE_APPS went on,
+ * 138 beats were offered the apps and none was written in one.
+ */
+describe('how often the writer reaches for a phone app', () => {
+  /** A playthrough of beats, each on the given surface types. */
+  const played = (...types: string[][]): SessionContext => ({
+    ...session,
+    turns: types.map((surfaceTypes, i) => ({
+      ...session.turns[0]!,
+      turnOrder: i + 1,
+      surfaceTypes,
+    })),
+  });
+  const TEXTS = ['imessage_notifications'];
+  const NUDGE = 'none of the last';
+
+  it('says the apps widen the texts-or-none rule above, and how often to use them', () => {
+    const { prompt } = turnPhoneAppsPrompt.render(vars);
+    expect(prompt).toContain('## Phone apps');
+    expect(prompt).toContain('The Surfaces rules above name only texts and none.');
+    expect(prompt).toContain('about one in five');
+    expect(prompt).toContain('Never force one');
+    expect(prompt.indexOf('## Phone apps')).toBeLessThan(prompt.indexOf('## DMs'));
+  });
+
+  it('no longer tells the model that each app is rare', () => {
+    const { prompt } = turnPhoneAppsPrompt.render(vars);
+    for (const damper of ['An invite is rare', 'most beats are not money']) {
+      expect(prompt).not.toContain(damper);
+    }
+  });
+
+  it('nudges once several beats on the phone in a row came in texts', () => {
+    const due = turnPhoneAppsPrompt.render({
+      ...vars,
+      session: played(TEXTS, [], TEXTS, TEXTS, TEXTS),
+    }).prompt;
+    expect(due).toContain(NUDGE);
+    // Not yet: three texts beats, or an app beat among the last few.
+    for (const recent of [
+      played(TEXTS, TEXTS, TEXTS),
+      played(TEXTS, TEXTS, ['dm_messages'], TEXTS, TEXTS),
+      played(TEXTS, TEXTS, TEXTS, ['bank_transaction'], TEXTS, TEXTS),
+    ]) {
+      expect(turnPhoneAppsPrompt.render({ ...vars, session: recent }).prompt).not.toContain(NUDGE);
+    }
+  });
+
+  it('never nudges a writer without phone apps, nor on a reply owed or an ending', () => {
+    const long = played(TEXTS, TEXTS, TEXTS, TEXTS, TEXTS);
+    expect(turnPrompt.render({ ...vars, session: long }).prompt).not.toContain(NUDGE);
+    expect(
+      turnPhoneAppsPrompt.render({
+        ...vars,
+        session: long,
+        reply: { channel: 'texts', fromCharacterId: MAYA.id },
+      }).prompt
+    ).not.toContain(NUDGE);
+    expect(
+      turnPhoneAppsPrompt.render({ ...vars, session: long, phase: 'must_end' }).prompt
+    ).not.toContain(NUDGE);
   });
 });
