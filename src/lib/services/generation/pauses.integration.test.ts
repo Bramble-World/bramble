@@ -40,7 +40,9 @@ const {
   turnChoices,
   users,
 } = await import('@/db/schema/tables');
-const { ReplyPendingError } = await import('@/lib/utils/errors');
+const { ConflictError, ReplyPendingError } = await import('@/lib/utils/errors');
+const sessionReader = await import('../sessions/sessions.reader');
+const { assembleSessionContext } = await import('./context.reader');
 const { createFakeGenerator } = await import('@/lib/ai');
 const { registerFixtures } = await import('@/lib/ai/fixtures');
 const apns = vi.mocked(await import('../push/apns'));
@@ -255,6 +257,42 @@ describe('the reply sweep', () => {
     });
     expect(apns.sendPush).not.toHaveBeenCalled();
     expect((await sessionRow(session.id)).replyDueAt).not.toBeNull();
+  });
+
+  it('sets aside an open beat the reader has been away from, and writes the reply in its place', async () => {
+    const session = await sessions.startSession(adminId, storylineId);
+    await playToPause(session.id);
+    const during = await advanceSession(adminId, session.id, { generator: fake, pauses: true });
+    await due(session.id);
+    const away = new Date(AFTERNOON.getTime() - 15 * MINUTE);
+    await db.update(storyTurns).set({ createdAt: away }).where(eq(storyTurns.id, during.id));
+    await db
+      .update(storylineSessions)
+      .set({ lastActiveAt: away })
+      .where(eq(storylineSessions.id, session.id));
+
+    expect(await sweepReplies({ generator: fake, now: AFTERNOON })).toMatchObject({
+      due: 1,
+      written: 1,
+      setAside: 1,
+      notified: 1,
+    });
+
+    // The row stays, marked; the reply is the open turn; it's out of the story told.
+    const [aside] = await db.select().from(storyTurns).where(eq(storyTurns.id, during.id));
+    expect(aside.setAsideAt).not.toBeNull();
+    const open = await sessionReader.getOpenTurn(db, session.id);
+    expect(open?.id).not.toBe(during.id);
+    expect(open?.turnOrder).toBeGreaterThan(during.turnOrder);
+    expect((await sessionRow(session.id)).replyDueAt).toBeNull();
+    const told = await assembleSessionContext(adminId, session.id);
+    expect(told.turns.map((t) => t.turnOrder)).not.toContain(during.turnOrder);
+    expect(told.turns).toHaveLength(PAUSE_MIN_BEATS + 2);
+    const history = await sessionReader.listAnsweredTurns(db, session.id);
+    expect(history.map((t) => t.id)).not.toContain(during.id);
+    await expect(commitChoice(adminId, during.id, during.choices[0].id)).rejects.toBeInstanceOf(
+      ConflictError
+    );
   });
 
   it('waits for the morning in the reader’s quiet hours', async () => {

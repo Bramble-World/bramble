@@ -203,12 +203,22 @@ Nothing ties these columns to the state that makes them meaningful.
 | `events.triggeredByTurnId`         | `origin = 'conversation_generated'`            | `origin = 'extracted'`       |
 | `contextEntries.triggeredByTurnId` | `source = 'conversation_generated'`            | `inferred` / `user_provided` |
 | `storyTurns.respondedAt`           | `selectedChoiceId` is set                      | `selectedChoiceId` is null   |
+| `storyTurns.setAsideAt`            | the reply sweep set the beat aside             | `selectedChoiceId` is set    |
 | `turnSurfaces.payload` fields      | per `type` + `version`, see `src/lib/surfaces` | —                            |
 
 **Fails:** silently. A `failed` storyline with no reason, or an answered turn
 with no timestamp, reads as valid. A surface payload that no longer fits its
 type's schema is skipped on read, so the turn plays as text rather than failing
 — which also means nobody notices.
+
+**A set-aside turn** (`setAsideAt`, pauses.ts) is unanswered and stays so: it
+is never the open turn (the partial unique index and `getOpenTurn` exclude it),
+never answered (`answerTurnGuarded`), and never in the story told (history,
+`assembleSessionContext`, the phone apps' lists, `/world`'s latest beat, episode
+and beat counts). Its row stays, so its battery, `beat_played`, plans, reports
+and delivered crossings stand, and it goes with the account like any turn. A new
+reader of a session's turns must filter `setAsideAt IS NULL` unless it is
+counting what was spent.
 
 These _could_ become CHECK constraints later — e.g.
 `CHECK ((status = 'failed') = (failure_reason IS NOT NULL))`. Worth doing if any

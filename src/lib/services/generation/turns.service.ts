@@ -145,6 +145,13 @@ export type GenerationDeps = {
    */
   dueReply?: boolean;
   /**
+   * With `dueReply`: the open beat (by id) the reply sweep sets aside for the
+   * reply, the reader having been away from it (pauses.ts, `sweepAction`). It
+   * is marked in the transaction that writes the reply, so a reply that fails
+   * leaves it open, and it is left out of the reply's context.
+   */
+  setAside?: string;
+  /**
    * Consequences only: their writes wait for this (the beat they were settled
    * alongside being written), so a settle that starts with a beat never
    * writes while the beat is being written.
@@ -215,7 +222,9 @@ export async function generateTurn(
   if (session.endedAt) return endingOf(sessionId);
 
   const open = await sessionReader.getOpenTurn(db, sessionId);
-  if (open) return open;
+  // The beat set aside for a due reply is still open until the reply is saved.
+  const settingAside = deps.dueReply && open && open.id === deps.setAside ? open : null;
+  if (open && !settingAside) return open;
 
   // Someone replies later and it isn't time yet: nothing to write, nothing spent.
   // The reply sweep writes it when it's due (`deps.dueReply`).
@@ -240,11 +249,19 @@ export async function generateTurn(
   // "Your life": how the reader is lately, for players `LIFE_SCREEN` covers.
   // Read alongside too, and never throws (`youForBeat`).
   const youRead = yourLife.youForBeat(userId, sessionId, isAdmin);
-  const [storyline, sessionContext, isNextStory] = await Promise.all([
+  const [storyline, assembledContext, isNextStory] = await Promise.all([
     assembleStorylineContext(userId, session.storylineId),
     assembleSessionContext(userId, sessionId),
     sessionReader.isNextStorySession(db, sessionId),
   ]);
+  // The beat being set aside for the reply is out of the story told from
+  // here: not in the model's context, nor counted toward the beat or episode.
+  const sessionContext = settingAside
+    ? {
+        ...assembledContext,
+        turns: assembledContext.turns.filter((t) => t.turnOrder !== settingAside.turnOrder),
+      }
+    : assembledContext;
   const free = isNextStory && sessionContext.turns.length === 0;
 
   const generator = deps.generator ?? getGenerator();
@@ -372,6 +389,10 @@ export async function generateTurn(
               ? ('dms' as const)
               : ('texts' as const),
           fromCharacterId: owed.characterId,
+          ...(settingAside
+            ? { setAside: settingAside.headline?.trim() || settingAside.narrativeContent }
+            : {}),
+          ...(episode && episode.beat === 1 && episode.number > 1 ? { opensEpisode: true } : {}),
         }
       : null;
   // One writer built from what applies: the base, the episode rules when the
@@ -540,6 +561,7 @@ export async function generateTurn(
     {
       // A beat written during the wait leaves the reply owed; any other clears it.
       keepsReplyDue: replyPending && !replyNow,
+      ...(settingAside ? { setAside: settingAside.id } : {}),
       // Only when this call wrote the turn. Get-or-create returns a perfectly
       // good turn on the resumed branch and to a race loser, and counting those
       // would inflate every figure derived from beats played.
@@ -592,7 +614,7 @@ export async function generateTurn(
             properties: {
               delay: (session.replyDueKind ?? 'soon') as 'soon' | 'tonight' | 'tomorrow',
               beats_during_wait: beatsSincePause(sessionContext.turns, pausedOrder),
-              set_aside: false,
+              set_aside: settingAside !== null,
             },
           });
         }
@@ -1177,7 +1199,8 @@ export async function advanceSession(
   // SIGNUP_REQUIRED before anything is settled — the last beat's consequences
   // are written when the account plays on, not paid for on a guest's behalf now.
   let isAdmin: boolean | null = null;
-  if (!(await sessionReader.getOpenTurn(db, sessionId))) {
+  const openNow = await sessionReader.getOpenTurn(db, sessionId);
+  if (!openNow || (deps.dueReply && openNow.id === deps.setAside)) {
     if (!deps.dueReply) assertNoReplyPending(session);
     ({ isAdmin } = await assertMayPlay(userId));
   }

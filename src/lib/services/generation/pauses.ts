@@ -43,13 +43,19 @@ import type { StoryPhase } from './story-phase';
  * once the reply is due is the reply, its prompt holding the beats written
  * meanwhile. The story can't end while a reply is pending (`phaseWhileReplyPending`):
  * at its last beat the reply is brought forward (`replyIsDue`), and it may end
- * after. The sweep writes a due reply only between beats; with a beat sitting
- * unanswered it waits to become the beat after the reader's next answer, with
- * no notification (`sweepAction`). Setting that beat aside was considered and
- * left out: no turn is ever removed or superseded today, and a written beat
- * has already spent battery, recorded `beat_played`, and may carry a delivered
- * crossing, a plan or a report. `off` is the old block: nothing written until
- * the reply is due, and the sweep writes it.
+ * after. An episode can still end during the wait, on the silence; a reply
+ * that is an episode's first beat opens it from the hook.
+ *
+ * The sweep writes a due reply between beats. With a beat written during the
+ * wait sitting unanswered (`sweepAction`): a reader away from it for 10
+ * minutes has it set aside (`story_turns.set_aside_at`, marked in the
+ * transaction that writes the reply) and the reply written in its place, with
+ * the notification. Marked, never deleted: its battery, `beat_played`, plans,
+ * reports and delivered crossings stand, but it is no longer the open turn,
+ * nor in history or the model's context (invariants.md §4). A reader still
+ * with it gets the reply as the beat after their next answer, with no
+ * notification. `off` is the old block: nothing written until the reply is
+ * due, and the sweep writes it.
  */
 
 /** Which pause rule a beat ran under, on `beat_played` while the test runs: read the test from its start. */
@@ -150,19 +156,29 @@ export function phaseWhileReplyPending(
   return pending && goesOn === 'on' ? 'open' : phase;
 }
 
+/** How long the reader must have been away from an open beat for a due reply to set it aside. */
+export const SET_ASIDE_AFTER_MS = 10 * MINUTE_MS;
+
 /**
  * What the reply sweep does with a due reply. Between beats it writes it (and
  * notifies). With a beat open: off the switch that beat is the reply the
- * reader asked for first, so only the stamp is cleared; on it, the open beat
- * was written during the wait, and the reply waits to be the beat after the
- * reader's next answer, written by their request, with no notification.
+ * reader asked for first, so only the stamp is cleared. On it, the open beat
+ * was written during the wait. A reader away from it for `SET_ASIDE_AFTER_MS`
+ * (no answer or beat since: the later of the beat's writing and the session's
+ * last answer) has it set aside, and the reply written in its place and
+ * notified (`set_aside`). A reader still with it gets the reply as the beat
+ * after their next answer, written by their request, with no notification.
  */
 export function sweepAction(input: {
-  hasOpenTurn: boolean;
+  openTurnAt: Date | null;
+  lastActiveAt: Date;
+  now: Date;
   goesOn: StoryGoesOn;
-}): 'write' | 'clear' | 'wait' {
-  if (!input.hasOpenTurn) return 'write';
-  return input.goesOn === 'off' ? 'clear' : 'wait';
+}): 'write' | 'clear' | 'wait' | 'set_aside' {
+  if (!input.openTurnAt) return 'write';
+  if (input.goesOn === 'off') return 'clear';
+  const lastSeen = Math.max(input.openTurnAt.getTime(), input.lastActiveAt.getTime());
+  return input.now.getTime() - lastSeen >= SET_ASIDE_AFTER_MS ? 'set_aside' : 'wait';
 }
 
 /** Beats written after the beat that paused (at `pausedOrder`): the beats during the wait. */

@@ -543,17 +543,18 @@ oldest first, one at a time. A reply waits for the next run while it's 22:00 to
 09:00 where the reader is, or while they're out of battery. A session that
 already has an open turn (the reader asked for the reply themselves) only has
 its due time cleared. It logs one `reply-sweep` line of counts per run (`due`,
-`written`, `notified`, `quiet`, `noBattery`, `failed`, `waiting`), and each failure as
+`written`, `notified`, `quiet`, `noBattery`, `failed`, `waiting`, `setAside`), and each failure as
 `reply_failed` with the session id and the error's code; a failed reply stays
 due and is tried again next run.
 
 It needs `OPENAI_API_KEY`, `BRAMBLE_AI_MODE`, the APNs keys and `PUSH_ENABLED`
 from the `bramble-prd` group, and `PAUSES_ROLLOUT` decides who gets pauses in
 the first place (set it on the web service; the sweep only writes what's
-owed). With `PAUSE_STORY_GOES_ON` on (the default) the sweep writes a due reply
-only between beats: with a beat written during the wait still open, it counts
-the session as `waiting` and leaves the reply to follow the reader's next
-answer, with no notification. After the first deploy with it, check that `reply-sweep` is listed as a
+owed). With `PAUSE_STORY_GOES_ON` on (the default), a beat written during the
+wait still open is set aside for the reply once the reader has been away from
+it 10 minutes (`setAside`); before that the sweep counts the session as
+`waiting` and leaves the reply to follow the reader's next answer, with no
+notification. After the first deploy with it, check that `reply-sweep` is listed as a
 job with its schedule in Porter. To run it by hand:
 
 ```bash

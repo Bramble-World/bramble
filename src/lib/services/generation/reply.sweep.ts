@@ -1,7 +1,7 @@
 import { and, asc, eq, isNotNull, isNull, lte } from 'drizzle-orm';
 import { db } from '@/index';
 import { env } from '@/env';
-import { pushSends, storylineSessions, users } from '@/db/schema/tables';
+import { pushSends, storylineSessions, storyTurns, users } from '@/db/schema/tables';
 import type { Generator } from '@/lib/ai';
 import { TURN_DEADLINE_MS, withDeadline } from '@/lib/ai/deadline';
 import { failureFields } from '@/lib/ai/failure';
@@ -48,6 +48,7 @@ export async function sweepReplies(
       userId: storylineSessions.userId,
       dueAt: storylineSessions.replyDueAt,
       kind: storylineSessions.replyDueKind,
+      lastActiveAt: storylineSessions.lastActiveAt,
       role: users.role,
       pushEnabled: users.pushEnabled,
     })
@@ -71,11 +72,21 @@ export async function sweepReplies(
     noBattery: 0,
     failed: 0,
     waiting: 0,
+    setAside: 0,
   };
 
   for (const reply of due) {
+    const open = await sessionReader.getOpenTurn(db, reply.sessionId);
+    const [written] = open
+      ? await db
+          .select({ at: storyTurns.createdAt })
+          .from(storyTurns)
+          .where(eq(storyTurns.id, open.id))
+      : [];
     const action = sweepAction({
-      hasOpenTurn: (await sessionReader.getOpenTurn(db, reply.sessionId)) !== null,
+      openTurnAt: written?.at ?? null,
+      lastActiveAt: reply.lastActiveAt,
+      now,
       goesOn: env.PAUSE_STORY_GOES_ON,
     });
     if (action === 'clear') {
@@ -84,8 +95,9 @@ export async function sweepReplies(
       continue;
     }
     if (action === 'wait') {
-      // A beat written during the wait is open: the reply is the beat after
-      // the reader's next answer, written by their request, with no push.
+      // A beat written during the wait is open and the reader is with it: the
+      // reply is the beat after their next answer, written by their request,
+      // with no push.
       result.waiting += 1;
       continue;
     }
@@ -109,6 +121,8 @@ export async function sweepReplies(
             generator: deps.generator,
             signal,
             dueReply: true,
+            // The reader is away from the open beat: the reply takes its place.
+            ...(action === 'set_aside' && open ? { setAside: open.id } : {}),
           }),
         TURN_DEADLINE_MS
       );
@@ -125,6 +139,7 @@ export async function sweepReplies(
       continue;
     }
     result.written += 1;
+    if (action === 'set_aside') result.setAside += 1;
 
     const kind = (reply.kind ?? 'soon') as ReplyLater;
     await withIosClient(() =>

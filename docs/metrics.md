@@ -413,9 +413,10 @@ carries `reply_pending: true` on `beat_played`. When the reply itself is
 written (by the sweep, or by the reader's request once it's due, or brought
 forward at the story's last beat), `reply_landed` records `delay` (`soon`,
 `tonight`, `tomorrow`), `beats_during_wait` (beats written between the pause and
-the reply) and `set_aside` (always `false`: an unanswered beat is never set
-aside; with one open, the reply follows the reader's next answer, with no
-notification). `reply_arrived` stays on the sweep's replies only, so
+the reply) and `set_aside` (`true` when the sweep set an unanswered beat aside
+for it, the reader having been away from it 10 minutes; a reader still with it
+gets the reply after their next answer, with no notification). The sweep logs
+`setAside` and `waiting` counts too. `reply_arrived` stays on the sweep's replies only, so
 `reply_landed` without `reply_arrived` is a reply the reader's own request
 wrote. Compare desk taps within 2 minutes of `reply_paused`, and beats per
 paused player per day, before and after the switch. No names or story text.

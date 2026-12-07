@@ -74,7 +74,14 @@ export type TurnVars = {
    * in (`dms` only when DMs are on offer). Absent on every other beat, and the
    * prompt is then exactly the usual one.
    */
-  reply?: { channel: 'texts' | 'dms'; fromCharacterId: string };
+  reply?: {
+    channel: 'texts' | 'dms';
+    fromCharacterId: string;
+    /** The beat set aside for this reply (its headline), which the reader never answered. */
+    setAside?: string;
+    /** The reply is the first beat of an episode: it opens it, answering the last one's hook. */
+    opensEpisode?: boolean;
+  };
   /**
    * This beat is written while someone hasn't replied yet (pauses.ts: the
    * story goes on around the wait). Absent on every other beat, and the
@@ -998,7 +1005,7 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
         '',
         ...(crossing ? crossingLines(storyline, crossing) : []),
         ...(reply ? replyLines(storyline, reply) : []),
-        ...(waitingOn ? waitingLines(storyline, waitingOn) : []),
+        ...(waitingOn ? waitingLines(storyline, waitingOn, episode) : []),
         phase === 'must_end'
           ? 'Write the ending of this story, following on from the choice just made.'
           : session.turns.length
@@ -1376,15 +1383,25 @@ function crossingLines(
  */
 function waitingLines(
   storyline: StorylineContext,
-  waiting: NonNullable<TurnVars['waitingOn']>
+  waiting: NonNullable<TurnVars['waitingOn']>,
+  episode?: TurnVars['episode']
 ): string[] {
   const name = storyline.characters.find((c) => c.id === waiting.characterId)?.name ?? 'they';
+  // An episode can still end during the wait (the story can't): on the silence.
+  const cliffhanger =
+    episode && !episode.last && episode.phase !== 'open'
+      ? [
+          `If this beat ends the episode, it may end on the silence: the unanswered text as the`,
+          `hook ("${name.toLowerCase()} still hasn't written back.").`,
+        ]
+      : [];
   return [
     `## Waiting on ${name}`,
     `${name} [${shortId(waiting.characterId)}] hasn't replied to the reader yet, and won't in`,
     `this beat. Never write ${name} texting, messaging, calling or appearing. Move the story`,
     'on through the rest of the reader’s life: other people, the phone’s apps, plans,',
     `something happening. You may touch the wait lightly ("still nothing from ${name}").`,
+    ...cliffhanger,
     '',
   ];
 }
@@ -1408,6 +1425,14 @@ function replyLines(storyline: StorylineContext, reply: NonNullable<TurnVars['re
     `${name}: surfaceKind ${app.kind}, every message from ${name}, in their own voice,`,
     'following on from what the reader said and from why they went quiet. If the story',
     `went on while ${name} was quiet, the reply never contradicts those beats.`,
+    ...(reply.opensEpisode
+      ? ['The reply opens this episode: it answers the hook the last episode ended on.']
+      : []),
+    ...(reply.setAside
+      ? [
+          `It interrupts what the reader was in the middle of ("${reply.setAside}"), left unanswered.`,
+        ]
+      : []),
     '',
   ];
 }

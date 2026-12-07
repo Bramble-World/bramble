@@ -149,6 +149,8 @@ export async function answerTurnGuarded(
       and(
         eq(storyTurns.id, turnId),
         isNull(storyTurns.selectedChoiceId),
+        // A beat set aside for a reply (pauses.ts) is never answered.
+        isNull(storyTurns.setAsideAt),
         choiceWasOffered,
         sessionIsOwned
       )
@@ -374,4 +376,21 @@ export async function clearReplyDue(tx: Executor, sessionId: string): Promise<vo
     .update(storylineSessions)
     .set({ replyDueAt: null, replyDueKind: null })
     .where(and(eq(storylineSessions.id, sessionId), isNotNull(storylineSessions.replyDueAt)));
+}
+
+/**
+ * Sets an unanswered beat aside for a reply that came due while the reader was
+ * away (pauses.ts). The row stays; it is no longer the open turn, nor history.
+ */
+export async function setTurnAside(tx: Executor, turnId: string): Promise<void> {
+  await tx
+    .update(storyTurns)
+    .set({ setAsideAt: new Date() })
+    .where(
+      and(
+        eq(storyTurns.id, turnId),
+        isNull(storyTurns.selectedChoiceId),
+        isNull(storyTurns.setAsideAt)
+      )
+    );
 }

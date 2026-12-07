@@ -1395,8 +1395,12 @@ the server sends **no `waiting`** (always `null`, on the session and on
 that person text or appear. The first beat written once the reply is due is the
 reply, from the same person in the same app; the story can't end before it
 lands (at its last beat the reply is brought forward). The server writes a due
-reply by itself (with the `reply_arrived` notification) only between beats;
-with a beat open it follows the reader's next answer, with no notification.
+reply by itself (with the `reply_arrived` notification) between beats, or,
+when the reader has been away from an open beat for 10 minutes, in place of
+that beat: it is set aside and the reply becomes the open turn (a later
+answer to the set-aside beat is `409 CONFLICT`; re-read the session). A reader
+still with the open beat gets the reply after their next answer, with no
+notification. No new fields: clients just see the reply as the open beat.
 Clients must still handle `waiting` and `REPLY_PENDING` as below: with the
 switch off the server goes back to blocking, and older builds rely on them.
 

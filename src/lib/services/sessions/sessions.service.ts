@@ -203,6 +203,12 @@ export type OpenTurnDeps = {
    * on, pauses.ts): the reply stays owed. Every other beat written is the reply.
    */
   keepsReplyDue?: boolean;
+  /**
+   * The open beat to set aside for this one, the reply that came due while
+   * the reader was away (pauses.ts): marked here, in the same transaction.
+   * Any other open beat is returned as usual.
+   */
+  setAside?: string;
 };
 
 export async function openTurn(
@@ -239,7 +245,11 @@ export async function openTurn(
     if (ending) return ending;
 
     const open = await reader.getOpenTurn(tx, sessionId);
-    if (open) return open;
+    if (open && open.id === deps.setAside) {
+      await writer.setTurnAside(tx, open.id);
+    } else if (open) {
+      return open;
+    }
 
     const turnOrder = await reader.nextTurnOrder(tx, sessionId);
     const turnId = await writer.insertTurn(tx, sessionId, turnOrder, turn);
@@ -290,8 +300,13 @@ export async function answerTurn(
       // read costs nothing and a clear error is worth a lot.
       // An ending is never answered. Refused as a conflict rather than a bad
       // choice: the request is well-formed, the story is just over.
-      if ((await reader.getTurnForUser(tx, userId, turnId))?.isEnding) {
+      const refused = await reader.getTurnForUser(tx, userId, turnId);
+      if (refused?.isEnding) {
         throw new ConflictError('This story has ended');
+      }
+      // Set aside for a reply that came due while the reader was away (pauses.ts).
+      if (refused?.setAsideAt) {
+        throw new ConflictError('This beat was set aside for a reply');
       }
       if (!(await reader.turnIsUnanswered(tx, turnId))) {
         // Self-reconciling: a retry of a request whose response was lost finds
