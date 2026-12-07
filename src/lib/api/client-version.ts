@@ -162,6 +162,20 @@ export function clientPlaysFirstSeason(
   return client?.platform === 'ios' && client.build >= minBuild;
 }
 
+/**
+ * Whether the requesting app shows the season swap: the player's own story
+ * offered at an episode break (`episodeBreak.next`). iOS build
+ * `MIN_IOS_BUILD_FOR_SEASON_SWAP` (env, default 55) and later. A capability
+ * gate, not a switch: an older app is never offered it and plays on.
+ */
+export function clientShowsSeasonSwap(
+  request: Request,
+  minBuild: number = env.MIN_IOS_BUILD_FOR_SEASON_SWAP
+): boolean {
+  const client = parseClientHeader(request.headers.get(CLIENT_HEADER));
+  return client?.platform === 'ios' && client.build >= minBuild;
+}
+
 export function clientShowsEndings(request: Request): boolean {
   return parseClientHeader(request.headers.get(CLIENT_HEADER))?.platform !== 'macos';
 }

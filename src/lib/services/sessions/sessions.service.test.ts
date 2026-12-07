@@ -18,6 +18,7 @@ vi.mock('./sessions.reader', () => ({
   choiceBelongsToTurn: vi.fn(),
   turnIsUnanswered: vi.fn(),
   getTurnForUser: vi.fn(),
+  isPutAway: vi.fn(),
   countAnsweredTurns: vi.fn(),
   lastPlayedByStoryline: vi.fn(),
 }));
@@ -26,6 +27,7 @@ vi.mock('./sessions.writer', () => ({
   insertTurn: vi.fn(),
   markSessionEnded: vi.fn(),
   lockSessionOfTurn: vi.fn(),
+  lockSession: vi.fn(),
   answerTurnGuarded: vi.fn(),
   touchSession: vi.fn(),
   advancePlayhead: vi.fn(),

@@ -48,6 +48,7 @@ export const PICK_REASONS = [
   'twist',
   'fit',
   'deck',
+  'resume',
 ] as const;
 export type PickReason = (typeof PICK_REASONS)[number];
 
@@ -359,6 +360,68 @@ export function pickNext(state: StorytellerState): StoryPick | null {
     };
   }
   return rankDeck(state)[0] ?? null;
+}
+
+// ---------------------------------------------------------------------------
+// The shelf (the season swap, next.service.ts)
+
+/** At most this many seasons wait on a player's shelf: shelving another drops the oldest. */
+export const MAX_SHELVED = 2;
+/** A season shelved longer ago than this isn't taken up again. */
+export const SHELF_DAYS = 30;
+const SHELF_MS = SHELF_DAYS * 24 * 60 * 60 * 1000;
+
+export type ShelvedSeason = { sessionId: string; shelvedAt: Date };
+
+/**
+ * What comes next after a story ends, in order: the player's own story (from
+ * ChatGPT, or their side of a story for two), then the newest season they
+ * shelved for one in the last `SHELF_DAYS` (`resume`), then the deck
+ * (`pickNext`: repair arcs and the rest). Pure; whether or not the storyteller
+ * covers the player.
+ */
+export function nextInOrder(
+  state: { own: boolean; shelf: readonly ShelvedSeason[] },
+  now: Date
+): { kind: 'own' } | { kind: 'resume'; sessionId: string } | { kind: 'deck' } {
+  if (state.own) return { kind: 'own' };
+  const resume = resumable(state.shelf, now);
+  return resume ? { kind: 'resume', sessionId: resume.sessionId } : { kind: 'deck' };
+}
+
+/** The newest shelved season shelved within `SHELF_DAYS`, or null. */
+export function resumable(shelf: readonly ShelvedSeason[], now: Date): ShelvedSeason | null {
+  return (
+    [...shelf]
+      .filter((s) => now.getTime() - s.shelvedAt.getTime() <= SHELF_MS)
+      .sort((a, b) => b.shelvedAt.getTime() - a.shelvedAt.getTime())[0] ?? null
+  );
+}
+
+/** The seasons to drop from a shelf so at most `MAX_SHELVED` stay: the oldest. */
+export function shelfOverflow(shelf: readonly ShelvedSeason[]): string[] {
+  return [...shelf]
+    .sort((a, b) => b.shelvedAt.getTime() - a.shelvedAt.getTime())
+    .slice(MAX_SHELVED)
+    .map((s) => s.sessionId);
+}
+
+/** A resumed season's teaser: the hook it was shelved on. */
+export function resumeTeaser(hook: string | null): string {
+  return hook ? `previously: ${hook}` : 'previously…';
+}
+
+/** `days_shelved` as analytics counts it: a bucket, never a date. */
+export function daysShelvedBucket(
+  shelvedAt: Date,
+  now: Date
+): '0' | '1' | '2-6' | '7-13' | '14-30' {
+  const days = Math.floor((now.getTime() - shelvedAt.getTime()) / (24 * 60 * 60 * 1000));
+  if (days <= 0) return '0';
+  if (days === 1) return '1';
+  if (days < 7) return '2-6';
+  if (days < 14) return '7-13';
+  return '14-30';
 }
 
 /** What's logged for a pick: the reason, and for a repair or a reconnect the person's id. Never a name. */

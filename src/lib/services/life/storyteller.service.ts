@@ -92,6 +92,9 @@ async function lastStory(
           eq(storylineSessions.nextSessionId, ended.sessionId)
         )
       )
+      // A resumed season (the season swap) is the next of two: the newest is
+      // the pick that led to it.
+      .orderBy(desc(storylineSessions.createdAt))
       .limit(1),
   ]);
   return {

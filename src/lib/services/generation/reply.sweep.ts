@@ -60,7 +60,11 @@ export async function sweepReplies(
       and(
         isNotNull(storylineSessions.replyDueAt),
         lte(storylineSessions.replyDueAt, now),
-        isNull(storylineSessions.endedAt)
+        isNull(storylineSessions.endedAt),
+        // A season on the shelf keeps its reply for when it's taken up again;
+        // one dropped never gets it (the season swap).
+        isNull(storylineSessions.shelvedAt),
+        isNull(storylineSessions.droppedAt)
       )
     )
     .orderBy(asc(storylineSessions.replyDueAt))

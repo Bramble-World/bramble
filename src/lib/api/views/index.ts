@@ -213,6 +213,8 @@ export function surfaceView(surface: ResolvedSurface): SurfaceView {
 export type ClientSurfaces = {
   /** `clientShowsPhoneApps`: DMs (and the phone apps after them) as they are. */
   phoneApps: boolean;
+  /** `clientShowsSeasonSwap`: the player's own story offered at an episode break. */
+  seasonSwap?: boolean;
 };
 
 /**
@@ -319,12 +321,19 @@ export function episodeBreakView(
         episodeHook?: string | null;
         isEnding: boolean;
         selectedChoiceId: string | null;
+        respondedAt?: Date | null;
       }
     | undefined,
-  waiting: WaitingView | null
+  waiting: WaitingView | null,
+  resumedAt: Date | null = null
 ): EpisodeBreakView | null {
   if (!latest || waiting || latest.isEnding || latest.selectedChoiceId === null) return null;
   if (!latest.endsEpisode || latest.episode === null || latest.episode === undefined) return null;
+  // A shelved season taken up again: its break was seen before it was shelved,
+  // so no second break card (the season swap).
+  if (resumedAt && (!latest.respondedAt || resumedAt.getTime() >= latest.respondedAt.getTime())) {
+    return null;
+  }
   return {
     number: latest.episode,
     of: EPISODES_PER_STORY,
@@ -476,6 +485,7 @@ export function currentPlaythroughView(current: {
   replyDueKind: string | null;
   /** The session's latest beat, when it can say the story is at a break. */
   latestTurn?: Parameters<typeof episodeBreakView>[0];
+  resumedAt?: Date | null;
 }): CurrentPlaythroughView {
   const waiting = waitingView(current.replyDueAt, current.replyDueKind);
   return {
@@ -485,7 +495,7 @@ export function currentPlaythroughView(current: {
     turnsAnswered: current.turnsAnswered,
     lastActiveAt: current.lastActiveAt.toISOString(),
     waiting,
-    episodeBreak: episodeBreakView(current.latestTurn, waiting),
+    episodeBreak: episodeBreakView(current.latestTurn, waiting, current.resumedAt ?? null),
   };
 }
 
@@ -530,6 +540,17 @@ export function sessionView(input: {
   endingStatus?: EndingStatusView | null;
   replyDueAt?: Date | null;
   replyDueKind?: string | null;
+  /** A shelved season taken up again (the season swap): its break is over. */
+  resumedAt?: Date | null;
+  /**
+   * The player's own story offered at this episode break (the season swap),
+   * for an app that shows it; absent for every other.
+   */
+  breakOffer?: {
+    next: NextStoryView | null;
+    nextStatus: 'ready' | 'preparing' | null;
+    replaces: boolean;
+  };
   /** Who will remember an earlier decision, for the turn on screen. Absent: not shown. */
   remembered?: Remembered[];
   /** What the requesting app can show (`ClientSurfaces`). */
@@ -547,31 +568,53 @@ export function sessionView(input: {
     turnsAnswered: input.turnsAnswered,
     waiting,
     // Between episodes only while the next beat is still to be asked for.
-    episodeBreak:
+    episodeBreak: withBreakOffer(
       input.state === 'awaiting_turn' && !input.turn
-        ? episodeBreakView(input.history.at(-1), waiting)
+        ? episodeBreakView(input.history.at(-1), waiting, input.resumedAt ?? null)
         : null,
+      input.breakOffer
+    ),
     turn: input.turn ? turnView(input.turn, input.remembered, input.client) : null,
     endedAt: iso(input.endedAt),
     ending: input.ending ? endingView(input.ending, input.history) : null,
     endingStatus: input.endingStatus ?? null,
-    next: input.next
-      ? {
-          title: input.next.title,
-          hook: input.next.hook,
-          openingLines: input.next.openingLines,
-          fromPool: input.next.fromPool,
-          fromChatGPT: input.next.fromChatGPT,
-          withPartner: input.next.withPartner,
-          teaser: input.next.teaser,
-        }
-      : null,
+    next: input.next ? nextStoryView(input.next) : null,
     nextStatus: input.nextStatus ?? null,
     history: input.history.map((turn) => answeredTurnView(turn, input.client)),
   };
   // playheadOrder is absent: it is an internal key over events.narrativeOrder,
   // meaningless to a reader. Likewise there is no "beats left": a story's
   // length is a soft budget the model may overrun, so a total would be a lie.
+}
+
+/** The next story as the app is sent it: never its template id or origin. */
+export function nextStoryView(next: NextStoryView & Record<string, unknown>): NextStoryView {
+  return {
+    title: next.title,
+    hook: next.hook,
+    openingLines: next.openingLines,
+    fromPool: next.fromPool,
+    fromChatGPT: next.fromChatGPT,
+    withPartner: next.withPartner,
+    teaser: next.teaser,
+    resumes: next.resumes === true,
+  };
+}
+
+/** The break, with the season swap's offer when the app shows it. */
+function withBreakOffer(
+  view: EpisodeBreakView | null,
+  offer:
+    | { next: NextStoryView | null; nextStatus: 'ready' | 'preparing' | null; replaces: boolean }
+    | undefined
+): EpisodeBreakView | null {
+  if (!view || !offer) return view;
+  return {
+    ...view,
+    next: offer.next ? nextStoryView(offer.next) : null,
+    nextStatus: offer.nextStatus,
+    replaces: offer.replaces,
+  };
 }
 
 /**

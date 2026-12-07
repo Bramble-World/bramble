@@ -183,6 +183,36 @@ export class ReplyPendingError extends AppError {
   }
 }
 
+/**
+ * The season swap: this playthrough was put away for the player's own story
+ * (`storyline_sessions.shelved_at` or `dropped_at`), so nothing is written into
+ * or answered in it. The story they're playing is `/world`'s `current`; a
+ * shelved one comes back as a next story (`resumes`).
+ */
+export class StoryNotCurrentError extends AppError {
+  constructor() {
+    super('This story is not the one being played now', 'STORY_NOT_CURRENT', 409);
+  }
+}
+
+/**
+ * The season swap: at this break the story the player asked ChatGPT for takes
+ * over (`episodeBreak.replaces`), so the story doesn't go on. With
+ * `retryAfter`, it's still being written (`nextStatus: preparing`): read the
+ * session again shortly. Without, it's ready: start it with `POST .../next`.
+ */
+export class NextStoryReadyError extends AppError {
+  constructor(public retryAfter?: number) {
+    super(
+      retryAfter === undefined
+        ? 'Your next story is ready: start it with POST .../next'
+        : 'Your next story is being written',
+      'NEXT_STORY_READY',
+      409
+    );
+  }
+}
+
 export class GenerationInProgressError extends AppError {
   constructor(public retryAfter = 2) {
     super('A turn is already being generated for this session', 'GENERATION_IN_PROGRESS', 409);

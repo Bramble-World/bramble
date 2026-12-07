@@ -5,6 +5,7 @@ import {
   InternalServerError,
   NotFoundError,
   SetAsideLostError,
+  StoryNotCurrentError,
   ValidationError,
 } from '@/lib/utils/errors';
 import * as storylineReader from '../storylines/storylines.reader';
@@ -107,6 +108,15 @@ export async function currentSession(
 }
 
 /**
+ * Refuses a playthrough put away for the player's own story (the season swap,
+ * `shelvedAt` or `droppedAt`): 409 `STORY_NOT_CURRENT`. Under the session's
+ * lock, so it can't be put away between this check and the write.
+ */
+export async function assertSessionCurrent(tx: Executor, sessionId: string): Promise<void> {
+  if (await reader.isPutAway(tx, { sessionId })) throw new StoryNotCurrentError();
+}
+
+/**
  * Opens the storyline for play, resuming rather than restarting by default.
  *
  * A client that taps "start" twice — a double tap, a retried request, a screen
@@ -126,6 +136,8 @@ export async function resumeOrStart(
   if (!fromEventId) {
     if (mode === 'resume') {
       const existing = await currentSession(userId, storylineId);
+      // Put away for the player's own story (the season swap): not resumed here.
+      if (existing && (existing.shelvedAt || existing.droppedAt)) throw new StoryNotCurrentError();
       if (existing) return existing;
     }
     return startSession(userId, storylineId);
@@ -241,9 +253,14 @@ export async function openTurn(
   await getSession(userId, sessionId);
 
   return db.transaction(async (tx) => {
-    // Setting a beat aside: the session first, as answering takes it first
-    // (`answerTurn`: the session, then the turn), so the two never deadlock.
-    if (deps.setAside) await writer.lockSession(tx, sessionId);
+    // The session first, as answering takes it first (`answerTurn`: the
+    // session, then the turn), so the two never deadlock. Always, since the
+    // season swap: taking the player's own story at a break holds this lock
+    // while it shelves the season, so a beat written meanwhile is either in
+    // before it (and the break is gone) or refused here, never saved (or
+    // charged: battery is counted from saved beats) into a shelved season.
+    await writer.lockSession(tx, sessionId);
+    await assertSessionCurrent(tx, sessionId);
 
     // An ended story has nothing more to write; whoever asks gets its ending.
     const ending = await reader.getEndingTurn(tx, sessionId);
@@ -300,6 +317,7 @@ export async function answerTurn(
     // The session first, as consequences settling after the last beat take it
     // first too: they may be writing it right now. See `lockSession`.
     await writer.lockSessionOfTurn(tx, turnId);
+    if (await reader.isPutAway(tx, { turnId })) throw new StoryNotCurrentError();
     const answered = await writer.answerTurnGuarded(tx, userId, turnId, choiceId);
 
     if (!answered) {

@@ -198,6 +198,24 @@ group by 1
 order by 1;
 ```
 
+## The season swap
+
+The player's own ChatGPT story offered at an episode break of a pool story or
+their first story (next.service.ts). Ids and codes only.
+
+- `season_shelved` (`episode` it was shelved after, `origin` `seed`/`reborn`/`reddit`,
+  `reply_pending`): a pool story put on the shelf for it.
+- `season_replaced` (`episode`): a first story replaced for good.
+- `season_resumed` (`episodes_done`, `days_shelved` bucket `0`, `1`, `2-6`,
+  `7-13`, `14-30`): a shelved story taken up again after a later one ended.
+- `next_story_started` carries `from` (`ending` or `episode_break`) and
+  `resumed` (a shelved story taken up again).
+
+- **Take-up at the break:** `next_story_started` with `from = episode_break`
+  against reads of a break offering it (not counted server-side; the app's own
+  events).
+- **Coming back:** `season_resumed` against `season_shelved`, by week.
+
 ## The story pool
 
 How answers become pool stories. Every row is one answer's story; the outcome

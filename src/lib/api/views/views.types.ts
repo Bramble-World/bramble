@@ -303,6 +303,27 @@ export type EpisodeBreakView = {
   of: number;
   /** The hook it ended on, or null. */
   hook: string | null;
+  /**
+   * The season swap: the player's own story from ChatGPT, offered at this
+   * break ("keep going" starts it with `POST .../next`; "not now" plays the
+   * next episode with `POST .../turn`). Only for an app that shows it
+   * (`MIN_IOS_BUILD_FOR_SEASON_SWAP`); absent for every other. Null when
+   * nothing is offered.
+   */
+  next?: NextStoryView | null;
+  /**
+   * Where `next` stands: `ready` (it's there), `preparing` (at a first story's
+   * break, their story from the onboarding ask is still being written: read the
+   * session again shortly) or null (nothing to offer: play on). Absent with
+   * `next`.
+   */
+  nextStatus?: 'ready' | 'preparing' | null;
+  /**
+   * With `next` or `preparing`: not an offer. The story goes on as `next`
+   * ("keep going" or the countdown, `POST .../next`), with no "not now", and
+   * `POST .../turn` answers 409 `NEXT_STORY_READY`. Absent with `next`.
+   */
+  replaces?: boolean;
 };
 
 /**
@@ -781,9 +802,17 @@ export type NextStoryView = {
    * wedding."), for the 8 s "next" card that replaces the next-story card,
    * title page and transition. Lowercase, one short line, naming only people
    * the reader has met. Null for readers the storyteller doesn't cover: show
-   * the old hand-off.
+   * the old hand-off. For a shelved season taken up again,
+   * "previously: {the hook it was shelved on}".
    */
   teaser: string | null;
+  /**
+   * A season the player shelved for their own story, taken up again where it
+   * stopped: `POST .../next` goes back to it (no new story is copied), and its
+   * next beat is the next episode's first, free. Show "previously" rather than
+   * a new story's opening lines (`openingLines` is empty).
+   */
+  resumes: boolean;
 };
 
 export type EndingStatusView = 'ready' | 'writing' | 'unavailable';

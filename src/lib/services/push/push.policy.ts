@@ -51,6 +51,17 @@ export const MESSAGES: Record<PushKind, PushMessage> = {
   },
 };
 
+/**
+ * "your story's ready." for a player mid-episode in a pool season or their
+ * first story: their own story starts at the next episode break (the season
+ * swap), not on the desk now. Never a name.
+ */
+export function storyReadyMessage({ midSeason }: { midSeason: boolean }): PushMessage {
+  return midSeason
+    ? { title: 'your story’s ready.', body: 'it starts after this episode.' }
+    : MESSAGES.story_ready;
+}
+
 /** Away this long before "your story for two just moved". */
 const CROSSING_AWAY_MS = 30 * 60 * 1000;
 

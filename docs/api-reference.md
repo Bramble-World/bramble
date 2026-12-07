@@ -131,29 +131,31 @@ One envelope, every failure:
 `retryAfter` (seconds) appears on `RATE_LIMITED`, `UPSTREAM_BUSY`,
 `GENERATION_TIMEOUT` and `REPLY_PENDING`.
 
-| Status | Code                        | Meaning                                                                                                                                                                                |
-| ------ | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 400    | `VALIDATION_ERROR`          | Malformed body or a path id that is not a uuid                                                                                                                                         |
-| 401    | `UNAUTHORIZED`              | Missing, malformed or rejected bearer token                                                                                                                                            |
-| 403    | `FORBIDDEN`                 | Account deleted; device not verified (guest creation); onboarding as an account                                                                                                        |
-| 403    | `SIGNUP_REQUIRED`           | A guest asked for an account-only thing: a fourth beat, an import, account deletion, stories from ChatGPT                                                                              |
-| 403    | `REVERIFICATION_REQUIRED`   | Deleting an account needs a sign-in from the last 10 minutes. Re-verify, then resend                                                                                                   |
-| 404    | `NOT_FOUND`                 | Unknown id — **or someone else's**. Never 403                                                                                                                                          |
-| 409    | `CONFLICT`                  | A turn already answered with a _different_ choice; an attested key with a live guest                                                                                                   |
-| 409    | `STORYLINE_NOT_READY`       | Storyline is not `ready` to play                                                                                                                                                       |
-| 409    | `IMPORT_LIMIT_REACHED`      | All three conversation slots are spent                                                                                                                                                 |
-| 409    | `GENERATION_IN_PROGRESS`    | Another generation holds this session                                                                                                                                                  |
-| 409    | `REPLY_PENDING`             | Someone in the story replies later and it isn't time yet (see "Replies later"; not sent while the story goes on around the wait, the default). Nothing written or spent. `Retry-After` |
-| 410    | `TRANSCRIPT_EXPIRED`        | Transcript gone before the worker read it. Re-send                                                                                                                                     |
-| 413    | `TRANSCRIPT_TOO_LARGE`      | Over 400,000 characters                                                                                                                                                                |
-| 429    | `RATE_LIMITED`              | Out of energy — or, on the guest routes, too many from one address; or no stories from ChatGPT left today. `Retry-After`                                                               |
-| 429    | `UPSTREAM_BUSY`             | The model provider throttled us. Clears on its own                                                                                                                                     |
-| 500    | `GENERATION_UNUSABLE`       | Model output did not match the schema. Retrying burns money for the same failure                                                                                                       |
-| 500    | `INTERNAL_SERVER_ERROR`     | Unexpected                                                                                                                                                                             |
-| 502    | `APPLE_REVOCATION_FAILED`   | Account deletion: Apple refused the code. Nothing was deleted                                                                                                                          |
-| 502    | `ANALYTICS_DELETION_FAILED` | Account deletion: PostHog refused. The account is not deleted                                                                                                                          |
-| 503    | `GENERATION_FAILED`         | Provider failure. Retryable                                                                                                                                                            |
-| 504    | `GENERATION_TIMEOUT`        | Our own 60s deadline. Safe to retry                                                                                                                                                    |
+| Status | Code                        | Meaning                                                                                                                                                                                                                                                                                                                                                |
+| ------ | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 400    | `VALIDATION_ERROR`          | Malformed body or a path id that is not a uuid                                                                                                                                                                                                                                                                                                         |
+| 401    | `UNAUTHORIZED`              | Missing, malformed or rejected bearer token                                                                                                                                                                                                                                                                                                            |
+| 403    | `FORBIDDEN`                 | Account deleted; device not verified (guest creation); onboarding as an account                                                                                                                                                                                                                                                                        |
+| 403    | `SIGNUP_REQUIRED`           | A guest asked for an account-only thing: a fourth beat, an import, account deletion, stories from ChatGPT                                                                                                                                                                                                                                              |
+| 403    | `REVERIFICATION_REQUIRED`   | Deleting an account needs a sign-in from the last 10 minutes. Re-verify, then resend                                                                                                                                                                                                                                                                   |
+| 404    | `NOT_FOUND`                 | Unknown id — **or someone else's**. Never 403                                                                                                                                                                                                                                                                                                          |
+| 409    | `CONFLICT`                  | A turn already answered with a _different_ choice; an attested key with a live guest                                                                                                                                                                                                                                                                   |
+| 409    | `STORYLINE_NOT_READY`       | Storyline is not `ready` to play                                                                                                                                                                                                                                                                                                                       |
+| 409    | `IMPORT_LIMIT_REACHED`      | All three conversation slots are spent                                                                                                                                                                                                                                                                                                                 |
+| 409    | `GENERATION_IN_PROGRESS`    | Another generation holds this session                                                                                                                                                                                                                                                                                                                  |
+| 409    | `REPLY_PENDING`             | Someone in the story replies later and it isn't time yet (see "Replies later"; not sent while the story goes on around the wait, the default). Nothing written or spent. `Retry-After`                                                                                                                                                                 |
+| 409    | `NEXT_STORY_READY`          | `POST .../turn` at an episode break whose `episodeBreak.replaces` is true (the season swap): the reader's own story takes over here, start it with `POST .../next`. With `Retry-After` it's still being written (`nextStatus: preparing`): read the session again. Nothing written or spent. Only to builds `MIN_IOS_BUILD_FOR_SEASON_SWAP` and later. |
+| 409    | `STORY_NOT_CURRENT`         | `POST .../turn`, `POST .../answer` or `POST /storylines/{id}/sessions` (resuming) on a playthrough put away for the reader's own story (the season swap): shelved (it comes back later as a `next` with `resumes: true`) or replaced. Nothing written or spent. Read `GET /world`'s `current` and go there.                                            |
+| 410    | `TRANSCRIPT_EXPIRED`        | Transcript gone before the worker read it. Re-send                                                                                                                                                                                                                                                                                                     |
+| 413    | `TRANSCRIPT_TOO_LARGE`      | Over 400,000 characters                                                                                                                                                                                                                                                                                                                                |
+| 429    | `RATE_LIMITED`              | Out of energy — or, on the guest routes, too many from one address; or no stories from ChatGPT left today. `Retry-After`                                                                                                                                                                                                                               |
+| 429    | `UPSTREAM_BUSY`             | The model provider throttled us. Clears on its own                                                                                                                                                                                                                                                                                                     |
+| 500    | `GENERATION_UNUSABLE`       | Model output did not match the schema. Retrying burns money for the same failure                                                                                                                                                                                                                                                                       |
+| 500    | `INTERNAL_SERVER_ERROR`     | Unexpected                                                                                                                                                                                                                                                                                                                                             |
+| 502    | `APPLE_REVOCATION_FAILED`   | Account deletion: Apple refused the code. Nothing was deleted                                                                                                                                                                                                                                                                                          |
+| 502    | `ANALYTICS_DELETION_FAILED` | Account deletion: PostHog refused. The account is not deleted                                                                                                                                                                                                                                                                                          |
+| 503    | `GENERATION_FAILED`         | Provider failure. Retryable                                                                                                                                                                                                                                                                                                                            |
+| 504    | `GENERATION_TIMEOUT`        | Our own 60s deadline. Safe to retry                                                                                                                                                                                                                                                                                                                    |
 
 **404 and not 403 for another account's ids, everywhere.** "Not yours" and "no
 such thing" are the same answer, or the error itself confirms the id exists.
@@ -1230,6 +1232,64 @@ above); a story already in episodes stays so whatever app plays it next, and
 such an app just asks for the next beat and plays on with no break. A story
 started without a request (none today) is never told in episodes.
 
+#### Your own story at the next break (the season swap)
+
+When the reader has a story written for them from ChatGPT, ready, and they're
+at an episode break of a **pool story** (seed, reborn or reddit) or **their
+first story**, the break offers it. Only an iOS build that shows it is sent this
+(`MIN_IOS_BUILD_FOR_SEASON_SWAP`, default build 55): for it, `episodeBreak`
+always carries two more fields; for any other app they're absent and nothing
+changes.
+
+```json
+"episodeBreak": {
+  "number": 1, "of": 4, "hook": "nobody has said who was in the car.",
+  "next": { "title": "…", "hook": "…", "openingLines": ["…"], "fromPool": false,
+            "fromChatGPT": true, "withPartner": null, "teaser": "…", "resumes": false },
+  "nextStatus": "ready"
+}
+```
+
+- **`next`** — a `NextStory` (as on an ended session), always `fromChatGPT`, or
+  null when nothing is offered.
+- **`nextStatus`** — `ready` with `next`; `preparing` only at a **first story's**
+  break while the story asked for in ChatGPT (the onboarding ask, within 90 s of
+  the request) is still being written: read the session again shortly; null when
+  nothing is offered (play on as before).
+
+- **`replaces`** — true when it isn't an offer: the reader's own story takes
+  over here, with no "not now". Show "keep going" (and its countdown) only;
+  `POST .../turn` answers `409 NEXT_STORY_READY` (with `Retry-After: 2` while
+  `nextStatus` is `preparing`: read the session again until it's `ready`, or
+  until `nextStatus` is null and `replaces` false, when the story goes on as
+  usual, about 90 s after the ChatGPT story was asked for at most). This happens
+  in a story begun from a scripted opening, at any of its breaks; nothing the app
+  is sent says why, and the app must not either: to a reader without ChatGPT it
+  is a story like any other. False everywhere else, including every pool story. A reply owed comes first: while one is pending `/turn` answers it (or
+  `409 REPLY_PENDING`) as before, not `NEXT_STORY_READY`.
+
+Otherwise it's an offer: **"keep going"** (the default) is `POST .../next` on this session,
+which starts it; **"not now"** is the usual `POST .../turn`, the next episode. An
+app that doesn't know the swap just calls `/turn` and plays on. Mid-episode
+nothing is offered (it waits for the break), and it's never offered inside a
+ChatGPT story or a story for two, nor for a waiting story for two (that one
+starts at a story's end, as before).
+
+Taking it: a **pool story is shelved**, never dropped, and offered again later
+(below). A **first story is replaced for good**: it's never resumed. Either way
+the new story is the reader's `current` story, and its first beat is free.
+
+After a later story ends, a shelved story comes back as `next` (after the
+reader's own ChatGPT stories, before anything else): the newest shelved in the
+last 30 days (at most 2 are kept: shelving a third drops the oldest). It carries
+**`resumes: true`**, `openingLines: []`, `hook` the line its last episode ended
+on and `teaser` `"previously: {that line}"`. `POST .../next` goes back to the
+same session (nothing new is copied; its `id` is the shelved session's); it has
+no `episodeBreak` (the break was seen before it was shelved), and its next
+`POST .../turn` is the next episode's first beat, **free**. A reply that was
+owed when it was shelved is kept and is that first beat. `resumes` is false on
+every other `NextStory`.
+
 **`surfaces`** is what the beat is _shown on_: texts on the lock screen, an
 email on the laptop, a boarding pass by the passport. Always present; `[]` for a
 plain beat, one in person. Each entry is discriminated by `type` and carries
@@ -1612,8 +1672,13 @@ battery: at 0 it's a 429 like any other turn (see _Energy_).
 from the notebook).
 
 **Safe to retry:** asking again for the same ended session returns the same new
-session. `409 CONFLICT` if the story hasn't ended; `404 NOT_FOUND` if there is no
-next story.
+session. `409 CONFLICT` if the story hasn't ended and isn't at an episode break
+that offers `episodeBreak.next` (the season swap, above: there it starts that
+story, shelving a pool story or replacing a first story, and is just as safe to
+retry; only for builds `MIN_IOS_BUILD_FOR_SEASON_SWAP` and later, any other
+gets the 409); `404 NOT_FOUND` if there is no next story. Once it has started,
+re-reading the ended session's `next` keeps naming what started. For a `next` with
+`resumes: true` it returns the shelved session itself.
 
 The new session becomes the reader's `current` story in `GET /world`.
 
