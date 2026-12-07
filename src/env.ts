@@ -193,6 +193,13 @@ export const env = createEnv({
      */
     PAUSES_ROLLOUT: z.enum(['admins', 'test', 'on', 'off']).default('admins'),
     /**
+     * The wait is part of the story (pauses.ts, 2026-12-07): while a reply is
+     * pending only the paused person goes quiet, and `POST .../turn` writes
+     * the next beat as normal. `off` brings back the block (409
+     * REPLY_PENDING, `waiting` on the session) until the reply is due.
+     */
+    PAUSE_STORY_GOES_ON: z.enum(['on', 'off']).default('on'),
+    /**
      * Who gets the life screens: "who's in your life?" (GET /api/v1/people,
      * src/lib/services/life/your-people.service.ts), the people they've met
      * across their stories, and "your life" (GET /api/v1/me/life,
@@ -340,6 +347,7 @@ export const env = createEnv({
     APNS_PRIVATE_KEY: process.env.APNS_PRIVATE_KEY,
     PUSH_ENABLED: process.env.PUSH_ENABLED,
     PAUSES_ROLLOUT: process.env.PAUSES_ROLLOUT,
+    PAUSE_STORY_GOES_ON: process.env.PAUSE_STORY_GOES_ON,
     LIFE_STATE: process.env.LIFE_STATE,
     RECAST: process.env.RECAST,
     MERGE_PEOPLE: process.env.MERGE_PEOPLE,

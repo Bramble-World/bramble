@@ -1,3 +1,5 @@
+import { isRoleName } from '@/lib/people/role-name';
+
 /**
  * What of a player's life state the beat writer may be shown. Pure.
  *
@@ -8,8 +10,12 @@
  * standing kept.
  */
 
-/** A person's first name, as a story's text would use it. */
+/**
+ * A person's first name, as a story's text would use it. Someone known only by
+ * their role ("a guy from class", role-name.ts) is that whole role, never "a".
+ */
 export function firstName(name: string): string {
+  if (isRoleName(name)) return name.trim();
   return name.trim().split(/\s+/)[0] ?? '';
 }
 

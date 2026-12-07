@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import { db } from '@/index';
 import {
   persons,
@@ -65,7 +65,13 @@ async function emailBeats(userId: string): Promise<PostBeat[]> {
     .innerJoin(storyTurns, eq(storyTurns.id, turnSurfaces.turnId))
     .innerJoin(storylineSessions, eq(storylineSessions.id, storyTurns.sessionId))
     .leftJoin(turnChoices, eq(turnChoices.id, storyTurns.selectedChoiceId))
-    .where(and(eq(storylineSessions.userId, userId), eq(turnSurfaces.type, EMAIL_TYPE)))
+    .where(
+      and(
+        eq(storylineSessions.userId, userId),
+        eq(turnSurfaces.type, EMAIL_TYPE),
+        isNull(storyTurns.setAsideAt)
+      )
+    )
     .orderBy(desc(storyTurns.createdAt), desc(storyTurns.turnOrder), desc(turnSurfaces.position))
     .limit(MAX_BEATS);
 

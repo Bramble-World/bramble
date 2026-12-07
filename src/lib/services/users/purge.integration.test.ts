@@ -20,6 +20,7 @@ import {
   storylineSessions,
   plans,
   planPeople,
+  storyTurns,
 } from '@/db/schema/tables';
 import { SEED_STORIES } from '@/lib/pool/seeds';
 import { instantiateTemplate } from '@/lib/services/pool/next.service';
@@ -127,6 +128,8 @@ async function makeAccount(clerkId: string, email: string) {
   registerFixtures(fake);
   const session = await sessions.startSession(userId, storyline.id);
   const turn = await generateTurn(userId, session.id, { generator: fake });
+  // Set aside for a reply (pauses.ts): the row stays, and goes with the account.
+  await db.update(storyTurns).set({ setAsideAt: new Date() }).where(eq(storyTurns.id, turn.id));
   // Life state: how Maya sees them, a change and something she knows.
   await db.insert(personStandings).values({
     userId,

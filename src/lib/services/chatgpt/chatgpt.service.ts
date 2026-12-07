@@ -1,5 +1,5 @@
 import { linkKey, linkStore, once, type LinkStore } from './link-once';
-import { fitSituation, type FitNote } from '@/lib/chatgpt/fit';
+import { situationsFromLink, type FallbackKind } from '@/lib/chatgpt/fit';
 import { and, eq, gt, gte, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { env } from '@/env';
 import { db } from '@/index';
@@ -110,7 +110,13 @@ async function allowance(userId: string, now: Date): Promise<{ left: number; lim
   };
 }
 
-type RequestDeps = { via: StoryRequestVia; safety?: SafetyCheck; now?: Date };
+type RequestDeps = {
+  via: StoryRequestVia;
+  safety?: SafetyCheck;
+  now?: Date;
+  /** A link's fallback, when that's what is asked for: counted on the event. */
+  fallback?: FallbackKind | null;
+};
 
 /**
  * Queues a story for each situation, as many as today allows, in order.
@@ -123,10 +129,13 @@ type RequestDeps = { via: StoryRequestVia; safety?: SafetyCheck; now?: Date };
 export async function requestStories(
   userId: string,
   contexts: ChatGPTContext[],
-  { via, safety = getSafetyCheck(), now = new Date() }: RequestDeps
+  { via, safety = getSafetyCheck(), now = new Date(), fallback = null }: RequestDeps
 ): Promise<StoriesRequest> {
   const tracked = (outcome: 'queued' | 'limited' | 'flagged', stories: number) =>
-    track(userId, { name: 'chatgpt_story_requested', properties: { outcome, via, stories } });
+    track(userId, {
+      name: 'chatgpt_story_requested',
+      properties: { outcome, via, stories, ...(fallback ? { fallback } : {}) },
+    });
 
   const { left, limited } = await allowance(userId, now);
   if (limited) {
@@ -261,22 +270,13 @@ async function storiesFromLink(
   );
   timing.situationsMs = Date.now() - sortStartedAt;
   // Made to fit what `write_my_story` takes: trimmed, and only dropped with
-  // nothing to write from (fit.ts).
-  const returned = value.situations.slice(0, MAX_LINK_SITUATIONS);
-  const notes: Partial<Record<FitNote, number>> = {};
-  const fit = (list: typeof returned) =>
-    list.flatMap((situation) => {
-      const fitted = fitSituation(situation);
-      for (const note of fitted.notes) notes[note] = (notes[note] ?? 0) + 1;
-      return fitted.context ? [fitted.context] : [];
-    });
-  let situations = fit(returned);
-  // Nothing kept, but the model named the strongest thin one: the player asked
-  // for a story, so they get that one rather than "nothing there". It has been
+  // nothing to write from (fit.ts). Nothing kept, but the model named the
+  // strongest thin one: the player asked for a story, so they get that one
+  // rather than "nothing there", its person kept by role when the note gave no
+  // name and nothing in it was left out for more than being thin. It has been
   // through the same Drop list, and goes through moderation and the writer's
   // own checks like any other.
-  const fellBack = situations.length === 0 && value.fallback != null;
-  if (fellBack) situations = fit([value.fallback!]);
+  const { returned, situations, fallback, notes } = situationsFromLink(value, MAX_LINK_SITUATIONS);
   // Counts, codes and the note's size only: never the note or anything in it.
   const shape = noteShape(note);
   const skipped = countCodes(value.skipped ?? []);
@@ -284,9 +284,9 @@ async function storiesFromLink(
     JSON.stringify({
       event: 'chatgpt_situations',
       ...shape,
-      returned: returned.length,
+      returned,
       kept: situations.length,
-      ...(fellBack ? { fallback: situations.length > 0 } : {}),
+      ...(fallback ? { fallback } : {}),
       ...(Object.keys(skipped).length ? { skipped } : {}),
       ...(Object.keys(notes).length ? { fitted: notes } : {}),
     })
@@ -298,7 +298,7 @@ async function storiesFromLink(
         outcome: 'not_written',
         via,
         stories: 0,
-        situations_returned: returned.length,
+        situations_returned: returned,
         note_size: shape.noteSize,
         paragraphs: shape.paragraphs,
         skipped: [...new Set(value.skipped ?? [])],
@@ -309,7 +309,7 @@ async function storiesFromLink(
 
   // Moderation of each situation, then the queue.
   const queueStartedAt = Date.now();
-  const result = await requestStories(userId, situations, { ...deps, now, via });
+  const result = await requestStories(userId, situations, { ...deps, now, via, fallback });
   timing.queueMs = Date.now() - queueStartedAt;
   switch (result.outcome) {
     case 'queued':

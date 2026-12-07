@@ -549,3 +549,27 @@ describe('mergedFacts', () => {
     expect(remove.sort()).toEqual(['f00', 'f01', 'f02']);
   });
 });
+
+describe('someone known only by their role', () => {
+  it('is never merged with another of the same role: two "your ex" are two people', () => {
+    const a = person({ name: 'your ex', relationshipType: 'your ex', fromChatGPT: true });
+    const b = person({ name: 'your ex', relationshipType: 'your ex', fromChatGPT: true });
+    expect(findDuplicates([a, b]).groups).toEqual([]);
+  });
+
+  it('is never reused for a role by name, nor a role given to them by name', () => {
+    const unnamed = person({ name: 'a guy from class', relationshipType: 'a guy from class' });
+    expect(
+      findReusable(
+        { name: 'a guy from class', pronouns: 'he', relationshipType: 'a guy from class' },
+        [unnamed]
+      )
+    ).toBeNull();
+  });
+
+  it('leaves named people merging as before', () => {
+    const a = person({ name: 'Ivo' });
+    const b = person({ name: 'ivo' });
+    expect(findDuplicates([a, b]).groups).toHaveLength(1);
+  });
+});

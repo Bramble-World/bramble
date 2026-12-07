@@ -121,6 +121,14 @@ export const storyTurns = pgTable(
      * answering it sets the session's `reply_due_at`.
      */
     replyLater: text('reply_later'),
+    /**
+     * When the reply sweep set this unanswered beat aside for a reply that
+     * came due while the reader was away (pauses.ts). The row stays (its
+     * battery, `beat_played`, plans, reports and crossings with it), but it is
+     * no longer the open turn, nor in the playthrough's history or the model's
+     * context. Null for nearly every beat.
+     */
+    setAsideAt: timestamp('set_aside_at', { withTimezone: true }),
 
     /**
      * When "{name} will remember that" for this answered turn's choice was
@@ -177,10 +185,13 @@ export const storyTurns = pgTable(
     // so a lost response cannot leave a session with two unanswered turns and no
     // way to tell which one the user is looking at.
     //
-    // An ending is unanswered forever by design, so it is not an open turn.
+    // An ending is unanswered forever by design, so it is not an open turn;
+    // nor is a beat set aside for a reply (pauses.ts).
     uniqueIndex('idx_story_turns_one_open_per_session')
       .on(table.sessionId)
-      .where(sql`${table.selectedChoiceId} IS NULL AND NOT ${table.isEnding}`),
+      .where(
+        sql`${table.selectedChoiceId} IS NULL AND NOT ${table.isEnding} AND ${table.setAsideAt} IS NULL`
+      ),
     // At most one ending per session, for the same get-or-create reason.
     uniqueIndex('idx_story_turns_one_ending_per_session')
       .on(table.sessionId)

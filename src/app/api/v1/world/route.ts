@@ -1,3 +1,5 @@
+import { db } from '@/index';
+import { markSeen } from '@/lib/services/sessions/sessions.writer';
 import { withUser } from '@/lib/api/with-user';
 import { json } from '@/lib/api/respond';
 import { getWorld, weightsFor } from '@/lib/services/world/world.service';
@@ -39,6 +41,8 @@ export const GET = withUser(async (user, request) => {
     currentPlaythrough(user.id),
   ]);
   const weights = weightsFor(world.events);
+  // The desk shows `current`: a due reply won't set aside a beat they're reading (pauses.ts).
+  if (current) await markSeen(db, user.id, current.sessionId);
 
   const events: WorldEventView[] = world.events.map((event) =>
     worldEventView(event, weights.get(event.eventId) ?? 0)

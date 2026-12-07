@@ -11,7 +11,8 @@ import { eq } from 'drizzle-orm';
  */
 vi.mock('@/env', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/env')>();
-  return { env: { ...actual.env, BRAMBLE_AI_MODE: 'fake' } };
+  // The blocking pause (PAUSE_STORY_GOES_ON off), so REPLY_PENDING is still refused first.
+  return { env: { ...actual.env, BRAMBLE_AI_MODE: 'fake', PAUSE_STORY_GOES_ON: 'off' } };
 });
 
 /** Makes `assertMayPlay` refuse on a chosen call: a refusal raced in after advanceSession's own check. */

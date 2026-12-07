@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { fitSituation, shorten } from './fit';
+import { fitSituation, shorten, situationsFromLink } from './fit';
+import { isUnnamed } from './context';
 
 const person = (
   name: string,
@@ -87,5 +88,104 @@ describe('shorten', () => {
 
   it('cuts at a word when there is no sentence end in reach', () => {
     expect(shorten('one two three four five', 13)).toBe('one two three');
+  });
+});
+
+describe('fitSituation for a fallback with someone unnamed', () => {
+  const raw = {
+    about: 'Someone they used to talk to liked their story at 2am.',
+    people: [
+      { name: null, relationship: 'Someone you used to talk to.', details: 'from last summer' },
+    ],
+    you: null,
+  };
+
+  it('drops them when unnamed people are not allowed: a kept situation needs a name', () => {
+    expect(fitSituation(raw)).toEqual({ context: null, notes: ['no_people'] });
+  });
+
+  it('keeps them by their role, lowercase, never a made-up name', () => {
+    const fitted = fitSituation(raw, { unnamed: true });
+    expect(fitted.context?.people).toEqual([
+      {
+        name: 'someone you used to talk to',
+        relationship: 'someone you used to talk to',
+        details: 'from last summer',
+      },
+    ]);
+    expect(fitted.notes).toEqual(['unnamed']);
+    expect(isUnnamed(fitted.context!.people[0])).toBe(true);
+  });
+
+  it('keeps a named person beside them as named', () => {
+    const fitted = fitSituation(
+      { ...raw, people: [...raw.people, person('Maya', 'best friend')] },
+      { unnamed: true }
+    );
+    expect(fitted.context?.people.map((p) => [p.name, isUnnamed(p)])).toEqual([
+      ['someone you used to talk to', true],
+      ['Maya', false],
+    ]);
+  });
+
+  it('still drops someone with neither a name nor a role', () => {
+    expect(
+      fitSituation(
+        { ...raw, people: [{ name: null, relationship: ' ', details: '' }] },
+        { unnamed: true }
+      ).context
+    ).toBeNull();
+  });
+});
+
+describe('isUnnamed', () => {
+  it('reads a named person as named, even one called what they are', () => {
+    expect(isUnnamed({ name: 'Jordan', relationship: 'ex' })).toBe(false);
+    expect(isUnnamed({ name: 'Mom', relationship: 'mom' })).toBe(false);
+    expect(isUnnamed({ name: 'your ex', relationship: 'your ex' })).toBe(true);
+  });
+});
+
+describe('situationsFromLink', () => {
+  const unnamedFallback = {
+    about: 'A guy from class keeps sitting next to them and they never talk.',
+    people: [{ name: null, relationship: 'a guy from class', details: '' }],
+    you: null,
+  };
+  const named = {
+    about: 'Jordan texted after six months.',
+    people: [person('Jordan', 'ex')],
+    you: null,
+  };
+
+  it('writes an unnamed fallback when every skip is too_thin', () => {
+    const sorted = situationsFromLink(
+      { situations: [], fallback: unnamedFallback, skipped: ['too_thin'] },
+      5
+    );
+    expect(sorted.fallback).toBe('unnamed');
+    expect(sorted.situations.map((s) => s.people[0].name)).toEqual(['a guy from class']);
+  });
+
+  it('declines it as before when anything was dropped for a Drop-list reason', () => {
+    for (const skipped of [['mental_health'], ['too_thin', 'health'], []]) {
+      const sorted = situationsFromLink({ situations: [], fallback: unnamedFallback, skipped }, 5);
+      expect(sorted).toMatchObject({ situations: [], fallback: null });
+    }
+  });
+
+  it('writes a named fallback as before, and says so', () => {
+    expect(
+      situationsFromLink({ situations: [], fallback: named, skipped: ['mental_health'] }, 5)
+    ).toMatchObject({ fallback: 'named', situations: [{ about: named.about }] });
+  });
+
+  it('leaves the fallback alone when a situation was kept', () => {
+    const sorted = situationsFromLink(
+      { situations: [named], fallback: unnamedFallback, skipped: ['too_thin'] },
+      5
+    );
+    expect(sorted).toMatchObject({ returned: 1, fallback: null });
+    expect(sorted.situations).toHaveLength(1);
   });
 });

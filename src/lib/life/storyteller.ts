@@ -28,6 +28,7 @@
  */
 import { HOOK_MAX_CHARS } from '@/lib/pool/template';
 import { mentions } from './recast';
+import { firstName } from './shown';
 import type { Standing } from './standing';
 
 /** How heavy a story is, judged once per story (`story_templates.weight`). */
@@ -391,7 +392,7 @@ const ROLE_WORDS = new Set([
 
 /** Whether a line names someone: their whole name or their first name, as a word, any case. */
 function namesSomeone(line: string, name: string): boolean {
-  const first = name.trim().split(/\s+/)[0] ?? '';
+  const first = firstName(name);
   if (ROLE_WORDS.has(first.toLowerCase())) return false;
   return mentions(line, name) || (first.length > 1 && mentions(line, first));
 }

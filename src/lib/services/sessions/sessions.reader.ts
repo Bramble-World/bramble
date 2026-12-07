@@ -134,7 +134,13 @@ export async function getOpenTurn(
   sessionId: string
 ): Promise<TurnWithChoices | null> {
   const turn = await tx.query.storyTurns.findFirst({
-    where: { sessionId, selectedChoiceId: { isNull: true }, isEnding: false },
+    // A beat set aside for a reply (pauses.ts) is no longer the open turn.
+    where: {
+      sessionId,
+      selectedChoiceId: { isNull: true },
+      isEnding: false,
+      setAsideAt: { isNull: true },
+    },
     with: turnWith,
   });
   if (!turn) return null;
@@ -473,7 +479,7 @@ export async function currentPlaythrough(userId: string): Promise<{
       selectedChoiceId: storyTurns.selectedChoiceId,
     })
     .from(storyTurns)
-    .where(eq(storyTurns.sessionId, row.sessionId))
+    .where(and(eq(storyTurns.sessionId, row.sessionId), isNull(storyTurns.setAsideAt)))
     .orderBy(desc(storyTurns.turnOrder))
     .limit(1);
 

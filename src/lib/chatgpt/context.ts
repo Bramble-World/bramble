@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isRoleName } from '@/lib/people/role-name';
 
 /**
  * What `write_my_story` takes from ChatGPT: a real situation in its user's life,
@@ -57,6 +58,18 @@ export const chatgptContextShape = {
 export const chatgptContextSchema = z.object(chatgptContextShape);
 
 export type ChatGPTContext = z.infer<typeof chatgptContextSchema>;
+
+/**
+ * Someone a link's fallback kept with no name, only who they are to the player
+ * (the user's call, 2026-12-07: a ChatGPT that knows little writes "a guy from
+ * class", not a name). Their `name` and `relationship` are the same role
+ * (`roleName`), never a name made up for them: the writer is told so
+ * (personal.prompt.ts), and the story's cast, the person and the phone's sender
+ * all carry that role as their name (src/lib/people/role-name.ts).
+ */
+export function isUnnamed(person: { name: string; relationship: string }): boolean {
+  return person.name === person.relationship && isRoleName(person.name);
+}
 
 /** Everything in a context, in one string: what moderation reads. */
 export function contextText(context: ChatGPTContext): string {
