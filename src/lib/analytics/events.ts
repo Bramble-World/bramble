@@ -37,6 +37,12 @@ export type AnalyticsEvent =
          */
         surface: SurfaceKind;
         /**
+         * What the writer chose for this beat, before any check: differs from
+         * `surface` when what it wrote failed its checks and played as none.
+         * The kind only, never its text.
+         */
+        surface_written: SurfaceKind;
+        /**
          * Whether an email and a boarding pass were on offer for this beat
          * (`MORE_SURFACES` covers the player, their app shows them, and it
          * isn't the first story).
@@ -368,6 +374,7 @@ export const ALLOWED_PROPERTY_KEYS = [
   'turn_order',
   'surfaces',
   'surface',
+  'surface_written',
   'more_surfaces',
   'phone_apps',
   'beyond_script',

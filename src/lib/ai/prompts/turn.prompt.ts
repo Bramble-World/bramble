@@ -16,7 +16,11 @@ import {
   type SurfaceGroupName,
   type SurfaceKind,
 } from '@/lib/surfaces';
-import { MAX_NOTIFICATION_CHARS, MAX_NOTIFICATIONS } from '@/lib/surfaces/imessage.surface';
+import {
+  IMESSAGE_TYPE,
+  MAX_NOTIFICATION_CHARS,
+  MAX_NOTIFICATIONS,
+} from '@/lib/surfaces/imessage.surface';
 import { EMAIL_BODY_CHARS } from '@/lib/surfaces/email.surface';
 import { BANK_KINDS, MAX_AMOUNT_CENTS, dollars } from '@/lib/surfaces/bank.surface';
 import { MODEL_ACTS, type ModelAct } from '@/lib/phone/acts';
@@ -25,6 +29,10 @@ import type { EpisodePlan, StoryPhase } from '@/lib/services/generation/story-ph
 import { renderStandings, type PromptStanding } from './standings';
 import { renderYou } from './you';
 import { moodIsLow, type LifeStats } from '@/lib/life/your-life';
+
+/** What a group's user-section rules may depend on. */
+type UserSectionVars = Pick<TurnVars, 'tabBalanceCents' | 'reply'> &
+  Partial<Pick<TurnVars, 'session' | 'phase'>>;
 
 export type TurnVars = {
   storyline: StorylineContext;
@@ -427,6 +435,29 @@ const EMAIL_REPLY_RULES = [
 ];
 
 /**
+ * What the phone apps are for, ahead of each app's own rules. The system
+ * prompt (shared with the usual writer, so its cache holds) says a beat is
+ * texts or none; this says the apps are there too, and how often to use them.
+ * Without it, and with each app's rules calling it rare, the writer never
+ * picked one: 138 beats offered the apps after PHONE_APPS went on, none
+ * written in one (2026-12-07).
+ */
+const PHONE_APPS_RULES = [
+  '## Phone apps',
+  "The Surfaces rules above leave out the phone's apps. This reader's phone has",
+  'them, and a beat can arrive in any of them: DMs, money in tab, or a calendar',
+  'invite. They are as much a part of the phone as texts, and the surfaceKind',
+  'choices include them.',
+  '- When this beat reaches the reader through their phone, pick the app it would',
+  '  really come in. Of the beats on the phone, about one in five should be an',
+  '  app when the story allows it: money owed, paid back or spent together, a plan',
+  '  someone invites them to, someone who would DM rather than text.',
+  '- Never force one: a beat that is plainly someone texting stays texts, and a',
+  '  moment in person stays none.',
+  '',
+];
+
+/**
  * What each gated group adds to the prompt: how its kinds are described where
  * a beat may arrive (`arrives`, in the schema), where they are in the reader's
  * world and an example of each (`places`, `examples`, in the rules' opening
@@ -449,7 +480,7 @@ const GROUP_PROMPTS: Record<
      * More of the group's rules that depend on the beat (tab's balance), after
      * `rules` in the user section. Only with `inUserSection`.
      */
-    userSection?: (vars: Pick<TurnVars, 'tabBalanceCents'>) => string[];
+    userSection?: (vars: UserSectionVars) => string[];
   }
 > = {
   more_surfaces: {
@@ -490,6 +521,7 @@ const GROUP_PROMPTS: Record<
     examples: [],
     inUserSection: true,
     rules: [
+      ...PHONE_APPS_RULES,
       '## DMs',
       "Besides texts, the reader's phone has DMs: direct messages in a social app.",
       'Some people would DM rather than text: someone the reader knows mostly',
@@ -503,16 +535,49 @@ const GROUP_PROMPTS: Record<
       '- A choice that is messaging them back carries reply, the words you send, the',
       '  same as a text.',
       '- Someone the reader texts keeps texting them. Move a person between texts and',
-      '  DMs only for a reason in the story. Most beats are still neither.',
+      '  DMs only for a reason in the story. Someone in the cast the reader has not',
+      '  texted in this story can DM first.',
       '- A beat of DMs can pause too (replyLater not none), as texts can: their',
       '  reply comes later, in DMs.',
       '',
     ],
     // tab, the bank: after the DMs, with the balance the beat is written
     // against; then soon, the calendar.
-    userSection: (vars) => [...tabRules(vars.tabBalanceCents), ...SOON_RULES],
+    userSection: (vars) => [
+      ...tabRules(vars.tabBalanceCents),
+      ...SOON_RULES,
+      ...phoneAppNudge(vars),
+    ],
   },
 };
+
+/** The kinds that are phone apps, for counting how long since one. */
+const PHONE_APP_KINDS: readonly string[] = [DM_TYPE, BANK_TYPE, CALENDAR_INVITE_TYPE];
+
+/** Texts beats in a row, since the last app beat, after which the writer is nudged. */
+export const PHONE_APP_NUDGE_AFTER = 4;
+
+/**
+ * A nudge toward an app once the last `PHONE_APP_NUDGE_AFTER` beats on the
+ * phone were all texts. Never on a reply owed since a pause (it is that
+ * person's messages) or on the ending.
+ */
+function phoneAppNudge({ session, phase, reply }: UserSectionVars): string[] {
+  if (!session || reply || phase === 'must_end') return [];
+  let texts = 0;
+  for (const turn of [...session.turns].reverse()) {
+    const types = turn.surfaceTypes ?? [];
+    if (types.some((type) => PHONE_APP_KINDS.includes(type))) break;
+    if (types.includes(IMESSAGE_TYPE)) texts += 1;
+  }
+  if (texts < PHONE_APP_NUDGE_AFTER) return [];
+  return [
+    `- On the phone, none of the last ${texts} beats came in an app. If this beat can`,
+    '  plausibly be someone DMing, money moving in tab, or an invite, make it one.',
+    "  If it can't, don't.",
+    '',
+  ];
+}
 
 /**
  * soon's rules: a calendar invite from someone in the cast, said in the words
@@ -541,7 +606,8 @@ const SOON_RULES = [
   '  invite, every act is none.',
   '- Only names from the cast, in the title, the place and the note. Nothing the',
   '  reader, who may be 16, should not be invited to: no drinking or drugs as the',
-  '  point of it. An invite is rare: only when the story really has one.',
+  '  point of it. An invite comes when the story has a plan in it: someone',
+  '  asking the reader to something these people would really do.',
   '- A beat that pauses (replyLater not none) is never an invite.',
   '',
 ];
@@ -579,17 +645,15 @@ function tabRules(balanceCents: number | undefined): string[] {
     '- Money is part of the story, never the point of it: nothing with alcohol,',
     '  gambling or bets, no loans, debt, rent or bills, and nobody stressed about',
     '  money.',
-    '- Money moves when the story gives it a reason; most beats are not money. A',
-    '  beat that pauses is never tab, and an ending is never a request.',
+    '- Money moves when the story gives it a reason: a share of something done',
+    '  together, paying someone back, tickets for a plan. A beat that pauses is',
+    '  never tab, and an ending is never a request.',
     '',
   ];
 }
 
 /** The rules of the groups offered whose rules travel in the user section. */
-function userRules(
-  kinds: readonly SurfaceKind[],
-  vars: Pick<TurnVars, 'tabBalanceCents'>
-): string[] {
+function userRules(kinds: readonly SurfaceKind[], vars: UserSectionVars): string[] {
   return groupsOf(kinds).flatMap((g) => {
     const group = GROUP_PROMPTS[g.name];
     return group.inUserSection ? [...group.rules, ...(group.userSection?.(vars) ?? [])] : [];
@@ -910,7 +974,7 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
         // DMs (phone apps): after everything that changes beat to beat, so the
         // system prompt and every cache break are the usual ones.
         // DMs and tab (phone apps) the same way.
-        ...userRules(surfaceKinds ?? SURFACE_KINDS, { tabBalanceCents }),
+        ...userRules(surfaceKinds ?? SURFACE_KINDS, { tabBalanceCents, session, phase, reply }),
         '## Where the story is',
         ...(episode ? episodeRules(episode) : []),
         ...PHASE_RULES[phase],
