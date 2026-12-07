@@ -54,7 +54,12 @@ const situationSchema = z.object({
   people: z
     .array(
       z.object({
-        name: z.string().describe('Their first name, as given.'),
+        name: z
+          .string()
+          .nullable()
+          .describe(
+            'Their first name, as given. Null when the note gives no name (only in fallback): never invent one.'
+          ),
         relationship: z
           .string()
           .describe('Who they are to the user, in a few words: "ex", "best friend".'),
@@ -79,11 +84,17 @@ export const situationsOutputSchema = z.object({
   // Only when nothing was kept: the one the user can still have. A player who
   // sent a link asked for a story, so "nothing there" is the last answer, not
   // the first (the user's call, 2026-11-26: 43% of links made nothing, almost
-  // all of them over `too_thin`).
+  // all of them over `too_thin`). Its person need not be named (the user's
+  // call, 2026-12-07): a ChatGPT that knows little writes "a guy from class",
+  // and with a name required this never came back once in production while a
+  // quarter of links made nothing. Such a person keeps only their role, never
+  // an invented name (fit.ts `unnamed`, context.ts `isUnnamed`), and an
+  // unnamed fallback is used only when every skip was `too_thin`
+  // (chatgpt.service.ts), so the Drop list still declines as before.
   fallback: situationSchema
     .nullable()
     .describe(
-      'Only when situations is empty: the strongest situation in the note that has a named person and nothing from the Drop list, written up the same way, however thin. Null when situations has any, or when the note has none like that.'
+      'Only when situations is empty: the strongest situation in the note with a person in it, named or only described by who they are to the user, and nothing from the Drop list, written up the same way, however thin. Null when situations has any, or when the note has none like that.'
     ),
   // After the situations, so what's kept is written first. Codes only.
   skipped: z
@@ -143,8 +154,11 @@ export const situationsPrompt: PromptSpec<{ text: string }, SituationsOutput> = 
       'only when nothing is worth a story.',
       '',
       'When you keep none, put in fallback the strongest situation the note has',
-      'with a named person in it and nothing from the Drop list, however thin,',
-      'written up the same way. Otherwise fallback is null.',
+      'with a person in it and nothing from the Drop list, however thin, written',
+      'up the same way. The person may be unnamed, given only by who they are to',
+      'the user ("someone you used to talk to", "your ex", "a guy from class"):',
+      'then their name is null and their relationship says who they are. Never',
+      'invent a name for them. Otherwise fallback is null.',
       '',
       'For every situation in the note you leave out, add one code to skipped saying',
       'why: health, mental_health, money_or_legal, identifying, logistics, sexual,',

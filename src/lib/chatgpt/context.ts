@@ -58,6 +58,35 @@ export const chatgptContextSchema = z.object(chatgptContextShape);
 
 export type ChatGPTContext = z.infer<typeof chatgptContextSchema>;
 
+/**
+ * Someone a link's fallback kept with no name, only who they are to the player
+ * (the user's call, 2026-12-07: a ChatGPT that knows little writes "a guy from
+ * class", not a name). Their `name` and `relationship` are the same lowercase
+ * role ("your ex"), never a name made up for them: the writer is told so
+ * (personal.prompt.ts), and the story's cast, the person and the phone's sender
+ * all carry that role as their name. A name ChatGPT gave is never lowercase
+ * and its relationship at once, so a named person never reads as one.
+ */
+export function isUnnamed(person: { name: string; relationship: string }): boolean {
+  return person.name === person.relationship && person.name === person.name.toLowerCase();
+}
+
+/**
+ * Who someone is to the player, as the name of a person with none: their
+ * relationship as given ("your ex", "a guy from class"), lowercase, on one
+ * line, without trailing punctuation, at most 40 characters. Empty when there
+ * is nothing to go on.
+ */
+export function roleName(relationship: string | null | undefined): string {
+  return (relationship ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase()
+    .replace(/[.!?,;:]+$/, '')
+    .slice(0, 40)
+    .trim();
+}
+
 /** Everything in a context, in one string: what moderation reads. */
 export function contextText(context: ChatGPTContext): string {
   return [

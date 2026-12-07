@@ -44,6 +44,15 @@ describe('chatgpt.situations', () => {
     expect(system).toContain('Keep their first names');
     expect(system).toContain('Never invent a name');
   });
+
+  it('lets the fallback have someone given only by who they are, never a made-up name', () => {
+    expect(system).toContain('The person may be unnamed, given only by who they are to');
+    expect(system).toContain('"someone you used to talk to", "your ex", "a guy from class"');
+    expect(system).toContain('their name is null and their relationship says who they are');
+    expect(system).toContain('invent a name for them');
+    // Still nothing from the Drop list.
+    expect(system).toContain('with a person in it and nothing from the Drop list');
+  });
 });
 
 describe('situationsOutputSchema', () => {
@@ -90,5 +99,26 @@ describe('situationsOutputSchema', () => {
 
   it('requires every field', () => {
     expect(situationsOutputSchema.safeParse({ situations: [{ about: 'x' }] }).success).toBe(false);
+  });
+});
+
+describe('a fallback with someone given only by who they are', () => {
+  const unnamed = {
+    about: 'someone the user used to talk to liked their story at 2am after months of silence.',
+    people: [{ name: null, relationship: 'someone you used to talk to', details: '' }],
+    you: null,
+  };
+
+  it('is taken by the schema, name and all left null', () => {
+    const parsed = situationsOutputSchema.parse({
+      situations: [],
+      fallback: unnamed,
+      skipped: ['too_thin'],
+    });
+    expect(parsed.fallback?.people[0].name).toBeNull();
+  });
+
+  it('is never a kept situation: write_my_story still needs a name', () => {
+    expect(chatgptContextSchema.safeParse(unnamed).success).toBe(false);
   });
 });

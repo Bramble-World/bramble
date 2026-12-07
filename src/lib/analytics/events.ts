@@ -291,6 +291,11 @@ export type AnalyticsEvent =
         paragraphs?: number;
         /** Why the model left situations out, as codes (situations.prompt.ts `SKIP_REASONS`). */
         skipped?: string[];
+        /**
+         * A link whose story is its fallback (nothing else kept): `named`, or
+         * `unnamed` when someone in it is kept only by their role (fit.ts).
+         */
+        fallback?: 'named' | 'unnamed';
       };
     }
   | {
