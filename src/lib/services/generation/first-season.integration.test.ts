@@ -70,7 +70,12 @@ async function firstStory(firstSeason: boolean) {
 async function asAccount(userId: string) {
   await db
     .update(users)
-    .set({ isGuest: false, guestExpiresAt: null, clerkId: `${CLERK}${userId}` })
+    .set({
+      isGuest: false,
+      guestExpiresAt: null,
+      clerkId: `${CLERK}${userId}`,
+      email: `${userId}@first-season.local`,
+    })
     .where(eq(users.id, userId));
 }
 
