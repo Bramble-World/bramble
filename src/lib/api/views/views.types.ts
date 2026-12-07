@@ -318,6 +318,12 @@ export type EpisodeBreakView = {
    * `next`.
    */
   nextStatus?: 'ready' | 'preparing' | null;
+  /**
+   * With `next` or `preparing`: not an offer. The story goes on as `next`
+   * ("keep going" or the countdown, `POST .../next`), with no "not now", and
+   * `POST .../turn` answers 409 `NEXT_STORY_READY`. Absent with `next`.
+   */
+  replaces?: boolean;
 };
 
 /**

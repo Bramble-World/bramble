@@ -15,7 +15,7 @@ import {
 } from '@/db/schema/tables';
 import { track } from '@/lib/analytics/analytics';
 import { storyTemplateSchema, type StoryTemplate } from '@/lib/pool/template';
-import { ConflictError, NotFoundError } from '@/lib/utils/errors';
+import { ConflictError, NextStoryReadyError, NotFoundError } from '@/lib/utils/errors';
 import { GUEST_SELF_NAME } from '../guests/guests.service';
 import * as sessions from '../sessions/sessions.service';
 import * as sessionWriter from '../sessions/sessions.writer';
@@ -836,9 +836,16 @@ type SwapSeason = { kind: 'pool'; origin: 'seed' | 'reborn' | 'reddit' } | { kin
 export type BreakOffer = {
   next: NextStory | null;
   nextStatus: 'ready' | 'preparing' | null;
+  /**
+   * Not an offer: their story takes over at this break, with no "not now",
+   * and `/turn` refuses (`assertMayGoOnAtBreak`). Only in a story begun from a
+   * scripted opening (`openingId`), never said as such to the app (the user's
+   * call, 2026-12-07: almost every player prefers their own story).
+   */
+  replaces: boolean;
 };
 
-const NO_OFFER: BreakOffer = { next: null, nextStatus: null };
+const NO_OFFER: BreakOffer = { next: null, nextStatus: null, replaces: false };
 
 /**
  * Where a playthrough stands for the swap: the season it is (or null when the
@@ -905,10 +912,11 @@ async function swapPosition(
 export async function breakOfferFor(userId: string, sessionId: string): Promise<BreakOffer> {
   const position = await swapPosition(db, userId, sessionId);
   if (!position || position.breakEpisode === null) return NO_OFFER;
+  const replaces = position.season.kind === 'first';
   const ownId = await ownChatGPTReady(db, userId);
   if (!ownId) {
-    return position.season.kind === 'first' && (await ownFromChatGPTWorthWaitingFor(userId))
-      ? { next: null, nextStatus: 'preparing' }
+    return replaces && (await ownFromChatGPTWorthWaitingFor(userId))
+      ? { next: null, nextStatus: 'preparing', replaces }
       : NO_OFFER;
   }
   const template = await templateIfReady(db, ownId);
@@ -930,6 +938,7 @@ export async function breakOfferFor(userId: string, sessionId: string): Promise<
   const storyteller = await storytellerFor(userId);
   return {
     nextStatus: 'ready',
+    replaces,
     next: {
       templateId: template.id,
       origin: 'chatgpt',
@@ -951,6 +960,19 @@ export async function breakOfferFor(userId: string, sessionId: string): Promise<
       resumeSessionId: null,
     },
   };
+}
+
+/**
+ * `POST .../turn` at a break where their story takes over (`replaces`):
+ * 409 `NEXT_STORY_READY`, with `Retry-After: 2` while it's still being written
+ * (within `OWN_STORY_WAIT_MS` of asking; after that, or with nothing coming,
+ * the story goes on as usual). Only for an app that shows the swap.
+ */
+export async function assertMayGoOnAtBreak(userId: string, sessionId: string): Promise<void> {
+  const offer = await breakOfferFor(userId, sessionId);
+  if (!offer.replaces) return;
+  if (offer.next) throw new NextStoryReadyError();
+  if (offer.nextStatus === 'preparing') throw new NextStoryReadyError(2);
 }
 
 /**

@@ -546,7 +546,11 @@ export function sessionView(input: {
    * The player's own story offered at this episode break (the season swap),
    * for an app that shows it; absent for every other.
    */
-  breakOffer?: { next: NextStoryView | null; nextStatus: 'ready' | 'preparing' | null };
+  breakOffer?: {
+    next: NextStoryView | null;
+    nextStatus: 'ready' | 'preparing' | null;
+    replaces: boolean;
+  };
   /** Who will remember an earlier decision, for the turn on screen. Absent: not shown. */
   remembered?: Remembered[];
   /** What the requesting app can show (`ClientSurfaces`). */
@@ -600,13 +604,16 @@ export function nextStoryView(next: NextStoryView & Record<string, unknown>): Ne
 /** The break, with the season swap's offer when the app shows it. */
 function withBreakOffer(
   view: EpisodeBreakView | null,
-  offer: { next: NextStoryView | null; nextStatus: 'ready' | 'preparing' | null } | undefined
+  offer:
+    | { next: NextStoryView | null; nextStatus: 'ready' | 'preparing' | null; replaces: boolean }
+    | undefined
 ): EpisodeBreakView | null {
   if (!view || !offer) return view;
   return {
     ...view,
     next: offer.next ? nextStoryView(offer.next) : null,
     nextStatus: offer.nextStatus,
+    replaces: offer.replaces,
   };
 }
 

@@ -183,6 +183,24 @@ export class ReplyPendingError extends AppError {
   }
 }
 
+/**
+ * The season swap: at this break the story the player asked ChatGPT for takes
+ * over (`episodeBreak.replaces`), so the story doesn't go on. With
+ * `retryAfter`, it's still being written (`nextStatus: preparing`): read the
+ * session again shortly. Without, it's ready: start it with `POST .../next`.
+ */
+export class NextStoryReadyError extends AppError {
+  constructor(public retryAfter?: number) {
+    super(
+      retryAfter === undefined
+        ? 'Your next story is ready: start it with POST .../next'
+        : 'Your next story is being written',
+      'NEXT_STORY_READY',
+      409
+    );
+  }
+}
+
 export class GenerationInProgressError extends AppError {
   constructor(public retryAfter = 2) {
     super('A turn is already being generated for this session', 'GENERATION_IN_PROGRESS', 409);

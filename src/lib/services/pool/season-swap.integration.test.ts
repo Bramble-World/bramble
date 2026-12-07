@@ -46,7 +46,8 @@ const { sessionResponse: respond } = await import('@/lib/api/session-response');
 const { clientShowsSeasonSwap, CLIENT_HEADER } = await import('@/lib/api/client-version');
 const { getUserById } = await import('../users/users.reader');
 const sessionReader = await import('../sessions/sessions.reader');
-const { instantiateTemplate, nextStoryAndStatus, startNextStory } = await import('./next.service');
+const { assertMayGoOnAtBreak, instantiateTemplate, nextStoryAndStatus, startNextStory } =
+  await import('./next.service');
 const { advanceSession, commitChoice } = await import('../generation/turns.service');
 const { sweepReplies } = await import('../generation/reply.sweep');
 
@@ -386,5 +387,74 @@ describe('taking a shelved season up again', () => {
       .from(storyTurns)
       .where(eq(storyTurns.id, second.id));
     expect(paid.free).toBe(false);
+  });
+});
+
+describe('a story begun from a scripted opening', () => {
+  async function openedStory(userId: string) {
+    const sessionId = await poolSeason(userId);
+    const { storylineId } = await session(sessionId);
+    await db
+      .update(storylines)
+      .set({ openingId: 'ARE_YOU_UP' })
+      .where(eq(storylines.id, storylineId));
+    return sessionId;
+  }
+
+  it('is replaced by a ready ChatGPT story at its break, with no "not now"', async () => {
+    const player = await newUser('replaces');
+    const sessionId = await openedStory(player);
+    await ownStory(player);
+    await toBreak(player, sessionId);
+    expect((await read(player, sessionId)).episodeBreak).toMatchObject({
+      nextStatus: 'ready',
+      replaces: true,
+      next: { fromChatGPT: true },
+    });
+    await expect(assertMayGoOnAtBreak(player, sessionId)).rejects.toMatchObject({
+      code: 'NEXT_STORY_READY',
+      statusCode: 409,
+      retryAfter: undefined,
+    });
+  });
+
+  it('waits while their story is being written, then goes on once the wait is over', async () => {
+    const player = await newUser('waits');
+    const sessionId = await openedStory(player);
+    const [pending] = await db
+      .insert(storyTemplates)
+      .values({ origin: 'chatgpt', userId: player, status: 'generating' })
+      .returning({ id: storyTemplates.id });
+    await toBreak(player, sessionId);
+    expect((await read(player, sessionId)).episodeBreak).toMatchObject({
+      next: null,
+      nextStatus: 'preparing',
+      replaces: true,
+    });
+    await expect(assertMayGoOnAtBreak(player, sessionId)).rejects.toMatchObject({
+      code: 'NEXT_STORY_READY',
+      retryAfter: 2,
+    });
+
+    // Asked for more than 90 s ago: the story goes on as any other.
+    await db
+      .update(storyTemplates)
+      .set({ createdAt: new Date(Date.now() - 120_000) })
+      .where(eq(storyTemplates.id, pending.id));
+    await expect(assertMayGoOnAtBreak(player, sessionId)).resolves.toBeUndefined();
+    expect((await read(player, sessionId)).episodeBreak).toMatchObject({
+      next: null,
+      nextStatus: null,
+      replaces: false,
+    });
+  });
+
+  it('leaves a pool season an offer', async () => {
+    const player = await newUser('offer-only');
+    const sessionId = await poolSeason(player);
+    await ownStory(player);
+    await toBreak(player, sessionId);
+    expect((await read(player, sessionId)).episodeBreak).toMatchObject({ replaces: false });
+    await expect(assertMayGoOnAtBreak(player, sessionId)).resolves.toBeUndefined();
   });
 });
