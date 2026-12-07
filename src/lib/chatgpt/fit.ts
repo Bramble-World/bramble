@@ -1,12 +1,12 @@
 import {
   CONTEXT_ABOUT_MAX_CHARS,
-  roleName,
   CONTEXT_DETAIL_MAX_CHARS,
   CONTEXT_MAX_PEOPLE,
   chatgptContextSchema,
   isUnnamed,
   type ChatGPTContext,
 } from './context';
+import { roleName } from '@/lib/people/role-name';
 
 /** The longest a person's name or relationship may be (`contextPersonSchema`). */
 const SHORT_MAX_CHARS = 40;
