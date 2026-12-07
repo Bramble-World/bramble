@@ -233,6 +233,8 @@ export type AnalyticsEvent =
         origin: 'seed' | 'reborn' | 'reddit' | 'chatgpt' | 'duet' | 'none';
         /** On the first story only: its length in the 5-or-10 test (story-phase.ts). */
         first_story_beats?: number;
+        /** The first story told as a season (ends at episode 4, not beat 5). Absent otherwise. */
+        first_season?: true;
       };
     }
   | {
@@ -252,6 +254,42 @@ export type AnalyticsEvent =
         storyteller?: PickReason;
         /** Told in four episodes with breaks (story-phase.ts), as `EPISODES` decided when it started. */
         episodic: boolean;
+        /**
+         * Where it was started from: a story's `ending`, or an `episode_break`
+         * (the season swap: their own story taken at a season's break).
+         */
+        from: 'ending' | 'episode_break';
+        /** A season shelved for their own story, taken up again (no new story copied). */
+        resumed: boolean;
+      };
+    }
+  | {
+      /**
+       * The season swap: a pool season put on the shelf at an episode break
+       * for the player's own story from ChatGPT. Codes only.
+       */
+      name: 'season_shelved';
+      properties: {
+        /** The episode it was shelved after (1–3). */
+        episode: number;
+        origin: 'seed' | 'reborn' | 'reddit';
+        /** Someone in it still owed a reply, kept for when it's resumed. */
+        reply_pending: boolean;
+      };
+    }
+  | {
+      /** The season swap: the first story replaced for good by the player's own story at its break. */
+      name: 'season_replaced';
+      properties: { episode: number };
+    }
+  | {
+      /** A shelved season taken up again after a story ended. */
+      name: 'season_resumed';
+      properties: {
+        /** Episodes played before it was shelved. */
+        episodes_done: number;
+        /** How long it was on the shelf, bucketed. */
+        days_shelved: '0' | '1' | '2-6' | '7-13' | '14-30';
       };
     }
   | {
@@ -269,6 +307,8 @@ export type AnalyticsEvent =
         beats: number;
         /** Where the story came from: `seed`, `reborn`, `reddit` or `chatgpt`. Never which one. */
         origin: 'seed' | 'reborn' | 'reddit' | 'chatgpt' | 'duet' | 'none';
+        /** The first story told as a season (story-phase.ts); absent on every other story. */
+        first_season?: true;
       };
     }
   | {
@@ -280,6 +320,8 @@ export type AnalyticsEvent =
         /** The break's countdown ran out, or the reader tapped "next episode" (the default). */
         how: 'countdown' | 'tap';
         origin: 'seed' | 'reborn' | 'reddit' | 'chatgpt' | 'duet' | 'none';
+        /** The first story told as a season: "episode 2 started" for new players. Absent otherwise. */
+        first_season?: true;
       };
     }
   | {
@@ -428,6 +470,7 @@ export const ALLOWED_PROPERTY_KEYS = [
   'episode',
   'of',
   'beats',
+  'first_season',
   'episodic',
   'fitted',
   'acts',

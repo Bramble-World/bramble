@@ -4,6 +4,7 @@ import {
   count,
   desc,
   eq,
+  gt,
   gte,
   inArray,
   isNotNull,
@@ -87,6 +88,9 @@ const sessionColumns = {
   replyDueAt: storylineSessions.replyDueAt,
   replyDueKind: storylineSessions.replyDueKind,
   episodic: storylineSessions.episodic,
+  shelvedAt: storylineSessions.shelvedAt,
+  resumedAt: storylineSessions.resumedAt,
+  droppedAt: storylineSessions.droppedAt,
 };
 
 export async function getSession(userId: string, sessionId: string): Promise<PublicSession | null> {
@@ -159,6 +163,50 @@ export async function storylineIdOfSession(
     .where(eq(storylineSessions.id, sessionId))
     .limit(1);
   return row?.storylineId ?? null;
+}
+
+/**
+ * Whether a playthrough (by id, or the one a turn is in) was put away for the
+ * player's own story (the season swap): shelved or dropped.
+ */
+export async function isPutAway(
+  tx: Executor,
+  of: { sessionId: string } | { turnId: string }
+): Promise<boolean> {
+  const sessionId =
+    'sessionId' in of
+      ? of.sessionId
+      : sql`(select ${storyTurns.sessionId} from ${storyTurns} where ${storyTurns.id} = ${of.turnId})`;
+  const [row] = await tx
+    .select({ id: storylineSessions.id })
+    .from(storylineSessions)
+    .where(
+      and(
+        eq(storylineSessions.id, sessionId),
+        sql`(${storylineSessions.shelvedAt} is not null or ${storylineSessions.droppedAt} is not null)`
+      )
+    )
+    .limit(1);
+  return row !== undefined;
+}
+
+/**
+ * Whether a beat (not set aside) was written in this playthrough after `since`:
+ * a resumed season's first beat after it was taken up again is free.
+ */
+export async function hasTurnSince(tx: Executor, sessionId: string, since: Date): Promise<boolean> {
+  const [row] = await tx
+    .select({ id: storyTurns.id })
+    .from(storyTurns)
+    .where(
+      and(
+        eq(storyTurns.sessionId, sessionId),
+        isNull(storyTurns.setAsideAt),
+        gt(storyTurns.createdAt, since)
+      )
+    )
+    .limit(1);
+  return row !== undefined;
 }
 
 /**
@@ -444,7 +492,10 @@ export async function currentPlaythrough(userId: string): Promise<{
     episodeHook: string | null;
     isEnding: boolean;
     selectedChoiceId: string | null;
+    respondedAt: Date | null;
   };
+  /** A shelved season taken up again: its break is over once this is after that beat. */
+  resumedAt: Date | null;
 } | null> {
   const [row] = await db
     .select({
@@ -454,6 +505,7 @@ export async function currentPlaythrough(userId: string): Promise<{
       lastActiveAt: storylineSessions.lastActiveAt,
       replyDueAt: storylineSessions.replyDueAt,
       replyDueKind: storylineSessions.replyDueKind,
+      resumedAt: storylineSessions.resumedAt,
       // Literal identifiers for the correlation, for the reason given in
       // playthroughsForEvents: the column helpers drop the outer table's prefix.
       turnsAnswered: sql<number>`(
@@ -464,7 +516,15 @@ export async function currentPlaythrough(userId: string): Promise<{
     })
     .from(storylineSessions)
     .innerJoin(storylines, eq(storylines.id, storylineSessions.storylineId))
-    .where(eq(storylineSessions.userId, userId))
+    // Never a season on the shelf, or one replaced or dropped (the season swap,
+    // invariants.md): the story the player is in is the one they went on to.
+    .where(
+      and(
+        eq(storylineSessions.userId, userId),
+        isNull(storylineSessions.shelvedAt),
+        isNull(storylineSessions.droppedAt)
+      )
+    )
     .orderBy(desc(storylineSessions.lastActiveAt))
     .limit(1);
 
@@ -477,6 +537,7 @@ export async function currentPlaythrough(userId: string): Promise<{
       episodeHook: storyTurns.episodeHook,
       isEnding: storyTurns.isEnding,
       selectedChoiceId: storyTurns.selectedChoiceId,
+      respondedAt: storyTurns.respondedAt,
     })
     .from(storyTurns)
     .where(and(eq(storyTurns.sessionId, row.sessionId), isNull(storyTurns.setAsideAt)))

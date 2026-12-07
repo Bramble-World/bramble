@@ -56,6 +56,15 @@ export const storylines = pgTable(
     openingId: text('opening_id'),
 
     /**
+     * Which premise behind the opening the first story was written from
+     * (`src/lib/onboarding/premises.ts`: `wedding`, `moving_away`, …). Set with
+     * `openingId` on first stories written since 2026-12-07, null on every other.
+     * A first story told as a season (`storyline_sessions.episodic`) reads its
+     * hand-written season arc from it from episode 2 on (`seasonArc`).
+     */
+    premiseId: text('premise_id'),
+
+    /**
      * The pool story this was copied from. Null for an imported or scripted story.
      *
      * `set null`: when the author leaves, their template goes and this copy stays

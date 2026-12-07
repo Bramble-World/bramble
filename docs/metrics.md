@@ -125,7 +125,8 @@ endings on its own and the closing instructions need work. **The first story
 is the exception**: it ends exactly on its `target_beats` by design
 (`storylines.opening_id` is set), so its `story_ended` is `phase: must_end` with
 `turns` equal to that target (later only for a first story already past 10 when
-endings shipped) and says nothing about the model. Leave it out when judging the closing instructions
+endings shipped) and says nothing about the model (a first season, build 55 on, ends in its
+episode 4 like any season: `first_season: true`). Leave it out when judging the closing instructions
 (`where l.opening_id is null` below, joining `storylines l on l.id =
 s.storyline_id`). From the database:
 
@@ -152,6 +153,32 @@ server sends `episode_ended` when an episode's last beat is written (`episode`
 anything that didn't say). `beat_played` carries `episode` in an episodic story.
 The app sends `episode_next_started` and `episode_countdown_paused` itself.
 
+**The first story as a season** (iPhone build 55 and later, 2026-12-07): the
+first story is episode 1 of the player's life, five beats, then a break.
+`episode_ended`, `episode_started` and `story_ended` carry `first_season: true`
+for it (absent on every other story), and `beat_played` still carries
+`first_story_beats` (5). **Any "finished the first story" query must split on
+`first_season`**: a short first story ends at beat 5 (`story_ended` with
+`first_story_beats` 5), a first season only at the end of episode 4, so counting
+`story_ended` with `first_story_beats` alone mixes the two and drops sharply as
+build 55 takes over. For a first season, its beat 5 is `episode_ended` with
+`first_season = true` and `episode = 1`.
+
+- **"Episode 2 started" for new players:** `episode_started` where
+  `first_season = true` and `episode = 2`, against `episode_ended` where
+  `first_season = true` and `episode = 1`: the share who go on past the first
+  break. It replaces "reached a second story" as the first story's measure
+  (until build 55, 29% of new players left at the first story's ending).
+  ```sql
+  select count(distinct person_id) filter (where event = 'episode_started') /
+         nullif(count(distinct person_id) filter (where event = 'episode_ended'), 0)
+  from events
+  where event in ('episode_started', 'episode_ended')
+    and properties.first_season = true
+    and ((event = 'episode_ended' and properties.episode = 1)
+      or (event = 'episode_started' and properties.episode = 2))
+    and timestamp > now() - interval 14 day
+  ```
 - **Going on from a break:** `episode_started` against `episode_ended` with
   `episode` 1–3, by `episode`. The share with `how = countdown` is the autoplay
   rate.
@@ -170,6 +197,24 @@ where t.created_at >= now() - interval '30 days'
 group by 1
 order by 1;
 ```
+
+## The season swap
+
+The player's own ChatGPT story offered at an episode break of a pool story or
+their first story (next.service.ts). Ids and codes only.
+
+- `season_shelved` (`episode` it was shelved after, `origin` `seed`/`reborn`/`reddit`,
+  `reply_pending`): a pool story put on the shelf for it.
+- `season_replaced` (`episode`): a first story replaced for good.
+- `season_resumed` (`episodes_done`, `days_shelved` bucket `0`, `1`, `2-6`,
+  `7-13`, `14-30`): a shelved story taken up again after a later one ended.
+- `next_story_started` carries `from` (`ending` or `episode_break`) and
+  `resumed` (a shelved story taken up again).
+
+- **Take-up at the break:** `next_story_started` with `from = episode_break`
+  against reads of a break offering it (not counted server-side; the app's own
+  events).
+- **Coming back:** `season_resumed` against `season_shelved`, by week.
 
 ## The story pool
 
@@ -378,7 +423,9 @@ per arm, 74% finished the 5-beat story against 52% for 10, and 61% started a
 second story against 46%. Sign-ups were the same. First stories' `beat_played`
 and `story_ended` events still carry `first_story_beats` (5, or 10 for a story
 written during the test); a person's arm was the value on their first
-`beat_played`.
+`beat_played`. From build 55 a first story is a season (`first_season: true` on
+its `story_ended`, at the end of episode 4, not beat 5): split on it before
+comparing finishing rates with these.
 
 **The "story waiting" wording test** (from 2026-11-25): each player is in one
 arm for good (`storyWaitingArm` in `push.policy.ts`, a hash of their id).

@@ -17,7 +17,9 @@ import {
   clientShowsMoreSurfaces,
   clientShowsPauses,
   clientShowsPhoneApps,
+  clientShowsSeasonSwap,
 } from '@/lib/api/client-version';
+import { assertMayGoOnAtBreak } from '@/lib/services/pool/next.service';
 import { lateRemembered, rememberedFor } from '@/lib/services/life/on-screen.service';
 
 type Params = { params: Promise<{ sessionId: string }> };
@@ -75,6 +77,9 @@ export const POST = withUser(async (user, request, { params }: Params) => {
   // instantly from the open turn, at no extra cost.
   // Read now: a due reply won't set aside a beat they're reading (pauses.ts).
   await markSeen(db, user.id, sessionId);
+  // The season swap: where the player's own story takes over at this break,
+  // the story doesn't go on (409 NEXT_STORY_READY). Only for an app that shows it.
+  if (clientShowsSeasonSwap(request)) await assertMayGoOnAtBreak(user.id, sessionId);
   const phoneApps = clientShowsPhoneApps(request);
   const client = { phoneApps };
   const advance = (stream: Pick<AdvanceDeps, 'onDraft' | 'onRestart'> = {}) =>

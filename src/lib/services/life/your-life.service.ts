@@ -392,7 +392,14 @@ async function latestSession(userId: string) {
     })
     .from(storylineSessions)
     .innerJoin(storylines, eq(storylines.id, storylineSessions.storylineId))
-    .where(eq(storylineSessions.userId, userId))
+    // Never a season on the shelf, or one replaced or dropped (the season swap).
+    .where(
+      and(
+        eq(storylineSessions.userId, userId),
+        isNull(storylineSessions.shelvedAt),
+        isNull(storylineSessions.droppedAt)
+      )
+    )
     .orderBy(desc(storylineSessions.lastActiveAt))
     .limit(1);
   return row ?? null;

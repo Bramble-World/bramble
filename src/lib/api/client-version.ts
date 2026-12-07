@@ -1,3 +1,4 @@
+import { env } from '@/env';
 import { ClientTooOldError } from '@/lib/utils/errors';
 
 /**
@@ -134,6 +135,45 @@ export const MIN_IOS_BUILD_FOR_EPISODES = 49;
 export function clientShowsEpisodes(request: Request): boolean {
   const client = parseClientHeader(request.headers.get(CLIENT_HEADER));
   return client?.platform === 'ios' && client.build >= MIN_IOS_BUILD_FOR_EPISODES;
+}
+
+/**
+ * The first iPhone build whose first story is a season: 55, the TestFlight
+ * build that brings the first story's break card. The env
+ * `MIN_IOS_BUILD_FOR_FIRST_SEASON` overrides it (a build threshold, not a
+ * rollout switch), for when the build number moves.
+ */
+export const MIN_IOS_BUILD_FOR_FIRST_SEASON = 55;
+
+/**
+ * Whether the requesting app's first story is a season (story-phase.ts): iOS
+ * build `MIN_IOS_BUILD_FOR_FIRST_SEASON` and later, the
+ * build that shows the first story's break after its fifth beat. Read once,
+ * when the guest's story is written (`createGuestStory`), and kept on its
+ * playthrough (`storyline_sessions.episodic`), as `startsEpisodic` is. No
+ * rollout switch: the user's call (2026-12-07) is that every app that can show
+ * it gets it.
+ */
+export function clientPlaysFirstSeason(
+  request: Request,
+  minBuild: number = env.MIN_IOS_BUILD_FOR_FIRST_SEASON ?? MIN_IOS_BUILD_FOR_FIRST_SEASON
+): boolean {
+  const client = parseClientHeader(request.headers.get(CLIENT_HEADER));
+  return client?.platform === 'ios' && client.build >= minBuild;
+}
+
+/**
+ * Whether the requesting app shows the season swap: the player's own story
+ * offered at an episode break (`episodeBreak.next`). iOS build
+ * `MIN_IOS_BUILD_FOR_SEASON_SWAP` (env, default 55) and later. A capability
+ * gate, not a switch: an older app is never offered it and plays on.
+ */
+export function clientShowsSeasonSwap(
+  request: Request,
+  minBuild: number = env.MIN_IOS_BUILD_FOR_SEASON_SWAP
+): boolean {
+  const client = parseClientHeader(request.headers.get(CLIENT_HEADER));
+  return client?.platform === 'ios' && client.build >= minBuild;
 }
 
 export function clientShowsEndings(request: Request): boolean {

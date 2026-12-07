@@ -3,7 +3,7 @@ import { sessionView, type ClientSurfaces, type SessionView } from '@/lib/api/vi
 import type { PublicUser } from '@/lib/services/users/users.types';
 import { rememberedFor } from '@/lib/services/life/on-screen.service';
 import * as sessions from '@/lib/services/sessions/sessions.service';
-import { nextStoryAndStatus, nextStoryFor } from '@/lib/services/pool/next.service';
+import { breakOfferFor, nextStoryAndStatus, nextStoryFor } from '@/lib/services/pool/next.service';
 import {
   endingRecord,
   endingStatus,
@@ -33,11 +33,16 @@ export async function sessionResponse(
   const userId = user.id;
   const snapshot = await sessions.sessionSnapshot(userId, sessionId);
   const ended = snapshot.state === 'ended';
-  const [offered, record, remembered] = await Promise.all([
+  // The season swap: their own story offered at an episode break, only to an
+  // app that shows it. Read only where a break could be.
+  const mayOfferAtBreak =
+    client?.seasonSwap === true && snapshot.state === 'awaiting_turn' && !snapshot.turn;
+  const [offered, record, remembered, breakOffer] = await Promise.all([
     ended ? nextStoryAndStatus(userId, sessionId) : null,
     ended ? endingRecord(sessionId) : null,
     // Who will remember an earlier decision, for the beat on screen. Never throws.
     snapshot.turn ? rememberedFor(user, sessionId, snapshot.turn.id) : undefined,
+    mayOfferAtBreak ? breakOfferFor(userId, sessionId) : undefined,
   ]);
 
   if (record && mayAttemptEnding(record)) scheduleEnding(userId, sessionId, 'read');
@@ -56,6 +61,8 @@ export async function sessionResponse(
     endingStatus: record ? endingStatus(record) : null,
     replyDueAt: snapshot.session.replyDueAt,
     replyDueKind: snapshot.session.replyDueKind,
+    resumedAt: snapshot.session.resumedAt,
+    breakOffer,
     remembered,
     client,
   });

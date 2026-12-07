@@ -22,7 +22,9 @@ import { contextText, type ChatGPTContext } from '@/lib/chatgpt/context';
 import { getSafetyCheck, type SafetyCheck } from '@/lib/onboarding/safety';
 import { enqueueForContext } from '../pool/pool.writer';
 import { apnsConfigured } from '../push/apns';
-import { MESSAGES } from '../push/push.policy';
+import { storyReadyMessage } from '../push/push.policy';
+import { currentPlaythrough } from '../sessions/sessions.reader';
+import { midSeasonForSwap } from '../pool/next.service';
 import { sendToUser } from '../push/push.service';
 
 /**
@@ -341,7 +343,10 @@ export async function announceStoryReady(templateId: string): Promise<void> {
   try {
     const userId = await storyReadyRecipient(templateId);
     if (!userId) return;
-    const sent = await sendToUser(userId, MESSAGES.story_ready, 'story_ready');
+    // Mid-episode in a season it would cut into: it starts at the next break.
+    const current = await currentPlaythrough(userId);
+    const midSeason = current ? await midSeasonForSwap(userId, current.sessionId) : false;
+    const sent = await sendToUser(userId, storyReadyMessage({ midSeason }), 'story_ready');
     if (sent.delivered > 0) {
       await withIosClient(() =>
         track(userId, { name: 'push_sent', properties: { kind: 'story_ready' } })

@@ -33,7 +33,15 @@ async function factsFor(
     .select({ id: storyTurns.id, createdAt: storyTurns.createdAt })
     .from(storyTurns)
     .innerJoin(storylineSessions, eq(storylineSessions.id, storyTurns.sessionId))
-    .where(eq(storylineSessions.userId, userId))
+    // Never a season on the shelf, or one replaced or dropped (the season
+    // swap): "story waiting" is about the story they're in.
+    .where(
+      and(
+        eq(storylineSessions.userId, userId),
+        isNull(storylineSessions.shelvedAt),
+        isNull(storylineSessions.droppedAt)
+      )
+    )
     .orderBy(desc(storyTurns.createdAt))
     .limit(1);
   if (!last) return null;
@@ -72,7 +80,14 @@ async function factsFor(
   const [owed] = await db
     .select({ id: storylineSessions.id })
     .from(storylineSessions)
-    .where(and(eq(storylineSessions.userId, userId), isNotNull(storylineSessions.replyDueAt)))
+    .where(
+      and(
+        eq(storylineSessions.userId, userId),
+        isNotNull(storylineSessions.replyDueAt),
+        isNull(storylineSessions.shelvedAt),
+        isNull(storylineSessions.droppedAt)
+      )
+    )
     .limit(1);
 
   return {
