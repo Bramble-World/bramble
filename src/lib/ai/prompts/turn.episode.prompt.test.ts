@@ -145,13 +145,11 @@ describe('the episodic output', () => {
 describe('the first season in the turn prompt', () => {
   const arc = 'Episode 2: the wedding day.\nEpisode 4: the story ends there.';
 
-  it('counts episode 1 down to its break, and only a pinned episode does', () => {
-    const pinned = episodeTurnPrompt.render(
-      vars({ episode: episodePlan([{}, {}], { firstSeason: true }) })
-    ).prompt;
-    expect(pinned).toContain('Episode 1 ends 2 beats after this one');
-    const usual = episodeTurnPrompt.render(vars({ episode: episodePlan([{}, {}]) })).prompt;
-    expect(usual).not.toContain('ends 2 beats after this one');
+  it("tells a first season's fifth beat to end episode 1 on a hook, as any episode's last", () => {
+    const fifth = episodePlan([{}, {}, {}, {}], { firstSeason: true });
+    const { prompt } = episodeTurnPrompt.render(vars({ episode: fifth }));
+    expect(prompt).toContain('This beat ends episode 1: endsEpisode true, with episodeHook.');
+    expect(prompt).not.toContain('goes on as a season');
   });
 
   it('gives the arc from episode 2 on, and nowhere without an episode', () => {

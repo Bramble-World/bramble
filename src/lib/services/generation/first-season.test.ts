@@ -34,17 +34,10 @@ describe("a first season's episode 1", () => {
     expect(beatEndsEpisode(fifth, false)).toBe(true);
   });
 
-  it('counts down to the end of the episode, not the story', () => {
-    expect(episodePlan(written(0), { firstSeason: true }).beatsToEnd).toBe(4);
-    expect(episodePlan(written(3), { firstSeason: true }).beatsToEnd).toBe(1);
-    expect(episodePlan(written(4), { firstSeason: true }).beatsToEnd).toBeUndefined();
-  });
-
   it('is followed by episodes in the usual 4–6 window, with the hook carried', () => {
     const two = episodePlan(written(5, [5]), { firstSeason: true });
     expect(two).toMatchObject({ number: 2, beat: 1, phase: 'open', last: false });
     expect(two.previousHook).toBe('the door is still open');
-    expect(two.beatsToEnd).toBeUndefined();
     expect(episodePlan(written(8, [5]), { firstSeason: true }).phase).toBe('closing');
     expect(episodePlan(written(5 + EPISODE_LATEST - 1, [5]), { firstSeason: true }).phase).toBe(
       'must_end'
@@ -55,8 +48,6 @@ describe("a first season's episode 1", () => {
 
   it("leaves every other season's episode 1 as it was", () => {
     expect(episodePlan(written(3))).toMatchObject({ beat: 4, phase: 'closing' });
-    expect(episodePlan(written(3)).beatsToEnd).toBeUndefined();
-    expect(episodePlan(written(0))).not.toHaveProperty('beatsToEnd');
   });
 });
 

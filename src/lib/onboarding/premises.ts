@@ -442,53 +442,62 @@ export function choosePremise(opening: Opening, userId: string, naming: Naming):
  * mental-health crises, nothing about money or the law.
  */
 export const SEASON_ARCS: Record<PremiseId, string> = {
+  // For an ex or a crush (the romantic premises), and for the older builds'
+  // friend, boss or sibling, who also get the wedding: nothing here says what
+  // they are to the reader, only what's left between them.
   wedding: [
     'Open after beat 5: what the one who texted needed to say the night before the',
     'wedding, and whether the reader goes to it.',
     'Episode 2: the wedding day. The reader is there, or hears about it from',
-    'someone who is; a friend of both notices more than they should.',
+    'someone who is; someone who knows them both notices more than they should.',
     'Episode 3: the fallout. Did it go ahead? Someone close to the couple learns',
     'about the 1:47 am texts, and the reader has to choose what to say about them.',
-    'Episode 4: the reader decides what this person is to them now (letting go,',
-    'staying friends, or something more if both are free), and the story ends there.',
+    'Episode 4: the reader decides what this person is to them from now on, and',
+    'the story ends there.',
   ].join('\n'),
+  // An ex (it ended before either was ready) or a crush (never said).
   moving_away: [
     'Open after beat 5: what the one who texted could not leave without saying,',
     'and whether the reader said goodbye before the 9 am flight.',
     'Episode 2: the first days apart. Texts across time zones; something in their',
     'new city (a roommate, a new friend) changes how they sound.',
-    'Episode 3: a visit is planned, or almost; someone at home who never liked the',
-    'two of them together has an opinion, and an old misunderstanding comes back.',
-    'Episode 4: distance forces the question: try for real, stay friends, or let',
-    'it go kindly. The story ends there.',
+    'Episode 3: a visit is planned, or almost; someone back home has an opinion',
+    'about the two of them, and whatever was left unsaid comes back.',
+    'Episode 4: distance forces the question: try for real, stay close as',
+    'friends, or let it go kindly. The story ends there.',
   ].join('\n'),
+  // An ex (they moved on fast) or a crush (with someone else all along): either
+  // way the one who texted has just ended things with their partner.
   just_broke_up: [
     'Open after beat 5: why the one who texted came to the reader first, an hour',
-    'after their breakup, and what the reader said back.',
-    'Episode 2: the next days. Friends find out; the ex-partner wants to talk, and',
-    'the reader gets pulled into the middle of it.',
-    'Episode 3: a rebound or a reunion threatens; a friend of the reader warns',
+    'after ending things with their partner, and what the reader said back.',
+    'Episode 2: the next days. Their friends find out; the person they broke up',
+    'with wants to talk, and the reader gets pulled into the middle of it.',
+    'Episode 3: getting back together threatens; a friend of the reader warns',
     'them off, and the reader has to decide whether they are the comfort or more.',
-    'Episode 4: they both decide what tonight meant, and whether it was only',
-    'tonight. The story ends there.',
+    'Episode 4: they both decide what that night meant, and whether it was only',
+    'that night. The story ends there.',
   ].join('\n'),
+  // An ex (polite likes since it ended) or a crush (close friends, never said).
   saw_you_tonight: [
     'Open after beat 5: who the one who texted thinks the reader was with at the',
     'party, and whether the misunderstanding gets cleared up.',
-    'Episode 2: the person from the party turns up again, and the rumour that',
-    'started tonight spreads through the group chat.',
+    'Episode 2: the person from the party turns up again, and a rumour that',
+    'started that night spreads through the group chat.',
     'Episode 3: another party or a group plan puts everyone in one room; jealousy',
     'and pride make honesty hard, and a friend pushes one of them to say it.',
     'Episode 4: one of them finally says what they saw and what they felt, and the',
     'story ends on what they become.',
   ].join('\n'),
+  // An ex (a photo of the two of them alone on a roof) or a crush (a group
+  // photo from a lake trip): nothing here assumes who else was there.
   found_the_photo: [
     'Open after beat 5: why the one who texted is asking about that photo now, and',
     'that the reader kept the same one without saying.',
-    'Episode 2: the photo brings back the people who were there; one of them has',
-    'their own version of that day.',
-    'Episode 3: the reader and the one who texted retrace it (the place, a song, a',
-    'friend from then), and something they never knew about that day comes out.',
+    'Episode 2: the photo brings that time back; someone who knew them both then',
+    'has their own version of what was going on between them.',
+    'Episode 3: the reader and the one who texted go back to it (the place, a song',
+    'from then), and something they never knew about that day comes out.',
     'Episode 4: they decide whether that day was the start of something or the',
     'end of it. The story ends there.',
   ].join('\n'),

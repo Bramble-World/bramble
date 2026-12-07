@@ -86,7 +86,9 @@ export function beatsToEnding(beat: number, bounds: EndingBounds): number | null
  * can show its break (`clientPlaysFirstSeason`), the first story is episode 1
  * of the player's life. Its episode 1 is pinned to exactly
  * `FIRST_EPISODE_BEATS` (the 5 beats the first story was), counting the
- * scripted beat, and ends on a hook; episodes 2–4 are any season's (4–6 beats),
+ * scripted beat, and ends on a hook. Its beats before the fifth are written
+ * exactly as the short first story's (`turn.generate`, `beatsToEnding`; the
+ * turn service tells the writer no episode until the fifth); episodes 2–4 are any season's (4–6 beats),
  * and the fourth ends the story. Below that build the first story is not
  * episodic, and ends on beat 5 as before.
  *
@@ -115,13 +117,6 @@ export type EpisodePlan = {
   last: boolean;
   /** On an episode's first beat, the hook the one before ended on, if it had one. */
   previousHook: string | null;
-  /**
-   * A pinned episode (the first season's episode 1) only: how many beats after
-   * this one it ends, in the last `BUILD_UP_BEATS` before it, so it builds to
-   * its break as the short first story built to its ending (`beatsToEnding`).
-   * Absent everywhere else, so no other writer's prompt changes.
-   */
-  beatsToEnd?: number;
 };
 
 /**
@@ -157,7 +152,6 @@ export function episodePlan(
   const bounds = pinned
     ? { earliest: FIRST_EPISODE_BEATS, latest: FIRST_EPISODE_BEATS }
     : { earliest: EPISODE_EARLIEST, latest: EPISODE_LATEST };
-  const left = pinned ? beatsToEnding(beat, bounds) : null;
   return {
     number,
     of: EPISODES_PER_STORY,
@@ -165,7 +159,6 @@ export function episodePlan(
     phase: storyPhase(beat, bounds),
     last: number === EPISODES_PER_STORY,
     previousHook: beat === 1 ? hook : null,
-    ...(left !== null ? { beatsToEnd: left } : {}),
   };
 }
 

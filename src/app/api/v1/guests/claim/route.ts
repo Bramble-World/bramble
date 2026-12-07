@@ -1,3 +1,4 @@
+import { after } from 'next/server';
 import { z } from 'zod';
 import { withRequestClient } from '@/lib/analytics/client-context';
 import { json } from '@/lib/api/respond';
@@ -50,6 +51,8 @@ export async function POST(request: Request) {
         clerkId,
         fetchIdentity: () => clerkIdentity(clerkId),
         method,
+        // The first season's named person is made main cast after the response.
+        later: (work) => after(work),
       })
     );
 

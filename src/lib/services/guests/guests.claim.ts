@@ -108,6 +108,13 @@ export async function claimGuest(input: {
   clerkId: string;
   fetchIdentity: () => Promise<ClerkIdentity>;
   method?: ClaimMethod;
+  /**
+   * Where work the player needn't wait for runs: the route passes Next's
+   * `after`, so the first season's named person is made main cast after the
+   * response (cast tiers are never written on a request a player waits on,
+   * invariants.md). Without one (tests, scripts) it runs before returning.
+   */
+  later?: (work: () => Promise<void>) => void;
 }): Promise<{ merged: boolean; userId: string }> {
   const { guestId, clerkId } = input;
   // The guest's first story, read before it moves: its named person becomes
@@ -120,7 +127,7 @@ export async function claimGuest(input: {
     const identity = await input.fetchIdentity();
     try {
       await becomeAccount(guestId, clerkId, identity);
-      await promoteNamedQuietly(guestId, firstStories);
+      await afterClaim(input.later, () => promoteNamedQuietly(guestId, firstStories));
       await reportSignup(guestId, { merged: false, method: input.method });
       return { merged: false, userId: guestId };
     } catch (error) {
@@ -141,19 +148,41 @@ export async function claimGuest(input: {
   // same name and relationship): one person, not two. After the claim has
   // committed, and never failing it.
   await mergePeopleQuietly(account.id);
-  await promoteNamedQuietly(account.id, firstStories);
+  const accountId = account.id;
+  await afterClaim(input.later, () => promoteNamedQuietly(accountId, firstStories));
   await trackAlias(account.id, guestId);
   await reportSignup(account.id, { merged: true, method: input.method });
   return { merged: true, userId: account.id };
 }
 
-/** The guest's first stories (`storylines.opening_id`): one, in practice. */
+/**
+ * The guest's first stories told as a season (`storylines.opening_id`, its
+ * playthrough `episodic`; build 55 and later): one, in practice. A short first
+ * story (an older build, or one written before seasons) keeps its tiers as
+ * they were.
+ */
 async function guestFirstStories(guestId: string): Promise<string[]> {
   const rows = await db
-    .select({ id: storylines.id })
+    .selectDistinct({ id: storylines.id })
     .from(storylines)
-    .where(and(eq(storylines.userId, guestId), isNotNull(storylines.openingId)));
+    .innerJoin(storylineSessions, eq(storylineSessions.storylineId, storylines.id))
+    .where(
+      and(
+        eq(storylines.userId, guestId),
+        isNotNull(storylines.openingId),
+        eq(storylineSessions.episodic, true)
+      )
+    );
   return rows.map((row) => row.id);
+}
+
+/** Runs `work` through `later` when given, or now: either way after the claim has committed. */
+async function afterClaim(
+  later: ((work: () => Promise<void>) => void) | undefined,
+  work: () => Promise<void>
+): Promise<void> {
+  if (later) later(work);
+  else await work();
 }
 
 /**

@@ -1302,31 +1302,7 @@ export function episodeRules(plan: EpisodePlan): string[] {
       ...EPISODE_END_SHAPE,
     ],
   };
-  return [
-    ...where,
-    ...opens,
-    ...rules[plan.phase],
-    ...(plan.beatsToEnd !== undefined ? episodeBuildUp(plan.number, plan.beatsToEnd) : []),
-  ];
-}
-
-/**
- * The countdown to a pinned episode's end (the first season's episode 1,
- * which ends on its fifth beat exactly), so it lands as a break on a hook
- * rather than running out. The episode, never the story: the story goes on.
- */
-function episodeBuildUp(number: number, left: number): string[] {
-  if (left === 1) {
-    return [
-      `- The next beat ends episode ${number}. This is its last decision before then, so`,
-      '  make it the one the episode turns on. Do not resolve anything yet.',
-    ];
-  }
-  return [
-    `- Episode ${number} ends ${left} beats after this one. Build toward it: narrow in on`,
-    '  the moment it is about, and let each choice weigh more than the last. The',
-    '  story goes on after it, so leave its big questions open.',
-  ];
+  return [...where, ...opens, ...rules[plan.phase]];
 }
 
 /**

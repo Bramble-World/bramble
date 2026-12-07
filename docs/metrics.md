@@ -125,7 +125,8 @@ endings on its own and the closing instructions need work. **The first story
 is the exception**: it ends exactly on its `target_beats` by design
 (`storylines.opening_id` is set), so its `story_ended` is `phase: must_end` with
 `turns` equal to that target (later only for a first story already past 10 when
-endings shipped) and says nothing about the model. Leave it out when judging the closing instructions
+endings shipped) and says nothing about the model (a first season, build 55 on, ends in its
+episode 4 like any season: `first_season: true`). Leave it out when judging the closing instructions
 (`where l.opening_id is null` below, joining `storylines l on l.id =
 s.storyline_id`). From the database:
 
@@ -154,8 +155,14 @@ The app sends `episode_next_started` and `episode_countdown_paused` itself.
 
 **The first story as a season** (iPhone build 55 and later, 2026-12-07): the
 first story is episode 1 of the player's life, five beats, then a break.
-`episode_ended` and `episode_started` carry `first_season: true` for it (absent
-on every other story), and `beat_played` still carries `first_story_beats` (5).
+`episode_ended`, `episode_started` and `story_ended` carry `first_season: true`
+for it (absent on every other story), and `beat_played` still carries
+`first_story_beats` (5). **Any "finished the first story" query must split on
+`first_season`**: a short first story ends at beat 5 (`story_ended` with
+`first_story_beats` 5), a first season only at the end of episode 4, so counting
+`story_ended` with `first_story_beats` alone mixes the two and drops sharply as
+build 55 takes over. For a first season, its beat 5 is `episode_ended` with
+`first_season = true` and `episode = 1`.
 
 - **"Episode 2 started" for new players:** `episode_started` where
   `first_season = true` and `episode = 2`, against `episode_ended` where
@@ -398,7 +405,9 @@ per arm, 74% finished the 5-beat story against 52% for 10, and 61% started a
 second story against 46%. Sign-ups were the same. First stories' `beat_played`
 and `story_ended` events still carry `first_story_beats` (5, or 10 for a story
 written during the test); a person's arm was the value on their first
-`beat_played`.
+`beat_played`. From build 55 a first story is a season (`first_season: true` on
+its `story_ended`, at the end of episode 4, not beat 5): split on it before
+comparing finishing rates with these.
 
 **The "story waiting" wording test** (from 2026-11-25): each player is in one
 arm for good (`storyWaitingArm` in `push.policy.ts`, a hash of their id).

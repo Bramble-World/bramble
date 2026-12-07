@@ -300,11 +300,18 @@ export async function generateTurn(
     firstSeason && episode && episode.number > 1
       ? seasonArc(storyline.storyline.premiseId ?? null)
       : null;
+  // The episode as the writer is told it. A first season's episode 1 is the
+  // short first story's five beats, and its beats before the fifth are
+  // written exactly as they were (`turn.generate`, counting down with
+  // `beatsToEnding`): the five beats won the 2026-11-27 length test. Only its
+  // fifth is told the episode, to end it on a hook rather than end the story.
+  const toldEpisode =
+    episode && firstSeason && episode.number === 1 && episode.phase === 'open' ? null : episode;
   const storyPhaseNow =
     deps.endings === false
       ? 'open'
-      : episode
-        ? episodicStoryPhase(episode)
+      : toldEpisode
+        ? episodicStoryPhase(toldEpisode)
         : storyPhase(beat, bounds);
   // The story goes on while someone hasn't replied (pauses.ts): is this beat
   // the reply (due, or brought forward at the story's last beat), or one
@@ -376,12 +383,12 @@ export async function generateTurn(
     ...(you ? { you } : {}),
     beyondScript,
     phase,
-    beatsToEnding: deps.endings === false || episode ? null : beatsToEnding(beat, bounds),
+    beatsToEnding: deps.endings === false || toldEpisode ? null : beatsToEnding(beat, bounds),
     pausesAllowed: mayPause,
     ...(waitingOnId && cast.characters.some((c) => c.id === waitingOnId)
       ? { waitingOn: { characterId: waitingOnId } }
       : {}),
-    ...(episode ? { episode } : {}),
+    ...(toldEpisode ? { episode: toldEpisode } : {}),
     ...(arc ? { seasonArc: arc } : {}),
     ...(crossing
       ? {
@@ -427,7 +434,7 @@ export async function generateTurn(
   // One writer built from what applies: the base, the episode rules when the
   // story is told in episodes, and those surfaces. Neither, and it is exactly
   // the usual writer; episodes alone, exactly the episodes writer.
-  const spec = turnPromptFor({ episode: episode !== null, kinds: surfaceKinds });
+  const spec = turnPromptFor({ episode: toldEpisode !== null, kinds: surfaceKinds });
   // tab (phone apps): the balance this beat is written against, told to the
   // model and held to when it's stored (`fitToBalance`). Read only when tab
   // is on offer, so every other beat costs nothing more.
@@ -705,7 +712,13 @@ export async function generateTurn(
         if (written.isEnding && phase !== 'open') {
           await track(userId, {
             name: 'story_ended',
-            properties: { turns: written.turnOrder, phase, origin, ...firstStory },
+            properties: {
+              turns: written.turnOrder,
+              phase,
+              origin,
+              ...firstStory,
+              ...(firstSeason ? { first_season: true } : {}),
+            },
           });
         }
       },

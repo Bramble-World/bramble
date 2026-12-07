@@ -55,13 +55,16 @@ const made: string[] = [];
 let fake: ReturnType<typeof createFakeGenerator>;
 
 /** A guest's first story, then the guest made an account so the beat limit doesn't apply. */
-async function firstStory(firstSeason: boolean) {
+async function firstStory(
+  firstSeason: boolean,
+  relationship: 'ex' | 'crush' | 'old_friend' = 'ex'
+) {
   const guest = await createGuest(null);
   made.push(guest.user.id);
   const { story } = await createGuestStory(
     guest.user.id,
     'are_you_up',
-    { name: 'Jordan', relationship: 'ex', pronouns: 'they' },
+    { name: 'Jordan', relationship, pronouns: 'they' },
     { pronounsGiven: true, firstSeason }
   );
   return { guestId: guest.user.id, sessionId: story.sessionId, storylineId: story.storylineId };
@@ -158,6 +161,54 @@ describe('the first story as a season', () => {
       .from(storyTurns)
       .where(eq(storyTurns.sessionId, sessionId));
     expect(rows.every((r) => r.episode === null)).toBe(true);
+    expect(
+      captured.find((c) => c.event.name === 'story_ended')?.event.properties
+    ).not.toHaveProperty('first_season');
+  });
+});
+
+describe("a first season's guest beats", () => {
+  const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
+
+  /** Beats 2–4 written for one first story, as the writer was asked for them. */
+  async function beatsTwoToFour(firstSeason: boolean) {
+    // `old_friend` is always the wedding, so both stories have the same premise.
+    const { guestId: player, sessionId } = await firstStory(firstSeason, 'old_friend');
+    // The fake picks its words from a seed hashed from the vars, ids included,
+    // so two stories would read differently: one fixed seed for both.
+    fake = createFakeGenerator();
+    const register = fake.register.bind(fake);
+    fake.register = (spec, fixture) =>
+      register(spec, (context) => fixture({ ...context, seed: 0 }));
+    registerFixtures(fake);
+    await play(player, sessionId); // the scripted beat 1, answered
+    await play(player, sessionId); // beat 2, as a guest
+    await play(player, sessionId); // beat 3, as a guest
+    await asAccount(player); // signed up on the save sheet
+    await play(player, sessionId); // beat 4, the call
+    return fake.calls
+      .filter((c) => c.promptName.startsWith('turn.'))
+      .map((c) => ({
+        name: c.promptName,
+        system: c.system,
+        // Only what comes from ids differs between two stories: the uuids, the
+        // short handles made from them, and which of the pair is named first
+        // (the relationship row is stored sorted by person id).
+        prompt: c.prompt
+          .replace(UUID, '<id>')
+          .replace(/\[[0-9a-f]{6}\]/g, '[id]')
+          .replace(/^- [0-9a-f]{6} — /gm, '- [id] — ')
+          .replace('Jordan and You (', 'You and Jordan ('),
+      }));
+  }
+
+  it("are written exactly as a build-54 guest's (turn.generate, the same countdown)", async () => {
+    const season = await beatsTwoToFour(true);
+    const short = await beatsTwoToFour(false);
+    expect(season).toHaveLength(3);
+    expect(season.map((c) => c.name)).toEqual(['turn.generate', 'turn.generate', 'turn.generate']);
+    expect(season).toEqual(short);
+    expect(season[0].prompt).toContain('The story ends 3 beats after this one');
   });
 });
 
@@ -177,5 +228,48 @@ describe('claiming the first story', () => {
       .innerJoin(users, eq(users.id, persons.userId))
       .where(and(eq(users.clerkId, clerkId), eq(persons.name, 'Jordan')));
     expect(named.tier).toBe('main');
+  });
+
+  it("leaves a short first story's tiers as they were", async () => {
+    const { guestId } = await firstStory(false);
+    const clerkId = `${CLERK}claim-short`;
+    await claimGuest({
+      guestId,
+      clerkId,
+      fetchIdentity: async () =>
+        ({ email: 'claim-short@first-season.local', verified: true }) as never,
+    });
+    const [named] = await db
+      .select({ tier: persons.castTier })
+      .from(persons)
+      .innerJoin(users, eq(users.id, persons.userId))
+      .where(and(eq(users.clerkId, clerkId), eq(persons.name, 'Jordan')));
+    expect(named.tier).toBeNull();
+  });
+
+  it('makes them main cast only after the claim, through `later`', async () => {
+    const { guestId } = await firstStory(true);
+    const clerkId = `${CLERK}claim-later`;
+    const held: Array<() => Promise<void>> = [];
+    await claimGuest({
+      guestId,
+      clerkId,
+      fetchIdentity: async () =>
+        ({ email: 'claim-later@first-season.local', verified: true }) as never,
+      later: (work) => held.push(work),
+    });
+    const tier = async () =>
+      (
+        await db
+          .select({ tier: persons.castTier })
+          .from(persons)
+          .innerJoin(users, eq(users.id, persons.userId))
+          .where(and(eq(users.clerkId, clerkId), eq(persons.name, 'Jordan')))
+      )[0].tier;
+    // Nothing written on the request itself.
+    expect(await tier()).toBeNull();
+    expect(held).toHaveLength(1);
+    await held[0]();
+    expect(await tier()).toBe('main');
   });
 });

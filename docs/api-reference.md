@@ -523,8 +523,9 @@ arrives, not a bundled copy of it.
 first story is **episode 1 of the player's life**, told in episodes (see
 "Stories in episodes"): every beat, beat 1 included, carries
 `"episode": { "number": 1, "of": 4, … }`. Episode 1 is **exactly five beats**,
-the same five as before (beat 1 scripted, the guest's beats 2–4, the call, and
-after sign-up beat 5). **Beat 5 is no longer the ending**: it has choices,
+the same five as before, and beats 1–4 are written exactly as before (beat 1
+scripted, the guest's beats, sign-up, the call). **Beat 5 is no longer the
+ending**: it has choices,
 `episode.endsHere` true and a `hook`, and once it's answered the session carries
 `episodeBreak` `{ "number": 1, "of": 4, "hook": … }`. Show the first story's
 break card there, then go on with `POST .../turn` (`how` as for any break) to
