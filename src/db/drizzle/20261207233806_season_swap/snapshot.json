@@ -1,9 +1,9 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "4b00a520-0cf5-4d64-9a37-8b6132caecd6",
+  "id": "c027f2c4-abd3-4996-bc6c-301cf6bea198",
   "prevIds": [
-    "a5c0ca97-6acb-4885-852e-63cdc59b30a9"
+    "49036738-37c4-4c07-8c1f-37781a1181fd"
   ],
   "ddl": [
     {
@@ -5073,6 +5073,19 @@
       "generated": null,
       "identity": null,
       "name": "opening_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "storylines"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "premise_id",
       "entityType": "columns",
       "schema": "public",
       "table": "storylines"
