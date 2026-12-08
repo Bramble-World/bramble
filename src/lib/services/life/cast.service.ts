@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import { db } from '@/index';
 import { env } from '@/env';
 import {
@@ -370,7 +370,10 @@ async function castSignals(tx: Executor, userId: string): Promise<Map<string, Ca
         movement: sql<number>`coalesce(sum(abs(${personStandingChanges.closenessDelta}) + abs(${personStandingChanges.trustDelta}) + abs(${personStandingChanges.tensionDelta})), 0)::int`,
       })
       .from(personStandingChanges)
-      .where(eq(personStandingChanges.userId, userId))
+      // Drift isn't involvement: being away moves nobody into the cast.
+      .where(
+        and(eq(personStandingChanges.userId, userId), ne(personStandingChanges.source, 'drift'))
+      )
       .groupBy(personStandingChanges.personId),
     tx
       .selectDistinct({ personId: characters.personId })

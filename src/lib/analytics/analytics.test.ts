@@ -71,6 +71,7 @@ const EVERY_EVENT: AnalyticsEvent[] = [
     },
   },
   { name: 'calendar_invite_answered', properties: { outcome: 'declined' } },
+  { name: 'morning_text_set', properties: { source: 'first_text', day: 0 } },
 ];
 
 describe('what a property may be', () => {

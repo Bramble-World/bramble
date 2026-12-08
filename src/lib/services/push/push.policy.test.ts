@@ -3,7 +3,7 @@ import {
   decidePush,
   storyReadyMessage,
   MESSAGES,
-  storyWaitingArm,
+  newTextsMessage,
   storyWaitingMessage,
   EPISODE_WAITING,
   type PushFacts,
@@ -133,55 +133,36 @@ describe('every notification', () => {
   });
 });
 
-describe('the story waiting wording test', () => {
-  it('keeps a player in one arm, and splits players about evenly', () => {
-    expect(storyWaitingArm('a-user')).toBe(storyWaitingArm('a-user'));
-    const arms = Array.from({ length: 1000 }, (_, i) => storyWaitingArm(`user-${i}`));
-    const texts = arms.filter((arm) => arm === 'texts').length;
-    expect(texts).toBeGreaterThan(430);
-    expect(texts).toBeLessThan(570);
+describe('the story waiting wording', () => {
+  it('is today’s words for everyone, the wording test over', () => {
+    expect(storyWaitingMessage()).toEqual({ message: MESSAGES.story_waiting, copy: 'today' });
   });
 
-  it("today's arm sends today's words", () => {
-    expect(storyWaitingMessage('today', 3)).toEqual({
-      message: MESSAGES.story_waiting,
-      copy: 'today',
+  it('a reply counts its texts, and never says who', () => {
+    expect(newTextsMessage(2)).toEqual({
+      title: '2 new texts in your story.',
+      body: 'they’re waiting on your answer.',
     });
-  });
-
-  it('counts the waiting texts, and never says who', () => {
-    expect(storyWaitingMessage('texts', 2)).toEqual({
-      message: { title: '2 new texts in your story.', body: 'they’re waiting on your answer.' },
-      copy: 'texts',
-    });
-    expect(storyWaitingMessage('texts', 1).message.title).toBe('1 new text in your story.');
-  });
-
-  it('with no texts waiting, says the story is waiting on a choice', () => {
-    expect(storyWaitingMessage('texts', 0)).toEqual({
-      message: {
-        title: 'your story’s waiting on your choice.',
-        body: 'pick up where you left off.',
-      },
-      copy: 'choice',
+    expect(newTextsMessage(1).title).toBe('1 new text in your story.');
+    expect(newTextsMessage(0)).toEqual({
+      title: 'your story’s waiting on your choice.',
+      body: 'pick up where you left off.',
     });
   });
 });
 
 describe('at an episode break', () => {
-  it('says the next episode is waiting, in either arm, never who', () => {
-    for (const arm of ['today', 'texts'] as const) {
-      expect(storyWaitingMessage(arm, 0, { atEpisodeBreak: true })).toEqual({
-        message: { title: 'your next episode’s waiting.', body: 'pick up where you left off.' },
-        copy: 'episode',
-      });
-    }
-    expect(EPISODE_WAITING).toBe(storyWaitingMessage('texts', 2, { atEpisodeBreak: true }).message);
+  it('says the next episode is waiting, never who', () => {
+    expect(storyWaitingMessage({ atEpisodeBreak: true })).toEqual({
+      message: { title: 'your next episode’s waiting.', body: 'pick up where you left off.' },
+      copy: 'episode',
+    });
+    expect(EPISODE_WAITING).toBe(storyWaitingMessage({ atEpisodeBreak: true }).message);
   });
 
   it('is "story waiting", decided the same way', () => {
     // The break changes the words only: same kind, same timing.
-    expect(storyWaitingMessage('today', 0, { atEpisodeBreak: false }).copy).toBe('today');
+    expect(storyWaitingMessage({ atEpisodeBreak: false }).copy).toBe('today');
   });
 });
 

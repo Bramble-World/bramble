@@ -149,11 +149,18 @@ async function tier(personId: string, castTier: CastTier) {
 async function standing(
   userId: string,
   personId: string,
-  input: { closeness: number; line?: string; memory?: string; lastDelta?: number }
+  input: {
+    closeness: number;
+    line?: string;
+    memory?: string;
+    lastDelta?: number;
+    lastSeenAt?: Date;
+  }
 ) {
   await db.insert(personStandings).values({
     userId,
     personId,
+    ...(input.lastSeenAt ? { lastSeenAt: input.lastSeenAt } : {}),
     closeness: input.closeness,
     trust: 50,
     tension: 25,
@@ -241,6 +248,31 @@ describe('GET /api/v1/people', () => {
       remembers: 'you covered for them',
       moved: 'closer',
     });
+  });
+
+  it('shows the main cast drifted, with the drifting mark, and nobody else', async () => {
+    const userId = await makeUser('drift');
+    const s = await story(userId, 'the spare key', { met: ['Maya', 'Jordan'] });
+    await tier(s.people.Maya, 'main');
+    await tier(s.people.Jordan, 'supporting');
+    const self = (await persons.getOrCreateSelfPerson(userId, 'Blossom')).id;
+    await persons.linkPersons(userId, self, s.people.Maya, 'best friend');
+    const twoWeeksAgo = new Date(Date.now() - 14 * 86_400_000);
+    // Fourteen days unseen: 11 of drift, from 80 to 69.
+    await standing(userId, s.people.Maya, {
+      closeness: 80,
+      lastDelta: 4,
+      lastSeenAt: twoWeeksAgo,
+    });
+    await standing(userId, s.people.Jordan, {
+      closeness: 80,
+      lastDelta: 4,
+      lastSeenAt: twoWeeksAgo,
+    });
+
+    const { life } = await call('drift');
+    expect(life!.yourPeople[0].standing).toMatchObject({ cells: 7, moved: 'drifting' });
+    expect(life!.aroundYou[0].standing).toMatchObject({ cells: 8, moved: 'closer' });
   });
 
   it('never says a tier, the cast, or the numbers behind the bar', async () => {

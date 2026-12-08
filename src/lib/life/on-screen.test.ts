@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   cellsFor,
+  DRIFTING_MARK,
   movedBy,
+  movedFor,
   pickRemembered,
   REMEMBER_CLOSENESS,
   STANDING_CELLS,
@@ -31,7 +33,7 @@ describe('cellsFor', () => {
 describe('standingOnScreen', () => {
   it('before any choice: the relationship’s baseline bar, and no words', () => {
     expect(
-      standingOnScreen({ recorded: null, lastDelta: null, relationshipType: 'your ex', unmet: [] })
+      standingOnScreen({ recorded: null, latest: null, relationshipType: 'your ex', unmet: [] })
     ).toEqual({
       cells: cellsFor(baselineFor('ex').closeness),
       line: null,
@@ -40,7 +42,7 @@ describe('standingOnScreen', () => {
     });
     // Nothing recorded about what they are: the neutral start.
     expect(
-      standingOnScreen({ recorded: null, lastDelta: null, relationshipType: null, unmet: [] }).cells
+      standingOnScreen({ recorded: null, latest: null, relationshipType: null, unmet: [] }).cells
     ).toBe(cellsFor(baselineFor(null).closeness));
   });
 
@@ -48,7 +50,7 @@ describe('standingOnScreen', () => {
     expect(
       standingOnScreen({
         recorded: { closeness: 72, line: 'warming to you again', memory: 'you came to the party' },
-        lastDelta: 4,
+        latest: { closenessDelta: 4, source: 'consequence' },
         relationshipType: 'your ex',
         unmet: [],
       })
@@ -68,7 +70,7 @@ describe('standingOnScreen', () => {
           line: 'hurt you chose Jordan',
           memory: 'you lied for her',
         },
-        lastDelta: -3,
+        latest: { closenessDelta: -3, source: 'consequence' },
         relationshipType: null,
         unmet: ['Jordan'],
       })
@@ -88,11 +90,47 @@ describe('movedBy', () => {
     expect(
       standingOnScreen({
         recorded: { closeness: 50, line: 'quiet', memory: null },
-        lastDelta: 0,
+        latest: { closenessDelta: 0, source: 'consequence' },
         relationshipType: null,
         unmet: [],
       }).moved
     ).toBeNull();
+  });
+});
+
+describe('drifting (stage 2, unit 1)', () => {
+  const choice = (closenessDelta: number) => ({ closenessDelta, source: 'consequence' as const });
+  const drift = (closenessDelta: number) => ({ closenessDelta, source: 'drift' as const });
+
+  it('says drifting once drift not written down reaches the mark, whatever came before', () => {
+    expect(movedFor(DRIFTING_MARK, choice(4))).toBe('drifting');
+    expect(movedFor(DRIFTING_MARK + 5, null)).toBe('drifting');
+  });
+
+  it('below the mark, shows the last choice as before', () => {
+    expect(movedFor(DRIFTING_MARK - 1, choice(4))).toBe('closer');
+    expect(movedFor(0, choice(-2))).toBe('further');
+    expect(movedFor(0, null)).toBeNull();
+  });
+
+  it('keeps drifting after the drift is written down, until a choice moves them', () => {
+    expect(movedFor(0, drift(-DRIFTING_MARK))).toBe('drifting');
+    // A small drift written down is never shown as further (red).
+    expect(movedFor(0, drift(-(DRIFTING_MARK - 1)))).toBeNull();
+    // A choice since: its own way.
+    expect(movedFor(0, choice(0))).toBeNull();
+  });
+
+  it('draws the bar from the drifted closeness, with the drifting mark', () => {
+    expect(
+      standingOnScreen({
+        recorded: { closeness: 62, line: 'busy lately', memory: null },
+        latest: choice(5),
+        pendingDrift: 8,
+        relationshipType: 'your best friend',
+        unmet: [],
+      })
+    ).toEqual({ cells: 6, line: 'busy lately', remembers: null, moved: 'drifting' });
   });
 });
 

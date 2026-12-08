@@ -1,4 +1,4 @@
-import { markSeen } from '@/lib/services/sessions/sessions.writer';
+import { dropMorningTextNotDue, markSeen } from '@/lib/services/sessions/sessions.writer';
 import { db } from '@/index';
 import { after } from 'next/server';
 import { z } from 'zod';
@@ -77,6 +77,9 @@ export const POST = withUser(async (user, request, { params }: Params) => {
   // instantly from the open turn, at no extra cost.
   // Read now: a due reply won't set aside a beat they're reading (pauses.ts).
   await markSeen(db, user.id, sessionId);
+  // Back before their morning text was due: they came back on their own, so
+  // it's dropped (morning-text.ts) before anything reads what's owed.
+  await dropMorningTextNotDue(db, user.id, sessionId);
   // The season swap: where the player's own story takes over at this break,
   // the story doesn't go on (409 NEXT_STORY_READY). Only for an app that shows it.
   if (clientShowsSeasonSwap(request)) await assertMayGoOnAtBreak(user.id, sessionId);

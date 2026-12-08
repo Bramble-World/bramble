@@ -135,9 +135,23 @@ export type AnalyticsEvent =
       properties: { delay: 'soon' | 'tonight' | 'tomorrow' };
     }
   | {
-      /** The reply sweep wrote a reply that was owed. `late_ms`: how long after it was due. */
+      /**
+       * The reply sweep wrote a reply that was owed. `late_ms`: how long after
+       * it was due. `source: 'morning'` for a morning text (morning-text.ts),
+       * absent for a pause's reply.
+       */
       name: 'reply_arrived';
-      properties: { delay: 'soon' | 'tonight' | 'tomorrow'; late_ms: number };
+      properties: { delay: 'soon' | 'tonight' | 'tomorrow'; late_ms: number; source?: 'morning' };
+    }
+  | {
+      /**
+       * A morning text was set for a new player who left between beats
+       * (morning-text.ts): someone texts them tomorrow. `source`: `reply`
+       * (the person they last texted back answers) or `first_text` (someone
+       * texts first). `day`: whole days since their first beat, 0 to 6.
+       */
+      name: 'morning_text_set';
+      properties: { source: 'reply' | 'first_text'; day: number };
     }
   | {
       /**
@@ -151,6 +165,8 @@ export type AnalyticsEvent =
         delay: 'soon' | 'tonight' | 'tomorrow';
         beats_during_wait: number;
         set_aside: boolean;
+        /** `morning` for a morning text (morning-text.ts), absent for a pause's reply. */
+        source?: 'morning';
       };
     }
   | {
@@ -317,8 +333,12 @@ export type AnalyticsEvent =
       properties: {
         /** Which episode, 2–4. */
         episode: number;
-        /** The break's countdown ran out, or the reader tapped "next episode" (the default). */
-        how: 'countdown' | 'tap';
+        /**
+         * The break's countdown ran out, the reader tapped "next episode" (the
+         * default), or a morning text the reply sweep wrote opened it
+         * (`morning_text`, morning-text.ts).
+         */
+        how: 'countdown' | 'tap' | 'morning_text';
         origin: 'seed' | 'reborn' | 'reddit' | 'chatgpt' | 'duet' | 'none';
         /** The first story told as a season: "episode 2 started" for new players. Absent otherwise. */
         first_season?: true;
@@ -418,8 +438,12 @@ export type AnalyticsEvent =
           | 'reply_arrived'
           | 'duet_moved'
           | 'invite_accepted';
-        /** For story_waiting: which wording went (push.policy.ts). Never the words or a count. */
-        copy?: 'today' | 'texts' | 'choice' | 'episode';
+        /**
+         * For story_waiting: which wording went (push.policy.ts). Never the
+         * words or a count. `texts` and `choice` only until 2026-12-08, when
+         * the wording test ended.
+         */
+        copy?: 'today' | 'episode';
       };
     };
 
@@ -478,4 +502,5 @@ export const ALLOWED_PROPERTY_KEYS = [
   'has_time',
   'approximate',
   'people',
+  'day',
 ] as const;
