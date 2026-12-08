@@ -486,18 +486,23 @@ local), at most once a local day. `morning_text_set` records `source` (`reply`:
 the person they last texted back answers; `follow_up`: the person whose texts
 they left open texts again; `first_text`: someone in their cast texts first),
 `day` (whole days since their first beat, 0–6) and `open_beat` (`true` when
-they left a beat open). An open beat is set aside for the text when it's
-written, as for a pause's reply (the player away from it 10 minutes; one still
-with it gets the text as the beat after their answer, with no notification),
-and `reply_landed` carries `set_aside` as for pauses. The reply sweep logs
-`morningSetAside`, `morningWaiting` and `morningSetAsideLost` counts. The reply sweep writes it when due, free (no
+they left a beat open; never a story's first beat, nor a reply the sweep wrote
+and announced). An open beat is set aside for the text when it's written, as
+for a pause's reply (the player away from it 10 minutes, read again when the
+text is saved), and `reply_landed` carries `set_aside` as for pauses. A player
+with it then came back on their own, and it's dropped, as when they answer it
+or read the story (`GET /world`, `GET /sessions/{id}`) before it's due; a
+dropped one sends no event and doesn't count toward the day's one. The reply
+sweep logs `morningSetAside`, `morningPresent` and `morningSetAsideLost`
+counts. A `follow_up` in DMs is announced as "you've got a new message in your
+story." The reply sweep writes it when due, free (no
 battery spent, never held for none), and records `reply_arrived` with
 `delay: tomorrow` and `source: morning`, then `push_sent` with `kind:
 reply_arrived` when it was announced ("you've got a reply in your story." or
 "you've got a new text in your story.", "they're waiting on your answer.";
 never a name). `reply_landed` carries `source: morning` too. A player who asks
-for a beat before it's due came back on their own: it's dropped, with no
-event. A player out of battery when it's set or due gets it no sooner than their next
+for a beat, reads the story, or answers its open beat before it's due came
+back on their own: it's dropped, with no event. A player out of battery when it's set or due gets it no sooner than their next
 point back (the app shows a charging desk at 0%, with nothing to open). At most
 one lands per local day; one dropped before it lands doesn't count. The
 notification says "a reply" or "a new text" only when the beat written really

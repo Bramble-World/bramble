@@ -1,5 +1,5 @@
 import { db } from '@/index';
-import { markSeen } from '@/lib/services/sessions/sessions.writer';
+import { dropMorningTextNotDue, markSeen } from '@/lib/services/sessions/sessions.writer';
 import { withUser } from '@/lib/api/with-user';
 import { json } from '@/lib/api/respond';
 import { getWorld, weightsFor } from '@/lib/services/world/world.service';
@@ -42,7 +42,13 @@ export const GET = withUser(async (user, request) => {
   ]);
   const weights = weightsFor(world.events);
   // The desk shows `current`: a due reply won't set aside a beat they're reading (pauses.ts).
-  if (current) await markSeen(db, user.id, current.sessionId);
+  // Back before their morning text was due, if only to look: they came back on
+  // their own, so it's dropped (morning-text.ts). With a beat open, the app
+  // only reads; it asks for no beat.
+  if (current) {
+    await markSeen(db, user.id, current.sessionId);
+    await dropMorningTextNotDue(db, user.id, current.sessionId);
+  }
 
   const events: WorldEventView[] = world.events.map((event) =>
     worldEventView(event, weights.get(event.eventId) ?? 0)

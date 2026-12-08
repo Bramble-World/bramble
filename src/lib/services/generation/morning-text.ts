@@ -1,12 +1,17 @@
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import { persons, storyTurns, turnChoices, turnSurfaces } from '@/db/schema/tables';
 import { DM_TYPE } from '@/lib/surfaces/dm.surface';
-import { IMESSAGE_TYPE } from '@/lib/surfaces/imessage.surface';
+import { IMESSAGE_TYPE, MAX_NOTIFICATIONS } from '@/lib/surfaces/imessage.surface';
 import type { PushMessage } from '../push/push.types';
 import * as crossings from '../duets/crossings.service';
 import type { Executor } from '../executor';
 import type { StorylineContext } from './generation.types';
-import { localDate, pausedConversationOf, type PausedConversation } from './pauses';
+import {
+  localDate,
+  pausedConversationOf,
+  type PausedConversation,
+  type ReplyChannel,
+} from './pauses';
 
 /**
  * The morning text (the user's calls, 2026-12-08): a new player who leaves
@@ -43,8 +48,13 @@ import { localDate, pausedConversationOf, type PausedConversation } from './paus
  * battery. It still waits while the player has none, since the app shows a
  * charging desk with nothing to open then. With a beat still open, it is set
  * aside for the morning text as for a pause's reply (pauses.ts,
- * `sweepAction`), once the player has been away from it 10 minutes; a player
- * with it now gets the morning text as the beat after their answer. Its notification never names
+ * `sweepAction`, read again under the lock when it's saved), once the player
+ * has been away from it 10 minutes; never a story's first beat, nor a reply
+ * the sweep wrote and announced. A player with it then, one who answers it,
+ * or one who reads the story before it's due (`GET /world`, `GET
+ * /sessions/{id}`) came back on their own: dropped. A `follow_up` repeats
+ * what went unanswered in its own beat (`messagesFrom`), as the set-aside
+ * beat is in no history and no thread. Its notification never names
  * anyone (`morningTextMessage`), and says "a reply" or "a new text" only
  * when the beat written really is that (`carriesMorningText`). A player who asks for a beat before it's due
  * came back on their own: it's dropped (`morningOnRequest`), and a real
@@ -75,6 +85,16 @@ export type MorningFacts = {
    * next beat, a break included), `open` (left unanswered), or null before any.
    */
   latestBeat: 'answered' | 'open' | null;
+  /**
+   * Beats answered in the story (set-aside ones not counted). A beat left
+   * open needs one before it: a story's first beat is never set aside.
+   */
+  answeredBeats: number;
+  /**
+   * The open beat is one the reply sweep wrote and announced (a pause's
+   * reply, or a morning text, waiting to be read): never set aside for another.
+   */
+  openBeatFromSweep: boolean;
   /** The latest of its last answer, its last read and its latest beat's writing. */
   lastActivityAt: Date;
   /** How long ago their first beat on any story was written, in ms; null before any. */
@@ -93,6 +113,9 @@ export type MorningFacts = {
 /** Whether this player gets a morning text set now. Pure, so every rule is testable. */
 export function morningTextAllowed(facts: MorningFacts): boolean {
   if (facts.isGuest || !facts.storyOpen || facts.replyOwed || facts.latestBeat === null) {
+    return false;
+  }
+  if (facts.latestBeat === 'open' && (facts.answeredBeats < 1 || facts.openBeatFromSweep)) {
     return false;
   }
   if (facts.sinceFirstBeatMs === null || facts.sinceFirstBeatMs >= MORNING_TEXT_DAYS * DAY_MS) {
@@ -204,14 +227,50 @@ export function firstTexterOf(candidates: readonly CastCandidate[]): string | nu
 
 /**
  * What the morning text's notification says. Never a name: who it's from
- * stays in the story.
+ * stays in the story. Texting again after being left unanswered is a new
+ * text, not a reply; in DMs, a new message.
  */
-export function morningTextMessage(source: MorningSource): PushMessage {
-  // Texting again after being left unanswered is a new text, not a reply.
-  return source === 'reply'
-    ? { title: 'you’ve got a reply in your story.', body: 'they’re waiting on your answer.' }
-    : { title: 'you’ve got a new text in your story.', body: 'they’re waiting on your answer.' };
+export function morningTextMessage(
+  source: MorningSource,
+  channel: ReplyChannel = 'texts'
+): PushMessage {
+  const body = 'they’re waiting on your answer.';
+  if (source === 'reply') return { title: 'you’ve got a reply in your story.', body };
+  return channel === 'dms'
+    ? { title: 'you’ve got a new message in your story.', body }
+    : { title: 'you’ve got a new text in your story.', body };
 }
+
+/**
+ * The messages one person sent on a beat's surface, newest first (texts or
+ * DMs, as stored). For `follow_up`: what they sent that went unanswered, which
+ * the morning text repeats, as the beat it was on is set aside and seen no more.
+ */
+export function messagesFrom(
+  surface: { type: string; payload: unknown } | undefined,
+  characterId: string
+): string[] {
+  if (surface?.type === DM_TYPE) {
+    const payload = surface.payload as {
+      characterId?: unknown;
+      messages?: Array<{ text?: unknown }>;
+    };
+    if (payload.characterId !== characterId) return [];
+    return (payload.messages ?? []).flatMap((m) => (typeof m.text === 'string' ? [m.text] : []));
+  }
+  if (surface?.type === IMESSAGE_TYPE) {
+    const payload = surface.payload as {
+      notifications?: Array<{ characterId?: unknown; text?: unknown }>;
+    };
+    return (payload.notifications ?? []).flatMap((n) =>
+      n.characterId === characterId && typeof n.text === 'string' ? [n.text] : []
+    );
+  }
+  return [];
+}
+
+/** How many unanswered messages a follow-up repeats: room is left for at least one new one. */
+export const FOLLOW_UP_REPEATS = MAX_NOTIFICATIONS - 1;
 
 /**
  * Whether a written beat is the morning text it was meant to be: its first
@@ -274,6 +333,11 @@ export async function latestBeatOf(tx: Executor, sessionId: string): Promise<Lat
 export type MorningSender = {
   source: MorningSource;
   conversation: PausedConversation;
+  /**
+   * `follow_up` only: what they sent that went unanswered, newest first, at
+   * most `FOLLOW_UP_REPEATS` of them (the beat it was on is set aside).
+   */
+  unanswered?: string[];
 };
 
 /**
@@ -295,9 +359,19 @@ export async function morningSenderFor(
   // by the crossings rules (crossings.service.ts), never as a morning text.
   const partnerId = (await crossings.duetSideOf(tx, storylineId))?.partnerCharacterId ?? null;
   const met = visible.characters.filter((c) => !c.isSelf && c.id !== partnerId);
-  const picked = morningSourceOf(await latestBeatOf(tx, sessionId));
+  const latest = await latestBeatOf(tx, sessionId);
+  const picked = morningSourceOf(latest);
   if (picked.conversation && met.some((c) => c.id === picked.conversation.characterId)) {
-    return { source: picked.source, conversation: picked.conversation };
+    return picked.source === 'follow_up'
+      ? {
+          source: picked.source,
+          conversation: picked.conversation,
+          unanswered: messagesFrom(latest?.surface, picked.conversation.characterId).slice(
+            0,
+            FOLLOW_UP_REPEATS
+          ),
+        }
+      : { source: picked.source, conversation: picked.conversation };
   }
   if (!met.length) return null;
   const tiers = new Map(

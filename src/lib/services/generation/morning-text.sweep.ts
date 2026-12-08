@@ -1,6 +1,6 @@
-import { and, desc, eq, gte, inArray, isNull, max, min, sql } from 'drizzle-orm';
+import { and, count, desc, eq, gte, inArray, isNotNull, isNull, max, min, sql } from 'drizzle-orm';
 import { db } from '@/index';
-import { storylineSessions, storyTurns, users } from '@/db/schema/tables';
+import { pushSends, storylineSessions, storyTurns, users } from '@/db/schema/tables';
 import { failureFields } from '@/lib/ai/failure';
 import { track } from '@/lib/analytics/analytics';
 import { withIosClient } from '@/lib/analytics/client-context';
@@ -182,11 +182,33 @@ async function consider(
   // Left open: the app writes the next beat as soon as a choice is answered,
   // so this is how most players leave. Set aside for the text when it's due.
   const openTurnId = latest && latest.selectedChoiceId === null ? latest.id : null;
+  const [[answered], [announced]] = openTurnId
+    ? await Promise.all([
+        db
+          .select({ n: count() })
+          .from(storyTurns)
+          .where(
+            and(
+              eq(storyTurns.sessionId, s.sessionId),
+              isNull(storyTurns.setAsideAt),
+              isNotNull(storyTurns.selectedChoiceId)
+            )
+          ),
+        // Written and announced by the reply sweep: a reply waiting to be read.
+        db
+          .select({ id: pushSends.id })
+          .from(pushSends)
+          .where(and(eq(pushSends.kind, 'reply_arrived'), eq(pushSends.anchorTurnId, openTurnId)))
+          .limit(1),
+      ])
+    : [[{ n: 1 }], []];
   const allowed = morningTextAllowed({
     isGuest: false,
     storyOpen: true,
     replyOwed: false,
     latestBeat: latest ? (openTurnId ? 'open' : 'answered') : null,
+    answeredBeats: answered?.n ?? 0,
+    openBeatFromSweep: announced !== undefined,
     lastActivityAt: new Date(lastActivity),
     sinceFirstBeatMs: firstAt ? now.getTime() - firstAt.getTime() : null,
     lastMorningDueAt: morning?.at ? new Date(morning.at) : null,

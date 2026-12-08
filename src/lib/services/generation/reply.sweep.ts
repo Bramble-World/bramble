@@ -100,7 +100,7 @@ export async function sweepReplies(
     morningWritten: 0,
     morningNotified: 0,
     morningSetAside: 0,
-    morningWaiting: 0,
+    morningPresent: 0,
     morningSetAsideLost: 0,
     morningDropped: 0,
     morningQuiet: 0,
@@ -165,8 +165,9 @@ export async function sweepReplies(
         TURN_DEADLINE_MS
       );
     } catch (error) {
-      // The reader answered the beat it was to set aside meanwhile: rolled
-      // back, and their own request writes the reply after their answer.
+      // The reader answered the beat it was to set aside, or came back to it,
+      // meanwhile (`openTurn` reads both again under the lock): rolled back,
+      // and the reply follows their answer, or a later run once they leave.
       if (error instanceof SetAsideLostError) {
         result.setAsideLost += 1;
         continue;
@@ -215,7 +216,7 @@ type MorningOutcome =
   | 'morningWritten'
   | 'morningNotified'
   | 'morningSetAside'
-  | 'morningWaiting'
+  | 'morningPresent'
   | 'morningSetAsideLost'
   | 'morningDropped'
   | 'morningQuiet'
@@ -230,10 +231,10 @@ type MorningOutcome =
  * next beat at once) is set aside for it as for a pause's reply
  * (`sweepAction`, pauses.ts), once the player has been away from it
  * `SET_ASIDE_AFTER_MS`, whatever `PAUSE_STORY_GOES_ON` says (a morning text
- * is no pause). A player with it now is waited for: their answer's next
- * beat is the morning text (`morningOnRequest` writes it, due), and one who
- * leaves it is set aside on a later run. Their own story waiting at the
- * break drops it. Its notification says "a reply" or "a new text" only when
+ * is no pause). A player with it now came back on their own, so it's dropped
+ * (`morningPresent`), as it is when they answer it while it's being written
+ * (`morningSetAsideLost`: `openTurn` reads again under the lock) and when
+ * their own story waits at the break. Its notification says "a reply" or "a new text" only when
  * the beat written really opens with its sender's message; otherwise the
  * usual reply wording. A failure is logged and left due, as a reply's is; it
  * never stops the run. Returns the outcomes to count.
@@ -262,7 +263,10 @@ async function deliverMorningText(
       now,
       goesOn: 'on',
     });
-    if (action === 'wait') return ['morningWaiting'];
+    if (action === 'wait') {
+      await dropMorningText(db, reply.sessionId);
+      return ['morningDropped', 'morningPresent'];
+    }
     const timeZone = await timeZoneOf(db, reply.userId);
     const hour = localHour(now, timeZone);
     if (hour >= QUIET_FROM || hour < QUIET_UNTIL) return ['morningQuiet'];
@@ -285,9 +289,12 @@ async function deliverMorningText(
         TURN_DEADLINE_MS
       );
     } catch (error) {
-      // They answered the open beat meanwhile: rolled back, and their own
-      // request writes the morning text after their answer (it's due).
-      if (error instanceof SetAsideLostError) return ['morningSetAsideLost'];
+      // They answered the open beat, or came back to it, meanwhile: rolled
+      // back, and dropped (their answer drops it too).
+      if (error instanceof SetAsideLostError) {
+        await dropMorningText(db, reply.sessionId);
+        return ['morningDropped', 'morningSetAsideLost'];
+      }
       throw error;
     }
     await withIosClient(() =>
@@ -300,14 +307,17 @@ async function deliverMorningText(
         },
       })
     );
-    const landed =
-      sender !== null &&
-      carriesMorningText(await firstSurfaceOf(db, turn.id), sender.conversation.characterId);
+    const surface = await firstSurfaceOf(db, turn.id);
+    const landed = sender !== null && carriesMorningText(surface, sender.conversation.characterId);
+    // Said as what was written: DMs are messages (a DM may arrive as texts on
+    // an app that can't show them).
     const notified = await announce(
       reply.userId,
       reply.pushEnabled,
       turn,
-      landed ? morningTextMessage(sender.source) : replyArrivedMessage(turn)
+      landed
+        ? morningTextMessage(sender.source, surface?.type === DM_TYPE ? 'dms' : 'texts')
+        : replyArrivedMessage(turn)
     );
     return [
       notified ? 'morningNotified' : 'morningWritten',

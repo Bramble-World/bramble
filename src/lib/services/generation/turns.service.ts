@@ -474,6 +474,8 @@ export async function generateTurn(
             : {}),
           ...(episode && episode.beat === 1 && episode.number > 1 ? { opensEpisode: true } : {}),
           ...(morningFrom ? { morning: morningFrom.source } : {}),
+          // What went unanswered, repeated under the follow-up: its beat is set aside.
+          ...(morningFrom?.unanswered?.length ? { unanswered: morningFrom.unanswered } : {}),
         }
       : null;
   // One writer built from what applies: the base, the episode rules when the

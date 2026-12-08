@@ -13,6 +13,7 @@ const {
   morningTextMessage,
   morningDueAt,
   carriesMorningText,
+  messagesFrom,
   MORNING_KIND,
   MORNING_TEXT_AWAY_MS,
 } = await import('./morning-text');
@@ -31,6 +32,8 @@ const facts = (change: Partial<MorningFacts> = {}): MorningFacts => ({
   storyOpen: true,
   replyOwed: false,
   latestBeat: 'answered',
+  answeredBeats: 1,
+  openBeatFromSweep: false,
   lastActivityAt: new Date(NOW.getTime() - MORNING_TEXT_AWAY_MS),
   sinceFirstBeatMs: 2 * HOUR,
   lastMorningDueAt: null,
@@ -59,6 +62,14 @@ describe('who gets a morning text', () => {
     ['with the story ended, shelved or dropped', { storyOpen: false }],
     ['with a reply already owed (a real pause keeps priority)', { replyOwed: true }],
     ['before any beat in the story', { latestBeat: null }],
+    [
+      'with the story’s first beat open (never set aside)',
+      { latestBeat: 'open' as const, answeredBeats: 0 },
+    ],
+    [
+      'with the open beat a reply the reply sweep wrote and announced',
+      { latestBeat: 'open' as const, openBeatFromSweep: true },
+    ],
     [
       'away from an open beat for less than 45 minutes',
       { latestBeat: 'open' as const, lastActivityAt: new Date(NOW.getTime() - 44 * MINUTE) },
@@ -244,8 +255,14 @@ describe('the notification', () => {
       title: 'you’ve got a new text in your story.',
       body: 'they’re waiting on your answer.',
     });
-    // Texting again after being left unanswered is a new text, not a reply.
+    // Texting again after being left unanswered is a new text, not a reply;
+    // in DMs, a new message.
     expect(morningTextMessage('follow_up')).toEqual(morningTextMessage('first_text'));
+    expect(morningTextMessage('follow_up', 'dms')).toEqual({
+      title: 'you’ve got a new message in your story.',
+      body: 'they’re waiting on your answer.',
+    });
+    expect(morningTextMessage('reply', 'dms').title).toBe('you’ve got a reply in your story.');
   });
 });
 
@@ -260,6 +277,29 @@ describe('when it lands', () => {
     expect(morningDueAt(TOMORROW, { remaining: 0, resetsAt })).toBe(resetsAt);
     const early = new Date(TOMORROW.getTime() - HOUR);
     expect(morningDueAt(TOMORROW, { remaining: 0, resetsAt: early })).toBe(TOMORROW);
+  });
+});
+
+describe('what went unanswered', () => {
+  it('only the follow-up sender’s messages, newest first, texts or DMs', () => {
+    const texts = {
+      type: 'imessage_notifications',
+      payload: {
+        notifications: [
+          { characterId: 'maya', text: 'where are you' },
+          { characterId: 'jo', text: 'lol' },
+          { characterId: 'maya', text: 'hello??' },
+        ],
+      },
+    };
+    expect(messagesFrom(texts, 'maya')).toEqual(['where are you', 'hello??']);
+    const dms = {
+      type: 'dm_messages',
+      payload: { characterId: 'jo', messages: [{ text: 'b' }, { text: 'a' }] },
+    };
+    expect(messagesFrom(dms, 'jo')).toEqual(['b', 'a']);
+    expect(messagesFrom(dms, 'maya')).toEqual([]);
+    expect(messagesFrom(undefined, 'maya')).toEqual([]);
   });
 });
 

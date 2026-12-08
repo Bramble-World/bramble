@@ -92,6 +92,11 @@ export type TurnVars = {
      * someone texting first, picking up from where things were.
      */
     morning?: 'reply' | 'follow_up' | 'first_text';
+    /**
+     * `follow_up` only: what they sent that went unanswered, newest first,
+     * repeated under the new messages (its beat is set aside, seen no more).
+     */
+    unanswered?: string[];
   };
   /**
    * This beat is written while someone hasn't replied yet (pauses.ts: the
@@ -1452,6 +1457,8 @@ function morningLines(
   app: { words: string; kind: string }
 ): string[] {
   const id = shortId(reply.fromCharacterId);
+  if (reply.morning === 'follow_up')
+    return [...followUpLines(name, id, reply, app), ...episodeLine(reply), ''];
   return [
     `## ${name} texts first thing`,
     'Time has passed since the reader last played. Someone in their life texts them first',
@@ -1462,30 +1469,63 @@ function morningLines(
           `that reply, as ${app.words} from ${name}: surfaceKind ${app.kind}, every message from`,
           `${name}, in their own voice, following on from what the reader said.`,
         ]
-      : reply.morning === 'follow_up'
-        ? [
-            `${name} [${id}] texted the reader and never got an answer${reply.setAside ? ` ("${reply.setAside}")` : ''}.`,
-            `${name} texts again: open this beat with it, as ${app.words} from ${name}:`,
-            `surfaceKind ${app.kind}, every message from ${name}, in their own voice, following up`,
-            'on what they sent and the silence since.',
-          ]
-        : [
-            `${name} [${id}] texts them first: open this beat with it, as texts from ${name}:`,
-            `surfaceKind ${app.kind}, every message from ${name}, in their own voice, about where`,
-            'things were left.',
-          ]),
-    ...(reply.setAside && reply.morning !== 'follow_up'
+      : [
+          `${name} [${id}] texts them first: open this beat with it, as texts from ${name}:`,
+          `surfaceKind ${app.kind}, every message from ${name}, in their own voice, about where`,
+          'things were left.',
+        ]),
+    ...(reply.setAside
       ? [
           `It interrupts what the reader was in the middle of ("${reply.setAside}"), left unanswered.`,
         ]
       : []),
-    ...(reply.opensEpisode
-      ? [
-          'This text opens the new episode: it is the episode’s first beat, and picks up the hook',
-          'the last episode ended on.',
-        ]
-      : []),
+    ...episodeLine(reply),
     '',
+  ];
+}
+
+function episodeLine(reply: NonNullable<TurnVars['reply']>): string[] {
+  return reply.opensEpisode
+    ? [
+        'This text opens the new episode: it is the episode’s first beat, and picks up the hook',
+        'the last episode ended on.',
+      ]
+    : [];
+}
+
+/**
+ * `follow_up`: the reader left someone's texts unanswered, and they text
+ * again. The beat those texts were on is set aside (out of the story told and
+ * of the phone's threads), so they are given here and repeated in this beat,
+ * word for word, under the new ones: the conversation then reads as it is.
+ */
+function followUpLines(
+  name: string,
+  id: string,
+  reply: NonNullable<TurnVars['reply']>,
+  app: { words: string; kind: string }
+): string[] {
+  const unanswered = reply.unanswered ?? [];
+  const room = MAX_NOTIFICATIONS - unanswered.length;
+  return [
+    `## ${name} texts again`,
+    `Time has passed since the reader last played. ${name} [${id}] texted them and never got an`,
+    `answer${reply.setAside ? ` ("${reply.setAside}")` : ''}, and texts again, first thing.`,
+    ...(unanswered.length
+      ? [
+          `What ${name} sent that went unanswered, newest first:`,
+          ...unanswered.map((text) => `- ${JSON.stringify(text)}`),
+          `Open this beat with the conversation as it now reads, as ${app.words} from ${name}:`,
+          `surfaceKind ${app.kind}, every message from ${name}. Newest first: ${name}'s new`,
+          `message${room > 1 ? `s (1 to ${room})` : ''} following up on those and the silence since, in their`,
+          'own voice, then the unanswered ones above, word for word and in the same order.',
+          `At most ${MAX_NOTIFICATIONS} in all.`,
+        ]
+      : [
+          `Open this beat with it, as ${app.words} from ${name}: surfaceKind ${app.kind}, every`,
+          `message from ${name}, in their own voice, following up on what they sent and the`,
+          'silence since.',
+        ]),
   ];
 }
 

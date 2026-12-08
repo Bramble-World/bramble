@@ -1536,10 +1536,14 @@ free (no battery spent; a player at 0% gets it once a point is back), with a
 reply in your story." or "you've got a new text in your story."; never a
 name). It's not a pause: there's no `waiting` and no `409`, and a reader who
 asks for a beat before it's due just gets the next beat as usual (the morning
-text is dropped). A beat left open is set aside for it, as for a pause's reply
-(above: a later answer to it is `409 CONFLICT`), unless the reader is with it
-then, in which case the text is the beat after their answer. Nothing for the
-app to add: the text is the open beat.
+text is dropped; so is reading the story with `GET /world` or
+`GET /sessions/{id}`, or answering its open beat). A beat left open is set
+aside for it, as for a pause's reply (above: a later answer to it is
+`409 CONFLICT`); a reader with it then has the text dropped instead. When it's
+the person whose texts were left unanswered texting again, the text's beat
+repeats those messages under the new one, newest first, so the thread reads
+whole without the set-aside beat. Nothing for the app to add: the text is the
+open beat.
 
 A pause comes only in a story that isn't the reader's first, after at least six
 beats in a day, at most once a day, and not as the story closes. Once a reader

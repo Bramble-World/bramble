@@ -31,6 +31,7 @@ import { MAX_LINK_SITUATIONS, situationsPrompt } from './prompts/situations.prom
 import { SEED_STORIES } from '@/lib/pool/seeds';
 import type { ModelAct } from '@/lib/phone/acts';
 import { SURFACE_GROUPS, type SurfaceGroupName, type SurfaceKind } from '@/lib/surfaces';
+import { MAX_NOTIFICATIONS } from '@/lib/surfaces/imessage.surface';
 
 /**
  * Canned output for every prompt, so the loop runs with no key and no spend.
@@ -220,10 +221,19 @@ export function registerFixtures(fake: FakeGenerator): void {
       clockTime: onPhone ? '1:47' : null,
       dateLabel: onPhone ? 'Saturday, June 14' : null,
       notifications: onPhone
-        ? [
-            { senderCharacterId: shortId(texter.id), text: 'are you up' },
-            { senderCharacterId: shortId(texter.id), text: 'i have to tell you something' },
-          ]
+        ? vars.reply?.unanswered?.length
+          ? // A morning follow-up: the new text, then what went unanswered, as the prompt says.
+            [
+              { senderCharacterId: shortId(texter.id), text: 'you there?' },
+              ...vars.reply.unanswered.map((text) => ({
+                senderCharacterId: shortId(texter.id),
+                text,
+              })),
+            ].slice(0, MAX_NOTIFICATIONS)
+          : [
+              { senderCharacterId: shortId(texter.id), text: 'are you up' },
+              { senderCharacterId: shortId(texter.id), text: 'i have to tell you something' },
+            ]
         : [],
       narrative: [
         openings[seed % openings.length],

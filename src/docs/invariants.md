@@ -252,9 +252,14 @@ the session's lock and checks again in its UPDATE), never for a guest, and
 never from a story-for-two partner's character. A beat left open is set aside
 for it exactly as for a pause's reply (above: `sweepAction`, `setAside`, never
 refunded, out of history and context, `SetAsideLostError` if answered
-meanwhile), and never while the player is with it. Its
-notification never names anyone, and says "a reply" or "a new text" only when
-the beat written opens with its sender's message. A dropped one clears
+or come back to since the sweep read the session: `openTurn` reads both again
+under the lock), and never a story's first beat or a reply the sweep wrote and
+announced. A player with it, answering it, or reading the story (`GET /world`,
+`GET /sessions/{id}`) before it's due drops it: it's never written after they
+came back on their own. A `follow_up` repeats what went unanswered in its own
+beat, since the set-aside beat is in no history. Its notification never names
+anyone, and says "a reply", "a new text" or (DMs) "a new message" only when the
+beat written opens with its sender's message. A dropped one clears
 `morningTextDueAt`, so only one that landed counts toward the day's one.
 
 These _could_ become CHECK constraints later — e.g.
