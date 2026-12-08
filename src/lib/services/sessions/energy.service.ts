@@ -161,9 +161,13 @@ export const GUEST_BEAT_LIMIT = 3;
  *
  * Returns which guest beat the next turn will be, or null for an account, so the
  * caller can report `guest_beat_played` without counting again.
+ *
+ * `spends: false` for a beat that costs an account nothing and waits for no
+ * battery (a morning text); a guest's beat limit still holds.
  */
 export async function assertMayPlay(
-  userId: string
+  userId: string,
+  { spends = true }: { spends?: boolean } = {}
 ): Promise<{ guestBeat: number | null; isAdmin: boolean }> {
   const user = await userReader.getUserById(userId);
   // Said here because the row is already read: the caller needn't read it again.
@@ -175,6 +179,9 @@ export async function assertMayPlay(
     return { guestBeat: used + 1, isAdmin };
   }
 
+  // A beat that spends nothing (a morning text, morning-text.ts) is never
+  // held back for battery either: it was the story's idea, not the reader's.
+  if (!spends) return { guestBeat: null, isAdmin };
   // The role from the row just read, so an admin costs no second query. A row
   // that isn't there is no admin: `assertEnergy` then counts as for anyone.
   await assertEnergy(userId, user?.role ?? 'player');

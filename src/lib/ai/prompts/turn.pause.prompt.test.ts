@@ -96,3 +96,37 @@ describe('the story going on around a pending reply', () => {
     expect(prompt).toContain('never contradicts those beats');
   });
 });
+
+describe('the morning text (morning-text.ts)', () => {
+  it('says plainly that someone texts them first thing, and is no pause’s reply', () => {
+    const prompt = render({
+      reply: { channel: 'texts', fromCharacterId: JORDAN, morning: 'first_text' },
+    });
+    expect(prompt).toContain('## Jordan texts first thing');
+    expect(prompt).toContain('Time has passed since the reader last played.');
+    expect(prompt).toContain('thing, picking up from where things were.');
+    // Never claims when they left: it may not have been yesterday.
+    expect(prompt).not.toMatch(/yesterday|last night/);
+    expect(prompt).toContain('texts them first');
+    expect(prompt).not.toContain('went quiet');
+    expect(prompt).not.toContain('Waiting on');
+  });
+
+  it('answers what the reader texted, in the app they texted in', () => {
+    const prompt = render({ reply: { channel: 'dms', fromCharacterId: JORDAN, morning: 'reply' } });
+    expect(prompt).toContain('answering what the reader last texted them');
+    expect(prompt).toContain('surfaceKind dm_messages');
+  });
+
+  it('at a break, is the next episode’s first beat', () => {
+    const prompt = render({
+      reply: {
+        channel: 'texts',
+        fromCharacterId: JORDAN,
+        morning: 'first_text',
+        opensEpisode: true,
+      },
+    });
+    expect(prompt).toContain('This text opens the new episode');
+  });
+});

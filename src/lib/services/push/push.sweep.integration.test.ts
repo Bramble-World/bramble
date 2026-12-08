@@ -12,7 +12,7 @@ const { env } = await import('@/env');
 const { db } = await import('@/index');
 const { pushDevices, pushSends, storyTurns, storylineSessions, turnChoices, turnSurfaces, users } =
   await import('@/db/schema/tables');
-const { storyWaitingArm, storyWaitingMessage } = await import('./push.policy');
+const { storyWaitingMessage } = await import('./push.policy');
 const apns = vi.mocked(await import('./apns'));
 const storylines = await import('../storylines/storylines.service');
 const { sweepPush } = await import('./push.sweep');
@@ -88,7 +88,7 @@ describe('sweepPush', () => {
     expect(await sent()).toMatchObject([{ kind: 'story_waiting', ordinal: 0 }]);
   });
 
-  it('words "story waiting" by the player\'s arm, counting the waiting texts', async () => {
+  it('words "story waiting" the same for everyone, texts waiting or not (the test is over)', async () => {
     const [{ id: open }] = await db
       .insert(storyTurns)
       .values({
@@ -107,8 +107,10 @@ describe('sweepPush', () => {
     });
 
     await sweepPush(NOW);
-    const expected = storyWaitingMessage(storyWaitingArm(userId), 2).message;
-    expect(apns.sendPush.mock.calls[0][1]).toEqual(expected);
+    expect(apns.sendPush.mock.calls[0][1]).toEqual({
+      title: 'your story’s waiting.',
+      body: 'pick up where you left off.',
+    });
   });
 
   it('says "your next episode\'s waiting." at an episode break, as story_waiting', async () => {
@@ -134,9 +136,7 @@ describe('sweepPush', () => {
       .where(eq(storyTurns.sessionId, sessionId));
 
     await sweepPush(NOW);
-    expect(apns.sendPush.mock.calls[0][1]).toEqual(
-      storyWaitingMessage(storyWaitingArm(userId), 0).message
-    );
+    expect(apns.sendPush.mock.calls[0][1]).toEqual(storyWaitingMessage().message);
   });
 
   it('holds "story waiting" back while a reply in the story is owed', async () => {

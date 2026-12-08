@@ -199,6 +199,16 @@ export const storylineSessions = pgTable(
      */
     replyDueAt: timestamp('reply_due_at', { withTimezone: true }),
     replyDueKind: text('reply_due_kind'),
+    /**
+     * When the last morning text given in this playthrough was due
+     * (morning-text.ts): a new player away between beats hears from someone
+     * in the story the next day. The text itself is `reply_due_at` with
+     * `reply_due_kind` `morning`; this stays once it's written, so a player
+     * gets at most one per local day it lands on, across their stories, and
+     * is cleared when one is dropped before it lands (they came back first),
+     * which then doesn't count. Null until one is set.
+     */
+    morningTextDueAt: timestamp('morning_text_due_at', { withTimezone: true }),
 
     /**
      * This playthrough is told in episodes (story-phase.ts): four of about five
