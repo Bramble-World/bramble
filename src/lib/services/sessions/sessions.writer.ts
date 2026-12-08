@@ -1,4 +1,4 @@
-import { and, eq, exists, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, eq, exists, gt, isNotNull, isNull, lt, notExists, or, sql } from 'drizzle-orm';
 import {
   duetCrossings,
   events,
@@ -8,6 +8,7 @@ import {
   turnSurfaces,
 } from '@/db/schema/tables';
 import { Executor } from '../executor';
+import { MORNING_KIND } from '../generation/morning-text';
 import { NewTurn, PublicSession } from './sessions.types';
 
 export async function insertSession(
@@ -380,6 +381,71 @@ export async function clearReplyDue(tx: Executor, sessionId: string): Promise<vo
     .update(storylineSessions)
     .set({ replyDueAt: null, replyDueKind: null })
     .where(and(eq(storylineSessions.id, sessionId), isNotNull(storylineSessions.replyDueAt)));
+}
+
+/**
+ * A morning text not yet due is dropped: the player came back and asked for
+ * a beat on their own (morning-text.ts). One already due stays, and is the
+ * beat their request writes. Returns whether one was dropped.
+ */
+export async function dropMorningTextNotDue(
+  tx: Executor,
+  userId: string,
+  sessionId: string,
+  now = new Date()
+): Promise<boolean> {
+  const dropped = await tx
+    .update(storylineSessions)
+    .set({ replyDueAt: null, replyDueKind: null })
+    .where(
+      and(
+        eq(storylineSessions.id, sessionId),
+        eq(storylineSessions.userId, userId),
+        eq(storylineSessions.replyDueKind, MORNING_KIND),
+        gt(storylineSessions.replyDueAt, now)
+      )
+    )
+    .returning({ id: storylineSessions.id });
+  return dropped.length > 0;
+}
+
+/**
+ * Sets a morning text due (morning-text.ts), only while nothing is owed or
+ * open in the playthrough and it is still going: a beat or a pause that
+ * landed since the sweep read it wins. Returns whether it was set.
+ */
+export async function setMorningText(
+  tx: Executor,
+  sessionId: string,
+  dueAt: Date,
+  now = new Date()
+): Promise<boolean> {
+  const set = await tx
+    .update(storylineSessions)
+    .set({ replyDueAt: dueAt, replyDueKind: MORNING_KIND, morningTextAt: now })
+    .where(
+      and(
+        eq(storylineSessions.id, sessionId),
+        isNull(storylineSessions.replyDueAt),
+        isNull(storylineSessions.endedAt),
+        isNull(storylineSessions.shelvedAt),
+        isNull(storylineSessions.droppedAt),
+        notExists(
+          tx
+            .select({ id: storyTurns.id })
+            .from(storyTurns)
+            .where(
+              and(
+                eq(storyTurns.sessionId, sessionId),
+                isNull(storyTurns.selectedChoiceId),
+                isNull(storyTurns.setAsideAt)
+              )
+            )
+        )
+      )
+    )
+    .returning({ id: storylineSessions.id });
+  return set.length > 0;
 }
 
 /**

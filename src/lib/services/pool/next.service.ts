@@ -1,4 +1,5 @@
 import { and, desc, eq, gt, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm';
+import { MORNING_KIND } from '../generation/morning-text';
 import { db } from '@/index';
 import {
   characterRelationships,
@@ -941,6 +942,7 @@ async function swapPosition(
       resumedAt: storylineSessions.resumedAt,
       nextSessionId: storylineSessions.nextSessionId,
       replyDueAt: storylineSessions.replyDueAt,
+      replyDueKind: storylineSessions.replyDueKind,
       openingId: storylines.openingId,
       origin: storyTemplates.origin,
     })
@@ -973,7 +975,12 @@ async function swapPosition(
   // The break as the app reads it, but whatever is owed: a reply pending is
   // kept on the shelf for when the season is taken up again.
   const atBreak = episodeBreakView(latest, null, row.resumedAt);
-  return { season, breakEpisode: atBreak?.number ?? null, replyPending: row.replyDueAt !== null };
+  // A morning text isn't a reply owed: it's dropped when they go on (morning-text.ts).
+  return {
+    season,
+    breakEpisode: atBreak?.number ?? null,
+    replyPending: row.replyDueAt !== null && row.replyDueKind !== MORNING_KIND,
+  };
 }
 
 /**
@@ -1037,6 +1044,19 @@ export async function breakOfferFor(userId: string, sessionId: string): Promise<
 }
 
 /**
+ * Whether the player's own story is waiting at this playthrough's episode
+ * break (ready, or for a first story still being written): a morning text
+ * (morning-text.ts) is never set or written there, so it never takes the
+ * break from them. Reads only, unlike `breakOfferFor`.
+ */
+export async function ownStoryWaitsAtBreak(userId: string, sessionId: string): Promise<boolean> {
+  const position = await swapPosition(db, userId, sessionId);
+  if (!position || position.breakEpisode === null) return false;
+  if (await ownChatGPTReady(db, userId)) return true;
+  return position.season.kind === 'first' && (await ownFromChatGPTWorthWaitingFor(userId));
+}
+
+/**
  * `POST .../turn` at a break where their story takes over (`replaces`):
  * 409 `NEXT_STORY_READY`, with `Retry-After: 2` while it's still being written
  * (within `OWN_STORY_WAIT_MS` of asking; after that, or with nothing coming,
@@ -1044,11 +1064,12 @@ export async function breakOfferFor(userId: string, sessionId: string): Promise<
  */
 export async function assertMayGoOnAtBreak(userId: string, sessionId: string): Promise<void> {
   // A reply owed comes first: `/turn` answers it (or 409 REPLY_PENDING) as before.
+  // Not a morning text: it never takes the break from their own story.
   const [owed] = await db
-    .select({ due: storylineSessions.replyDueAt })
+    .select({ due: storylineSessions.replyDueAt, kind: storylineSessions.replyDueKind })
     .from(storylineSessions)
     .where(eq(storylineSessions.id, sessionId));
-  if (owed?.due) return;
+  if (owed?.due && owed.kind !== MORNING_KIND) return;
   const offer = await breakOfferFor(userId, sessionId);
   if (!offer.replaces) return;
   if (offer.next) throw new NextStoryReadyError();
@@ -1124,6 +1145,14 @@ async function startAtBreak(
           : { nextSessionId: copied.sessionId, droppedAt: now }
       )
       .where(eq(storylineSessions.id, sessionId));
+    // A morning text set on it is dropped: they came back, and went on to
+    // their own story (morning-text.ts). A real pause's reply stays on the shelf.
+    await tx
+      .update(storylineSessions)
+      .set({ replyDueAt: null, replyDueKind: null })
+      .where(
+        and(eq(storylineSessions.id, sessionId), eq(storylineSessions.replyDueKind, MORNING_KIND))
+      );
     // At most `MAX_SHELVED` on the shelf: shelving another drops the oldest.
     if (position.season.kind === 'pool') {
       const drop = shelfOverflow(await shelfOf(tx, userId));

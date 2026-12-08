@@ -8,7 +8,10 @@ import { failureFields } from '@/lib/ai/failure';
 import { track } from '@/lib/analytics/analytics';
 import { withIosClient } from '@/lib/analytics/client-context';
 import { apnsConfigured } from '../push/apns';
-import { storyWaitingMessage } from '../push/push.policy';
+import { newTextsMessage } from '../push/push.policy';
+import { ownStoryWaitsAtBreak } from '../pool/next.service';
+import { clearReplyDue } from '../sessions/sessions.writer';
+import { answeredBeatOf, morningSourceOf, morningTextMessage, MORNING_KIND } from './morning-text';
 import { sendToUser } from '../push/push.service';
 import * as sessionReader from '../sessions/sessions.reader';
 import { energyFor } from '../sessions/energy.service';
@@ -38,6 +41,10 @@ const QUIET_UNTIL = 9;
  * set is a beat written during the wait (`PAUSE_STORY_GOES_ON`): set aside for
  * the reply if the reader is away from it, otherwise the reply follows their
  * answer to it (`sweepAction`).
+ *
+ * A morning text (morning-text.ts) is written here too, its own way
+ * (`deliverMorningText`): free, so never held for battery, never setting a
+ * beat aside, announced as "you've got a reply" or "a new text".
  */
 export async function sweepReplies(
   deps: { generator?: Generator; now?: Date; limit?: number } = {}
@@ -80,9 +87,21 @@ export async function sweepReplies(
     waiting: 0,
     setAside: 0,
     setAsideLost: 0,
+    morningWritten: 0,
+    morningNotified: 0,
+    morningDropped: 0,
+    morningQuiet: 0,
+    morningFailed: 0,
   };
 
   for (const reply of due) {
+    // A morning text (morning-text.ts) has its own ways: free, never
+    // waiting for battery, never setting a beat aside.
+    if (reply.kind === MORNING_KIND) {
+      const outcome = await deliverMorningText(reply, now, deps.generator);
+      result[outcome] += 1;
+      continue;
+    }
     const open = await sessionReader.getOpenTurn(db, reply.sessionId);
     const [written] = open
       ? await db
@@ -167,6 +186,69 @@ export async function sweepReplies(
   return result;
 }
 
+type DueRow = { sessionId: string; userId: string; dueAt: Date | null; pushEnabled: boolean };
+
+/**
+ * Writes a morning text that has come due (morning-text.ts), and announces
+ * it. Free, so never held for battery; a beat already open (the reader came
+ * back and played) or their own story waiting at the break drops it instead.
+ * A failure is logged and left due, as a reply's is; it never stops the run.
+ */
+async function deliverMorningText(
+  reply: DueRow,
+  now: Date,
+  generator: Generator | undefined
+): Promise<
+  'morningWritten' | 'morningNotified' | 'morningDropped' | 'morningQuiet' | 'morningFailed'
+> {
+  try {
+    if (
+      (await sessionReader.getOpenTurn(db, reply.sessionId)) ||
+      (await ownStoryWaitsAtBreak(reply.userId, reply.sessionId))
+    ) {
+      await clearReplyDue(db, reply.sessionId);
+      return 'morningDropped';
+    }
+    const timeZone = await timeZoneOf(db, reply.userId);
+    const hour = localHour(now, timeZone);
+    if (hour >= QUIET_FROM || hour < QUIET_UNTIL) return 'morningQuiet';
+
+    const { source } = morningSourceOf(await answeredBeatOf(db, reply.sessionId));
+    const turn = await withDeadline(
+      (signal) =>
+        advanceSession(reply.userId, reply.sessionId, { generator, signal, dueReply: true }),
+      TURN_DEADLINE_MS
+    );
+    await withIosClient(() =>
+      track(reply.userId, {
+        name: 'reply_arrived',
+        properties: {
+          delay: 'tomorrow',
+          late_ms: now.getTime() - (reply.dueAt?.getTime() ?? now.getTime()),
+          source: 'morning',
+        },
+      })
+    );
+    const notified = await announce(
+      reply.userId,
+      reply.pushEnabled,
+      turn,
+      morningTextMessage(source)
+    );
+    return notified ? 'morningNotified' : 'morningWritten';
+  } catch (error) {
+    // Ids and codes only. The due time stays, so the next run tries again.
+    console.warn(
+      JSON.stringify({
+        event: 'morning_text_reply_failed',
+        sessionId: reply.sessionId,
+        ...failureFields(error),
+      })
+    );
+    return 'morningFailed';
+  }
+}
+
 /** How many texts a beat arrives with: a count only, never who or what. */
 export function textsIn(turn: Pick<TurnWithChoices, 'surfaces'>): number {
   return turn.surfaces.reduce(
@@ -198,14 +280,19 @@ export function replyArrivedMessage(turn: Pick<TurnWithChoices, 'surfaces'>): Pu
       body: 'they’re waiting on your answer.',
     };
   }
-  return storyWaitingMessage('texts', texts).message;
+  return newTextsMessage(texts);
 }
 
 /**
  * "2 new texts in your story." Once per reply: the row is claimed before the
  * send, as the push sweep does, and given back if nothing arrived.
  */
-async function announce(userId: string, pushEnabled: boolean, turn: TurnWithChoices) {
+async function announce(
+  userId: string,
+  pushEnabled: boolean,
+  turn: TurnWithChoices,
+  message: PushMessage = replyArrivedMessage(turn)
+) {
   if (!pushEnabled || env.PUSH_ENABLED !== 'true' || !apnsConfigured()) return false;
 
   const [claimed] = await db
@@ -215,7 +302,7 @@ async function announce(userId: string, pushEnabled: boolean, turn: TurnWithChoi
     .returning({ id: pushSends.id });
   if (!claimed) return false;
 
-  const sent = await sendToUser(userId, replyArrivedMessage(turn), 'reply_arrived');
+  const sent = await sendToUser(userId, message, 'reply_arrived');
   if (sent.delivered === 0) {
     await db.delete(pushSends).where(eq(pushSends.id, claimed.id));
     return false;

@@ -80,6 +80,7 @@ import {
   replyBlocks,
   replyIsDue,
 } from './pauses';
+import { morningOnRequest, morningSenderFor } from './morning-text';
 import type { DeepPartial } from '@/lib/ai/prompt';
 import * as storylineReader from '../storylines/storylines.reader';
 import * as tab from '../phone/tab.service';
@@ -239,9 +240,21 @@ export async function generateTurn(
   if (deps.setAside && !settingAside) throw new SetAsideLostError();
   if (open && !settingAside) return open;
 
+  // A morning text (morning-text.ts): due, or the reply sweep writing it, this
+  // beat is it; not yet, the reader came back on their own, and it's dropped:
+  // this beat is an ordinary one, and writing it clears the stamp. Never a
+  // real pause's ways (`waitingOn`, the 409, the story held open).
+  const morning = morningOnRequest({
+    kind: session.replyDueKind,
+    dueAt: session.replyDueAt,
+    now: new Date(),
+    dueReply: deps.dueReply === true,
+  });
+  const replyDueAt = morning === 'drop' ? null : session.replyDueAt;
+
   // Someone replies later and it isn't time yet: nothing to write, nothing spent.
   // The reply sweep writes it when it's due (`deps.dueReply`).
-  if (!deps.dueReply) assertNoReplyPending(session);
+  if (!deps.dueReply) assertNoReplyPending({ replyDueAt });
 
   // Charged here and nowhere earlier, because here is where a model call becomes
   // necessary. A reader out of energy still gets the turn above for free — being
@@ -253,7 +266,10 @@ export async function generateTurn(
   // The first beat of a story begun from an ending is free — autoplay never
   // spends battery the reader didn't choose to spend — but it still waits for
   // battery like any other: the check above stands, only the count skips it.
-  const { guestBeat, isAdmin } = await assertMayPlay(userId);
+  //
+  // A morning text spends nothing and waits for no battery: the story texted
+  // them, they didn't ask.
+  const { guestBeat, isAdmin } = await assertMayPlay(userId, { spends: morning !== 'write' });
 
   // Life state read alongside the story's context, not after it: whose
   // standings are recorded in this story, when life state covers this player.
@@ -280,7 +296,8 @@ export async function generateTurn(
   const resumedFree =
     session.resumedAt !== null &&
     !(await sessionReader.hasTurnSince(db, sessionId, session.resumedAt));
-  const free = (isNextStory && sessionContext.turns.length === 0) || resumedFree;
+  const free =
+    (isNextStory && sessionContext.turns.length === 0) || resumedFree || morning === 'write';
 
   const generator = deps.generator ?? getGenerator();
   // The cut happens here rather than inside the prompt's render, so that what
@@ -326,11 +343,12 @@ export async function generateTurn(
   // the reply (due, or brought forward at the story's last beat), or one
   // written during the wait? The story can't end while it's pending.
   const goesOn = env.PAUSE_STORY_GOES_ON;
-  const replyPending = session.replyDueAt !== null;
+  const replyPending = replyDueAt !== null;
   const replyNow =
-    session.replyDueAt !== null &&
+    replyDueAt !== null &&
     (deps.dueReply === true ||
-      replyIsDue({ dueAt: session.replyDueAt, now: new Date(), phase: storyPhaseNow, goesOn }));
+      morning === 'write' ||
+      replyIsDue({ dueAt: replyDueAt, now: new Date(), phase: storyPhaseNow, goesOn }));
   const phase = phaseWhileReplyPending(storyPhaseNow, replyPending, goesOn);
   // Whether this beat may end with someone replying later (pauses.ts). Never
   // for a guest in practice: their story is the first one. A beat that may
@@ -356,8 +374,21 @@ export async function generateTurn(
   // of its own, trusts that (`phoneApps` below), while a request says for
   // itself. The other gates are checked again now (`receivableSurfaceKinds`),
   // and the reply falls back to texts when DMs no longer reach the reader.
-  const quiet = replyPending ? await pausedConversation(db, sessionId) : null;
-  const owed = replyNow ? quiet : null;
+  const quiet =
+    replyPending && morning !== 'write' ? await pausedConversation(db, sessionId) : null;
+  // A morning text is owed by whoever it's from (`morningSenderFor`): the
+  // person the reader texted back, or the first texter. If that can't be read
+  // the beat is still written, free, as an ordinary one.
+  const morningFrom =
+    morning === 'write'
+      ? await morningSenderFor(db, sessionId, visible).catch((error) => {
+          console.warn(
+            JSON.stringify({ event: 'morning_sender_failed', sessionId, ...failureFields(error) })
+          );
+          return null;
+        })
+      : null;
+  const owed = morning === 'write' ? (morningFrom?.conversation ?? null) : replyNow ? quiet : null;
   // Written during the wait: who hasn't replied, so the beat never has them
   // text or appear (only with the story going on; off, no beat is written then).
   const waitingOnId = replyPending && !replyNow ? (quiet?.characterId ?? null) : null;
@@ -438,6 +469,7 @@ export async function generateTurn(
             ? { setAside: settingAside.headline?.trim() || settingAside.narrativeContent }
             : {}),
           ...(episode && episode.beat === 1 && episode.number > 1 ? { opensEpisode: true } : {}),
+          ...(morningFrom ? { morning: morningFrom.source } : {}),
         }
       : null;
   // One writer built from what applies: the base, the episode rules when the
@@ -652,7 +684,17 @@ export async function generateTurn(
           },
         });
         // The reply landed, with the story having gone on around the wait.
-        if (replyNow && goesOn === 'on') {
+        if (morning === 'write') {
+          await track(userId, {
+            name: 'reply_landed',
+            properties: {
+              delay: 'tomorrow',
+              beats_during_wait: 0,
+              set_aside: false,
+              source: 'morning',
+            },
+          });
+        } else if (replyNow && goesOn === 'on') {
           const pausedOrder = await pausedTurnOrder(db, sessionId);
           await track(userId, {
             name: 'reply_landed',
@@ -1266,8 +1308,15 @@ export async function advanceSession(
   let isAdmin: boolean | null = null;
   const openNow = await sessionReader.getOpenTurn(db, sessionId);
   if (!openNow || (deps.dueReply && openNow.id === deps.setAside)) {
-    if (!deps.dueReply) assertNoReplyPending(session);
-    ({ isAdmin } = await assertMayPlay(userId));
+    // A morning text not yet due is dropped by the beat; one due is free (morning-text.ts).
+    const morning = morningOnRequest({
+      kind: session.replyDueKind,
+      dueAt: session.replyDueAt,
+      now: new Date(),
+      dueReply: deps.dueReply === true,
+    });
+    if (!deps.dueReply && morning === 'none') assertNoReplyPending(session);
+    ({ isAdmin } = await assertMayPlay(userId, { spends: morning !== 'write' }));
   }
 
   // What a choice changed is never worked out while the reader waits for it:
