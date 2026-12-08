@@ -1526,6 +1526,17 @@ With the switch off, answering it sets the session's **`waiting`**:
   "1 new message in your story." rather than texts. To an app that can't show
   DMs, a DM beat (paused or the reply) arrives as texts, as everywhere.
 
+**The morning text (since 2026-12-08).** A new player (their first week) who
+leaves a story between beats for 45 minutes may hear from it the next day, at
+most once a day: someone texts them (answering what they last texted, or
+texting first), written by the server at their usual hour like a due reply,
+free (no battery spent; a player at 0% gets it once a point is back), with a
+`reply_arrived` notification ("you've got a
+reply in your story." or "you've got a new text in your story."; never a
+name). It's not a pause: there's no `waiting` and no `409`, and a reader who
+asks for a beat before it's due just gets the next beat as usual (the morning
+text is dropped). Nothing for the app to add: the text is the open beat.
+
 A pause comes only in a story that isn't the reader's first, after at least six
 beats in a day, at most once a day, and not as the story closes. Once a reader
 qualifies, the server makes the next beat pause (someone texting goes quiet),

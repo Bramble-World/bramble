@@ -81,6 +81,13 @@ export type TurnVars = {
     setAside?: string;
     /** The reply is the first beat of an episode: it opens it, answering the last one's hook. */
     opensEpisode?: boolean;
+    /**
+     * A morning text (morning-text.ts), not a pause: the reader left, and
+     * later someone in their life texts them first thing. `reply`: the
+     * person they last texted back, answering it; `first_text`: someone
+     * texting first, picking up from where things were.
+     */
+    morning?: 'reply' | 'first_text';
   };
   /**
    * This beat is written while someone hasn't replied yet (pauses.ts: the
@@ -1430,6 +1437,43 @@ function waitingLines(
 }
 
 /**
+ * A morning text (morning-text.ts): time has passed since the reader last
+ * played, and someone in their life texts them first thing, picking up from
+ * where things were. Said plainly, so the beat never reads as a pause being
+ * answered, and without claiming when they left.
+ */
+function morningLines(
+  name: string,
+  reply: NonNullable<TurnVars['reply']>,
+  app: { words: string; kind: string }
+): string[] {
+  const id = shortId(reply.fromCharacterId);
+  return [
+    `## ${name} texts first thing`,
+    'Time has passed since the reader last played. Someone in their life texts them first',
+    'thing, picking up from where things were.',
+    ...(reply.morning === 'reply'
+      ? [
+          `${name} [${id}] is answering what the reader last texted them: open this beat with`,
+          `that reply, as ${app.words} from ${name}: surfaceKind ${app.kind}, every message from`,
+          `${name}, in their own voice, following on from what the reader said.`,
+        ]
+      : [
+          `${name} [${id}] texts them first: open this beat with it, as texts from ${name}:`,
+          `surfaceKind ${app.kind}, every message from ${name}, in their own voice, about where`,
+          'things were left.',
+        ]),
+    ...(reply.opensEpisode
+      ? [
+          'This text opens the new episode: it is the episode’s first beat, and picks up the hook',
+          'the last episode ended on.',
+        ]
+      : []),
+    '',
+  ];
+}
+
+/**
  * The beat that is someone's reply, owed since a beat paused (pauses.ts): it
  * opens with them coming back, in the app the conversation was in, so a
  * conversation in DMs never jumps to texts.
@@ -1441,6 +1485,7 @@ function replyLines(storyline: StorylineContext, reply: NonNullable<TurnVars['re
     reply.channel === 'dms'
       ? { words: 'DMs', kind: 'dm_messages' }
       : { words: 'texts', kind: 'imessage_notifications' };
+  if (reply.morning) return morningLines(name, reply, app);
   return [
     `## ${name}'s reply`,
     `${name} [${shortId(reply.fromCharacterId)}] went quiet after the reader's last answer, and is`,

@@ -149,8 +149,10 @@ four episodes of about five beats, with a break between them
 server sends `episode_ended` when an episode's last beat is written (`episode`
 1–4, `of` 4, `beats` it took, `origin`; the fourth comes with `story_ended`) and
 `episode_started` when the first beat of episode 2, 3 or 4 is written, with `how`:
-`countdown` (the break's 8 s countdown ran out) or `tap` ("next episode", and
-anything that didn't say). `beat_played` carries `episode` in an episodic story.
+`countdown` (the break's 8 s countdown ran out), `tap` ("next episode", and
+anything that didn't say), or `morning_text` (since 2026-12-08: a morning text
+the reply sweep wrote at the break opened it, with no tap; leave these out when
+reading how players go on from a break). `beat_played` carries `episode` in an episodic story.
 The app sends `episode_next_started` and `episode_countdown_paused` itself.
 
 **The first story as a season** (iPhone build 55 and later, 2026-12-07): the
@@ -428,19 +430,16 @@ written during the test); a person's arm was the value on their first
 its `story_ended`, at the end of episode 4, not beat 5): split on it before
 comparing finishing rates with these.
 
-**The "story waiting" wording test** (from 2026-11-25): each player is in one
-arm for good (`storyWaitingArm` in `push.policy.ts`, a hash of their id).
-`today` keeps "your story's waiting. / pick up where you left off."; `texts`
-says "2 new texts in your story. / they're waiting on your answer." when the
-beat waiting for an answer has texts (a count only, never who sent them), and
-"your story's waiting on your choice." when it has none. `push_sent` carries
-`copy` (`today`, `texts` or `choice`; or `episode`, in either arm, for a player
-at the break between two episodes: "your next episode's waiting. / pick up
-where you left off.", from 2026-12-05; leave `copy = episode` out when
-comparing the arms). Compare per person: of the players sent a
-`story_waiting` in each arm, how many have a `notification_opened` with `kind:
-story_waiting` (recorded on cold launches too from iOS build 38) and a
-`beat_played` within an hour of it. Allow a week.
+**The "story waiting" wording test** (2026-11-25 to 2026-12-08, over): each
+player was in one arm for good (a hash of their id). `today` kept "your story's
+waiting. / pick up where you left off."; `texts` said "2 new texts in your
+story. / they're waiting on your answer." when the beat waiting for an answer
+had texts, and "your story's waiting on your choice." when it had none.
+`today` won (4.7% of sends opened and played within an hour, against 3.2%), so
+since 2026-12-08 everyone gets it. `push_sent` still carries `copy`: `today`,
+or `episode` for a player at the break between two episodes ("your next
+episode's waiting. / pick up where you left off.", from 2026-12-05). `texts`
+and `choice` appear only before 2026-12-08.
 
 **The pauses test** (the story texts you; `pauses.ts`): with
 `PAUSES_ROLLOUT=test`, half of players (by a hash of their id, its own salt) get
@@ -474,6 +473,32 @@ gets the reply after their next answer, with no notification). The sweep logs
 `reply_landed` without `reply_arrived` is a reply the reader's own request
 wrote. Compare desk taps within 2 minutes of `reply_paused`, and beats per
 paused player per day, before and after the switch. No names or story text.
+
+**The morning text** (2026-12-08, `morning-text.ts`; everyone, no switch): a
+signed-up player in their first 7 days (from their first beat on any story)
+who leaves their current story between beats (latest beat answered, an episode
+break included, no reply already owed) for 45 minutes is set a text for the
+next day at their usual hour (10:00–20:00 local), at most once a local day.
+`morning_text_set` records `source` (`reply`: the person they last texted back
+answers; `first_text`: someone in their cast texts first) and `day` (whole days
+since their first beat, 0–6). The reply sweep writes it when due, free (no
+battery spent, never held for none), and records `reply_arrived` with
+`delay: tomorrow` and `source: morning`, then `push_sent` with `kind:
+reply_arrived` when it was announced ("you've got a reply in your story." or
+"you've got a new text in your story.", "they're waiting on your answer.";
+never a name). `reply_landed` carries `source: morning` too. A player who asks
+for a beat before it's due came back on their own: it's dropped, with no
+event. A player out of battery when it's set or due gets it no sooner than their next
+point back (the app shows a charging desk at 0%, with nothing to open). At most
+one lands per local day; one dropped before it lands doesn't count. The
+notification says "a reply" or "a new text" only when the beat written really
+opens with the intended sender's message (otherwise the usual reply wording:
+"2 new texts in your story." or "your story's waiting on your choice."), and
+`reply_landed` with `source: morning` is recorded only then. Read it against next-day returns of new players (about 8% before):
+of the players with a `morning_text_set`, how many have a
+`notification_opened` with `kind: reply_arrived` after its `push_sent`, and a
+`beat_played` the day after the set; split by `source` and `day`. A pause's
+`reply_arrived` and `reply_landed` have no `source`. No names or story text.
 
 ## Model calls, per stage (logs)
 

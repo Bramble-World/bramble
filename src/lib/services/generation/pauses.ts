@@ -65,6 +65,10 @@ import type { StoryPhase } from './story-phase';
  * with it gets the reply as the beat after their next answer, with no
  * notification. `off` is the old block: nothing written until the reply is
  * due, and the sweep writes it.
+ *
+ * The morning text (morning-text.ts) rides the same stamp, `reply_due_kind`
+ * `morning`, for new players who left between beats: none of the above
+ * applies to it (it is dropped if they come back first, and is free).
  */
 
 /** Which pause rule a beat ran under, on `beat_played` while the test runs: read the test from its start. */
@@ -245,6 +249,12 @@ function localParts(at: Date, timeZone: string): LocalParts {
     hour: get('hour'),
     minute: get('minute'),
   };
+}
+
+/** The local date at `at` in `timeZone`, as `YYYY-MM-DD`. */
+export function localDate(at: Date, timeZone: string): string {
+  const { year, month, day } = localParts(at, timeZone);
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
 /** The local hour at `at` in `timeZone`, 0–23. */
