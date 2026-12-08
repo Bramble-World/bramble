@@ -763,7 +763,7 @@ the current story's cast ("in this story", from `GET /api/v1/storylines/{id}`).
   that story and aren't returned here.
 - **`standing`** — the same shape as a cast member's (`cells` 0–10, `line`,
   `remembers`, `moved`), across all stories: `moved` is which way the latest
-  change in any story moved them. Before any choice moved them, `cells` is where
+  change in any story moved them, or `drifting` (see Standing). Before any choice moved them, `cells` is where
   their relationship starts and the words are null (show `relationshipType`).
   Never trust, tension, the 0–100 numbers or what they know.
 - **Read-only.** It's earned only through play: no route changes who is in it.
@@ -841,13 +841,20 @@ How a person sees the reader (life state), on `cast` entries of
 "standing": { "cells": 6, "line": "still a bit hurt about the party", "remembers": "you covered for her with her mom", "moved": "further" }
 ```
 
-| Field       | What it is                                                                                                                                                         |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `cells`     | 0–10: the bar, closeness only. Before any choice has moved them, where their relationship in this story starts (an ex lower than a best friend).                   |
-| `line`      | Where they stand, in a few plain words. **Null** until a choice has written one: show the relationship (`relationshipType`) instead.                               |
-| `remembers` | The one thing they'd bring up about the reader. Null until there is one.                                                                                           |
-| `moved`     | Which way the bar last moved: `closer`, `further`, or **null** before any change in this story, or when the latest change left closeness alone. Never by how much. |
+| Field       | What it is                                                                                                                                                                                                                                                                                                                                                                                                           |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cells`     | 0–10: the bar, closeness only. Before any choice has moved them, where their relationship in this story starts (an ex lower than a best friend).                                                                                                                                                                                                                                                                     |
+| `line`      | Where they stand, in a few plain words. **Null** until a choice has written one: show the relationship (`relationshipType`) instead.                                                                                                                                                                                                                                                                                 |
+| `remembers` | The one thing they'd bring up about the reader. Null until there is one.                                                                                                                                                                                                                                                                                                                                             |
+| `moved`     | Which way the bar last moved: `closer`, `further`, `drifting`, or **null** before any change in this story, or when the latest change left closeness alone. Never by how much. `drifting` (draw it grey, never red) is someone in the reader's main cast who hasn't been in their stories for about a week and has drifted a little; it stays until a choice moves them. A value a build doesn't know reads as null. |
 
+- **Drift.** Someone in the reader's main cast who isn't in a beat they play
+  for more than 3 days slowly drifts: `cells` falls by about a cell every ten
+  days, never more than 15 points (of 100) in all, and never below their
+  relationship's start minus 10, so a best friend stays a best friend. It's
+  worked out when read; seeing them in a beat again keeps them where drift left
+  them, and choices move them from there. `moved` says `drifting` while it
+  shows.
 - **Only people met in the reader's current story** (their most recently active
   session, `current` in `GET /world`), never the reader. Absent for anyone
   else, in any other storyline, and for a reader it isn't switched on for

@@ -14,6 +14,7 @@ import {
   applyDelta,
   baselineFor,
   cleanText,
+  driftedStanding,
   isEmptyChange,
   MAX_FACTS_PER_PERSON,
   MAX_STANDING_UPDATES,
@@ -21,6 +22,7 @@ import {
   type Standing,
 } from '@/lib/life/standing';
 import { failureCode, unmetNames, withoutUnmet } from '@/lib/life/shown';
+import { driftedRows, driftPeople } from './drift.service';
 
 /**
  * Life state: how each person in a player's life sees them, kept per person.
@@ -95,6 +97,8 @@ export async function standingsFor(
       .orderBy(desc(personFacts.createdAt)),
   ]);
 
+  // As of now: drifted since they were last seen (`driftedStanding`).
+  const drifted = await driftedRows(userId, rows, new Date(), executor);
   return others.map((character) => {
     const row = rows.find((r) => r.personId === character.personId);
     return {
@@ -102,7 +106,11 @@ export async function standingsFor(
       personId: character.personId,
       name: character.name,
       standing: row
-        ? { closeness: row.closeness, trust: row.trust, tension: row.tension }
+        ? {
+            closeness: drifted.get(row.personId)?.closeness ?? row.closeness,
+            trust: row.trust,
+            tension: row.tension,
+          }
         : baselineFor(relationshipToSelf(storyline, character.id)),
       line: row?.line ?? null,
       memory: row?.memory ?? null,
@@ -142,12 +150,18 @@ export async function recordedStandingsIn(
       .where(and(eq(personFacts.userId, userId), inArray(personFacts.personId, cast)))
       .orderBy(desc(personFacts.createdAt), desc(personFacts.id)),
   ]);
+  // As of now: drifted since they were last seen (`driftedStanding`).
+  const drifted = await driftedRows(userId, rows, new Date(), executor);
   return new Map(
     rows.map((row) => [
       row.personId,
       {
         personId: row.personId,
-        standing: { closeness: row.closeness, trust: row.trust, tension: row.tension },
+        standing: {
+          closeness: drifted.get(row.personId)?.closeness ?? row.closeness,
+          trust: row.trust,
+          tension: row.tension,
+        },
         line: row.line,
         memory: row.memory,
         facts: facts
@@ -207,13 +221,21 @@ export type ProposedStanding = {
 };
 
 /**
- * Records what one decision changed about how people see the player.
+ * Records what one decision changed about how people see the player, and who
+ * the player saw in it.
  *
  * Only people shown to the model (`shown`) can move: anyone else it names is
  * dropped, as the consequence step drops unknown ids. Steps are clamped
  * (`applyDelta`), and the change log records what really moved. Safe to call
  * once per decision; the caller only calls it after winning the consequence
  * claim, so a retry never records a decision twice.
+ *
+ * Everyone in `seen` (people met in the story by its playhead) and everyone
+ * the decision moves is marked seen now (`last_seen_at`). Anyone who had
+ * drifted while away (`driftedStanding`) has the drift written down first: a
+ * `drift` change, just before the decision's, and the decision's step applied
+ * to the drifted value, so the change log still adds up to the standing.
+ * Someone seen with no standing yet gets none: they're at their baseline.
  */
 export async function recordStandings(
   input: {
@@ -222,45 +244,101 @@ export async function recordStandings(
     turnId: string;
     shown: StandingView[];
     proposed: ProposedStanding[];
+    /** Person ids met in the story by the playhead: seen in this beat. */
+    seen?: readonly string[];
   },
   executor: typeof db = db
 ): Promise<number> {
   // Only people the model was shown (never the player), one change each (a
-  // second is the model repeating itself), then capped. Locked in person-id
-  // order, so two decisions settling at once can't deadlock on each other.
+  // second is the model repeating itself), then capped.
   const updates = input.proposed
     .flatMap((update) => {
       const view = input.shown.find((v) => v.characterId === update.characterId);
       return view ? [{ update, view }] : [];
     })
     .filter((u, i, all) => all.findIndex((o) => o.view.personId === u.view.personId) === i)
-    .slice(0, MAX_STANDING_UPDATES)
-    .sort((a, b) => (a.view.personId < b.view.personId ? -1 : 1));
+    .slice(0, MAX_STANDING_UPDATES);
+  const shownIds = new Set(input.shown.map((v) => v.personId));
+  // Locked in person-id order, so two decisions settling at once can't
+  // deadlock on each other.
+  const touched = [
+    ...new Set([
+      ...updates.map((u) => u.view.personId),
+      ...(input.seen ?? []).filter((id) => shownIds.has(id)),
+    ]),
+  ].sort();
+  if (touched.length === 0) return 0;
+  const now = new Date();
   let recorded = 0;
 
   await executor.transaction(async (tx) => {
-    for (const { update, view } of updates) {
-      // Created at the baseline the model was shown, then locked, so two
-      // decisions settling at once each apply their step to the other's result.
-      await tx
-        .insert(personStandings)
-        .values({ userId: input.userId, personId: view.personId, ...view.standing })
-        .onConflictDoNothing({ target: personStandings.personId });
+    const people = await driftPeople(input.userId, touched, tx);
+    for (const personId of touched) {
+      const proposed = updates.find((u) => u.view.personId === personId);
+      if (proposed) {
+        // Created at the baseline the model was shown, then locked, so two
+        // decisions settling at once each apply their step to the other's result.
+        await tx
+          .insert(personStandings)
+          .values({
+            userId: input.userId,
+            personId,
+            ...proposed.view.standing,
+            lastSeenAt: now,
+          })
+          .onConflictDoNothing({ target: personStandings.personId });
+      }
       const [current] = await tx
         .select()
         .from(personStandings)
         .where(
-          and(eq(personStandings.personId, view.personId), eq(personStandings.userId, input.userId))
+          and(eq(personStandings.personId, personId), eq(personStandings.userId, input.userId))
         )
         .for('update');
       if (!current) continue;
 
+      // Drift while they were away, written down now they're seen again: just
+      // before this decision's change, so "newest first" reads it second.
+      const { standing: drifted, drift } = driftedStanding(
+        current,
+        people.get(personId) ?? { tier: null, relationshipType: null },
+        now
+      );
+      if (drift > 0) {
+        await tx.insert(personStandingChanges).values({
+          userId: input.userId,
+          personId,
+          storylineId: input.storylineId,
+          turnId: input.turnId,
+          source: 'drift',
+          closenessDelta: drifted.closeness - current.closeness,
+          trustDelta: 0,
+          tensionDelta: 0,
+          closenessAfter: drifted.closeness,
+          trustAfter: drifted.trust,
+          tensionAfter: drifted.tension,
+          line: null,
+          memory: null,
+          createdAt: sql`now() - interval '1 millisecond'`,
+        });
+      }
+      const seenOnly = async () =>
+        tx
+          .update(personStandings)
+          .set({ closeness: drifted.closeness, lastSeenAt: now })
+          .where(eq(personStandings.id, current.id));
+      if (!proposed) {
+        await seenOnly();
+        continue;
+      }
+      const { update } = proposed;
+
       const known = await tx
         .select({ content: personFacts.content })
         .from(personFacts)
-        .where(eq(personFacts.personId, view.personId));
+        .where(eq(personFacts.personId, personId));
 
-      const { after, moved } = applyDelta(current, {
+      const { after, moved } = applyDelta(drifted, {
         closeness: update.closeness ?? 0,
         trust: update.trust ?? 0,
         tension: update.tension ?? 0,
@@ -271,7 +349,10 @@ export async function recordStandings(
         update.facts,
         known.map((k) => k.content)
       );
-      if (isEmptyChange(moved, { line, memory, facts })) continue;
+      if (isEmptyChange(moved, { line, memory, facts })) {
+        await seenOnly();
+        continue;
+      }
 
       await tx
         .update(personStandings)
@@ -279,12 +360,13 @@ export async function recordStandings(
           ...after,
           ...(line !== null ? { line } : {}),
           ...(memory !== null ? { memory } : {}),
+          lastSeenAt: now,
         })
         .where(eq(personStandings.id, current.id));
 
       await tx.insert(personStandingChanges).values({
         userId: input.userId,
-        personId: view.personId,
+        personId,
         storylineId: input.storylineId,
         turnId: input.turnId,
         source: 'consequence',
@@ -302,14 +384,14 @@ export async function recordStandings(
         await tx.insert(personFacts).values(
           facts.map((content) => ({
             userId: input.userId,
-            personId: view.personId,
+            personId,
             storylineId: input.storylineId,
             turnId: input.turnId,
             source: 'consequence' as const,
             content,
           }))
         );
-        await trimFacts(tx, view.personId);
+        await trimFacts(tx, personId);
       }
       recorded += 1;
     }

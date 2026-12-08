@@ -42,7 +42,7 @@ import { TurnWithChoices } from '../sessions/sessions.types';
 import { NewEvent } from '../timeline/timeline.types';
 import { assembleSessionContext, assembleStorylineContext } from './context.reader';
 import type { StorylineContext } from './generation.types';
-import { contextAsOf, scriptExhausted } from './playhead';
+import { contextAsOf, metCharacterIds, scriptExhausted } from './playhead';
 import * as sessionWriter from '../sessions/sessions.writer';
 import { assertMayPlay } from '../sessions/energy.service';
 import { track } from '@/lib/analytics/analytics';
@@ -1052,17 +1052,27 @@ async function workOutConsequences(
   // After the story's own consequences have committed, and only by the caller
   // that won the claim, so a retry never records a decision twice. Its own
   // transaction: a failure here is logged and dropped, never the story's.
-  if (standings && claimed && 'standing' in value) {
+  // Everyone met by the playhead was seen in this beat (drift starts again
+  // from now), even when the life prompt failed and nothing else is recorded.
+  if (standings && claimed) {
     try {
+      const met = metCharacterIds(
+        storyline.characters,
+        storyline.timeline.filter((beat) => beat.narrativeOrder <= session.playheadOrder)
+      );
       await life.recordStandings({
         userId,
         storylineId: session.storylineId,
         turnId,
         shown: standings,
-        proposed: value.standing.flatMap((update) => {
-          const characterId = character(update.characterId);
-          return characterId ? [{ ...update, characterId }] : [];
-        }),
+        proposed:
+          'standing' in value
+            ? value.standing.flatMap((update) => {
+                const characterId = character(update.characterId);
+                return characterId ? [{ ...update, characterId }] : [];
+              })
+            : [],
+        seen: storyline.characters.filter((c) => !c.isSelf && met.has(c.id)).map((c) => c.personId),
       });
     } catch (error) {
       life.logLifeStateFailure(turnId, error);

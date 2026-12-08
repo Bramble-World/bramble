@@ -275,3 +275,85 @@ function band(value: number): string {
   if (value < 80) return 'high';
   return 'very high';
 }
+
+// ---------------------------------------------------------------------------
+// Drift (stage 2, unit 1): people the player hasn't seen slowly sit further away
+
+/** Days someone can go unseen before they start to drift. */
+export const DRIFT_GRACE_DAYS = 3;
+/** Closeness lost per full day unseen after the grace period. */
+export const DRIFT_PER_DAY = 1;
+/** Drift never takes closeness below the relationship's baseline minus this. */
+export const DRIFT_BELOW_BASELINE = 10;
+/** The most closeness drift can take in one absence, wherever they started. */
+export const MAX_DRIFT = 15;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** What drift reads of a person besides their standing. */
+export type DriftPerson = {
+  /** Their cast tier (`persons.cast_tier`): only the main cast drifts. */
+  tier: 'main' | 'supporting' | 'extra' | null;
+  /** What they are to the player, as stored: the floor is their baseline's. */
+  relationshipType: string | null;
+};
+
+/** Closeness as of now, and how far drift has taken it. */
+export type DriftedCloseness = {
+  closeness: number;
+  /** Closeness points drift has taken since they were last seen; 0 when none. */
+  drift: number;
+  /** Whole days since they were last in a beat the player played; 0 when unknown. */
+  daysUnseen: number;
+};
+
+/** Whole days unseen, 0 for an unknown or future `lastSeenAt`. */
+export function daysUnseen(lastSeenAt: Date | null | undefined, now: Date): number {
+  if (!lastSeenAt || !Number.isFinite(lastSeenAt.getTime())) return 0;
+  return Math.max(0, Math.floor((now.getTime() - lastSeenAt.getTime()) / DAY_MS));
+}
+
+/**
+ * Closeness as of `now`, drifted since they were last seen: the one rule every
+ * standing is read through (`driftedStanding`, or this where only closeness is
+ * read), so the bar, the prompts and the storyteller never disagree. Pure,
+ * and worked out on read: nothing runs while the player is away.
+ *
+ * Only closeness drifts (trust and tension are memories), and only for the
+ * main cast. After `DRIFT_GRACE_DAYS` unseen it falls `DRIFT_PER_DAY` a full
+ * day, down to a floor: never below the relationship's baseline minus
+ * `DRIFT_BELOW_BASELINE`, never more than `MAX_DRIFT` in all, and never below
+ * where the last choice left them (a stored closeness already under the floor
+ * doesn't drift at all). An unknown `lastSeenAt` drifts nothing.
+ */
+export function driftedCloseness(
+  row: { closeness: number; lastSeenAt: Date | null | undefined },
+  person: DriftPerson,
+  now: Date
+): DriftedCloseness {
+  const unseen = daysUnseen(row.lastSeenAt, now);
+  if (person.tier !== 'main' || !Number.isFinite(row.closeness)) {
+    return { closeness: row.closeness, drift: 0, daysUnseen: unseen };
+  }
+  const due = Math.max(0, unseen - DRIFT_GRACE_DAYS) * DRIFT_PER_DAY;
+  const floor = Math.max(
+    baselineFor(person.relationshipType).closeness - DRIFT_BELOW_BASELINE,
+    row.closeness - MAX_DRIFT
+  );
+  const drift = Math.max(0, Math.min(due, row.closeness - floor));
+  return { closeness: clampScale(row.closeness - drift), drift, daysUnseen: unseen };
+}
+
+/** A whole standing as of now (`driftedCloseness`): trust and tension never drift. */
+export function driftedStanding(
+  row: Standing & { lastSeenAt: Date | null | undefined },
+  person: DriftPerson,
+  now: Date
+): { standing: Standing; drift: number; daysUnseen: number } {
+  const { closeness, drift, daysUnseen: unseen } = driftedCloseness(row, person, now);
+  return {
+    standing: { closeness, trust: row.trust, tension: row.tension },
+    drift,
+    daysUnseen: unseen,
+  };
+}

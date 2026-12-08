@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, ne } from 'drizzle-orm';
 import { env } from '@/env';
 import {
   characters,
@@ -10,10 +10,12 @@ import {
   storyTemplates,
 } from '@/db/schema/tables';
 import { storyTemplateSchema } from '@/lib/pool/template';
-import { baselineFor, relationshipKind } from '@/lib/life/standing';
+import { baselineFor, driftedCloseness, relationshipKind } from '@/lib/life/standing';
 import {
+  DRIFT_PICK_EVERY,
   pickNext,
   storytellerCovers,
+  type PickReason,
   type CastMember,
   type DeckStory,
   type StoryPick,
@@ -101,11 +103,18 @@ async function lastStory(
     storylineId: ended.storylineId,
     weight: story?.weight ?? null,
     personIds: [...new Set(cast.map((c) => c.personId))],
-    repairedPersonId: before?.reason === 'repair' ? before.focus : null,
+    // A drift pick is a repair too: never the same person twice in a row.
+    repairedPersonId:
+      before?.reason === 'repair' || before?.reason === 'drift' ? before.focus : null,
   };
 }
 
-/** The main cast with their standings and every change to them, newest first. */
+/**
+ * The main cast with their standings as of now (drifted since they were last
+ * seen, `driftedCloseness`) and every change a choice or the backfill made to
+ * them, newest first. Drift's own changes are left out: drift isn't a choice
+ * moving them further, and the drifted standing already counts it.
+ */
 async function mainCastOf(tx: Executor, userId: string, main: CastPerson[]): Promise<CastMember[]> {
   if (!main.length) return [];
   const ids = main.map((p) => p.personId);
@@ -125,16 +134,30 @@ async function mainCastOf(tx: Executor, userId: string, main: CastPerson[]): Pro
       })
       .from(personStandingChanges)
       .where(
-        and(eq(personStandingChanges.userId, userId), inArray(personStandingChanges.personId, ids))
+        and(
+          eq(personStandingChanges.userId, userId),
+          inArray(personStandingChanges.personId, ids),
+          ne(personStandingChanges.source, 'drift')
+        )
       )
       .orderBy(desc(personStandingChanges.createdAt), desc(personStandingChanges.id)),
   ]);
+  const now = new Date();
   return main.map((person) => {
     const row = standings.find((s) => s.personId === person.personId);
+    const drifted = row
+      ? driftedCloseness(row, { tier: person.tier, relationshipType: person.relationshipType }, now)
+      : null;
     return {
       personId: person.personId,
       kind: relationshipKind(person.relationshipType),
-      standing: row ? { closeness: row.closeness, trust: row.trust, tension: row.tension } : null,
+      standing:
+        row && drifted
+          ? { closeness: drifted.closeness, trust: row.trust, tension: row.tension }
+          : null,
+      ...(drifted && drifted.drift > 0
+        ? { drift: { points: drifted.drift, daysUnseen: drifted.daysUnseen } }
+        : {}),
       baseline: baselineFor(person.relationshipType),
       changes: changes
         .filter((c) => c.personId === person.personId)
@@ -173,12 +196,37 @@ export async function storytellerPick(
       kinds: parsed.data.cast.map((m) => relationshipKind(m.relationshipType)),
     });
   }
-  const [last, cast, stats] = await Promise.all([
+  const [last, cast, stats, recentPicks] = await Promise.all([
     lastStory(tx, userId, ended),
     mainCastOf(tx, userId, recasts ? mainCast : []),
     // Null unless "your life" covers them too; never throws.
     lifeStatsFor(userId),
+    picksBefore(tx, userId, ended.sessionId),
   ]);
   const life = stats ? { reconnect: stats.favoursReconnect, lowMood: moodIsLow(stats) } : null;
-  return pickNext({ own: null, last, mainCast: cast, recasts, deck, life });
+  return pickNext({ own: null, last, mainCast: cast, recasts, deck, life, recentPicks });
+}
+
+/**
+ * Why the player's latest next stories were picked, newest first, but the
+ * one being picked now (`endedSessionId`'s): enough for `DRIFT_PICK_EVERY`.
+ */
+async function picksBefore(
+  tx: Executor,
+  userId: string,
+  endedSessionId: string
+): Promise<PickReason[]> {
+  const rows = await tx
+    .select({ reason: storylineSessions.nextPickReason })
+    .from(storylineSessions)
+    .where(
+      and(
+        eq(storylineSessions.userId, userId),
+        ne(storylineSessions.id, endedSessionId),
+        isNotNull(storylineSessions.nextPickReason)
+      )
+    )
+    .orderBy(desc(storylineSessions.createdAt), desc(storylineSessions.id))
+    .limit(DRIFT_PICK_EVERY - 1);
+  return rows.flatMap((r) => (r.reason ? [r.reason] : []));
 }

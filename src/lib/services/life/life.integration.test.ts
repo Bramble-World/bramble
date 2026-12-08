@@ -6,6 +6,7 @@ import {
   personFacts,
   personStandingChanges,
   personStandings,
+  persons as personsTable,
   storylineSessions,
   users,
 } from '@/db/schema/tables';
@@ -132,6 +133,10 @@ beforeEach(async () => {
     await db.delete(personStandings).where(eq(personStandings.userId, account.userId));
     await db.delete(personStandingChanges).where(eq(personStandingChanges.userId, account.userId));
     await db.delete(personFacts).where(eq(personFacts.userId, account.userId));
+    await db
+      .update(personsTable)
+      .set({ castTier: null })
+      .where(eq(personsTable.userId, account.userId));
   }
 });
 
@@ -391,6 +396,41 @@ describe('what can go wrong', () => {
     expect(names.slice(-2)).toEqual(['consequence.life', 'consequence.commit']);
     expect(fake.calls.at(-1)!.prompt).not.toContain('How they see the reader');
     expect(await standingOf(admin.mayaPersonId)).toBeUndefined();
+  });
+
+  it('still marks who was seen, writing any drift down, when the life prompt fails', async () => {
+    await db
+      .update(personsTable)
+      .set({ castTier: 'main' })
+      .where(eq(personsTable.id, admin.mayaPersonId));
+    await db.insert(personStandings).values({
+      userId: admin.userId,
+      personId: admin.mayaPersonId,
+      closeness: 40,
+      trust: 50,
+      tension: 25,
+      lastSeenAt: new Date(Date.now() - 10 * 86_400_000),
+    });
+    fake.register(lifeConsequencePrompt, () => {
+      throw new GenerationFailedError('the life call failed');
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const turn = await answeredTurn(admin);
+    const before = Date.now();
+    await generateConsequences(admin.userId, turn.id, { generator: fake });
+    warn.mockRestore();
+
+    const row = await standingOf(admin.mayaPersonId);
+    // Ten days unseen: seven past the grace period.
+    expect(row.closeness).toBe(33);
+    expect(row.lastSeenAt.getTime()).toBeGreaterThanOrEqual(before - 1000);
+    const changes = await db
+      .select()
+      .from(personStandingChanges)
+      .where(eq(personStandingChanges.personId, admin.mayaPersonId));
+    expect(changes).toEqual([
+      expect.objectContaining({ source: 'drift', closenessDelta: -7, closenessAfter: 33 }),
+    ]);
   });
 
   it('records a decision once when its consequences are settled twice at the same moment', async () => {

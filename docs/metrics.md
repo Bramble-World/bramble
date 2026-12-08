@@ -236,8 +236,9 @@ share with `how = countdown` is the autoplay rate. The app sends
 `next_story_stayed` and `countdown_paused` itself. It also carries `recast` (a boolean: the story was recast with the player's own people), never who.
 For players the storyteller covers (`STORYTELLER`), it also carries `storyteller`,
 why the story was picked: `chatgpt` or `duet` (their own, first as always),
-`repair` (a story for someone in their main cast who is hurt or drifting; never
-who), `reconnect` (someone in their main cast reaches out while the player's
+`repair` (a story for someone in their main cast who is hurt; never
+who), `drift` (someone in their main cast they haven't seen in a while reaches
+out, at most once in three picks; never who), `reconnect` (someone in their main cast reaches out while the player's
 social standing is low, for players "your life" covers too; never who),
 `relief` (lighter after a heavy story, or while the player's mood is low),
 `twist` (after a light one), `fit`

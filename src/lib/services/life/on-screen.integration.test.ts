@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { eq, inArray } from 'drizzle-orm';
+import { asc, eq, inArray } from 'drizzle-orm';
 
 /**
  * Standing on screen (life state, unit 3), through the real handlers against a
@@ -58,6 +58,7 @@ const {
   storyTurns,
   users,
 } = await import('@/db/schema/tables');
+const schemaTables = await import('@/db/schema/tables');
 const auth = vi.mocked(await import('@/lib/services/auth/auth.service'));
 const userReader = await import('@/lib/services/users/users.reader');
 const persons = await import('@/lib/services/persons/persons.service');
@@ -717,6 +718,141 @@ describe('which playthrough', () => {
     const { cast } = await castOf(story.admin);
     expect(named(cast, 'Maya')).toBeDefined();
     expect(named(cast, 'Maya')).not.toHaveProperty('standing');
+  });
+});
+
+describe('drift (stage 2, unit 1)', () => {
+  const { persons: personsTable } = schemaTables;
+  const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000);
+
+  async function changesOf(personId: string) {
+    return db
+      .select()
+      .from(personStandingChanges)
+      .where(eq(personStandingChanges.personId, personId))
+      .orderBy(asc(personStandingChanges.createdAt));
+  }
+
+  it('shows the main cast drifted and drifting, writes the drift down when they are seen, then the choice', async () => {
+    as(ADMIN);
+    const s = story.admin;
+    movesFor = s;
+    await db
+      .update(personsTable)
+      .set({ castTier: 'main' })
+      .where(eq(personsTable.id, s.maya.personId));
+    // Jordan is supporting: never drifts, but is seen.
+    await db
+      .update(personsTable)
+      .set({ castTier: 'supporting' })
+      .where(eq(personsTable.id, s.jordan.personId));
+    // Twelve days unseen: nine days past the grace period, so 9 of drift (an
+    // ex's floor is 20, the cap 15).
+    await db.insert(personStandings).values([
+      {
+        userId: s.userId,
+        personId: s.maya.personId,
+        closeness: 40,
+        trust: 50,
+        tension: 25,
+        lastSeenAt: daysAgo(12),
+      },
+      {
+        userId: s.userId,
+        personId: s.jordan.personId,
+        closeness: 50,
+        trust: 50,
+        tension: 25,
+        lastSeenAt: daysAgo(12),
+      },
+    ]);
+    const session = await sessions.startSession(s.userId, s.storylineId);
+
+    let { cast } = await castOf(s);
+    expect(named(cast, 'Maya')!.standing).toMatchObject({ cells: 3, moved: 'drifting' });
+    expect(named(cast, 'Jordan')!.standing).toMatchObject({ cells: 5, moved: null });
+    expect(JSON.parse((await personOf(s.maya.personId)).raw).person.standing).toMatchObject({
+      cells: 3,
+      moved: 'drifting',
+    });
+
+    // The beat writer and the consequence step are shown her drifted.
+    const one = await playBeat(session.id);
+    moves = { maya: { closeness: 2 } };
+    const before = Date.now();
+    await answer(session.id, one.turn);
+    await playBeat(session.id);
+    await drainAfterWork();
+
+    // Written down first, then the choice on the drifted value: it adds up.
+    const mayaChanges = await changesOf(s.maya.personId);
+    expect(mayaChanges.map((c) => [c.source, c.closenessDelta, c.closenessAfter])).toEqual([
+      ['drift', -9, 31],
+      ['consequence', 2, 33],
+    ]);
+    expect(mayaChanges[0].turnId).toBe(one.turn.id);
+    expect(mayaChanges[0].trustDelta).toBe(0);
+    const [maya] = await db
+      .select()
+      .from(personStandings)
+      .where(eq(personStandings.personId, s.maya.personId));
+    expect(maya.closeness).toBe(33);
+    expect(maya.closeness).toBe(40 + mayaChanges.reduce((sum, c) => sum + c.closenessDelta, 0));
+    expect(maya.lastSeenAt.getTime()).toBeGreaterThanOrEqual(before - 1000);
+
+    // Jordan wasn't moved, but was seen in the beat: no change, seen now.
+    expect(await changesOf(s.jordan.personId)).toEqual([]);
+    const [jordan] = await db
+      .select()
+      .from(personStandings)
+      .where(eq(personStandings.personId, s.jordan.personId));
+    expect(jordan.closeness).toBe(50);
+    expect(jordan.lastSeenAt.getTime()).toBeGreaterThanOrEqual(before - 1000);
+    // Michael isn't met yet, and has no standing: none is made.
+    expect(
+      await db
+        .select()
+        .from(personStandings)
+        .where(eq(personStandings.personId, s.michael.personId))
+    ).toEqual([]);
+
+    // A choice moved her since: the bar shows the choice, not drifting.
+    ({ cast } = await castOf(s));
+    expect(named(cast, 'Maya')!.standing).toMatchObject({ cells: 3, moved: 'closer' });
+  });
+
+  it('writes the drift down when someone drifted is seen and no choice moves them', async () => {
+    as(ADMIN);
+    const s = story.admin;
+    await db
+      .update(personsTable)
+      .set({ castTier: 'main' })
+      .where(eq(personsTable.id, s.maya.personId));
+    await db.insert(personStandings).values({
+      userId: s.userId,
+      personId: s.maya.personId,
+      closeness: 40,
+      trust: 50,
+      tension: 25,
+      lastSeenAt: daysAgo(10),
+    });
+    const session = await sessions.startSession(s.userId, s.storylineId);
+    const one = await playBeat(session.id);
+    await answer(session.id, one.turn);
+    await playBeat(session.id);
+    await drainAfterWork();
+
+    expect((await changesOf(s.maya.personId)).map((c) => [c.source, c.closenessDelta])).toEqual([
+      ['drift', -7],
+    ]);
+    const [maya] = await db
+      .select()
+      .from(personStandings)
+      .where(eq(personStandings.personId, s.maya.personId));
+    expect(maya.closeness).toBe(33);
+    // Nothing has moved her since: still drifting, and no longer drifting further.
+    const { cast } = await castOf(s);
+    expect(named(cast, 'Maya')!.standing).toMatchObject({ cells: 3, moved: 'drifting' });
   });
 });
 

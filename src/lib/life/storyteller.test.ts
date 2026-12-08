@@ -9,7 +9,10 @@ import {
   resumeTeaser,
   shelfOverflow,
   GENERIC_TEASER,
+  DRIFT_PICK_EVERY,
+  driftPickedRecently,
   hurt,
+  onlyDrift,
   pickNext,
   PICK_REASONS,
   rankDeck,
@@ -513,6 +516,114 @@ describe("the player's life (unit 7)", () => {
     }
     expect(rankDeck(state(cases[0]))[0]).toMatchObject({ templateId: 'besties', reason: 'fit' });
     expect(rankDeck(state(cases[1]))[0]).toMatchObject({ templateId: 'twist', reason: 'twist' });
+  });
+});
+
+describe('drift (stage 2, unit 1)', () => {
+  /** Maya, the player's best friend: fine as the last choice left her, but unseen a while. */
+  const driftingMaya = (points: number, daysUnseen: number) =>
+    member({
+      personId: 'person-maya',
+      kind: 'best_friend',
+      baseline: { closeness: 75, trust: 70, tension: 20 },
+      // Already drifted by `points` from the 78 a choice left her at.
+      standing: { closeness: 78 - points, trust: 70, tension: 20 },
+      changes: [
+        {
+          storylineId: 'older',
+          closenessDelta: 3,
+          trustDelta: 0,
+          tensionDelta: 0,
+          closenessAfter: 78,
+        },
+      ],
+      drift: { points, daysUnseen },
+    });
+
+  it('reads someone drifted and long unseen as drifting', () => {
+    expect(hurt(driftingMaya(5, 8), LAST).signals).toEqual(['drifting']);
+    // Not yet: too little drift, or not long enough.
+    expect(hurt(driftingMaya(4, 8), LAST).signals).toEqual([]);
+    expect(hurt(driftingMaya(5, 6), LAST).signals).toEqual([]);
+  });
+
+  it('counts drift in the drop from their best', () => {
+    expect(hurt(driftingMaya(15, 18), LAST).signals.sort()).toEqual(['drifting', 'drop']);
+  });
+
+  it('tells a drift-only hurt from a real one', () => {
+    expect(onlyDrift(driftingMaya(6, 9), LAST)).toBe(true);
+    expect(onlyDrift(driftingMaya(0, 1), LAST)).toBe(false);
+    // Hurt by choices as well as drifting: a repair.
+    expect(onlyDrift({ ...hurtIvo, drift: { points: 6, daysUnseen: 9 } }, LAST)).toBe(false);
+  });
+
+  it('picks a story where a drifting person reaches out, as a drift pick', () => {
+    const pick = pickNext(
+      state({
+        mainCast: [fineNessa, driftingMaya(6, 9)],
+        deck: [story('first-in-order'), story('with-a-best-friend', { kinds: ['best_friend'] })],
+      })
+    );
+    expect(pick).toMatchObject({
+      templateId: 'with-a-best-friend',
+      reason: 'drift',
+      focusPersonId: 'person-maya',
+    });
+  });
+
+  it('still repairs someone hurt before someone only drifting', () => {
+    const pick = pickNext(
+      state({
+        mainCast: [driftingMaya(6, 9), hurtIvo],
+        deck: [
+          story('with-a-best-friend', { kinds: ['best_friend'] }),
+          story('with-an-ex', { kinds: ['ex'] }),
+        ],
+      })
+    );
+    expect(pick).toMatchObject({ reason: 'repair', focusPersonId: IVO });
+  });
+
+  it(`picks for drift at most once in ${DRIFT_PICK_EVERY} stories`, () => {
+    const deck = [story('first-in-order'), story('with-a-best-friend', { kinds: ['best_friend'] })];
+    const mainCast = [driftingMaya(6, 9)];
+    expect(pickNext(state({ mainCast, deck, recentPicks: ['drift'] }))?.reason).not.toBe('drift');
+    expect(pickNext(state({ mainCast, deck, recentPicks: ['deck', 'drift'] }))?.reason).not.toBe(
+      'drift'
+    );
+    expect(pickNext(state({ mainCast, deck, recentPicks: ['deck', 'fit', 'drift'] }))?.reason).toBe(
+      'drift'
+    );
+    // A real repair isn't capped.
+    expect(
+      pickNext(
+        state({
+          mainCast: [hurtIvo],
+          deck: [story('with-an-ex', { kinds: ['ex'] })],
+          recentPicks: ['drift'],
+        })
+      )?.reason
+    ).toBe('repair');
+    expect(driftPickedRecently([])).toBe(false);
+    expect(driftPickedRecently([null, 'drift'])).toBe(true);
+  });
+
+  it('never picks for drift for the person the last story was for', () => {
+    const pick = pickNext(
+      state({
+        last: { storylineId: LAST, weight: null, personIds: [], repairedPersonId: 'person-maya' },
+        mainCast: [driftingMaya(6, 9)],
+        deck: [story('with-a-best-friend', { kinds: ['best_friend'] })],
+      })
+    );
+    expect(pick?.reason).not.toBe('drift');
+  });
+
+  it('logs a drift pick with the person, ids only', () => {
+    expect(
+      reasonCode({ templateId: 't', reason: 'drift', focusPersonId: IVO, avoidPersonIds: [] })
+    ).toBe(`drift:${IVO}`);
   });
 });
 

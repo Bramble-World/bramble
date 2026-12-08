@@ -1,11 +1,10 @@
-import { and, desc, eq, inArray, lte, or } from 'drizzle-orm';
+import { and, desc, eq, inArray, lte } from 'drizzle-orm';
 import { db } from '@/index';
 import { env } from '@/env';
 import {
   characters,
   eventParticipants,
   events,
-  personRelationships,
   personStandingChanges,
   personStandings,
   persons,
@@ -14,6 +13,7 @@ import {
 } from '@/db/schema/tables';
 import type { PublicUser } from '../users/users.types';
 import { lifeStateCovers, type LifeStateRollout } from './life.service';
+import { driftedRows, relationshipsToSelf } from './drift.service';
 import { failureCode, unmetNames } from '@/lib/life/shown';
 import { standingOnScreen } from '@/lib/life/on-screen';
 import { peopleInYourLife, type LifePerson, type PeopleInYourLife } from '@/lib/life/your-people';
@@ -86,14 +86,17 @@ async function metPeople(userId: string): Promise<LifePerson[]> {
         closeness: personStandings.closeness,
         line: personStandings.line,
         memory: personStandings.memory,
+        lastSeenAt: personStandings.lastSeenAt,
       })
       .from(personStandings)
       .where(and(eq(personStandings.userId, userId), inArray(personStandings.personId, metIds))),
-    // The latest change per person, in any story: which way the bar last moved.
+    // The latest change per person, in any story: which way the bar last
+    // moved, or drift written down since and nothing after it.
     db
       .selectDistinctOn([personStandingChanges.personId], {
         personId: personStandingChanges.personId,
         closenessDelta: personStandingChanges.closenessDelta,
+        source: personStandingChanges.source,
       })
       .from(personStandingChanges)
       .where(
@@ -109,12 +112,18 @@ async function metPeople(userId: string): Promise<LifePerson[]> {
       ),
     relationshipsToSelf(userId, metIds),
   ]);
+  // As of now: drifted since they were last seen (`driftedCloseness`).
+  const drifted = await driftedRows(userId, standings);
 
   const unmet = unmetNames(
     everyone,
     people.map((p) => ({ name: p.name }))
   );
   const byId = new Map(people.map((p) => [p.id, p]));
+  const recordedNow = (personId: string) => {
+    const row = standings.find((r) => r.personId === personId);
+    return row ? { ...row, closeness: drifted.get(personId)?.closeness ?? row.closeness } : null;
+  };
   return seen.flatMap((s) => {
     const person = byId.get(s.personId);
     if (!person) return [];
@@ -127,8 +136,9 @@ async function metPeople(userId: string): Promise<LifePerson[]> {
         relationshipType,
         lastSeenIn: { storylineId: s.storylineId, title: s.title, at: s.at },
         standing: standingOnScreen({
-          recorded: standings.find((r) => r.personId === s.personId) ?? null,
-          lastDelta: latest.find((r) => r.personId === s.personId)?.closenessDelta ?? null,
+          recorded: recordedNow(s.personId),
+          latest: latest.find((r) => r.personId === s.personId) ?? null,
+          pendingDrift: drifted.get(s.personId)?.drift ?? 0,
           relationshipType,
           unmet,
         }),
@@ -195,39 +205,4 @@ async function castInAnyStory(userId: string): Promise<{ name: string; isSelf: b
     )
     .innerJoin(persons, and(eq(persons.id, characters.personId), eq(persons.userId, userId)))
     .where(eq(persons.isSelf, false));
-}
-
-/** What each of these people is to the player (`personRelationships` with their own person). */
-async function relationshipsToSelf(
-  userId: string,
-  personIds: string[]
-): Promise<Map<string, string | null>> {
-  const [self] = await db
-    .select({ id: persons.id })
-    .from(persons)
-    .where(and(eq(persons.userId, userId), eq(persons.isSelf, true)));
-  if (!self) return new Map();
-  const rows = await db
-    .select({
-      a: personRelationships.personAId,
-      b: personRelationships.personBId,
-      relationshipType: personRelationships.relationshipType,
-    })
-    .from(personRelationships)
-    .where(
-      and(
-        eq(personRelationships.userId, userId),
-        or(
-          and(
-            eq(personRelationships.personAId, self.id),
-            inArray(personRelationships.personBId, personIds)
-          ),
-          and(
-            eq(personRelationships.personBId, self.id),
-            inArray(personRelationships.personAId, personIds)
-          )
-        )
-      )
-    );
-  return new Map(rows.map((r) => [r.a === self.id ? r.b : r.a, r.relationshipType]));
 }

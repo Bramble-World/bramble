@@ -356,6 +356,13 @@ playhead, and never any other story. It never touches a standing the live
 consequence step has changed (checked again under the row's lock), writes only
 the player's own people, and writes everything for a story in one transaction
 with the mark that it ran, so a failure leaves nothing.
+Drift (closeness lost by someone in the main cast while unseen) is worked out
+on read by one pure function (`driftedCloseness`), and every reader of a
+standing, prompt or screen, goes through it, so none disagree. It never runs a
+job, never takes anyone below their relationship's baseline − 10, more than 15
+in all, or below where a choice left them, and is written down (a `drift`
+change, then the decision's change on the drifted value) only by the
+consequence step when they're next seen, so the log still adds up.
 What the player is shown of it (`standing`, `remembered`;
 `src/lib/services/life/on-screen.service.ts`) is closeness as a 10-cell bar, the
 `line` and the `memory`, only for people met in their current story, and only

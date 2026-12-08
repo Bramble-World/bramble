@@ -5,6 +5,7 @@ import {
   pgTable,
   smallint,
   text,
+  timestamp,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
@@ -33,8 +34,12 @@ import { storyTurns } from '../storylineSessions/storyTurns';
  * (invariants.md §3) and never reaches analytics or another player.
  */
 
-/** Where a standing or change came from. */
-export const standingSourceEnum = pgEnum('standing_source', ['consequence', 'backfill']);
+/**
+ * Where a standing or change came from. `drift` is closeness lost while the
+ * player didn't see someone (`driftedStanding`), written down when they are
+ * next seen, just before anything that decision moved; never a fact's source.
+ */
+export const standingSourceEnum = pgEnum('standing_source', ['consequence', 'backfill', 'drift']);
 
 /**
  * One row per person: where they stand with the player now.
@@ -61,6 +66,13 @@ export const personStandings = pgTable(
 
     line: text(),
     memory: text(),
+
+    /**
+     * When they were last in a beat the player played (met by its playhead in
+     * a decision's consequence step). Closeness drifts from here on read
+     * (`driftedStanding`); seeing them again writes any drift down first.
+     */
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
 
     ...timestamps,
   },
