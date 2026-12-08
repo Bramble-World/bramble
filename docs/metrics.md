@@ -443,6 +443,23 @@ or `episode` for a player at the break between two episodes ("your next
 episode's waiting. / pick up where you left off.", from 2026-12-05). `texts`
 and `choice` appear only before 2026-12-08.
 
+**Notifications at the play window** (2026-12-08, everyone, no switch;
+push.policy.ts). Before it, pushes sent within 2 hours of a player's usual hour
+were opened 22.9% of the time, against 15.5% when 6 or more hours off, and 42%
+went 6 or more hours off. Since then each player's notifications wait for their
+play window (the three hours in a row with the most of their answers over two
+weeks, once there are 10), never 00:00–08:00 local. Every `push_sent` carries
+`window_known` (whether a window was known when it went) and
+`hours_from_window` (the hours between the local hour it went and the window's
+start, the short way round, 0–12; null without one). Read it as the share of
+`push_sent` opened (`notification_opened` with the same `kind`, within a day)
+by `hours_from_window` bucket and by `kind`, before and after 2026-12-08, and
+the share sent 6+ hours off (it should fall to about none for `story_waiting`,
+`battery_back` and `reply_arrived`; `duet_moved`, `invite_accepted` and
+`story_ready` still go when they happen). A `reply_arrived` held for the window
+and dropped because the player came back first sends nothing: the reply
+sweep's log counts `held`, `heldSent` and `heldSkipped`. No names or story text.
+
 **The pauses test** (the story texts you; `pauses.ts`): with
 `PAUSES_ROLLOUT=test`, half of players (by a hash of their id, its own salt) get
 stories that pause for a reply in real time, and every admin does. Their
@@ -481,8 +498,9 @@ signed-up player in their first 7 days (from their first beat on any story)
 who leaves their current story (latest beat answered, an episode break
 included, or, since 2026-12-08's fix, a beat left open and unanswered, how most
 players leave as the app writes the next beat at once; no reply already owed)
-for 45 minutes is set a text for the next day at their usual hour (10:00–20:00
-local), at most once a local day. `morning_text_set` records `source` (`reply`:
+for 45 minutes is set a text for the next day where their play window opens
+(see above; their usual hour, 10:00–20:00 local, without one), at most once a
+local day. `morning_text_set` records `source` (`reply`:
 the person they last texted back answers; `follow_up`: the person whose texts
 they left open texts again; `first_text`: someone in their cast texts first),
 `day` (whole days since their first beat, 0–6) and `open_beat` (`true` when

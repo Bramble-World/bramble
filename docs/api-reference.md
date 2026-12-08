@@ -287,6 +287,17 @@ off.": the same kind, rules and timing, so a tap opens the desk, where the
 session's `episodeBreak` shows the break. No new `kind`; nothing for the app
 to add.
 
+**When notifications go** (since 2026-12-08). Each player's play window is
+the three hours of the day they usually play, from when they answered beats
+over the last two weeks (in the time zone of `PUT /api/v1/me/devices`).
+`reply_arrived`, `story_waiting` and `battery_back` go inside it; a reply
+written outside it is in the story at once (it's the open turn) and only its
+notification waits, and it isn't sent at all if the app or the story was
+opened since. `duet_moved` and `invite_accepted` go when due, and
+`story_ready` at once. Nothing goes between 00:00 and 08:00 where the player
+is, except `story_ready`. A player without enough play yet gets them between
+09:00 and 22:00, as before. Nothing for the app to change.
+
 ### `DELETE /api/v1/me`
 
 Deletes the reader's account, now and for good: every row they own (the
@@ -1505,10 +1516,12 @@ With the switch off, answering it sets the session's **`waiting`**:
 - Until `until`, `POST .../turn` answers **`409 REPLY_PENDING`** with
   `Retry-After` (seconds to `until`) and writes and spends nothing. There's no
   skip.
-- At `until` (never between 22:00 and 09:00 where the reader is, and only once
-  they have battery) the server writes the reply as the next beat, spending a
-  point, and sends a `reply_arrived` notification ("2 new texts in your
-  story.", or "2 new messages in your story." for DMs). Opening the app then finds it as the open turn. A reader who asks
+- At `until` (at any hour since 2026-12-08, and only once they have battery)
+  the server writes the reply as the next beat, spending a point, and sends a
+  `reply_arrived` notification ("2 new texts in your story.", or "2 new
+  messages in your story." for DMs) when the reader usually plays: at once
+  inside their play window, otherwise held for it, and never sent if they
+  open the app or the story first (see "When notifications go"). Opening the app then finds it as the open turn. A reader who asks
   for it once it's due, before the server has, gets it written there and then.
 - `waiting` is `null` with a turn open, on an ended story, and once `until` has
   passed.
@@ -1530,7 +1543,7 @@ With the switch off, answering it sets the session's **`waiting`**:
 leaves a story for 45 minutes, between beats or with a beat open, may hear from
 it the next day, at most once a day: someone texts them (answering what they
 last texted, texting again when the beat left open was their texts, or texting
-first), written by the server at their usual hour like a due reply,
+first), written by the server when they usually play like a due reply,
 free (no battery spent; a player at 0% gets it once a point is back), with a
 `reply_arrived` notification ("you've got a
 reply in your story." or "you've got a new text in your story."; never a

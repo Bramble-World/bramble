@@ -263,6 +263,29 @@ anyone, and says "a reply", "a new text" or (DMs) "a new message" only when the
 beat written opens with its sender's message. A dropped one clears
 `morningTextDueAt`, so only one that landed counts toward the day's one.
 
+**A held notification** (`storyTurns.pushHeldUntil`, `pushHeldMessage`;
+reply.sweep.ts, since 2026-12-08) is set only on a beat the reply sweep wrote (a
+pause's reply or a morning text) whose `reply_arrived` waits for the reader's
+play window, and both are set and cleared together. The beat is written on
+time; only the notification waits. It's taken off the beat before it's sent
+(so one reply is announced at most once, and its `push_sends` row is still
+what says it went), and dropped, never sent, once the reader has been back
+since the beat was written: answered or set aside, the session's
+`lastActiveAt` or `lastSeenAt`, or any push device's `lastSeenAt` after it.
+While one is held the push sweep's "story waiting" holds back (`replyOwed`),
+and the morning text never sets that beat aside (as for one already
+announced). The message is one of the fixed wordings, never a name or a line
+of story.
+
+**When a notification goes** (push.policy.ts): no notification the server sends
+goes between 00:00 and 08:00 where the player is, except `story_ready`, which
+answers what they asked for in ChatGPT minutes before. `reply_arrived`,
+`story_waiting` and `battery_back` go at a good moment, the player's play
+window (`nextGoodMoment`), or without one 09:00–22:00 as before; a failure
+reading the window is no window. The play window is read from
+`storyTurns.respondedAt` only (beats the player answered), so a beat the server
+wrote while they were away never moves it.
+
 These _could_ become CHECK constraints later — e.g.
 `CHECK ((status = 'failed') = (failure_reason IS NOT NULL))`. Worth doing if any
 of them actually drifts.
