@@ -1,9 +1,9 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "eeaeb0ad-e9f6-4951-9ee1-c2b223ba5cfb",
+  "id": "ba69804b-76da-4cbe-b6c9-396c00ecb8e9",
   "prevIds": [
-    "c027f2c4-abd3-4996-bc6c-301cf6bea198"
+    "ff00a97e-e2fd-4a6a-a1c4-f3297531b329"
   ],
   "ddl": [
     {
@@ -4854,6 +4854,19 @@
       "generated": null,
       "identity": null,
       "name": "reply_due_kind",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "storyline_sessions"
+    },
+    {
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "morning_text_due_at",
       "entityType": "columns",
       "schema": "public",
       "table": "storyline_sessions"
