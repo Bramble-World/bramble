@@ -246,11 +246,21 @@ before it's due drops it (`dropMorningTextNotDue`, then `morningOnRequest` in
 Written, it is free (`free`, and `assertMayPlay(…, { spends: false })`): it must
 never spend battery. It does wait for some (set no sooner than the next point
 back, and held by the reply sweep at 0%), since the app has nothing lit to open
-at 0%. It is set only with nothing owed or open in the playthrough
-(`setMorningText` takes the session's lock and checks again in its UPDATE),
-never for a guest, and never from a story-for-two partner's character. Its
-notification never names anyone, and says "a reply" or "a new text" only when
-the beat written opens with its sender's message. A dropped one clears
+at 0%. It is set only with nothing owed in the playthrough, between beats or
+with the beat the sweep read still open and unanswered (`setMorningText` takes
+the session's lock and checks again in its UPDATE), never for a guest, and
+never from a story-for-two partner's character. A beat left open is set aside
+for it exactly as for a pause's reply (above: `sweepAction`, `setAside`, never
+refunded, out of history and context, `SetAsideLostError` if answered
+or come back to since the sweep read the session: `openTurn` reads both again
+under the lock), and never a story's first beat or a reply the sweep wrote and
+announced. A player with it, answering it, or reading the story (`GET /world`,
+`GET /sessions/{id}`) before it's due drops it: it's never written after they
+came back on their own. A `follow_up` repeats what went unanswered in its own
+beat (put there by the server, verbatim, under the model's new message: never
+left to the model), since the set-aside beat is in no history. Its notification never names
+anyone, and says "a reply", "a new text" or (DMs) "a new message" only when the
+beat written opens with its sender's message. A dropped one clears
 `morningTextDueAt`, so only one that landed counts toward the day's one.
 
 These _could_ become CHECK constraints later — e.g.

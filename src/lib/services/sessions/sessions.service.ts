@@ -14,7 +14,9 @@ import * as reader from './sessions.reader';
 import * as writer from './sessions.writer';
 import { Executor } from '../executor';
 import { NewTurn, PublicSession, TurnWithChoices } from './sessions.types';
-import { dueFor } from '../generation/pauses';
+import { dueFor, sweepAction } from '../generation/pauses';
+import { storylineSessions, storyTurns } from '@/db/schema/tables';
+import { and, eq } from 'drizzle-orm';
 import { track } from '@/lib/analytics/analytics';
 
 export const findIdleSessions = reader.findIdleSessions;
@@ -269,8 +271,25 @@ export async function openTurn(
     // The beat to set aside must still be unanswered: if the reader answered it
     // while the reply was being written, the reply would ignore their answer.
     // Rolled back; their own request writes the reply after it (pauses.ts).
-    if (deps.setAside && (await writer.setTurnAside(tx, deps.setAside)) === 0) {
-      throw new SetAsideLostError();
+    // Nor may the reader have come back to it since the sweep read the session:
+    // read again under the lock, by the same rule (`sweepAction`), so a beat
+    // they're on now is never taken from them.
+    if (deps.setAside) {
+      const [here] = await tx
+        .select({
+          lastActiveAt: storylineSessions.lastActiveAt,
+          lastSeenAt: storylineSessions.lastSeenAt,
+          openTurnAt: storyTurns.createdAt,
+        })
+        .from(storyTurns)
+        .innerJoin(storylineSessions, eq(storylineSessions.id, storyTurns.sessionId))
+        .where(and(eq(storyTurns.id, deps.setAside), eq(storyTurns.sessionId, sessionId)));
+      const away =
+        here !== undefined &&
+        sweepAction({ ...here, now: new Date(), goesOn: 'on' }) === 'set_aside';
+      if (!away || (await writer.setTurnAside(tx, deps.setAside)) === 0) {
+        throw new SetAsideLostError();
+      }
     }
 
     const open = await reader.getOpenTurn(tx, sessionId);
@@ -355,6 +374,11 @@ export async function answerTurn(
     }
 
     await writer.touchSession(tx, answered.sessionId);
+    // They're here, playing: a morning text set for them is dropped, due or
+    // not (morning-text.ts), and doesn't count toward the day's one. If the
+    // reply sweep is writing it now, its set-aside of this beat fails on this
+    // answer (`SetAsideLostError`) and nothing is written.
+    await writer.dropMorningText(tx, answered.sessionId);
     // Third write of the three that make up answering a turn (invariants.md §5).
     // The beat the reader has just lived through becomes history for the next
     // turn; skip it and the playthrough's view of its own story freezes.

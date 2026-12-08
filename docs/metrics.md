@@ -152,7 +152,9 @@ server sends `episode_ended` when an episode's last beat is written (`episode`
 `countdown` (the break's 8 s countdown ran out), `tap` ("next episode", and
 anything that didn't say), or `morning_text` (since 2026-12-08: a morning text
 the reply sweep wrote at the break opened it, with no tap; leave these out when
-reading how players go on from a break). `beat_played` carries `episode` in an episodic story.
+reading how players go on from a break); never again for a beat that takes a
+set-aside beat's place (that beat started the episode, and was recorded then).
+`beat_played` carries `episode` in an episodic story.
 The app sends `episode_next_started` and `episode_countdown_paused` itself.
 
 **The first story as a season** (iPhone build 55 and later, 2026-12-07): the
@@ -476,19 +478,31 @@ paused player per day, before and after the switch. No names or story text.
 
 **The morning text** (2026-12-08, `morning-text.ts`; everyone, no switch): a
 signed-up player in their first 7 days (from their first beat on any story)
-who leaves their current story between beats (latest beat answered, an episode
-break included, no reply already owed) for 45 minutes is set a text for the
-next day at their usual hour (10:00–20:00 local), at most once a local day.
-`morning_text_set` records `source` (`reply`: the person they last texted back
-answers; `first_text`: someone in their cast texts first) and `day` (whole days
-since their first beat, 0–6). The reply sweep writes it when due, free (no
+who leaves their current story (latest beat answered, an episode break
+included, or, since 2026-12-08's fix, a beat left open and unanswered, how most
+players leave as the app writes the next beat at once; no reply already owed)
+for 45 minutes is set a text for the next day at their usual hour (10:00–20:00
+local), at most once a local day. `morning_text_set` records `source` (`reply`:
+the person they last texted back answers; `follow_up`: the person whose texts
+they left open texts again; `first_text`: someone in their cast texts first),
+`day` (whole days since their first beat, 0–6) and `open_beat` (`true` when
+they left a beat open; never a story's first beat, nor a reply the sweep wrote
+and announced). An open beat is set aside for the text when it's written, as
+for a pause's reply (the player away from it 10 minutes, read again when the
+text is saved), and `reply_landed` carries `set_aside` as for pauses. A player
+with it then came back on their own, and it's dropped, as when they answer it
+or read the story (`GET /world`, `GET /sessions/{id}`) before it's due; a
+dropped one sends no event and doesn't count toward the day's one. The reply
+sweep logs `morningSetAside`, `morningPresent` and `morningSetAsideLost`
+counts. A `follow_up` in DMs is announced as "you've got a new message in your
+story." The reply sweep writes it when due, free (no
 battery spent, never held for none), and records `reply_arrived` with
 `delay: tomorrow` and `source: morning`, then `push_sent` with `kind:
 reply_arrived` when it was announced ("you've got a reply in your story." or
 "you've got a new text in your story.", "they're waiting on your answer.";
 never a name). `reply_landed` carries `source: morning` too. A player who asks
-for a beat before it's due came back on their own: it's dropped, with no
-event. A player out of battery when it's set or due gets it no sooner than their next
+for a beat, reads the story, or answers its open beat before it's due came
+back on their own: it's dropped, with no event. A player out of battery when it's set or due gets it no sooner than their next
 point back (the app shows a charging desk at 0%, with nothing to open). At most
 one lands per local day; one dropped before it lands doesn't count. The
 notification says "a reply" or "a new text" only when the beat written really
@@ -497,7 +511,7 @@ opens with the intended sender's message (otherwise the usual reply wording:
 `reply_landed` with `source: morning` is recorded only then. Read it against next-day returns of new players (about 8% before):
 of the players with a `morning_text_set`, how many have a
 `notification_opened` with `kind: reply_arrived` after its `push_sent`, and a
-`beat_played` the day after the set; split by `source` and `day`. A pause's
+`beat_played` the day after the set; split by `source`, `day` and `open_beat`. A pause's
 `reply_arrived` and `reply_landed` have no `source`. No names or story text.
 
 ## Model calls, per stage (logs)

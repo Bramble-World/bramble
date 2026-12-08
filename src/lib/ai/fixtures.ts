@@ -220,10 +220,14 @@ export function registerFixtures(fake: FakeGenerator): void {
       clockTime: onPhone ? '1:47' : null,
       dateLabel: onPhone ? 'Saturday, June 14' : null,
       notifications: onPhone
-        ? [
-            { senderCharacterId: shortId(texter.id), text: 'are you up' },
-            { senderCharacterId: shortId(texter.id), text: 'i have to tell you something' },
-          ]
+        ? vars.reply?.unanswered?.length
+          ? // A morning follow-up: only the new text, as the prompt says (the
+            // server puts what went unanswered under it).
+            [{ senderCharacterId: shortId(texter.id), text: 'you there?' }]
+          : [
+              { senderCharacterId: shortId(texter.id), text: 'are you up' },
+              { senderCharacterId: shortId(texter.id), text: 'i have to tell you something' },
+            ]
         : [],
       narrative: [
         openings[seed % openings.length],

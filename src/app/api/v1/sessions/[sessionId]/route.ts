@@ -1,6 +1,6 @@
 import { db } from '@/index';
 import { withUser } from '@/lib/api/with-user';
-import { markSeen } from '@/lib/services/sessions/sessions.writer';
+import { dropMorningTextNotDue, markSeen } from '@/lib/services/sessions/sessions.writer';
 import { json } from '@/lib/api/respond';
 import { uuidParam } from '@/lib/api/params';
 import { sessionResponse } from '@/lib/api/session-response';
@@ -26,6 +26,8 @@ export const GET = withUser(async (user, request, { params }: Params) => {
   const sessionId = uuidParam((await params).sessionId, 'sessionId');
   // Read now: a due reply won't set aside a beat they're reading (pauses.ts).
   await markSeen(db, user.id, sessionId);
+  // Back before their morning text was due: dropped (morning-text.ts), as `/turn` does.
+  await dropMorningTextNotDue(db, user.id, sessionId);
 
   return json({
     // Null for a guest, who has beats rather than energy. See readerEnergy.

@@ -433,18 +433,31 @@ export async function dropMorningText(tx: Executor, sessionId: string): Promise<
 }
 
 /**
- * Sets a morning text due (morning-text.ts), only while nothing is owed or
- * open in the playthrough and it is still going: a beat or a pause that
- * landed since the sweep read it wins. Takes the session's lock first, as
- * `/turn` writing a beat and answering do, so it can't race a beat being
- * committed. Returns whether it was set.
+ * Sets a morning text due (morning-text.ts), only while nothing is owed in
+ * the playthrough, it is still going, and its latest beat is as the sweep
+ * read it: between beats (`openTurnId` null) with none open, or that open
+ * beat (`openTurnId`) still unanswered and not set aside. A beat, an answer
+ * or a pause that landed since the sweep read it wins. Takes the session's
+ * lock first, as `/turn` writing a beat and answering do, so it can't race a
+ * beat being committed. Returns whether it was set.
  */
 export async function setMorningText(
   tx: Executor,
   sessionId: string,
-  dueAt: Date
+  dueAt: Date,
+  openTurnId: string | null = null
 ): Promise<boolean> {
   await lockSession(tx, sessionId);
+  const openBeat = tx
+    .select({ id: storyTurns.id })
+    .from(storyTurns)
+    .where(
+      and(
+        eq(storyTurns.sessionId, sessionId),
+        isNull(storyTurns.selectedChoiceId),
+        isNull(storyTurns.setAsideAt)
+      )
+    );
   const set = await tx
     .update(storylineSessions)
     .set({ replyDueAt: dueAt, replyDueKind: MORNING_KIND, morningTextDueAt: dueAt })
@@ -455,18 +468,21 @@ export async function setMorningText(
         isNull(storylineSessions.endedAt),
         isNull(storylineSessions.shelvedAt),
         isNull(storylineSessions.droppedAt),
-        notExists(
-          tx
-            .select({ id: storyTurns.id })
-            .from(storyTurns)
-            .where(
-              and(
-                eq(storyTurns.sessionId, sessionId),
-                isNull(storyTurns.selectedChoiceId),
-                isNull(storyTurns.setAsideAt)
-              )
+        openTurnId === null
+          ? notExists(openBeat)
+          : exists(
+              tx
+                .select({ id: storyTurns.id })
+                .from(storyTurns)
+                .where(
+                  and(
+                    eq(storyTurns.id, openTurnId),
+                    eq(storyTurns.sessionId, sessionId),
+                    isNull(storyTurns.selectedChoiceId),
+                    isNull(storyTurns.setAsideAt)
+                  )
+                )
             )
-        )
       )
     )
     .returning({ id: storylineSessions.id });
