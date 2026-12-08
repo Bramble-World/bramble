@@ -145,20 +145,28 @@ export type AnalyticsEvent =
     }
   | {
       /**
-       * A morning text was set for a new player who left between beats
+       * A morning text was set for a new player who left their story
        * (morning-text.ts): someone texts them tomorrow. `source`: `reply`
-       * (the person they last texted back answers) or `first_text` (someone
+       * (the person they last texted back answers), `follow_up` (the person
+       * whose texts they left open texts again) or `first_text` (someone
        * texts first). `day`: whole days since their first beat, 0 to 6.
+       * `open_beat`: they left a beat open, unanswered (set aside for the
+       * text when it's written), rather than between beats.
        */
       name: 'morning_text_set';
-      properties: { source: 'reply' | 'first_text'; day: number };
+      properties: {
+        source: 'reply' | 'follow_up' | 'first_text';
+        day: number;
+        open_beat: boolean;
+      };
     }
   | {
       /**
        * The reply owed since a pause was written, with the story going on
        * meanwhile (PAUSE_STORY_GOES_ON). `beats_during_wait`: beats written
        * between the pause and the reply. `set_aside`: an unanswered beat was
-       * set aside for it, the reader having been away from it 10 minutes.
+       * set aside for it, the reader having been away from it 10 minutes (a
+       * morning text's too).
        */
       name: 'reply_landed';
       properties: {
@@ -503,4 +511,5 @@ export const ALLOWED_PROPERTY_KEYS = [
   'approximate',
   'people',
   'day',
+  'open_beat',
 ] as const;

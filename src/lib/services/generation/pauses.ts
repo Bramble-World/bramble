@@ -67,8 +67,9 @@ import type { StoryPhase } from './story-phase';
  * due, and the sweep writes it.
  *
  * The morning text (morning-text.ts) rides the same stamp, `reply_due_kind`
- * `morning`, for new players who left between beats: none of the above
- * applies to it (it is dropped if they come back first, and is free).
+ * `morning`, for new players who left their story: none of the above applies
+ * to it (it is dropped if they come back first, and is free) but the set
+ * aside, which it shares (`sweepAction`).
  */
 
 /** Which pause rule a beat ran under, on `beat_played` while the test runs: read the test from its start. */

@@ -118,6 +118,42 @@ describe('the morning text (morning-text.ts)', () => {
     expect(prompt).toContain('surfaceKind dm_messages');
   });
 
+  it('texts again after being left unanswered, naming the beat it takes the place of', () => {
+    const prompt = render({
+      reply: {
+        channel: 'dms',
+        fromCharacterId: JORDAN,
+        morning: 'follow_up',
+        setAside: 'Jordan wants to know where you are.',
+        unanswered: ['where are you', 'hello??'],
+      },
+    });
+    expect(prompt).toContain('## Jordan texts again');
+    expect(prompt).not.toContain('texts first thing');
+    expect(prompt).toContain('never got an');
+    // What went unanswered is given, to be repeated word for word under the new text.
+    expect(prompt).toContain('- "where are you"\n- "hello??"');
+    // The server puts them under the new text: the model writes only the new one.
+    expect(prompt).toContain('Write only the new ones: never repeat the messages');
+    expect(prompt).not.toContain('word for word');
+    expect(prompt).toContain('surfaceKind dm_messages');
+    expect(prompt).toContain('"Jordan wants to know where you are."');
+    expect(prompt).not.toContain('answering what the reader last texted them');
+  });
+
+  it('a first text that takes an unanswered beat’s place says what it interrupts', () => {
+    const prompt = render({
+      reply: {
+        channel: 'texts',
+        fromCharacterId: JORDAN,
+        morning: 'first_text',
+        setAside: 'The party is winding down.',
+      },
+    });
+    expect(prompt).toContain('It interrupts what the reader was in the middle of');
+    expect(prompt).toContain('"The party is winding down."');
+  });
+
   it('at a break, is the next episode’s first beat', () => {
     const prompt = render({
       reply: {

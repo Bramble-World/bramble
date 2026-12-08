@@ -77,17 +77,26 @@ export type TurnVars = {
   reply?: {
     channel: 'texts' | 'dms';
     fromCharacterId: string;
-    /** The beat set aside for this reply (its headline), which the reader never answered. */
+    /**
+     * The beat set aside for this reply (its headline), which the reader never
+     * answered: a pause's reply, or a morning text written in its place.
+     */
     setAside?: string;
     /** The reply is the first beat of an episode: it opens it, answering the last one's hook. */
     opensEpisode?: boolean;
     /**
      * A morning text (morning-text.ts), not a pause: the reader left, and
      * later someone in their life texts them first thing. `reply`: the
-     * person they last texted back, answering it; `first_text`: someone
-     * texting first, picking up from where things were.
+     * person they last texted back, answering it; `follow_up`: the person
+     * whose texts the reader left unanswered, texting again; `first_text`:
+     * someone texting first, picking up from where things were.
      */
-    morning?: 'reply' | 'first_text';
+    morning?: 'reply' | 'follow_up' | 'first_text';
+    /**
+     * `follow_up` only: what they sent that went unanswered, newest first,
+     * repeated under the new messages (its beat is set aside, seen no more).
+     */
+    unanswered?: string[];
   };
   /**
    * This beat is written while someone hasn't replied yet (pauses.ts: the
@@ -1448,6 +1457,8 @@ function morningLines(
   app: { words: string; kind: string }
 ): string[] {
   const id = shortId(reply.fromCharacterId);
+  if (reply.morning === 'follow_up')
+    return [...followUpLines(name, id, reply, app), ...episodeLine(reply), ''];
   return [
     `## ${name} texts first thing`,
     'Time has passed since the reader last played. Someone in their life texts them first',
@@ -1463,13 +1474,57 @@ function morningLines(
           `surfaceKind ${app.kind}, every message from ${name}, in their own voice, about where`,
           'things were left.',
         ]),
-    ...(reply.opensEpisode
+    ...(reply.setAside
       ? [
-          'This text opens the new episode: it is the episode’s first beat, and picks up the hook',
-          'the last episode ended on.',
+          `It interrupts what the reader was in the middle of ("${reply.setAside}"), left unanswered.`,
         ]
       : []),
+    ...episodeLine(reply),
     '',
+  ];
+}
+
+function episodeLine(reply: NonNullable<TurnVars['reply']>): string[] {
+  return reply.opensEpisode
+    ? [
+        'This text opens the new episode: it is the episode’s first beat, and picks up the hook',
+        'the last episode ended on.',
+      ]
+    : [];
+}
+
+/**
+ * `follow_up`: the reader left someone's texts unanswered, and they text
+ * again. The beat those texts were on is set aside (out of the story told and
+ * of the phone's threads), so they are given here and repeated in this beat,
+ * word for word, under the new ones: the conversation then reads as it is.
+ */
+function followUpLines(
+  name: string,
+  id: string,
+  reply: NonNullable<TurnVars['reply']>,
+  app: { words: string; kind: string }
+): string[] {
+  const unanswered = reply.unanswered ?? [];
+  const room = MAX_NOTIFICATIONS - unanswered.length;
+  return [
+    `## ${name} texts again`,
+    `Time has passed since the reader last played. ${name} [${id}] texted them and never got an`,
+    `answer${reply.setAside ? ` ("${reply.setAside}")` : ''}, and texts again, first thing.`,
+    ...(unanswered.length
+      ? [
+          `What ${name} sent that went unanswered, newest first:`,
+          ...unanswered.map((text) => `- ${JSON.stringify(text)}`),
+          `Open this beat with ${name}'s new ${room > 1 ? `message (1 to ${room} messages)` : 'message'}, as ${app.words}:`,
+          `surfaceKind ${app.kind}, every message from ${name}, in their own voice, following up`,
+          'on those and the silence since. Write only the new ones: never repeat the messages',
+          'above, which are shown under them already.',
+        ]
+      : [
+          `Open this beat with it, as ${app.words} from ${name}: surfaceKind ${app.kind}, every`,
+          `message from ${name}, in their own voice, following up on what they sent and the`,
+          'silence since.',
+        ]),
   ];
 }
 
