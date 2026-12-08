@@ -81,7 +81,12 @@ import {
   replyBlocks,
   replyIsDue,
 } from './pauses';
-import { carriesMorningText, morningOnRequest, morningSenderFor } from './morning-text';
+import {
+  carriesMorningText,
+  morningOnRequest,
+  morningSenderFor,
+  withUnanswered,
+} from './morning-text';
 import type { DeepPartial } from '@/lib/ai/prompt';
 import * as storylineReader from '../storylines/storylines.reader';
 import * as tab from '../phone/tab.service';
@@ -560,6 +565,22 @@ export async function generateTurn(
       }
     }
     value = inReplyApp(value, reply.channel);
+    // A follow-up: what went unanswered is put under the new messages by the
+    // server, verbatim, never left to the model (morning-text.ts).
+    if (reply.unanswered?.length && value.notifications) {
+      const from = reply.fromCharacterId;
+      value = {
+        ...value,
+        notifications: withUnanswered(
+          value.notifications,
+          {
+            handle: from,
+            isSender: (handle) => (sender(handle) ?? handle) === from,
+          },
+          reply.unanswered
+        ),
+      };
+    }
   }
 
   // Senders are checked against the same cut the model was shown, so a text can

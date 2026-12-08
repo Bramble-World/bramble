@@ -257,7 +257,8 @@ under the lock), and never a story's first beat or a reply the sweep wrote and
 announced. A player with it, answering it, or reading the story (`GET /world`,
 `GET /sessions/{id}`) before it's due drops it: it's never written after they
 came back on their own. A `follow_up` repeats what went unanswered in its own
-beat, since the set-aside beat is in no history. Its notification never names
+beat (put there by the server, verbatim, under the model's new message: never
+left to the model), since the set-aside beat is in no history. Its notification never names
 anyone, and says "a reply", "a new text" or (DMs) "a new message" only when the
 beat written opens with its sender's message. A dropped one clears
 `morningTextDueAt`, so only one that landed counts toward the day's one.

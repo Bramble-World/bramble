@@ -133,8 +133,9 @@ describe('the morning text (morning-text.ts)', () => {
     expect(prompt).toContain('never got an');
     // What went unanswered is given, to be repeated word for word under the new text.
     expect(prompt).toContain('- "where are you"\n- "hello??"');
-    expect(prompt).toContain('word for word');
-    expect(prompt).toContain('At most 3 in all.');
+    // The server puts them under the new text: the model writes only the new one.
+    expect(prompt).toContain('Write only the new ones: never repeat the messages');
+    expect(prompt).not.toContain('word for word');
     expect(prompt).toContain('surfaceKind dm_messages');
     expect(prompt).toContain('"Jordan wants to know where you are."');
     expect(prompt).not.toContain('answering what the reader last texted them');

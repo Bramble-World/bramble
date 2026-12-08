@@ -14,6 +14,7 @@ const {
   morningDueAt,
   carriesMorningText,
   messagesFrom,
+  withUnanswered,
   MORNING_KIND,
   MORNING_TEXT_AWAY_MS,
 } = await import('./morning-text');
@@ -300,6 +301,44 @@ describe('what went unanswered', () => {
     expect(messagesFrom(dms, 'jo')).toEqual(['b', 'a']);
     expect(messagesFrom(dms, 'maya')).toEqual([]);
     expect(messagesFrom(undefined, 'maya')).toEqual([]);
+  });
+});
+
+describe('a follow-up as stored', () => {
+  const from = { handle: 'maya-id', isSender: (h: string) => h === 'maya' || h === 'maya-id' };
+  const n = (senderCharacterId: string, text: string) => ({ senderCharacterId, text });
+
+  it('the new messages, then what went unanswered, verbatim, from the same sender', () => {
+    expect(withUnanswered([n('maya', 'you there?')], from, ['where are you', 'hello??'])).toEqual([
+      n('maya', 'you there?'),
+      n('maya-id', 'where are you'),
+      n('maya-id', 'hello??'),
+    ]);
+  });
+
+  it('drops an exact echo, and cuts the new ones to keep at most three', () => {
+    expect(
+      withUnanswered(
+        [n('maya', 'you there?'), n('maya', ' where are you '), n('maya', 'hello??')],
+        from,
+        ['where are you']
+      )
+    ).toEqual([n('maya', 'you there?'), n('maya', 'hello??'), n('maya-id', 'where are you')]);
+    // A paraphrase is new as far as the server knows: kept, and the total held to three.
+    expect(
+      withUnanswered([n('maya', 'you there?'), n('maya', 'where r u'), n('maya', 'hello')], from, [
+        'where are you',
+        'hello??',
+      ])
+    ).toEqual([n('maya', 'you there?'), n('maya-id', 'where are you'), n('maya-id', 'hello??')]);
+  });
+
+  it('as written when the beat doesn’t open with them, or only echoes', () => {
+    const other = [n('jo', 'hey')];
+    expect(withUnanswered(other, from, ['where are you'])).toEqual(other);
+    const echo = [n('maya', 'where are you')];
+    expect(withUnanswered(echo, from, ['where are you'])).toEqual(echo);
+    expect(withUnanswered([], from, ['where are you'])).toEqual([]);
   });
 });
 

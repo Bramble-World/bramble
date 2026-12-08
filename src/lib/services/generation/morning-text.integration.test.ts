@@ -650,6 +650,47 @@ describe('delivering a morning text', () => {
     expect(row.morningTextDueAt).not.toBeNull();
   });
 
+  it.each([
+    ['echoes it exactly', ['you there?', 'where are you'], ['you there?', 'where are you']],
+    ['paraphrases it', ['you there?', 'where r u'], ['you there?', 'where r u', 'where are you']],
+  ])(
+    'the server puts what went unanswered under the follow-up, whatever the model %s',
+    async (_how, wrote, stored) => {
+      const session = await sessions.startSession(playerId, storylineId);
+      await openBeat(playerId, session.id, 'texts');
+      await sweepMorningTexts();
+      await bringDue(session.id);
+      await lastHereBefore(session.id, 12 * HOUR);
+      const writer = {
+        ...fake,
+        run: (async (spec, vars, opts) => {
+          const result = await fake.run(spec, vars, opts);
+          if (!spec.name.startsWith('turn.')) return result;
+          return {
+            ...result,
+            value: {
+              ...(result.value as object),
+              surfaceKind: 'imessage_notifications',
+              notifications: wrote.map((text) => ({ senderCharacterId: mayaCharacterId, text })),
+            },
+          };
+        }) as typeof fake.run,
+      };
+
+      expect(await sweepReplies({ generator: writer, now: AFTERNOON })).toMatchObject({
+        morningSetAside: 1,
+      });
+      const open = await sessionReader.getOpenTurn(db, session.id);
+      const surface = open?.surfaces[0] as {
+        type: string;
+        notifications: Array<{ sender: { name: string }; text: string }>;
+      };
+      expect(surface.type).toBe('imessage_notifications');
+      expect(surface.notifications.map((n) => n.text)).toEqual(stored);
+      expect(surface.notifications.every((n) => n.sender.name === 'Maya')).toBe(true);
+    }
+  );
+
   it('a player with the open beat now came back on their own: dropped, nothing set aside', async () => {
     const session = await sessions.startSession(playerId, storylineId);
     const left = await openBeat(playerId, session.id, 'texts');

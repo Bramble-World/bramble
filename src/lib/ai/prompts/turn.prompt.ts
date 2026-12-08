@@ -1515,11 +1515,10 @@ function followUpLines(
       ? [
           `What ${name} sent that went unanswered, newest first:`,
           ...unanswered.map((text) => `- ${JSON.stringify(text)}`),
-          `Open this beat with the conversation as it now reads, as ${app.words} from ${name}:`,
-          `surfaceKind ${app.kind}, every message from ${name}. Newest first: ${name}'s new`,
-          `message${room > 1 ? `s (1 to ${room})` : ''} following up on those and the silence since, in their`,
-          'own voice, then the unanswered ones above, word for word and in the same order.',
-          `At most ${MAX_NOTIFICATIONS} in all.`,
+          `Open this beat with ${name}'s new ${room > 1 ? `message (1 to ${room} messages)` : 'message'}, as ${app.words}:`,
+          `surfaceKind ${app.kind}, every message from ${name}, in their own voice, following up`,
+          'on those and the silence since. Write only the new ones: never repeat the messages',
+          'above, which are shown under them already.',
         ]
       : [
           `Open this beat with it, as ${app.words} from ${name}: surfaceKind ${app.kind}, every`,

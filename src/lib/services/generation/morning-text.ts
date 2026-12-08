@@ -273,6 +273,33 @@ export function messagesFrom(
 export const FOLLOW_UP_REPEATS = MAX_NOTIFICATIONS - 1;
 
 /**
+ * A `follow_up`'s messages as stored: the new ones the model wrote, then
+ * what went unanswered, verbatim, from the same sender, so the conversation
+ * reads whole (newest first) though the beat they were on is set aside. The
+ * server adds them, never the model: an exact echo of one in what the model
+ * wrote is dropped, the new ones are cut to leave room, and the total is at
+ * most `MAX_NOTIFICATIONS`. Only when the beat opens with the sender's
+ * messages (the newest is theirs); anything else is returned as written.
+ */
+export function withUnanswered<N extends { senderCharacterId: string; text: string }>(
+  notifications: readonly N[],
+  from: { handle: string; isSender: (handle: string) => boolean },
+  unanswered: readonly string[]
+): Array<N | { senderCharacterId: string; text: string }> {
+  const repeats = unanswered.slice(0, FOLLOW_UP_REPEATS);
+  if (!repeats.length || !notifications[0] || !from.isSender(notifications[0].senderCharacterId)) {
+    return [...notifications];
+  }
+  const echoes = new Set(repeats.map((text) => text.trim()));
+  const fresh = notifications
+    .filter((n) => !(from.isSender(n.senderCharacterId) && echoes.has(n.text.trim())))
+    .slice(0, MAX_NOTIFICATIONS - repeats.length);
+  // Everything the model wrote was an echo: nothing new to follow up with.
+  if (!fresh.length) return [...notifications];
+  return [...fresh, ...repeats.map((text) => ({ senderCharacterId: from.handle, text }))];
+}
+
+/**
  * Whether a written beat is the morning text it was meant to be: its first
  * surface is messages whose newest is from the intended sender. Only then
  * does its notification say "a reply" or "a new text".
