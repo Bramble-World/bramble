@@ -16,7 +16,8 @@ import {
 import { isUniqueViolation } from '../guests/guests.claim';
 import { createDuet, pickPremise } from '../duets/duets.service';
 import { apnsConfigured } from '../push/apns';
-import { MESSAGES } from '../push/push.policy';
+import { inFloor, MESSAGES, windowProperties } from '../push/push.policy';
+import { pushTimingFor } from '../push/play-window';
 import { sendToUser } from '../push/push.service';
 
 /**
@@ -180,8 +181,10 @@ export async function acceptInvite(
 /**
  * "your friend said yes. / your story for two is next.": once, to the inviter,
  * when their invite is accepted, if their notifications are on. Never who. Not
- * held for quiet hours: it answers something they just did. Its failure never
- * fails the accept.
+ * held for their play window: it answers something they just did. Never
+ * 00:00–08:00 where they are (the floor, push.policy.ts): then it isn't sent,
+ * as their story for two is on the desk when they're next there. Its failure
+ * never fails the accept.
  */
 export async function announceInviteAccepted(inviterUserId: string): Promise<void> {
   if (env.PUSH_ENABLED !== 'true' || !apnsConfigured()) return;
@@ -192,10 +195,16 @@ export async function announceInviteAccepted(inviterUserId: string): Promise<voi
       .where(eq(users.id, inviterUserId))
       .limit(1);
     if (!inviter?.pushEnabled) return;
+    const now = new Date();
+    const { timeZone, window } = await pushTimingFor(inviterUserId, now);
+    if (inFloor(now, timeZone)) return;
     const sent = await sendToUser(inviterUserId, MESSAGES.invite_accepted, 'invite_accepted');
     if (sent.delivered > 0) {
       await withIosClient(() =>
-        track(inviterUserId, { name: 'push_sent', properties: { kind: 'invite_accepted' } })
+        track(inviterUserId, {
+          name: 'push_sent',
+          properties: { kind: 'invite_accepted', ...windowProperties(now, timeZone, window) },
+        })
       );
     }
   } catch {

@@ -47,6 +47,14 @@ const EVERY_EVENT: AnalyticsEvent[] = [
   { name: 'guest_beat_played', properties: { n: 2 } },
   { name: 'signup_completed', properties: { method: 'passkey', merged: true } },
   { name: 'push_sent', properties: { kind: 'battery_back' } },
+  {
+    name: 'push_sent',
+    properties: { kind: 'reply_arrived', window_known: true, hours_from_window: 1 },
+  },
+  {
+    name: 'push_sent',
+    properties: { kind: 'story_waiting', window_known: false, hours_from_window: null },
+  },
   { name: 'story_ended', properties: { turns: 19, phase: 'closing', origin: 'none' } },
   {
     name: 'next_story_started',

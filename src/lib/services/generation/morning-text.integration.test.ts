@@ -284,6 +284,49 @@ describe('setting a morning text', () => {
     expect(await sweepMorningTexts()).toMatchObject({ set: 0 });
   });
 
+  it('lands where their play window opens, once it is known', async () => {
+    // Twelve beats answered at 21:00, 22:00 and 23:00 in New York over the
+    // last few days, in a story they've left: their window starts at 21:00.
+    const earlier = await sessions.startSession(playerId, storylineId);
+    const ny = (at: Date) =>
+      Number(
+        new Intl.DateTimeFormat('en-US', {
+          timeZone: 'America/New_York',
+          hour: 'numeric',
+          hourCycle: 'h23',
+        }).format(at)
+      );
+    let order = 0;
+    for (let day = 2; day <= 5; day += 1) {
+      for (const hour of [21, 22, 23]) {
+        // `day` days ago, at `hour` in New York.
+        const base = new Date(Date.now() - day * DAY);
+        const answered = new Date(base.getTime() + ((hour - ny(base) + 24) % 24) * HOUR);
+        await db.insert(storyTurns).values({
+          sessionId: earlier.id,
+          turnOrder: order,
+          narrativeContent: 'earlier',
+          createdAt: answered,
+          respondedAt: answered,
+          setAsideAt: answered,
+        });
+        order += 1;
+      }
+    }
+    await db
+      .update(storylineSessions)
+      .set({ lastActiveAt: new Date(Date.now() - DAY), droppedAt: new Date() })
+      .where(eq(storylineSessions.id, earlier.id));
+
+    const session = await sessions.startSession(playerId, storylineId);
+    await answeredBeat(playerId, session.id, 'reply');
+
+    expect(await sweepMorningTexts()).toMatchObject({ set: 1 });
+    const row = await sessionRow(session.id);
+    // 21:00–21:30 in New York tomorrow: not 10:00–20:00 any more.
+    expect(ny(row.replyDueAt!)).toBe(21);
+  });
+
   it('out of battery, lands no sooner than their next point back', async () => {
     const session = await sessions.startSession(playerId, storylineId);
     await answeredBeat(playerId, session.id, 'reply');

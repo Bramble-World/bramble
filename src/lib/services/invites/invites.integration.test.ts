@@ -203,6 +203,26 @@ describe('accepting', () => {
     expect(await readInvite(code)).toMatchObject({ state: 'accepted' });
   });
 
+  /** A time zone where it's now inside, or outside, the 00:00–08:00 floor. */
+  function zoneWhere(asleep: boolean): string {
+    const zones = Array.from(
+      { length: 24 },
+      (_, i) => `Etc/GMT${i - 11 >= 0 ? '-' : '+'}${Math.abs(i - 11)}`
+    );
+    const hourIn = (zone: string) =>
+      Number(
+        new Intl.DateTimeFormat('en-US', {
+          timeZone: zone,
+          hour: 'numeric',
+          hourCycle: 'h23',
+        }).format(new Date())
+      );
+    // Away from the floor's edges, so the test can't straddle one.
+    return zones.find((zone) =>
+      asleep ? hourIn(zone) >= 2 && hourIn(zone) <= 5 : hourIn(zone) >= 11 && hourIn(zone) <= 20
+    )!;
+  }
+
   it('tells the inviter their friend said yes, once, without a name', async () => {
     const maya = await newUser('maya');
     const sam = await newUser('sam');
@@ -211,7 +231,7 @@ describe('accepting', () => {
       userId: maya,
       token: 'cd'.repeat(32),
       environment: 'production',
-      timeZone: 'America/New_York',
+      timeZone: zoneWhere(false),
       lastSeenAt: new Date(),
     });
     const { code } = await createInvite(maya, 'Maya');
@@ -233,6 +253,29 @@ describe('accepting', () => {
       captured.filter((c) => c.userId === who).map((c) => c.event.name);
     expect(names(sam)).toEqual(['invite_accepted']);
     expect(names(maya)).toEqual(['invite_was_accepted', 'push_sent']);
+  });
+
+  it('never tells an inviter between 00:00 and 08:00 where they are', async () => {
+    const maya = await newUser('maya');
+    const sam = await newUser('sam');
+    await db.update(users).set({ pushEnabled: true }).where(eq(users.id, maya));
+    await db.insert(pushDevices).values({
+      userId: maya,
+      token: 'c1'.repeat(32),
+      environment: 'production',
+      timeZone: zoneWhere(true),
+      lastSeenAt: new Date(),
+    });
+    const { code } = await createInvite(maya, 'Maya');
+    apns.sendPush.mockClear();
+    captured.length = 0;
+
+    await acceptInvite(sam, code, 'Sam');
+
+    expect(apns.sendPush).not.toHaveBeenCalled();
+    expect(captured.filter((c) => c.userId === maya).map((c) => c.event.name)).toEqual([
+      'invite_was_accepted',
+    ]);
   });
 
   it("doesn't notify an inviter with notifications off, but still records it", async () => {

@@ -22,7 +22,8 @@ import { contextText, type ChatGPTContext } from '@/lib/chatgpt/context';
 import { getSafetyCheck, type SafetyCheck } from '@/lib/onboarding/safety';
 import { enqueueForContext } from '../pool/pool.writer';
 import { apnsConfigured } from '../push/apns';
-import { storyReadyMessage } from '../push/push.policy';
+import { storyReadyMessage, windowProperties } from '../push/push.policy';
+import { pushTimingFor } from '../push/play-window';
 import { currentPlaythrough } from '../sessions/sessions.reader';
 import { midSeasonForSwap } from '../pool/next.service';
 import { sendToUser } from '../push/push.service';
@@ -337,6 +338,9 @@ async function storiesFromLink(
  * (one link), once for the batch, when the first is written: a later one is
  * quiet. Two finishing in the same instant can each send it; none is missed. The text names no one. Called by
  * the pool job; it never throws, because the story is written either way.
+ * Sent at once, whatever the hour: it answers what the player asked for in
+ * ChatGPT minutes ago, so they're up (the play window and the 00:00–08:00
+ * floor are for notifications nobody asked for; push.policy.ts).
  */
 export async function announceStoryReady(templateId: string): Promise<void> {
   if (env.PUSH_ENABLED !== 'true' || !apnsConfigured()) return;
@@ -348,8 +352,13 @@ export async function announceStoryReady(templateId: string): Promise<void> {
     const midSeason = current ? await midSeasonForSwap(userId, current.sessionId) : false;
     const sent = await sendToUser(userId, storyReadyMessage({ midSeason }), 'story_ready');
     if (sent.delivered > 0) {
+      const now = new Date();
+      const { timeZone, window } = await pushTimingFor(userId, now);
       await withIosClient(() =>
-        track(userId, { name: 'push_sent', properties: { kind: 'story_ready' } })
+        track(userId, {
+          name: 'push_sent',
+          properties: { kind: 'story_ready', ...windowProperties(now, timeZone, window) },
+        })
       );
     }
   } catch {

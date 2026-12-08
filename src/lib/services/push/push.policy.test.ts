@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   decidePush,
+  hourCounts,
+  hoursFromWindow,
+  inFloor,
+  inGoodMoment,
+  nextGoodMoment,
+  playWindowOf,
+  promptMomentOk,
+  windowOpensAt,
+  windowProperties,
   storyReadyMessage,
   MESSAGES,
   newTextsMessage,
@@ -179,5 +188,191 @@ describe('story_ready and the season swap', () => {
       body: 'it starts after this episode.',
     });
     expect(storyReadyMessage({ midSeason: false })).toEqual(MESSAGES.story_ready);
+  });
+});
+
+const NY = 'America/New_York';
+/** An instant from a New York wall-clock time in November (EST, UTC-5). */
+const ny = (day: number, hour: number, minute = 0) =>
+  new Date(Date.UTC(2026, 10, day, hour + 5, minute));
+/** `n` answers at each of these local hours. */
+const beats = (n: number, ...hours: number[]) => hourCounts(hours.flatMap((h) => Array(n).fill(h)));
+
+describe('the play window', () => {
+  it('is the three hours in a row with the most answers', () => {
+    expect(playWindowOf(beats(1, 9, 13, 19, 20, 20, 21, 21, 21, 22, 22, 14))).toEqual({
+      start: 20,
+    });
+  });
+
+  it('wraps past midnight', () => {
+    // 23:00, 00:00 and 01:00 hold most of them.
+    expect(playWindowOf(beats(3, 23, 0, 1).map((n, h) => (h === 15 ? 2 : n)))).toEqual({
+      start: 23,
+    });
+    expect(playWindowOf(beats(4, 0, 1, 2))).toEqual({ start: 0 });
+  });
+
+  it('is unknown with fewer than 10 answers', () => {
+    expect(playWindowOf(beats(1, 18, 18, 18, 19, 19, 19, 20, 20, 20))).toBeNull();
+    expect(playWindowOf(beats(1, 18, 18, 18, 19, 19, 19, 20, 20, 20, 20))).toEqual({ start: 18 });
+    expect(playWindowOf(hourCounts([]))).toBeNull();
+  });
+
+  it('settles a tie on the earliest start from 08:00, so one outside the floor wins', () => {
+    // 5 at 03:00 and 5 at 15:00: windows starting 01–03 and 13–15 tie.
+    expect(playWindowOf(beats(5, 3, 15))).toEqual({ start: 13 });
+    expect(playWindowOf(beats(5, 10, 16))).toEqual({ start: 8 });
+  });
+
+  it('opens at the floor’s nearest edge when it starts inside it', () => {
+    expect(windowOpensAt({ start: 0 })).toBe(23 * 60 + 30);
+    expect(windowOpensAt({ start: 3 })).toBe(23 * 60 + 30);
+    expect(windowOpensAt({ start: 4 })).toBe(8 * 60);
+    expect(windowOpensAt({ start: 7 })).toBe(8 * 60);
+    expect(windowOpensAt({ start: 8 })).toBe(8 * 60);
+    expect(windowOpensAt({ start: 19 })).toBe(19 * 60);
+  });
+});
+
+describe('the next good moment', () => {
+  const evening = { start: 19 };
+
+  it('is now, inside the window', () => {
+    const now = ny(4, 20, 15);
+    expect(inGoodMoment(now, NY, evening)).toBe(true);
+    expect(nextGoodMoment(now, NY, evening)).toBe(now);
+  });
+
+  it('before the window, is where it opens today, 20 to 30 minutes in', () => {
+    const now = ny(4, 15);
+    expect(nextGoodMoment(now, NY, evening, () => 0)).toEqual(ny(4, 19, 20));
+    expect(nextGoodMoment(now, NY, evening, () => 0.999)).toEqual(ny(4, 19, 29));
+  });
+
+  it('after the window, is where it opens tomorrow', () => {
+    expect(nextGoodMoment(ny(4, 22, 30), NY, evening, () => 0)).toEqual(ny(5, 19, 20));
+  });
+
+  it('a reply at 04:00 for an evening player waits for their evening, not 09:00', () => {
+    expect(nextGoodMoment(ny(5, 4), NY, evening, () => 0)).toEqual(ny(5, 19, 20));
+  });
+
+  it('never in the floor, even inside a window that runs into it', () => {
+    const late = { start: 22 };
+    expect(inGoodMoment(ny(4, 23, 30), NY, late)).toBe(true);
+    expect(inGoodMoment(ny(5, 0, 30), NY, late)).toBe(false);
+    expect(nextGoodMoment(ny(5, 0, 30), NY, late, () => 0)).toEqual(ny(5, 22, 20));
+  });
+
+  it('a window inside the floor: 23:30 the evening before, or 08:00', () => {
+    const night = { start: 1 };
+    expect(inGoodMoment(ny(4, 23, 40), NY, night)).toBe(true);
+    expect(inGoodMoment(ny(5, 1), NY, night)).toBe(false);
+    expect(nextGoodMoment(ny(5, 1), NY, night, () => 0)).toEqual(ny(5, 23, 50));
+    expect(nextGoodMoment(ny(5, 1), NY, night, () => 0.999)).toEqual(ny(5, 23, 59));
+
+    const early = { start: 5 };
+    expect(inGoodMoment(ny(5, 6), NY, early)).toBe(false);
+    expect(inGoodMoment(ny(5, 9), NY, early)).toBe(true);
+    expect(nextGoodMoment(ny(5, 6), NY, early, () => 0)).toEqual(ny(5, 8, 20));
+  });
+
+  it('without a window, is today’s hours: 09:00–22:00, else 09:00–09:30', () => {
+    expect(inGoodMoment(ny(4, 21, 59), NY, null)).toBe(true);
+    expect(inGoodMoment(ny(4, 22), NY, null)).toBe(false);
+    expect(nextGoodMoment(ny(4, 23), NY, null, () => 0)).toEqual(ny(5, 9));
+    expect(nextGoodMoment(ny(5, 4), NY, null, () => 0.5)).toEqual(ny(5, 9, 15));
+  });
+
+  it('works across a daylight-saving change', () => {
+    // 23:00 on 7 March 2026 in New York (EST); the clocks go forward overnight.
+    const before = new Date('2026-03-08T04:00:00Z');
+    // 10:20 EDT on the 8th is 14:20 UTC.
+    expect(nextGoodMoment(before, NY, { start: 10 }, () => 0).toISOString()).toBe(
+      '2026-03-08T14:20:00.000Z'
+    );
+  });
+
+  it('the floor is 00:00–08:00 where the player is', () => {
+    expect(inFloor(ny(5, 7, 59), NY)).toBe(true);
+    expect(inFloor(ny(5, 8), NY)).toBe(false);
+    expect(inFloor(ny(4, 23, 59), NY)).toBe(false);
+  });
+});
+
+describe('per kind', () => {
+  // NOW is 15:00 in New York.
+  const morning = { start: 9 };
+  const afternoon = { start: 14 };
+
+  it('story_waiting goes at the window, not before', () => {
+    expect(decidePush(facts({ window: morning }), NOW)).toBeNull();
+    expect(decidePush(facts({ window: afternoon }), NOW)).toEqual({
+      kind: 'story_waiting',
+      ordinal: 0,
+    });
+  });
+
+  it('battery_back goes at the window, and holds everything else back until then', () => {
+    expect(decidePush(facts({ ...ranOut, window: morning }), NOW)).toBeNull();
+    expect(decidePush(facts({ ...ranOut, window: afternoon }), NOW)).toEqual({
+      kind: 'battery_back',
+      ordinal: 0,
+    });
+  });
+
+  it('duet_moved answers a friend: any time outside the floor, window or not', () => {
+    const moved = { crossingWaiting: true, lastTurnAt: ago(2), lastSeenAt: ago(2) };
+    expect(decidePush(facts({ ...moved, window: morning }), NOW)).toEqual({
+      kind: 'duet_moved',
+      ordinal: 0,
+    });
+    // 03:00 in New York.
+    const night = new Date('2026-11-05T08:00:00Z');
+    expect(promptMomentOk(night, NY, morning)).toBe(false);
+    expect(
+      decidePush(
+        facts({
+          ...moved,
+          lastTurnAt: new Date(night.getTime() - 2 * HOUR),
+          lastSeenAt: new Date(night.getTime() - 2 * HOUR),
+          window: morning,
+        }),
+        night
+      )
+    ).toBeNull();
+  });
+
+  it('without a window, every kind keeps today’s 09:00–22:00', () => {
+    // 22:30 in New York.
+    const late = new Date('2026-11-05T03:30:00Z');
+    expect(promptMomentOk(late, NY, null)).toBe(false);
+    expect(promptMomentOk(late, NY, { start: 9 })).toBe(true);
+    expect(decidePush(facts({ lastTurnAt: ago(28), lastSeenAt: ago(28) }), late)).toBeNull();
+  });
+
+  it('a held reply notification holds back "story waiting"', () => {
+    expect(decidePush(facts({ replyOwed: true, window: afternoon }), NOW)).toBeNull();
+  });
+});
+
+describe('push_sent’s timing', () => {
+  it('says how far off the window it went, the short way round', () => {
+    expect(hoursFromWindow(ny(4, 20), NY, { start: 19 })).toBe(1);
+    expect(hoursFromWindow(ny(4, 9), NY, { start: 19 })).toBe(10);
+    expect(hoursFromWindow(ny(4, 23), NY, { start: 1 })).toBe(2);
+    expect(hoursFromWindow(ny(4, 13), NY, { start: 1 })).toBe(12);
+  });
+
+  it('is null without a window', () => {
+    expect(windowProperties(ny(4, 20), NY, null)).toEqual({
+      window_known: false,
+      hours_from_window: null,
+    });
+    expect(windowProperties(ny(4, 20), NY, { start: 19 })).toEqual({
+      window_known: true,
+      hours_from_window: 1,
+    });
   });
 });

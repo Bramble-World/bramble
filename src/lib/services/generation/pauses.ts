@@ -8,6 +8,9 @@ import { IMESSAGE_TYPE } from '@/lib/surfaces/imessage.surface';
 import type { Executor } from '../executor';
 import * as sessionReader from '../sessions/sessions.reader';
 import * as userReader from '../users/users.reader';
+import { atLocal, localHour, localParts } from '@/lib/utils/local-time';
+import { playWindowFor } from '../push/play-window';
+import { windowOpensAt, type PlayWindow } from '../push/push.policy';
 import type { StoryPhase } from './story-phase';
 
 /**
@@ -90,10 +93,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
 
-/** Replies never arrive between these local hours; one due then waits for the morning. */
-const QUIET_FROM = 22;
-const QUIET_UNTIL = 9;
-/** `tomorrow` lands near when the reader usually plays, within these hours. */
+/** Without a play window, `tomorrow` lands near when the reader usually plays, within these hours. */
 const USUAL_EARLIEST = 10;
 const USUAL_LATEST = 20;
 const USUAL_DEFAULT = 10;
@@ -230,101 +230,48 @@ export function beatsSincePause(
 
 // ── Time ─────────────────────────────────────────────────────────────────────
 
-type LocalParts = { year: number; month: number; day: number; hour: number; minute: number };
-
-function localParts(at: Date, timeZone: string): LocalParts {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    year: 'numeric',
-    month: 'numeric',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: 'numeric',
-    hourCycle: 'h23',
-  }).formatToParts(at);
-  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value);
-  return {
-    year: get('year'),
-    month: get('month'),
-    day: get('day'),
-    hour: get('hour'),
-    minute: get('minute'),
-  };
-}
-
-/** The local date at `at` in `timeZone`, as `YYYY-MM-DD`. */
-export function localDate(at: Date, timeZone: string): string {
-  const { year, month, day } = localParts(at, timeZone);
-  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-}
-
-/** The local hour at `at` in `timeZone`, 0–23. */
-export function localHour(at: Date, timeZone: string): number {
-  return localParts(at, timeZone).hour;
-}
+export { localDate, localHour } from '@/lib/utils/local-time';
 
 /**
- * The instant that reads as this local date and time in `timeZone`. `day` may
- * run past the month's end (Date.UTC rolls it over). Corrected once for the
- * zone's offset at the result, which covers daylight-saving changes.
+ * When a `tomorrow` reply lands, as the time of day it's at: the reader's
+ * play window (push.policy.ts, `playWindowOf`) when it's known, where it
+ * opens (`windowOpensAt`: a window in the 00:00–08:00 floor at its nearest
+ * edge); otherwise their usual hour (`usualHourOf`, 10:00–20:00), as before
+ * the window.
  */
-function atLocal(
-  timeZone: string,
-  year: number,
-  month: number,
-  day: number,
-  hour: number,
-  minute: number
-): Date {
-  const wanted = Date.UTC(year, month - 1, day, hour, minute);
-  const offsetAt = (instant: number) => {
-    const p = localParts(new Date(instant), timeZone);
-    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - instant;
-  };
-  let instant = wanted - offsetAt(wanted);
-  instant = wanted - offsetAt(instant);
-  return new Date(instant);
-}
+export type UsualTime = { window: PlayWindow | null; usualHour: number };
 
 /**
  * When a reply of this kind is due, from `now`:
  *
  * - `soon`: 30–90 minutes;
  * - `tonight`: 2–4 hours;
- * - `tomorrow`: the next local day, at the reader's usual hour, within half an hour.
+ * - `tomorrow`: the next local day, where the reader's play window opens,
+ *   within half an hour (never past 23:59); without a window, at their usual
+ *   hour, within half an hour.
  *
- * One that would land in quiet hours (22:00–09:00 local) moves to 09:00–09:30.
+ * The story keeps its own time (2026-12-08, the user's call): a reply due in
+ * the night is written then, so it's there if the reader looks, and only its
+ * notification waits for a good moment (`nextGoodMoment`, reply.sweep.ts).
+ * Until then one due 22:00–09:00 moved to 09:00–09:30.
  */
 export function replyDueAt(
   kind: ReplyLater,
   now: Date,
   timeZone: string,
-  usualHour: number,
+  usual: UsualTime,
   random: () => number = Math.random
 ): Date {
-  let due: Date;
   if (kind === 'soon') {
-    due = new Date(now.getTime() + 30 * MINUTE_MS + random() * 60 * MINUTE_MS);
-  } else if (kind === 'tonight') {
-    due = new Date(now.getTime() + 2 * HOUR_MS + random() * 2 * HOUR_MS);
-  } else {
-    const today = localParts(now, timeZone);
-    due = atLocal(
-      timeZone,
-      today.year,
-      today.month,
-      today.day + 1,
-      usualHour,
-      Math.floor(random() * 30)
-    );
+    return new Date(now.getTime() + 30 * MINUTE_MS + random() * 60 * MINUTE_MS);
   }
-
-  const local = localParts(due, timeZone);
-  if (local.hour >= QUIET_FROM || local.hour < QUIET_UNTIL) {
-    const day = local.hour >= QUIET_FROM ? local.day + 1 : local.day;
-    due = atLocal(timeZone, local.year, local.month, day, QUIET_UNTIL, Math.floor(random() * 30));
+  if (kind === 'tonight') {
+    return new Date(now.getTime() + 2 * HOUR_MS + random() * 2 * HOUR_MS);
   }
-  return due;
+  const today = localParts(now, timeZone);
+  const opens = usual.window ? windowOpensAt(usual.window) : usual.usualHour * 60;
+  const minute = Math.min(24 * 60 - 1, opens + Math.floor(random() * 30));
+  return atLocal(timeZone, today.year, today.month, today.day + 1, 0, minute);
 }
 
 /** The median of these local hours, kept within the hours a `tomorrow` reply may land. */
@@ -371,9 +318,16 @@ export async function dueFor(
   now = new Date()
 ): Promise<Date> {
   const timeZone = await timeZoneOf(tx, userId);
-  const usual = usualHourOf(await recentBeatHours(tx, userId, timeZone));
-  return replyDueAt(kind, now, timeZone, usual);
+  if (kind !== 'tomorrow') return replyDueAt(kind, now, timeZone, NO_USUAL_TIME);
+  const window = await playWindowFor(tx, userId, timeZone, now);
+  const usualHour = window
+    ? USUAL_DEFAULT
+    : usualHourOf(await recentBeatHours(tx, userId, timeZone));
+  return replyDueAt(kind, now, timeZone, { window, usualHour });
 }
+
+/** For `soon` and `tonight`, which never read it. */
+const NO_USUAL_TIME: UsualTime = { window: null, usualHour: USUAL_DEFAULT };
 
 /** `pausesAllowed`'s facts for the beat about to be written, read from the database. */
 export async function pauseFactsFor(

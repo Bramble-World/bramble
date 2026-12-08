@@ -7,6 +7,16 @@ vi.mock('@/env', async (importOriginal) => {
   return { env: { ...actual.env, BRAMBLE_AI_MODE: 'fake', PUSH_ENABLED: 'true' } };
 });
 vi.mock('./apns', () => ({ apnsConfigured: () => true, sendPush: vi.fn() }));
+const tracked = vi.hoisted(() => [] as Array<{ name: string; properties: unknown }>);
+vi.mock('@/lib/analytics/analytics', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/analytics/analytics')>();
+  return {
+    ...actual,
+    track: vi.fn(async (_userId: string, event: { name: string; properties: unknown }) => {
+      tracked.push(event);
+    }),
+  };
+});
 
 const { env } = await import('@/env');
 const { db } = await import('@/index');
@@ -25,8 +35,11 @@ const NOW = new Date('2026-11-04T20:00:00Z');
 let userId: string;
 let sessionId: string;
 
-/** Answered, because a session can only have one open turn. */
-async function addTurn(createdAt: Date, turnOrder: number) {
+/**
+ * Answered, because a session can only have one open turn. `respondedAt` only
+ * when given: without one, a turn says nothing about when the player plays.
+ */
+async function addTurn(createdAt: Date, turnOrder: number, respondedAt: Date | null = null) {
   const [{ id }] = await db
     .insert(storyTurns)
     .values({ sessionId, turnOrder, narrativeContent: 'x', createdAt, selectedChoiceId: null })
@@ -35,7 +48,32 @@ async function addTurn(createdAt: Date, turnOrder: number) {
     .insert(turnChoices)
     .values({ turnId: id, label: 'x', orderIndex: 0 })
     .returning({ id: turnChoices.id });
-  await db.update(storyTurns).set({ selectedChoiceId: choice.id }).where(eq(storyTurns.id, id));
+  await db
+    .update(storyTurns)
+    .set({ selectedChoiceId: choice.id, respondedAt })
+    .where(eq(storyTurns.id, id));
+}
+
+/** A New York wall-clock time in November 2026 (EST, UTC-5). */
+const ny = (day: number, hour: number, minute = 0) =>
+  new Date(Date.UTC(2026, 10, day, hour + 5, minute));
+
+/**
+ * Eighteen beats answered at these New York hours (three days, twice an hour),
+ * each written a minute before it was answered: the player's play window
+ * starts at the first hour.
+ */
+async function playedAt(days: number[], hours: number[]) {
+  let order = 1;
+  for (const day of days) {
+    for (const hour of hours) {
+      for (const minute of [0, 20]) {
+        const answered = ny(day, hour, minute);
+        await addTurn(new Date(answered.getTime() - 60_000), order, answered);
+        order += 1;
+      }
+    }
+  }
 }
 
 beforeAll(async () => {
@@ -69,6 +107,7 @@ beforeEach(async () => {
   (env as { PUSH_ENABLED?: string }).PUSH_ENABLED = 'true';
   apns.sendPush.mockReset();
   apns.sendPush.mockResolvedValue({ kind: 'delivered' });
+  tracked.length = 0;
 });
 
 afterAll(async () => {
@@ -175,6 +214,66 @@ describe('sweepPush', () => {
   it('respects the switch in settings', async () => {
     await addTurn(new Date(NOW.getTime() - 30 * HOUR), 1);
     await db.update(users).set({ pushEnabled: false }).where(eq(users.id, userId));
+
+    await sweepPush(NOW);
+    expect(apns.sendPush).not.toHaveBeenCalled();
+  });
+
+  it('sends "story waiting" at the player’s play window, not before', async () => {
+    // An evening player: 20:00–23:00 in New York.
+    await playedAt([1, 2, 3], [20, 21, 22]);
+
+    expect(await sweepPush(ny(5, 15))).toMatchObject({ delivered: 0 });
+    expect(apns.sendPush).not.toHaveBeenCalled();
+
+    expect(await sweepPush(ny(5, 20, 30))).toMatchObject({ delivered: 1 });
+    expect(await sent()).toMatchObject([{ kind: 'story_waiting', ordinal: 0 }]);
+    expect(tracked).toContainEqual({
+      name: 'push_sent',
+      properties: {
+        kind: 'story_waiting',
+        copy: 'today',
+        window_known: true,
+        hours_from_window: 0,
+      },
+    });
+  });
+
+  it('never between 00:00 and 08:00, even for a player whose window is then', async () => {
+    // A night owl: 01:00–04:00, so their window opens at 23:30 the evening before.
+    await playedAt([2, 3, 4], [1, 2, 3]);
+
+    expect(await sweepPush(ny(6, 1, 30))).toMatchObject({ delivered: 0 });
+    expect(await sweepPush(ny(5, 22))).toMatchObject({ delivered: 0 });
+    expect(apns.sendPush).not.toHaveBeenCalled();
+
+    expect(await sweepPush(ny(5, 23, 40))).toMatchObject({ delivered: 1 });
+  });
+
+  it('keeps 09:00–22:00 for a player whose window isn’t known yet', async () => {
+    await addTurn(new Date(NOW.getTime() - 30 * HOUR), 1);
+    expect(await sweepPush(ny(4, 22, 30))).toMatchObject({ delivered: 0 });
+    expect(await sweepPush(ny(4, 21, 30))).toMatchObject({ delivered: 1 });
+    expect(tracked).toContainEqual({
+      name: 'push_sent',
+      properties: {
+        kind: 'story_waiting',
+        copy: 'today',
+        window_known: false,
+        hours_from_window: null,
+      },
+    });
+  });
+
+  it('holds "story waiting" back while a reply’s notification is held for the window', async () => {
+    await addTurn(new Date(NOW.getTime() - 30 * HOUR), 1);
+    await db
+      .update(storyTurns)
+      .set({
+        pushHeldUntil: new Date(NOW.getTime() + HOUR),
+        pushHeldMessage: { title: 't', body: 'b' },
+      })
+      .where(eq(storyTurns.sessionId, sessionId));
 
     await sweepPush(NOW);
     expect(apns.sendPush).not.toHaveBeenCalled();

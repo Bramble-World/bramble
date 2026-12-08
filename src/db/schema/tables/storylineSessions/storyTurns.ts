@@ -2,6 +2,7 @@ import {
   boolean,
   check,
   index,
+  jsonb,
   pgTable,
   text,
   uniqueIndex,
@@ -150,6 +151,18 @@ export const storyTurns = pgTable(
     /** The hook it ends on, one short lowercase line, for the break. Null when none was written. */
     episodeHook: text('episode_hook'),
 
+    /**
+     * A beat the reply sweep wrote (a pause's reply or a morning text) whose
+     * `reply_arrived` notification waits for the reader's play window
+     * (push.policy.ts, `nextGoodMoment`): when it goes, and what it says (one
+     * of the fixed notification wordings, never a name or a line of story).
+     * The beat itself was written on time; only the notification waits, and
+     * it's dropped if the reader opens the app or the story first. Cleared
+     * when it's sent or dropped. Null for nearly every beat.
+     */
+    pushHeldUntil: timestamp('push_held_until', { withTimezone: true }),
+    pushHeldMessage: jsonb('push_held_message').$type<{ title: string; body: string }>(),
+
     ...timestamps,
   },
   (table) => [
@@ -192,6 +205,11 @@ export const storyTurns = pgTable(
       .where(
         sql`${table.selectedChoiceId} IS NULL AND NOT ${table.isEnding} AND ${table.setAsideAt} IS NULL`
       ),
+    // The reply sweep: notifications held for the reader's play window. Partial,
+    // so it holds only the handful waiting.
+    index('idx_story_turns_push_held')
+      .on(table.pushHeldUntil)
+      .where(sql`${table.pushHeldUntil} IS NOT NULL`),
     // At most one ending per session, for the same get-or-create reason.
     uniqueIndex('idx_story_turns_one_ending_per_session')
       .on(table.sessionId)

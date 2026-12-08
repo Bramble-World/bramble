@@ -30,9 +30,9 @@ import {
  * owed, at most once a local day. The open beat is the usual case: the app
  * writes the next beat as soon as a choice is answered, so most players
  * leave one waiting (2026-12-08, when the first sweeps found 3 players and
- * then none). The
- * session's `reply_due_at` is set for tomorrow at their usual hour, with
- * `reply_due_kind` `morning` (`MORNING_KIND`), and `morning_text_due_at`
+ * then none). The session's `reply_due_at` is set for tomorrow when they
+ * usually play (`dueFor`: where their play window opens, or without one
+ * their usual hour), with `reply_due_kind` `morning` (`MORNING_KIND`), and `morning_text_due_at`
  * records when it lands, for the once-a-day rule. A player out of battery
  * gets it no sooner than their next point back (`morningDueAt`).
  *
