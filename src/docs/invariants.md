@@ -253,8 +253,9 @@ never from a story-for-two partner's character. A beat left open is set aside
 for it exactly as for a pause's reply (above: `sweepAction`, `setAside`, never
 refunded, out of history and context, `SetAsideLostError` if answered
 or come back to since the sweep read the session: `openTurn` reads both again
-under the lock), and never a story's first beat or a reply the sweep wrote and
-announced. A player with it, answering it, or reading the story (`GET /world`,
+under the lock), and never a story's first beat or a beat the sweep wrote
+(`storyTurns.writtenBySweep`, set when it's written, whatever became of its
+notification). A player with it, answering it, or reading the story (`GET /world`,
 `GET /sessions/{id}`) before it's due drops it: it's never written after they
 came back on their own. A `follow_up` repeats what went unanswered in its own
 beat (put there by the server, verbatim, under the model's new message: never
@@ -273,8 +274,8 @@ what says it went), and dropped, never sent, once the reader has been back
 since the beat was written: answered or set aside, the session's
 `lastActiveAt` or `lastSeenAt`, or any push device's `lastSeenAt` after it.
 While one is held the push sweep's "story waiting" holds back (`replyOwed`),
-and the morning text never sets that beat aside (as for one already
-announced). The message is one of the fixed wordings, never a name or a line
+and the morning text never sets that beat aside (`writtenBySweep`, as for
+any beat the sweep wrote). The message is one of the fixed wordings, never a name or a line
 of story.
 
 **When a notification goes** (push.policy.ts): no notification the server sends

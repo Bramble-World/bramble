@@ -160,6 +160,13 @@ export const storyTurns = pgTable(
      * it's dropped if the reader opens the app or the story first. Cleared
      * when it's sent or dropped. Null for nearly every beat.
      */
+    /**
+     * Written by the reply sweep (a pause's reply or a morning text), not by
+     * the reader's own request. Set when it's written, whatever happens to its
+     * notification (sent, held, dropped, or none with notifications off): a
+     * morning text never sets such a beat aside (morning-text.ts).
+     */
+    writtenBySweep: boolean('written_by_sweep').notNull().default(false),
     pushHeldUntil: timestamp('push_held_until', { withTimezone: true }),
     pushHeldMessage: jsonb('push_held_message').$type<{ title: string; body: string }>(),
 

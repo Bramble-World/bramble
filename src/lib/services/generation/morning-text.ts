@@ -49,8 +49,9 @@ import {
  * charging desk with nothing to open then. With a beat still open, it is set
  * aside for the morning text as for a pause's reply (pauses.ts,
  * `sweepAction`, read again under the lock when it's saved), once the player
- * has been away from it 10 minutes; never a story's first beat, nor a reply
- * the sweep wrote and announced. A player with it then, one who answers it,
+ * has been away from it 10 minutes; never a story's first beat, nor a beat
+ * the sweep wrote (`writtenBySweep`: a pause's reply or a morning text,
+ * whatever became of its notification). A player with it then, one who answers it,
  * or one who reads the story before it's due (`GET /world`, `GET
  * /sessions/{id}`) came back on their own: dropped. A `follow_up` repeats
  * what went unanswered in its own beat (`messagesFrom`), as the set-aside
@@ -91,8 +92,9 @@ export type MorningFacts = {
    */
   answeredBeats: number;
   /**
-   * The open beat is one the reply sweep wrote and announced (a pause's
-   * reply, or a morning text, waiting to be read): never set aside for another.
+   * The open beat is one the reply sweep wrote (`writtenBySweep`: a pause's
+   * reply, or a morning text), whether its notification was sent, held,
+   * dropped or never sent: never set aside for another.
    */
   openBeatFromSweep: boolean;
   /** The latest of its last answer, its last read and its latest beat's writing. */

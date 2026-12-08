@@ -504,8 +504,8 @@ local day. `morning_text_set` records `source` (`reply`:
 the person they last texted back answers; `follow_up`: the person whose texts
 they left open texts again; `first_text`: someone in their cast texts first),
 `day` (whole days since their first beat, 0–6) and `open_beat` (`true` when
-they left a beat open; never a story's first beat, nor a reply the sweep wrote
-and announced). An open beat is set aside for the text when it's written, as
+they left a beat open; never a story's first beat, nor a beat the sweep wrote,
+whatever became of its notification). An open beat is set aside for the text when it's written, as
 for a pause's reply (the player away from it 10 minutes, read again when the
 text is saved), and `reply_landed` carries `set_aside` as for pauses. A player
 with it then came back on their own, and it's dropped, as when they answer it

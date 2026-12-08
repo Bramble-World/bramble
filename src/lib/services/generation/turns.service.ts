@@ -633,6 +633,8 @@ export async function generateTurn(
       narrativeContent: value.narrative,
       isEnding: value.isEnding,
       free,
+      // The reply sweep's own beat: a pause's reply or a morning text.
+      writtenBySweep: deps.dueReply === true,
       ...(episode
         ? {
             episode: episode.number,

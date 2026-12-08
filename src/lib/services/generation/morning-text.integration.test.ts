@@ -48,7 +48,7 @@ const { dropMorningTextNotDue } = await import('../sessions/sessions.writer');
 const { energyFor, TURN_ENERGY_PER_DAY } = await import('../sessions/energy.service');
 const timeline = await import('../timeline/timeline.service');
 const { advanceSession } = await import('./turns.service');
-const { sweepReplies } = await import('./reply.sweep');
+const { sendHeldPushes, sweepReplies } = await import('./reply.sweep');
 const { sweepMorningTexts } = await import('./morning-text.sweep');
 const { MORNING_KIND } = await import('./morning-text');
 const { SetAsideLostError } = await import('@/lib/utils/errors');
@@ -409,12 +409,74 @@ describe('setting a morning text', () => {
     expect(await sweepMorningTexts()).toMatchObject({ set: 0 });
   });
 
-  it('never over a reply the reply sweep wrote and announced, waiting to be read', async () => {
+  it('never over a beat the reply sweep wrote, waiting to be read', async () => {
     const session = await sessions.startSession(playerId, storylineId);
     const left = await openBeat(playerId, session.id, 'texts');
+    await db.update(storyTurns).set({ writtenBySweep: true }).where(eq(storyTurns.id, left.id));
+    expect(await sweepMorningTexts()).toMatchObject({ set: 0 });
+  });
+
+  /**
+   * A morning text the reply sweep writes at `now`, left open; then the player
+   * is an hour away from it, with yesterday's morning text long gone, so only
+   * the beat itself can keep another one from being set.
+   */
+  async function sweepWritesOneAndPlayerLeaves(now: Date) {
+    const session = await sessions.startSession(playerId, storylineId);
+    await answeredBeat(playerId, session.id, 'reply');
+    expect(await sweepMorningTexts()).toMatchObject({ set: 1 });
+    await bringDue(session.id);
+    await sweepReplies({ generator: fake, now });
+    const open = await sessionReader.getOpenTurn(db, session.id);
+    expect(open).not.toBeNull();
+    const [row] = await db.select().from(storyTurns).where(eq(storyTurns.id, open!.id));
+    expect(row.writtenBySweep).toBe(true);
+    return { session, open: open! };
+  }
+
+  async function leaveAndLookAgain(sessionId: string) {
+    await leftAgo(sessionId, HOUR);
     await db
-      .insert(pushSends)
-      .values({ userId: playerId, kind: 'reply_arrived', anchorTurnId: left.id, ordinal: 0 });
+      .update(storylineSessions)
+      .set({ morningTextDueAt: new Date(Date.now() - 3 * DAY) })
+      .where(eq(storylineSessions.userId, playerId));
+  }
+
+  it('never over a reply the sweep wrote while notifications were off', async () => {
+    await db.update(users).set({ pushEnabled: false }).where(eq(users.id, playerId));
+    try {
+      const { session, open } = await sweepWritesOneAndPlayerLeaves(AFTERNOON);
+      expect(apns.sendPush).not.toHaveBeenCalled();
+      await leaveAndLookAgain(session.id);
+      expect(await sweepMorningTexts()).toMatchObject({ set: 0 });
+
+      // The mark is what stops it: without it, this beat would be set aside.
+      await db.update(storyTurns).set({ writtenBySweep: false }).where(eq(storyTurns.id, open.id));
+      expect(await sweepMorningTexts()).toMatchObject({ set: 1 });
+    } finally {
+      await db.update(users).set({ pushEnabled: true }).where(eq(users.id, playerId));
+    }
+  });
+
+  it('never over a reply whose held notification was dropped because they came back', async () => {
+    // 23:00 in New York: written, its notification held for the morning.
+    const night = new Date(AFTERNOON.getTime() + 8 * HOUR);
+    const { session, open } = await sweepWritesOneAndPlayerLeaves(night);
+    const [held] = await db.select().from(storyTurns).where(eq(storyTurns.id, open.id));
+    expect(held.pushHeldUntil).not.toBeNull();
+
+    // They opened the story; the held notification is dropped.
+    await db
+      .update(storylineSessions)
+      .set({ lastSeenAt: new Date(Date.now() + MINUTE) })
+      .where(eq(storylineSessions.id, session.id));
+    expect(await sendHeldPushes(new Date(held.pushHeldUntil!.getTime() + MINUTE))).toMatchObject({
+      heldSkipped: 1,
+      heldSent: 0,
+    });
+    expect(apns.sendPush).not.toHaveBeenCalled();
+
+    await leaveAndLookAgain(session.id);
     expect(await sweepMorningTexts()).toMatchObject({ set: 0 });
   });
 
