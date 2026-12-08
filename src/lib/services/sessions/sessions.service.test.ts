@@ -34,6 +34,7 @@ vi.mock('./sessions.writer', () => ({
   raisePlayheadTo: vi.fn(),
   clearReplyDue: vi.fn(),
   setReplyDue: vi.fn(),
+  dropMorningText: vi.fn(),
 }));
 vi.mock('../storylines/storylines.reader', () => ({ getStoryline: vi.fn() }));
 

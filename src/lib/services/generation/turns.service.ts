@@ -81,7 +81,12 @@ import {
   replyBlocks,
   replyIsDue,
 } from './pauses';
-import { carriesMorningText, morningOnRequest, morningSenderFor } from './morning-text';
+import {
+  carriesMorningText,
+  morningOnRequest,
+  morningSenderFor,
+  withUnanswered,
+} from './morning-text';
 import type { DeepPartial } from '@/lib/ai/prompt';
 import * as storylineReader from '../storylines/storylines.reader';
 import * as tab from '../phone/tab.service';
@@ -379,7 +384,9 @@ export async function generateTurn(
   const quiet =
     replyPending && morning !== 'write' ? await pausedConversation(db, sessionId) : null;
   // A morning text is owed by whoever it's from (`morningSenderFor`): the
-  // person the reader texted back, or the first texter. If that can't be read
+  // person the reader texted back, the one whose texts they left open (the
+  // beat being set aside, still the latest until this is saved), or the
+  // first texter. If that can't be read
   // the beat is still written, free, as an ordinary one.
   const morningFrom =
     morning === 'write'
@@ -472,6 +479,8 @@ export async function generateTurn(
             : {}),
           ...(episode && episode.beat === 1 && episode.number > 1 ? { opensEpisode: true } : {}),
           ...(morningFrom ? { morning: morningFrom.source } : {}),
+          // What went unanswered, repeated under the follow-up: its beat is set aside.
+          ...(morningFrom?.unanswered?.length ? { unanswered: morningFrom.unanswered } : {}),
         }
       : null;
   // One writer built from what applies: the base, the episode rules when the
@@ -556,6 +565,22 @@ export async function generateTurn(
       }
     }
     value = inReplyApp(value, reply.channel);
+    // A follow-up: what went unanswered is put under the new messages by the
+    // server, verbatim, never left to the model (morning-text.ts).
+    if (reply.unanswered?.length && value.notifications) {
+      const from = reply.fromCharacterId;
+      value = {
+        ...value,
+        notifications: withUnanswered(
+          value.notifications,
+          {
+            handle: from,
+            isSender: (handle) => (sender(handle) ?? handle) === from,
+          },
+          reply.unanswered
+        ),
+      };
+    }
   }
 
   // Senders are checked against the same cut the model was shown, so a text can
@@ -697,7 +722,8 @@ export async function generateTurn(
             properties: {
               delay: 'tomorrow',
               beats_during_wait: 0,
-              set_aside: false,
+              // The beat they left open, set aside for it (as for a pause's reply).
+              set_aside: settingAside !== null,
               source: 'morning',
             },
           });
@@ -713,8 +739,10 @@ export async function generateTurn(
           });
         }
         // Episodes (story-phase.ts): the reader went on from a break, and an
-        // episode ended (the last one with the story).
-        if (episode && episode.number > 1 && episode.beat === 1) {
+        // episode ended (the last one with the story). Not for a beat taking
+        // a set-aside beat's place: that beat started the episode, and was
+        // recorded then.
+        if (episode && episode.number > 1 && episode.beat === 1 && !settingAside) {
           await track(userId, {
             name: 'episode_started',
             properties: {
