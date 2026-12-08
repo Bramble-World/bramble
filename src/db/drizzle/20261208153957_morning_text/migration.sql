@@ -1,1 +1,0 @@
-ALTER TABLE "storyline_sessions" ADD COLUMN "morning_text_at" timestamp with time zone;

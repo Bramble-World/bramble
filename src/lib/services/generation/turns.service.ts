@@ -80,7 +80,7 @@ import {
   replyBlocks,
   replyIsDue,
 } from './pauses';
-import { morningOnRequest, morningSenderFor } from './morning-text';
+import { carriesMorningText, morningOnRequest, morningSenderFor } from './morning-text';
 import type { DeepPartial } from '@/lib/ai/prompt';
 import * as storylineReader from '../storylines/storylines.reader';
 import * as tab from '../phone/tab.service';
@@ -349,7 +349,8 @@ export async function generateTurn(
     (deps.dueReply === true ||
       morning === 'write' ||
       replyIsDue({ dueAt: replyDueAt, now: new Date(), phase: storyPhaseNow, goesOn }));
-  const phase = phaseWhileReplyPending(storyPhaseNow, replyPending, goesOn);
+  // A morning text isn't a pause: the story may end on it as on any beat.
+  const phase = phaseWhileReplyPending(storyPhaseNow, replyPending && morning !== 'write', goesOn);
   // Whether this beat may end with someone replying later (pauses.ts). Never
   // for a guest in practice: their story is the first one. A beat that may
   // end its episode never pauses, as one that may end the story doesn't, so a
@@ -381,7 +382,7 @@ export async function generateTurn(
   // the beat is still written, free, as an ordinary one.
   const morningFrom =
     morning === 'write'
-      ? await morningSenderFor(db, sessionId, visible).catch((error) => {
+      ? await morningSenderFor(db, sessionId, visible, session.storylineId).catch((error) => {
           console.warn(
             JSON.stringify({ event: 'morning_sender_failed', sessionId, ...failureFields(error) })
           );
@@ -587,6 +588,9 @@ export async function generateTurn(
   // so a text the surface dropped (a DM keeps one sender; an email or a
   // boarding pass carries no texts) never marks it delivered.
   const crossingLanded = crossing !== null && carriesMessagesFrom(surfaces, crossing.partner.id);
+  // The morning text landed as meant: its newest message is from its sender.
+  const morningLanded =
+    reply?.morning !== undefined && carriesMorningText(surfaces[0], reply.fromCharacterId);
 
   // Whether this beat ends its episode: the model's call inside the window, and
   // always on its last beat (story-phase.ts).
@@ -684,7 +688,9 @@ export async function generateTurn(
           },
         });
         // The reply landed, with the story having gone on around the wait.
-        if (morning === 'write') {
+        // Only when the beat really is the morning text: its newest message
+        // from the one it was meant to be from (the writer can miss).
+        if (morning === 'write' && morningLanded) {
           await track(userId, {
             name: 'reply_landed',
             properties: {
@@ -694,7 +700,7 @@ export async function generateTurn(
               source: 'morning',
             },
           });
-        } else if (replyNow && goesOn === 'on') {
+        } else if (morning !== 'write' && replyNow && goesOn === 'on') {
           const pausedOrder = await pausedTurnOrder(db, sessionId);
           await track(userId, {
             name: 'reply_landed',
@@ -712,7 +718,8 @@ export async function generateTurn(
             name: 'episode_started',
             properties: {
               episode: episode.number,
-              how: deps.episodeStart ?? 'tap',
+              // Opened by a morning text the reply sweep wrote, not by a tap.
+              how: deps.episodeStart ?? (morning === 'write' ? 'morning_text' : 'tap'),
               origin,
               ...(firstSeason ? { first_season: true } : {}),
             },

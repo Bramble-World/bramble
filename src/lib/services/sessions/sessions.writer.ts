@@ -375,11 +375,19 @@ export async function setReplyDue(
     .where(eq(storylineSessions.id, sessionId));
 }
 
-/** The owed reply has been written (by the sweep, or by the reader arriving first). */
+/**
+ * The owed reply has been written (by the sweep, or by the reader arriving
+ * first). A morning text not yet due that a beat replaced was dropped, not
+ * given: its marker goes too, so it doesn't count toward the day's one.
+ */
 export async function clearReplyDue(tx: Executor, sessionId: string): Promise<void> {
   await tx
     .update(storylineSessions)
-    .set({ replyDueAt: null, replyDueKind: null })
+    .set({
+      replyDueAt: null,
+      replyDueKind: null,
+      morningTextDueAt: sql`case when ${storylineSessions.replyDueKind} = ${MORNING_KIND} and ${storylineSessions.replyDueAt} > now() then null else ${storylineSessions.morningTextDueAt} end`,
+    })
     .where(and(eq(storylineSessions.id, sessionId), isNotNull(storylineSessions.replyDueAt)));
 }
 
@@ -396,7 +404,8 @@ export async function dropMorningTextNotDue(
 ): Promise<boolean> {
   const dropped = await tx
     .update(storylineSessions)
-    .set({ replyDueAt: null, replyDueKind: null })
+    // Dropped, not given: it doesn't count toward the day's one.
+    .set({ replyDueAt: null, replyDueKind: null, morningTextDueAt: null })
     .where(
       and(
         eq(storylineSessions.id, sessionId),
@@ -410,19 +419,35 @@ export async function dropMorningTextNotDue(
 }
 
 /**
+ * Drops a morning text whatever its due time (morning-text.ts): the reply
+ * sweep found a beat open, or the player's own story at the break, or the
+ * player took their own story there. Never given, so its marker goes too.
+ */
+export async function dropMorningText(tx: Executor, sessionId: string): Promise<void> {
+  await tx
+    .update(storylineSessions)
+    .set({ replyDueAt: null, replyDueKind: null, morningTextDueAt: null })
+    .where(
+      and(eq(storylineSessions.id, sessionId), eq(storylineSessions.replyDueKind, MORNING_KIND))
+    );
+}
+
+/**
  * Sets a morning text due (morning-text.ts), only while nothing is owed or
  * open in the playthrough and it is still going: a beat or a pause that
- * landed since the sweep read it wins. Returns whether it was set.
+ * landed since the sweep read it wins. Takes the session's lock first, as
+ * `/turn` writing a beat and answering do, so it can't race a beat being
+ * committed. Returns whether it was set.
  */
 export async function setMorningText(
   tx: Executor,
   sessionId: string,
-  dueAt: Date,
-  now = new Date()
+  dueAt: Date
 ): Promise<boolean> {
+  await lockSession(tx, sessionId);
   const set = await tx
     .update(storylineSessions)
-    .set({ replyDueAt: dueAt, replyDueKind: MORNING_KIND, morningTextAt: now })
+    .set({ replyDueAt: dueAt, replyDueKind: MORNING_KIND, morningTextDueAt: dueAt })
     .where(
       and(
         eq(storylineSessions.id, sessionId),

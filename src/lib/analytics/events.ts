@@ -333,8 +333,12 @@ export type AnalyticsEvent =
       properties: {
         /** Which episode, 2–4. */
         episode: number;
-        /** The break's countdown ran out, or the reader tapped "next episode" (the default). */
-        how: 'countdown' | 'tap';
+        /**
+         * The break's countdown ran out, the reader tapped "next episode" (the
+         * default), or a morning text the reply sweep wrote opened it
+         * (`morning_text`, morning-text.ts).
+         */
+        how: 'countdown' | 'tap' | 'morning_text';
         origin: 'seed' | 'reborn' | 'reddit' | 'chatgpt' | 'duet' | 'none';
         /** The first story told as a season: "episode 2 started" for new players. Absent otherwise. */
         first_season?: true;

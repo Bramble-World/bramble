@@ -98,12 +98,15 @@ describe('the story going on around a pending reply', () => {
 });
 
 describe('the morning text (morning-text.ts)', () => {
-  it('says plainly that someone texts them first thing, the next day, and is no pause’s reply', () => {
+  it('says plainly that someone texts them first thing, and is no pause’s reply', () => {
     const prompt = render({
       reply: { channel: 'texts', fromCharacterId: JORDAN, morning: 'first_text' },
     });
     expect(prompt).toContain('## Jordan texts first thing');
-    expect(prompt).toContain('life texts them first thing, picking up from where things were.');
+    expect(prompt).toContain('Time has passed since the reader last played.');
+    expect(prompt).toContain('thing, picking up from where things were.');
+    // Never claims when they left: it may not have been yesterday.
+    expect(prompt).not.toMatch(/yesterday|last night/);
     expect(prompt).toContain('texts them first');
     expect(prompt).not.toContain('went quiet');
     expect(prompt).not.toContain('Waiting on');

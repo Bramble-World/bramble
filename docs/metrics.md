@@ -149,8 +149,10 @@ four episodes of about five beats, with a break between them
 server sends `episode_ended` when an episode's last beat is written (`episode`
 1–4, `of` 4, `beats` it took, `origin`; the fourth comes with `story_ended`) and
 `episode_started` when the first beat of episode 2, 3 or 4 is written, with `how`:
-`countdown` (the break's 8 s countdown ran out) or `tap` ("next episode", and
-anything that didn't say). `beat_played` carries `episode` in an episodic story.
+`countdown` (the break's 8 s countdown ran out), `tap` ("next episode", and
+anything that didn't say), or `morning_text` (since 2026-12-08: a morning text
+the reply sweep wrote at the break opened it, with no tap; leave these out when
+reading how players go on from a break). `beat_played` carries `episode` in an episodic story.
 The app sends `episode_next_started` and `episode_countdown_paused` itself.
 
 **The first story as a season** (iPhone build 55 and later, 2026-12-07): the
@@ -485,7 +487,13 @@ reply_arrived` when it was announced ("you've got a reply in your story." or
 "you've got a new text in your story.", "they're waiting on your answer.";
 never a name). `reply_landed` carries `source: morning` too. A player who asks
 for a beat before it's due came back on their own: it's dropped, with no
-event. Read it against next-day returns of new players (about 8% before):
+event. A player out of battery when it's set or due gets it no sooner than their next
+point back (the app shows a charging desk at 0%, with nothing to open). At most
+one lands per local day; one dropped before it lands doesn't count. The
+notification says "a reply" or "a new text" only when the beat written really
+opens with the intended sender's message (otherwise the usual reply wording:
+"2 new texts in your story." or "your story's waiting on your choice."), and
+`reply_landed` with `source: morning` is recorded only then. Read it against next-day returns of new players (about 8% before):
 of the players with a `morning_text_set`, how many have a
 `notification_opened` with `kind: reply_arrived` after its `push_sent`, and a
 `beat_played` the day after the set; split by `source` and `day`. A pause's

@@ -11,6 +11,8 @@ const {
   morningSourceOf,
   morningTextAllowed,
   morningTextMessage,
+  morningDueAt,
+  carriesMorningText,
   MORNING_KIND,
   MORNING_TEXT_AWAY_MS,
 } = await import('./morning-text');
@@ -21,6 +23,8 @@ const DAY = 24 * HOUR;
 const NY = 'America/New_York';
 /** 15:00 in New York. */
 const NOW = new Date('2026-11-25T20:00:00Z');
+/** 10:12 the next morning in New York: a `tomorrow` reply's time. */
+const TOMORROW = new Date('2026-11-26T15:12:00Z');
 
 const facts = (change: Partial<MorningFacts> = {}): MorningFacts => ({
   isGuest: false,
@@ -29,7 +33,8 @@ const facts = (change: Partial<MorningFacts> = {}): MorningFacts => ({
   latestAnswered: true,
   lastActivityAt: new Date(NOW.getTime() - MORNING_TEXT_AWAY_MS),
   sinceFirstBeatMs: 2 * HOUR,
-  lastMorningAt: null,
+  lastMorningDueAt: null,
+  dueAt: TOMORROW,
   timeZone: NY,
   now: NOW,
   ...change,
@@ -53,17 +58,32 @@ describe('who gets a morning text', () => {
     ['away for less than 45 minutes', { lastActivityAt: new Date(NOW.getTime() - 44 * MINUTE) }],
     ['from day 7 on', { sinceFirstBeatMs: 7 * DAY }],
     ['before any beat', { sinceFirstBeatMs: null }],
-    ['twice in one local day', { lastMorningAt: new Date(NOW.getTime() - 5 * HOUR) }],
+    [
+      'twice landing on one local day',
+      { lastMorningDueAt: new Date(TOMORROW.getTime() + 4 * HOUR) },
+    ],
   ])('never %s', (_why, change) => {
     expect(morningTextAllowed(facts(change))).toBe(false);
   });
 
-  it('once a local day: yesterday’s doesn’t count, today’s does, by the player’s clock', () => {
-    // 23:30 the evening before, in New York (04:30 UTC today).
-    const lastNight = new Date('2026-11-25T04:30:00Z');
-    expect(morningTextAllowed(facts({ lastMorningAt: lastNight }))).toBe(true);
-    // The same instant is already today in London.
-    expect(morningTextAllowed(facts({ lastMorningAt: lastNight, timeZone: 'Europe/London' }))).toBe(
+  it('once a local day, keyed on the day it lands, by the player’s clock', () => {
+    // Set yesterday, landed today: tomorrow's is still theirs.
+    const landedToday = new Date('2026-11-25T15:05:00Z');
+    expect(morningTextAllowed(facts({ lastMorningDueAt: landedToday }))).toBe(true);
+    // Set after midnight for later the same day: the next one lands the day after.
+    expect(
+      morningTextAllowed(
+        facts({
+          lastMorningDueAt: landedToday,
+          now: new Date('2026-11-25T05:30:00Z'),
+          lastActivityAt: new Date('2026-11-25T04:00:00Z'),
+        })
+      )
+    ).toBe(true);
+    // 23:30 in New York lands the day before tomorrow's; in London it's the same day.
+    const late = new Date('2026-11-26T04:30:00Z');
+    expect(morningTextAllowed(facts({ lastMorningDueAt: late }))).toBe(true);
+    expect(morningTextAllowed(facts({ lastMorningDueAt: late, timeZone: 'Europe/London' }))).toBe(
       false
     );
   });
@@ -189,5 +209,34 @@ describe('the notification', () => {
       title: 'you’ve got a new text in your story.',
       body: 'they’re waiting on your answer.',
     });
+  });
+});
+
+describe('when it lands', () => {
+  const resetsAt = new Date(TOMORROW.getTime() + 3 * HOUR);
+
+  it('at their usual hour while they have battery', () => {
+    expect(morningDueAt(TOMORROW, { remaining: 3, resetsAt })).toBe(TOMORROW);
+  });
+
+  it('out of battery, no sooner than their next point back', () => {
+    expect(morningDueAt(TOMORROW, { remaining: 0, resetsAt })).toBe(resetsAt);
+    const early = new Date(TOMORROW.getTime() - HOUR);
+    expect(morningDueAt(TOMORROW, { remaining: 0, resetsAt: early })).toBe(TOMORROW);
+  });
+});
+
+describe('whether the beat written is the morning text', () => {
+  it('only when its newest message is from the intended sender', () => {
+    const from = (id: string) => ({
+      type: 'imessage_notifications',
+      payload: { notifications: [{ characterId: id }] },
+    });
+    expect(carriesMorningText(from('maya'), 'maya')).toBe(true);
+    expect(carriesMorningText(from('jo'), 'maya')).toBe(false);
+    expect(carriesMorningText(undefined, 'maya')).toBe(false);
+    expect(
+      carriesMorningText({ type: 'dm_messages', payload: { characterId: 'maya' } }, 'maya')
+    ).toBe(true);
   });
 });

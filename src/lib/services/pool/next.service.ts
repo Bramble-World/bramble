@@ -1147,12 +1147,7 @@ async function startAtBreak(
       .where(eq(storylineSessions.id, sessionId));
     // A morning text set on it is dropped: they came back, and went on to
     // their own story (morning-text.ts). A real pause's reply stays on the shelf.
-    await tx
-      .update(storylineSessions)
-      .set({ replyDueAt: null, replyDueKind: null })
-      .where(
-        and(eq(storylineSessions.id, sessionId), eq(storylineSessions.replyDueKind, MORNING_KIND))
-      );
+    await sessionWriter.dropMorningText(tx, sessionId);
     // At most `MAX_SHELVED` on the shelf: shelving another drops the oldest.
     if (position.season.kind === 'pool') {
       const drop = shelfOverflow(await shelfOf(tx, userId));

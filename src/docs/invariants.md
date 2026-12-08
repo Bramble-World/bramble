@@ -244,9 +244,14 @@ never silences anyone (`waitingOn`) and never holds the story open. A `/turn`
 before it's due drops it (`dropMorningTextNotDue`, then `morningOnRequest` in
 `generateTurn`), and taking the player's own story at the break drops it too.
 Written, it is free (`free`, and `assertMayPlay(…, { spends: false })`): it must
-never spend battery or wait for it. It is set only with nothing owed or open in
-the playthrough (`setMorningText` checks again in its UPDATE), never for a
-guest, and its notification never names anyone.
+never spend battery. It does wait for some (set no sooner than the next point
+back, and held by the reply sweep at 0%), since the app has nothing lit to open
+at 0%. It is set only with nothing owed or open in the playthrough
+(`setMorningText` takes the session's lock and checks again in its UPDATE),
+never for a guest, and never from a story-for-two partner's character. Its
+notification never names anyone, and says "a reply" or "a new text" only when
+the beat written opens with its sender's message. A dropped one clears
+`morningTextDueAt`, so only one that landed counts toward the day's one.
 
 These _could_ become CHECK constraints later — e.g.
 `CHECK ((status = 'failed') = (failure_reason IS NOT NULL))`. Worth doing if any

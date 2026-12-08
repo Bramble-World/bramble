@@ -82,8 +82,8 @@ export type TurnVars = {
     /** The reply is the first beat of an episode: it opens it, answering the last one's hook. */
     opensEpisode?: boolean;
     /**
-     * A morning text (morning-text.ts), not a pause: the reader left, and the
-     * next day someone in their life texts them first thing. `reply`: the
+     * A morning text (morning-text.ts), not a pause: the reader left, and
+     * later someone in their life texts them first thing. `reply`: the
      * person they last texted back, answering it; `first_text`: someone
      * texting first, picking up from where things were.
      */
@@ -1437,9 +1437,10 @@ function waitingLines(
 }
 
 /**
- * A morning text (morning-text.ts): the reader left the story yesterday, and
- * someone in their life texts them first thing, picking up from where things
- * were. Said plainly, so the beat never reads as a pause being answered.
+ * A morning text (morning-text.ts): time has passed since the reader last
+ * played, and someone in their life texts them first thing, picking up from
+ * where things were. Said plainly, so the beat never reads as a pause being
+ * answered, and without claiming when they left.
  */
 function morningLines(
   name: string,
@@ -1449,8 +1450,8 @@ function morningLines(
   const id = shortId(reply.fromCharacterId);
   return [
     `## ${name} texts first thing`,
-    'The reader put the story down yesterday. It is the next day, and someone in their',
-    'life texts them first thing, picking up from where things were.',
+    'Time has passed since the reader last played. Someone in their life texts them first',
+    'thing, picking up from where things were.',
     ...(reply.morning === 'reply'
       ? [
           `${name} [${id}] is answering what the reader last texted them: open this beat with`,

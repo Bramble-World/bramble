@@ -34,7 +34,7 @@ vi.mock('@/lib/analytics/analytics', async (importOriginal) => {
 });
 
 const { db } = await import('@/index');
-const { pushDevices, pushSends, storyTurns, storylineSessions, users } =
+const { duets, pushDevices, pushSends, storyTurns, storylineSessions, users } =
   await import('@/db/schema/tables');
 const { createFakeGenerator } = await import('@/lib/ai');
 const { registerFixtures } = await import('@/lib/ai/fixtures');
@@ -132,6 +132,28 @@ async function leftAgo(sessionId: string, ago: number) {
     .where(eq(storylineSessions.id, sessionId));
 }
 
+/**
+ * Out of battery: twenty beats spent `ago`, in a story they've left (set
+ * aside, so it's never the story told; dropped, so never current).
+ */
+async function spendAll(ago: number) {
+  const spent = await sessions.startSession(playerId, storylineId);
+  await db.insert(storyTurns).values(
+    Array.from({ length: TURN_ENERGY_PER_DAY }, (_, i) => ({
+      sessionId: spent.id,
+      turnOrder: i,
+      narrativeContent: 'spent',
+      createdAt: new Date(Date.now() - ago),
+      setAsideAt: new Date(Date.now() - ago),
+    }))
+  );
+  await db
+    .update(storylineSessions)
+    .set({ lastActiveAt: new Date(Date.now() - DAY), droppedAt: new Date() })
+    .where(eq(storylineSessions.id, spent.id));
+  return spent;
+}
+
 const sessionRow = async (id: string) =>
   (await db.select().from(storylineSessions).where(eq(storylineSessions.id, id)))[0];
 
@@ -185,7 +207,7 @@ describe('setting a morning text', () => {
     expect(await sweepMorningTexts()).toMatchObject({ set: 1 });
     const row = await sessionRow(session.id);
     expect(row.replyDueKind).toBe(MORNING_KIND);
-    expect(row.morningTextAt).not.toBeNull();
+    expect(row.morningTextDueAt).toEqual(row.replyDueAt);
     // Tomorrow, between 09:00 and 20:30 in New York: never in quiet hours.
     const hour = Number(
       new Intl.DateTimeFormat('en-US', {
@@ -209,6 +231,50 @@ describe('setting a morning text', () => {
       .set({ replyDueAt: null, replyDueKind: null })
       .where(eq(storylineSessions.id, session.id));
     expect(await sweepMorningTexts()).toMatchObject({ set: 0 });
+  });
+
+  it('out of battery, lands no sooner than their next point back', async () => {
+    const session = await sessions.startSession(playerId, storylineId);
+    await answeredBeat(playerId, session.id, 'reply');
+    // Spent just now: the first point is back almost a day from now.
+    await spendAll(10 * MINUTE);
+    const energy = await energyFor(playerId);
+    expect(energy.remaining).toBe(0);
+    expect(await sweepMorningTexts()).toMatchObject({ set: 1 });
+    const row = await sessionRow(session.id);
+    expect(row.replyDueAt!.getTime()).toBeGreaterThanOrEqual(energy.resetsAt!.getTime());
+  });
+
+  it('a dropped one doesn’t count: they can have one again', async () => {
+    const session = await sessions.startSession(playerId, storylineId);
+    await answeredBeat(playerId, session.id, 'reply');
+    expect(await sweepMorningTexts()).toMatchObject({ set: 1 });
+    expect(await dropMorningTextNotDue(db, playerId, session.id)).toBe(true);
+    expect((await sessionRow(session.id)).morningTextDueAt).toBeNull();
+
+    expect(await sweepMorningTexts()).toMatchObject({ set: 1 });
+  });
+
+  it('never from a story-for-two partner: nobody else, no text', async () => {
+    const session = await sessions.startSession(playerId, storylineId);
+    await answeredBeat(playerId, session.id, 'action');
+    const [duet] = await db
+      .insert(duets)
+      .values({
+        premise: 'Two sides.',
+        sideAPartnerIndex: 0,
+        sideBPartnerIndex: 0,
+        sideAName: 'Sam',
+        sideBName: 'Blossom',
+        sideAStorylineId: storylineId,
+        sideAPartnerCharacterId: mayaCharacterId,
+      })
+      .returning({ id: duets.id });
+    try {
+      expect(await sweepMorningTexts()).toMatchObject({ set: 0, noSender: 1 });
+    } finally {
+      await db.delete(duets).where(eq(duets.id, duet.id));
+    }
   });
 
   it('says someone texts first after an action', async () => {
@@ -285,38 +351,49 @@ describe('setting a morning text', () => {
 });
 
 describe('delivering a morning text', () => {
-  it('the person they texted back replies, free with no battery, announced without a name', async () => {
+  it('the person they texted back replies, waiting for a point of battery, free, announced without a name', async () => {
     const session = await sessions.startSession(playerId, storylineId);
     await answeredBeat(playerId, session.id, 'reply');
     await sweepMorningTexts();
     await bringDue(session.id);
-    // Out of battery: twenty beats in the last day, in a story they've left.
-    const spent = await sessions.startSession(playerId, storylineId);
-    await db.insert(storyTurns).values(
-      Array.from({ length: TURN_ENERGY_PER_DAY }, (_, i) => ({
-        sessionId: spent.id,
-        turnOrder: i,
-        narrativeContent: 'spent',
-        createdAt: new Date(Date.now() - 2 * HOUR),
-        setAsideAt: new Date(Date.now() - 2 * HOUR),
-      }))
-    );
-    await db
-      .update(storylineSessions)
-      .set({ lastActiveAt: new Date(Date.now() - DAY), droppedAt: new Date() })
-      .where(eq(storylineSessions.id, spent.id));
+    // Out of battery: twenty beats in the last day.
+    const spent = await spendAll(2 * HOUR);
     expect((await energyFor(playerId)).remaining).toBe(0);
+
+    // At 0% the app shows a charging desk with nothing to open: it waits.
+    expect(await sweepReplies({ generator: fake, now: AFTERNOON })).toMatchObject({
+      morningNoBattery: 1,
+      morningNotified: 0,
+    });
+    expect(await sessionReader.getOpenTurn(db, session.id)).toBeNull();
+    expect(apns.sendPush).not.toHaveBeenCalled();
+
+    // A point comes back (the 21st beat, their own, is still in the day): written, spending nothing.
+    const back = await db
+      .select({ id: storyTurns.id })
+      .from(storyTurns)
+      .where(eq(storyTurns.sessionId, spent.id))
+      .limit(2);
+    await db
+      .update(storyTurns)
+      .set({ createdAt: new Date(Date.now() - DAY - HOUR) })
+      .where(
+        inArray(
+          storyTurns.id,
+          back.map((t) => t.id)
+        )
+      );
+    expect((await energyFor(playerId)).remaining).toBe(1);
 
     expect(await sweepReplies({ generator: fake, now: AFTERNOON })).toMatchObject({
       morningNotified: 1,
-      noBattery: 0,
     });
 
     const open = await sessionReader.getOpenTurn(db, session.id);
     expect(open?.surfaces[0]).toMatchObject({ type: 'imessage_notifications' });
     const [written] = await db.select().from(storyTurns).where(eq(storyTurns.id, open!.id));
     expect(written.free).toBe(true);
-    expect((await energyFor(playerId)).remaining).toBe(0);
+    expect((await energyFor(playerId)).remaining).toBe(1);
 
     // The writer was told plainly: Maya answers what they texted, first thing.
     const told = fake.calls.filter((c) => c.promptName.startsWith('turn.')).at(-1);
@@ -324,7 +401,7 @@ describe('delivering a morning text', () => {
       fromCharacterId: mayaCharacterId,
       morning: 'reply',
     });
-    expect(told?.prompt).toContain('texts them first thing');
+    expect(told?.prompt).toContain('Time has passed since the reader last played.');
 
     expect(apns.sendPush).toHaveBeenCalledOnce();
     const message = apns.sendPush.mock.calls[0][1];
@@ -354,7 +431,8 @@ describe('delivering a morning text', () => {
 
     const row = await sessionRow(session.id);
     expect(row.replyDueAt).toBeNull();
-    expect(row.morningTextAt).not.toBeNull();
+    // Given, so it counts toward the day it landed.
+    expect(row.morningTextDueAt).not.toBeNull();
   });
 
   it('after a plain beat, someone in their cast texts first: "a new text"', async () => {
@@ -377,6 +455,34 @@ describe('delivering a morning text', () => {
     };
     expect(surface.type).toBe('imessage_notifications');
     expect(surface.notifications.every((n) => n.sender.name === 'Maya')).toBe(true);
+  });
+
+  it('says only what was written: a beat that isn’t the text gets the usual reply wording', async () => {
+    const session = await sessions.startSession(playerId, storylineId);
+    await answeredBeat(playerId, session.id, 'reply');
+    await sweepMorningTexts();
+    await bringDue(session.id);
+    // A writer that leaves the phone out, whatever it's told.
+    const offPhone = {
+      ...fake,
+      run: (async (spec, vars, opts) => {
+        const result = await fake.run(spec, vars, opts);
+        if (!spec.name.startsWith('turn.')) return result;
+        return {
+          ...result,
+          value: { ...(result.value as object), surfaceKind: 'none', notifications: [] },
+        };
+      }) as typeof fake.run,
+    };
+
+    expect(await sweepReplies({ generator: offPhone, now: AFTERNOON })).toMatchObject({
+      morningNotified: 1,
+    });
+    expect(apns.sendPush.mock.calls[0][1]).toEqual({
+      title: 'your story’s waiting on your choice.',
+      body: 'pick up where you left off.',
+    });
+    expect(tracked.some((e) => e.name === 'reply_landed')).toBe(false);
   });
 
   it('nothing before it’s due', async () => {

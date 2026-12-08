@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNull, max, min } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNull, max, min, sql } from 'drizzle-orm';
 import { db } from '@/index';
 import { storylineSessions, storyTurns, users } from '@/db/schema/tables';
 import { failureFields } from '@/lib/ai/failure';
@@ -6,9 +6,11 @@ import { track } from '@/lib/analytics/analytics';
 import { withIosClient } from '@/lib/analytics/client-context';
 import { ownStoryWaitsAtBreak } from '../pool/next.service';
 import { setMorningText } from '../sessions/sessions.writer';
+import { energyFor } from '../sessions/energy.service';
 import { assembleStorylineContext } from './context.reader';
 import {
   dayOfPlay,
+  morningDueAt,
   morningSenderFor,
   morningTextAllowed,
   MORNING_TEXT_AWAY_MS,
@@ -30,7 +32,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * someone in it to send the text (`morningSenderFor`) and no own story of
  * theirs waiting at its break (`ownStoryWaitsAtBreak`), gets `reply_due_at`
  * for tomorrow at their usual hour (`dueFor`, as a `tomorrow` pause's reply:
- * 10:00–20:00 and never in quiet hours) with `reply_due_kind` `morning`.
+ * 10:00–20:00 and never in quiet hours; with no battery, no sooner than
+ * their next point back, `morningDueAt`) with `reply_due_kind` `morning`.
+ * The batch is the most recently away first, the cheap rules applied in SQL,
+ * so players who can't qualify don't take its places.
  *
  * One player's failure is logged (ids and codes only) and counted, and never
  * stops the others or the reply sweep after it.
@@ -40,6 +45,7 @@ export async function sweepMorningTexts(
 ): Promise<Record<string, number>> {
   const now = deps.now ?? new Date();
   const away = new Date(now.getTime() - MORNING_TEXT_AWAY_MS);
+  const weekAgo = new Date(now.getTime() - MORNING_TEXT_DAYS * DAY_MS);
   const result = { looked: 0, set: 0, noSender: 0, ownStory: 0, skipped: 0, failed: 0 };
 
   // Signed-up players whose sessions all started within their first week: a
@@ -50,21 +56,19 @@ export async function sweepMorningTexts(
     .innerJoin(users, eq(users.id, storylineSessions.userId))
     .where(eq(users.isGuest, false))
     .groupBy(storylineSessions.userId)
-    .having(
-      gte(min(storylineSessions.createdAt), new Date(now.getTime() - MORNING_TEXT_DAYS * DAY_MS))
-    );
+    .having(gte(min(storylineSessions.createdAt), weekAgo));
 
   // Each one's current story: their most recently active, never shelved or dropped.
-  const current = await db
+  const current = db
     .selectDistinctOn([storylineSessions.userId], {
-      sessionId: storylineSessions.id,
-      userId: storylineSessions.userId,
-      storylineId: storylineSessions.storylineId,
-      playheadOrder: storylineSessions.playheadOrder,
-      endedAt: storylineSessions.endedAt,
-      replyDueAt: storylineSessions.replyDueAt,
-      lastActiveAt: storylineSessions.lastActiveAt,
-      lastSeenAt: storylineSessions.lastSeenAt,
+      sessionId: sql<string>`${storylineSessions.id}`.as('session_id'),
+      userId: sql<string>`${storylineSessions.userId}`.as('user_id'),
+      storylineId: sql<string>`${storylineSessions.storylineId}`.as('storyline_id'),
+      playheadOrder: sql<number>`${storylineSessions.playheadOrder}`.as('playhead_order'),
+      endedAt: sql<Date | null>`${storylineSessions.endedAt}`.as('ended_at'),
+      replyDueAt: sql<Date | null>`${storylineSessions.replyDueAt}`.as('reply_due_at'),
+      lastActiveAt: sql<Date>`${storylineSessions.lastActiveAt}`.as('last_active_at'),
+      lastSeenAt: sql<Date | null>`${storylineSessions.lastSeenAt}`.as('last_seen_at'),
     })
     .from(storylineSessions)
     .where(
@@ -74,20 +78,46 @@ export async function sweepMorningTexts(
         isNull(storylineSessions.droppedAt)
       )
     )
-    .orderBy(storylineSessions.userId, desc(storylineSessions.lastActiveAt));
+    .orderBy(storylineSessions.userId, desc(storylineSessions.lastActiveAt))
+    .as('current_story');
 
-  const candidates = current
-    .filter(
-      (s) =>
-        s.endedAt === null &&
-        s.replyDueAt === null &&
-        s.lastActiveAt.getTime() <= away.getTime() &&
-        (s.lastSeenAt === null || s.lastSeenAt.getTime() <= away.getTime())
+  // The cheap rule-outs here, so the batch is players who may qualify, the
+  // most recently away first: nothing owed, away 45 minutes, a beat played
+  // and none open, no beat older than their first week, and no morning text
+  // still to land (one already due later than now would land on or after
+  // the day the next one could). The exact rules follow (`consider`).
+  const rows = await db
+    .select({
+      sessionId: current.sessionId,
+      userId: current.userId,
+      storylineId: current.storylineId,
+      playheadOrder: current.playheadOrder,
+      lastActiveAt: current.lastActiveAt,
+      lastSeenAt: current.lastSeenAt,
+    })
+    .from(current)
+    .where(
+      and(
+        sql`${current.endedAt} is null`,
+        sql`${current.replyDueAt} is null`,
+        sql`${current.lastActiveAt} <= ${away}`,
+        sql`(${current.lastSeenAt} is null or ${current.lastSeenAt} <= ${away})`,
+        sql`exists (select 1 from ${storyTurns} where ${storyTurns.sessionId} = ${current.sessionId} and ${storyTurns.setAsideAt} is null)`,
+        sql`not exists (select 1 from ${storyTurns} where ${storyTurns.sessionId} = ${current.sessionId} and ${storyTurns.setAsideAt} is null and ${storyTurns.selectedChoiceId} is null)`,
+        sql`not exists (select 1 from ${storyTurns} t join ${storylineSessions} mine on mine.id = t.session_id where mine.user_id = ${current.userId} and t.created_at < ${weekAgo})`,
+        sql`not exists (select 1 from ${storylineSessions} mine where mine.user_id = ${current.userId} and mine.morning_text_due_at > ${now})`
+      )
     )
-    .slice(0, deps.limit ?? LIMIT);
+    .orderBy(sql`${current.lastActiveAt} desc`)
+    .limit(deps.limit ?? LIMIT);
 
-  for (const candidate of candidates) {
+  for (const row of rows) {
     result.looked += 1;
+    const candidate = {
+      ...row,
+      lastActiveAt: new Date(row.lastActiveAt),
+      lastSeenAt: row.lastSeenAt ? new Date(row.lastSeenAt) : null,
+    };
     try {
       const outcome = await consider(candidate, now);
       result[outcome] += 1;
@@ -116,7 +146,7 @@ async function consider(
   },
   now: Date
 ): Promise<'set' | 'noSender' | 'ownStory' | 'skipped'> {
-  const [[latest], [first], [morning], timeZone] = await Promise.all([
+  const [[latest], [first], [morning], timeZone, usual, energy] = await Promise.all([
     db
       .select({ createdAt: storyTurns.createdAt, selectedChoiceId: storyTurns.selectedChoiceId })
       .from(storyTurns)
@@ -130,12 +160,17 @@ async function consider(
       .innerJoin(storylineSessions, eq(storylineSessions.id, storyTurns.sessionId))
       .where(eq(storylineSessions.userId, s.userId)),
     db
-      .select({ at: max(storylineSessions.morningTextAt) })
+      .select({ at: max(storylineSessions.morningTextDueAt) })
       .from(storylineSessions)
       .where(eq(storylineSessions.userId, s.userId)),
     timeZoneOf(db, s.userId),
+    dueFor(db, s.userId, 'tomorrow', now),
+    energyFor(s.userId),
   ]);
   const firstAt = first?.at ? new Date(first.at) : null;
+  // Out of battery: no sooner than their next point back, so the app has
+  // something lit to open when it lands.
+  const dueAt = morningDueAt(usual, energy);
   const lastActivity = Math.max(
     s.lastActiveAt.getTime(),
     s.lastSeenAt?.getTime() ?? 0,
@@ -148,7 +183,8 @@ async function consider(
     latestAnswered: latest !== undefined && latest.selectedChoiceId !== null,
     lastActivityAt: new Date(lastActivity),
     sinceFirstBeatMs: firstAt ? now.getTime() - firstAt.getTime() : null,
-    lastMorningAt: morning?.at ? new Date(morning.at) : null,
+    lastMorningDueAt: morning?.at ? new Date(morning.at) : null,
+    dueAt,
     timeZone,
     now,
   });
@@ -161,11 +197,11 @@ async function consider(
     await assembleStorylineContext(s.userId, s.storylineId),
     s.playheadOrder
   );
-  const sender = await morningSenderFor(db, s.sessionId, visible);
+  const sender = await morningSenderFor(db, s.sessionId, visible, s.storylineId);
   if (!sender) return 'noSender';
 
-  const dueAt = await dueFor(db, s.userId, 'tomorrow', now);
-  if (!(await setMorningText(db, s.sessionId, dueAt, now))) return 'skipped';
+  const set = await db.transaction((tx) => setMorningText(tx, s.sessionId, dueAt));
+  if (!set) return 'skipped';
 
   await withIosClient(() =>
     track(s.userId, {

@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "7fd65e0c-ef00-4656-b229-64bf3e9cbb23",
+  "id": "ff00a97e-e2fd-4a6a-a1c4-f3297531b329",
   "prevIds": [
     "c027f2c4-abd3-4996-bc6c-301cf6bea198"
   ],
@@ -4838,7 +4838,7 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "morning_text_at",
+      "name": "morning_text_due_at",
       "entityType": "columns",
       "schema": "public",
       "table": "storyline_sessions"
