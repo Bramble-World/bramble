@@ -166,6 +166,7 @@ async function currentStandings(
         line: personStandings.line,
         memory: personStandings.memory,
         lastSeenAt: personStandings.lastSeenAt,
+        chosenCloseness: personStandings.chosenCloseness,
       })
       .from(personStandings)
       .where(

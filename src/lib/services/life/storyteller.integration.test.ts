@@ -459,6 +459,38 @@ describe('what it picks', () => {
     expect(pick.focus).toBeNull();
   });
 
+  it('counts the latest picks by when their stories ended, so a resumed season counts as recent', async () => {
+    const me = await player('drift-resumed', { inLast: ['nessa'] });
+    await db.insert(personStandings).values({
+      userId: me.userId,
+      personId: me.ivo,
+      closeness: 30,
+      trust: 30,
+      tension: 40,
+      lastSeenAt: new Date(Date.now() - 12 * 86_400_000),
+    });
+    await deckOf(me.userId, ['two-tickets', 'soft-launch']);
+    // Made first, but its story (a season taken up again) ended last: a drift
+    // pick. Two made later ended earlier.
+    const picks = [
+      { reason: 'drift' as const, endedDaysAgo: 0.001 },
+      { reason: 'deck' as const, endedDaysAgo: 3 },
+      { reason: 'fit' as const, endedDaysAgo: 2 },
+    ];
+    for (const pick of picks) {
+      const id = await endedStory(me.userId, null);
+      await db
+        .update(storylineSessions)
+        .set({
+          nextPickReason: pick.reason,
+          endedAt: new Date(Date.now() - pick.endedDaysAgo * 86_400_000),
+        })
+        .where(eq(storylineSessions.id, id));
+    }
+    await nextStoryFor(me.userId, me.sessionId);
+    expect((await pickOf(me.sessionId)).reason).not.toBe('drift');
+  });
+
   it('follows a heavy story with a lighter one', async () => {
     const me = await player('relief', { lastSlug: 'close-friends', inLast: ['nessa'] });
     await deckOf(me.userId, ['decision-day', 'the-account', 'summer-shift']);

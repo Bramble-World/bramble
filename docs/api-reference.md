@@ -850,7 +850,7 @@ How a person sees the reader (life state), on `cast` entries of
 
 - **Drift.** Someone in the reader's main cast who isn't in a beat they play
   for more than 3 days slowly drifts: `cells` falls by about a cell every ten
-  days, never more than 15 points (of 100) in all, and never below their
+  days, never more than 15 points (of 100) since a choice last moved them, and never below their
   relationship's start minus 10, so a best friend stays a best friend. It's
   worked out when read; seeing them in a beat again keeps them where drift left
   them, and choices move them from there. `moved` says `drifting` while it

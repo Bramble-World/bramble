@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, notInArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, notInArray, sql } from 'drizzle-orm';
 import { db } from '@/index';
 import { env } from '@/env';
 import {
@@ -14,7 +14,7 @@ import {
   applyDelta,
   baselineFor,
   cleanText,
-  driftedStanding,
+  driftedCloseness,
   isEmptyChange,
   MAX_FACTS_PER_PERSON,
   MAX_STANDING_UPDATES,
@@ -230,12 +230,16 @@ export type ProposedStanding = {
  * once per decision; the caller only calls it after winning the consequence
  * claim, so a retry never records a decision twice.
  *
- * Everyone in `seen` (people met in the story by its playhead) and everyone
- * the decision moves is marked seen now (`last_seen_at`). Anyone who had
- * drifted while away (`driftedStanding`) has the drift written down first: a
- * `drift` change, just before the decision's, and the decision's step applied
- * to the drifted value, so the change log still adds up to the standing.
- * Someone seen with no standing yet gets none: they're at their baseline.
+ * Everyone in `seen` (people in the beat: `seenInBeat`) and everyone the
+ * decision moves is marked seen now (`last_seen_at`). Anyone who had drifted
+ * while away (`driftedCloseness`) has the drift written down first: a `drift`
+ * change, just before the decision's, and the decision's step applied to the
+ * drifted value, so the change log still adds up to the standing. Someone seen
+ * with no standing yet gets none: they're at their baseline.
+ *
+ * One read locks every row touched, in person-id order; everyone seen with no
+ * drift due is marked in one statement, and only rows that drift or move are
+ * written one by one.
  */
 export async function recordStandings(
   input: {
@@ -244,7 +248,7 @@ export async function recordStandings(
     turnId: string;
     shown: StandingView[];
     proposed: ProposedStanding[];
-    /** Person ids met in the story by the playhead: seen in this beat. */
+    /** Person ids in the beat the decision was made on (`seenInBeat`). */
     seen?: readonly string[];
   },
   executor: typeof db = db
@@ -257,10 +261,9 @@ export async function recordStandings(
       return view ? [{ update, view }] : [];
     })
     .filter((u, i, all) => all.findIndex((o) => o.view.personId === u.view.personId) === i)
-    .slice(0, MAX_STANDING_UPDATES);
+    .slice(0, MAX_STANDING_UPDATES)
+    .sort((a, b) => (a.view.personId < b.view.personId ? -1 : 1));
   const shownIds = new Set(input.shown.map((v) => v.personId));
-  // Locked in person-id order, so two decisions settling at once can't
-  // deadlock on each other.
   const touched = [
     ...new Set([
       ...updates.map((u) => u.view.personId),
@@ -272,38 +275,54 @@ export async function recordStandings(
   let recorded = 0;
 
   await executor.transaction(async (tx) => {
-    const people = await driftPeople(input.userId, touched, tx);
-    for (const personId of touched) {
-      const proposed = updates.find((u) => u.view.personId === personId);
-      if (proposed) {
-        // Created at the baseline the model was shown, then locked, so two
-        // decisions settling at once each apply their step to the other's result.
-        await tx
-          .insert(personStandings)
-          .values({
-            userId: input.userId,
-            personId,
-            ...proposed.view.standing,
-            lastSeenAt: now,
-          })
-          .onConflictDoNothing({ target: personStandings.personId });
-      }
-      const [current] = await tx
-        .select()
-        .from(personStandings)
-        .where(
-          and(eq(personStandings.personId, personId), eq(personStandings.userId, input.userId))
-        )
-        .for('update');
-      if (!current) continue;
+    // Created at the baseline the model was shown, in person-id order, then
+    // locked with everyone else touched, in the same order, so two decisions
+    // settling at once queue rather than deadlock, and each applies its step
+    // to the other's result.
+    for (const { view } of updates) {
+      await tx
+        .insert(personStandings)
+        .values({
+          userId: input.userId,
+          personId: view.personId,
+          ...view.standing,
+          lastSeenAt: now,
+        })
+        .onConflictDoNothing({ target: personStandings.personId });
+    }
+    const rows = await tx
+      .select()
+      .from(personStandings)
+      .where(
+        and(eq(personStandings.userId, input.userId), inArray(personStandings.personId, touched))
+      )
+      .orderBy(asc(personStandings.personId))
+      .for('update');
+    const people = await driftPeople(
+      input.userId,
+      rows.map((r) => r.personId),
+      tx
+    );
 
-      // Drift while they were away, written down now they're seen again: just
-      // before this decision's change, so "newest first" reads it second.
-      const { standing: drifted, drift } = driftedStanding(
+    const quiet: string[] = [];
+    for (const current of rows) {
+      const personId = current.personId;
+      const proposed = updates.find((u) => u.view.personId === personId);
+      const { closeness: driftedTo, drift } = driftedCloseness(
         current,
         people.get(personId) ?? { tier: null, relationshipType: null },
         now
       );
+      if (!proposed && drift === 0) {
+        quiet.push(current.id);
+        continue;
+      }
+      const drifted = { closeness: driftedTo, trust: current.trust, tension: current.tension };
+      // Where the last choice left them: drift's cap counts from here.
+      const chosen = current.chosenCloseness ?? current.closeness;
+
+      // Drift while they were away, written down now they're seen again: just
+      // before this decision's change, so "newest first" reads it second.
       if (drift > 0) {
         await tx.insert(personStandingChanges).values({
           userId: input.userId,
@@ -322,10 +341,10 @@ export async function recordStandings(
           createdAt: sql`now() - interval '1 millisecond'`,
         });
       }
-      const seenOnly = async () =>
+      const seenOnly = () =>
         tx
           .update(personStandings)
-          .set({ closeness: drifted.closeness, lastSeenAt: now })
+          .set({ closeness: drifted.closeness, chosenCloseness: chosen, lastSeenAt: now })
           .where(eq(personStandings.id, current.id));
       if (!proposed) {
         await seenOnly();
@@ -360,6 +379,7 @@ export async function recordStandings(
           ...after,
           ...(line !== null ? { line } : {}),
           ...(memory !== null ? { memory } : {}),
+          chosenCloseness: after.closeness,
           lastSeenAt: now,
         })
         .where(eq(personStandings.id, current.id));
@@ -394,6 +414,14 @@ export async function recordStandings(
         await trimFacts(tx, personId);
       }
       recorded += 1;
+    }
+
+    // Everyone else seen, with no drift due: marked in one statement.
+    if (quiet.length > 0) {
+      await tx
+        .update(personStandings)
+        .set({ lastSeenAt: now })
+        .where(inArray(personStandings.id, quiet));
     }
   });
 

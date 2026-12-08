@@ -53,6 +53,7 @@ async function main() {
       line: personStandings.line,
       memory: personStandings.memory,
       lastSeenAt: personStandings.lastSeenAt,
+      chosenCloseness: personStandings.chosenCloseness,
       updatedAt: personStandings.updatedAt,
     })
     .from(personStandings)

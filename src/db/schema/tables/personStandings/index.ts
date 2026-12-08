@@ -73,6 +73,12 @@ export const personStandings = pgTable(
      * (`driftedStanding`); seeing them again writes any drift down first.
      */
     lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+    /**
+     * Closeness as the last choice (or the backfill) left it, before any drift
+     * written down since: drift's 15-point cap counts from here. Null reads as
+     * `closeness` (a row from before drift, or one nothing has moved).
+     */
+    chosenCloseness: smallint('chosen_closeness'),
 
     ...timestamps,
   },
@@ -82,6 +88,7 @@ export const personStandings = pgTable(
     check('chk_person_standings_closeness', sql`${table.closeness} BETWEEN 0 AND 100`),
     check('chk_person_standings_trust', sql`${table.trust} BETWEEN 0 AND 100`),
     check('chk_person_standings_tension', sql`${table.tension} BETWEEN 0 AND 100`),
+    check('chk_person_standings_chosen_closeness', sql`${table.chosenCloseness} BETWEEN 0 AND 100`),
   ]
 );
 

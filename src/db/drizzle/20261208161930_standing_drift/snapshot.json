@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "b82cb11a-0a22-4cd9-9045-53b1de57fbeb",
+  "id": "eeaeb0ad-e9f6-4951-9ee1-c2b223ba5cfb",
   "prevIds": [
     "c027f2c4-abd3-4996-bc6c-301cf6bea198"
   ],
@@ -2618,6 +2618,19 @@
       "generated": null,
       "identity": null,
       "name": "last_seen_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "person_standings"
+    },
+    {
+      "type": "smallint",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "chosen_closeness",
       "entityType": "columns",
       "schema": "public",
       "table": "person_standings"
@@ -10009,6 +10022,13 @@
     {
       "value": "\"tension\" BETWEEN 0 AND 100",
       "name": "chk_person_standings_tension",
+      "entityType": "checks",
+      "schema": "public",
+      "table": "person_standings"
+    },
+    {
+      "value": "\"chosen_closeness\" BETWEEN 0 AND 100",
+      "name": "chk_person_standings_chosen_closeness",
       "entityType": "checks",
       "schema": "public",
       "table": "person_standings"

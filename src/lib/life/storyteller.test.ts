@@ -558,6 +558,33 @@ describe('drift (stage 2, unit 1)', () => {
     expect(onlyDrift({ ...hurtIvo, drift: { points: 6, daysUnseen: 9 } }, LAST)).toBe(false);
   });
 
+  it('still counts drift once it is written down: a drop that is only drift stays a drift pick', () => {
+    // Back in a story, 15 points of drift written down, nothing else wrong.
+    const written = member({
+      personId: 'person-maya',
+      kind: 'best_friend',
+      baseline: { closeness: 75, trust: 70, tension: 20 },
+      standing: { closeness: 63, trust: 70, tension: 20 },
+      changes: [
+        {
+          storylineId: 'older',
+          closenessDelta: 3,
+          trustDelta: 0,
+          tensionDelta: 0,
+          closenessAfter: 78,
+        },
+      ],
+      drift: { points: 0, daysUnseen: 0, written: 15 },
+    });
+    expect(hurt(written, LAST).signals).toEqual(['drop']);
+    expect(onlyDrift(written, LAST)).toBe(true);
+    const deck = [story('with-a-best-friend', { kinds: ['best_friend'] })];
+    expect(pickNext(state({ mainCast: [written], deck }))?.reason).toBe('drift');
+    expect(pickNext(state({ mainCast: [written], deck, recentPicks: ['drift'] }))?.reason).not.toBe(
+      'drift'
+    );
+  });
+
   it('picks a story where a drifting person reaches out, as a drift pick', () => {
     const pick = pickNext(
       state({

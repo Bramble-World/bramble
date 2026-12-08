@@ -95,10 +95,11 @@ export type CastMember = {
   /** Their changes, newest first: choices' and the backfill's, never drift's. */
   changes: StandingChange[];
   /**
-   * Drift not yet written down (`driftedStanding`): `standing` is already
-   * drifted by `points`. Absent or zero when they haven't drifted.
+   * Drift since the last choice that moved them: `points` not yet written
+   * down (`driftedCloseness`; `standing` is already drifted by it) and
+   * `written` already written down (`writtenDrift`). Absent when neither.
    */
-  drift?: { points: number; daysUnseen: number };
+  drift?: { points: number; daysUnseen: number; written?: number };
 };
 
 /** Closeness lost from their best, in points, that reads as drifting. */
@@ -169,10 +170,11 @@ export function hurt(
 
 /**
  * Whether only drift makes someone hurt: with their standing as the last
- * choice left it, nothing would be wrong. Such a repair is a `drift` pick.
+ * choice left it (drift written down or not undone), nothing would be wrong.
+ * Such a repair is a `drift` pick, and capped.
  */
 export function onlyDrift(member: CastMember, lastStorylineId: string | null): boolean {
-  const points = member.drift?.points ?? 0;
+  const points = (member.drift?.points ?? 0) + (member.drift?.written ?? 0);
   if (points <= 0 || !member.standing) return false;
   const undrifted: CastMember = {
     ...member,

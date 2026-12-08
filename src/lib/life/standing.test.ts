@@ -13,6 +13,7 @@ import {
   DRIFT_GRACE_DAYS,
   isEmptyChange,
   MAX_DRIFT,
+  writtenDrift,
   MAX_BACKFILL_STEP,
   MAX_NEW_FACTS,
   MAX_STEP,
@@ -264,6 +265,20 @@ describe('drift (stage 2, unit 1)', () => {
       drift: 0,
     });
     expect(driftedCloseness(at(65, daysAgo(30)), main, NOW).drift).toBe(0);
+  });
+
+  it('counts the cap from where the last choice left them, drift written down included', () => {
+    // A choice left her at 100; 10 already written down: only 5 more to go.
+    expect(
+      driftedCloseness({ closeness: 90, chosenCloseness: 100, lastSeenAt: daysAgo(60) }, main, NOW)
+    ).toMatchObject({ closeness: 85, drift: 5 });
+    // All 15 written down: no more, however long.
+    expect(
+      driftedCloseness({ closeness: 85, chosenCloseness: 100, lastSeenAt: daysAgo(60) }, main, NOW)
+        .drift
+    ).toBe(0);
+    expect(writtenDrift({ closeness: 85, chosenCloseness: 100 })).toBe(15);
+    expect(writtenDrift({ closeness: 85, chosenCloseness: null })).toBe(0);
   });
 
   it('uses the neutral floor for a relationship nobody recorded', () => {

@@ -821,6 +821,46 @@ describe('drift (stage 2, unit 1)', () => {
     expect(named(cast, 'Maya')!.standing).toMatchObject({ cells: 3, moved: 'closer' });
   });
 
+  it('marks seen only who was in the beat, not everyone met earlier in the story', async () => {
+    as(ADMIN);
+    const s = story.admin;
+    // Jordan is only in the first scene; Maya in every one.
+    const old = daysAgo(2);
+    await db.insert(personStandings).values(
+      [s.maya.personId, s.jordan.personId].map((personId) => ({
+        userId: s.userId,
+        personId,
+        closeness: 50,
+        trust: 50,
+        tension: 25,
+        lastSeenAt: old,
+      }))
+    );
+    const session = await sessions.startSession(s.userId, s.storylineId);
+    const one = await playBeat(session.id);
+    await answer(session.id, one.turn);
+    const two = await playBeat(session.id);
+    await drainAfterWork();
+    // The first beat was written on the first scene: both were in it.
+    await db
+      .update(personStandings)
+      .set({ lastSeenAt: old })
+      .where(eq(personStandings.userId, s.userId));
+    await answer(session.id, two.turn);
+    await playBeat(session.id);
+    await drainAfterWork();
+
+    const seenAt = async (personId: string) =>
+      (
+        await db
+          .select({ at: personStandings.lastSeenAt })
+          .from(personStandings)
+          .where(eq(personStandings.personId, personId))
+      )[0].at.getTime();
+    expect(await seenAt(s.maya.personId)).toBeGreaterThan(old.getTime() + 60_000);
+    expect(await seenAt(s.jordan.personId)).toBe(old.getTime());
+  });
+
   it('writes the drift down when someone drifted is seen and no choice moves them', async () => {
     as(ADMIN);
     const s = story.admin;

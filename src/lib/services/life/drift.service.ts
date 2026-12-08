@@ -69,7 +69,12 @@ export async function driftPeople(
 }
 
 /** A standing row as drift reads it: closeness only, as trust and tension never drift. */
-export type DriftRow = { personId: string; closeness: number; lastSeenAt: Date | null };
+export type DriftRow = {
+  personId: string;
+  closeness: number;
+  chosenCloseness: number | null;
+  lastSeenAt: Date | null;
+};
 
 /**
  * These rows' closeness as of `now`, by person id: each through

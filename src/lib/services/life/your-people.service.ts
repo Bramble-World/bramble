@@ -87,6 +87,7 @@ async function metPeople(userId: string): Promise<LifePerson[]> {
         line: personStandings.line,
         memory: personStandings.memory,
         lastSeenAt: personStandings.lastSeenAt,
+        chosenCloseness: personStandings.chosenCloseness,
       })
       .from(personStandings)
       .where(and(eq(personStandings.userId, userId), inArray(personStandings.personId, metIds))),

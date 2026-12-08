@@ -285,7 +285,7 @@ export const DRIFT_GRACE_DAYS = 3;
 export const DRIFT_PER_DAY = 1;
 /** Drift never takes closeness below the relationship's baseline minus this. */
 export const DRIFT_BELOW_BASELINE = 10;
-/** The most closeness drift can take in one absence, wherever they started. */
+/** The most closeness drift can take since the last choice that moved them, written down or not. */
 export const MAX_DRIFT = 15;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -301,11 +301,19 @@ export type DriftPerson = {
 /** Closeness as of now, and how far drift has taken it. */
 export type DriftedCloseness = {
   closeness: number;
-  /** Closeness points drift has taken since they were last seen; 0 when none. */
+  /** Closeness points drift has taken since they were last seen, not yet written down; 0 when none. */
   drift: number;
   /** Whole days since they were last in a beat the player played; 0 when unknown. */
   daysUnseen: number;
 };
+
+/**
+ * Drift already written down since the last choice that moved them: how far
+ * the stored closeness sits below where that choice left it.
+ */
+export function writtenDrift(row: { closeness: number; chosenCloseness?: number | null }): number {
+  return Math.max(0, (row.chosenCloseness ?? row.closeness) - row.closeness);
+}
 
 /** Whole days unseen, 0 for an unknown or future `lastSeenAt`. */
 export function daysUnseen(lastSeenAt: Date | null | undefined, now: Date): number {
@@ -322,12 +330,18 @@ export function daysUnseen(lastSeenAt: Date | null | undefined, now: Date): numb
  * Only closeness drifts (trust and tension are memories), and only for the
  * main cast. After `DRIFT_GRACE_DAYS` unseen it falls `DRIFT_PER_DAY` a full
  * day, down to a floor: never below the relationship's baseline minus
- * `DRIFT_BELOW_BASELINE`, never more than `MAX_DRIFT` in all, and never below
- * where the last choice left them (a stored closeness already under the floor
- * doesn't drift at all). An unknown `lastSeenAt` drifts nothing.
+ * `DRIFT_BELOW_BASELINE`, never more than `MAX_DRIFT` below where the last
+ * choice left them (`chosenCloseness`, counting drift already written down),
+ * and never below where they are if that's already lower (a stored closeness
+ * under the floor doesn't drift at all). An unknown `lastSeenAt` drifts nothing.
  */
 export function driftedCloseness(
-  row: { closeness: number; lastSeenAt: Date | null | undefined },
+  row: {
+    closeness: number;
+    /** Closeness as the last choice left it; null or absent reads as `closeness`. */
+    chosenCloseness?: number | null;
+    lastSeenAt: Date | null | undefined;
+  },
   person: DriftPerson,
   now: Date
 ): DriftedCloseness {
@@ -336,9 +350,10 @@ export function driftedCloseness(
     return { closeness: row.closeness, drift: 0, daysUnseen: unseen };
   }
   const due = Math.max(0, unseen - DRIFT_GRACE_DAYS) * DRIFT_PER_DAY;
+  const chosen = row.chosenCloseness ?? row.closeness;
   const floor = Math.max(
     baselineFor(person.relationshipType).closeness - DRIFT_BELOW_BASELINE,
-    row.closeness - MAX_DRIFT
+    chosen - MAX_DRIFT
   );
   const drift = Math.max(0, Math.min(due, row.closeness - floor));
   return { closeness: clampScale(row.closeness - drift), drift, daysUnseen: unseen };
@@ -346,7 +361,7 @@ export function driftedCloseness(
 
 /** A whole standing as of now (`driftedCloseness`): trust and tension never drift. */
 export function driftedStanding(
-  row: Standing & { lastSeenAt: Date | null | undefined },
+  row: Standing & { chosenCloseness?: number | null; lastSeenAt: Date | null | undefined },
   person: DriftPerson,
   now: Date
 ): { standing: Standing; drift: number; daysUnseen: number } {

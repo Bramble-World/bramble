@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNotNull, ne } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm';
 import { env } from '@/env';
 import {
   characters,
@@ -10,7 +10,7 @@ import {
   storyTemplates,
 } from '@/db/schema/tables';
 import { storyTemplateSchema } from '@/lib/pool/template';
-import { baselineFor, driftedCloseness, relationshipKind } from '@/lib/life/standing';
+import { baselineFor, driftedCloseness, relationshipKind, writtenDrift } from '@/lib/life/standing';
 import {
   DRIFT_PICK_EVERY,
   pickNext,
@@ -113,7 +113,8 @@ async function lastStory(
  * The main cast with their standings as of now (drifted since they were last
  * seen, `driftedCloseness`) and every change a choice or the backfill made to
  * them, newest first. Drift's own changes are left out: drift isn't a choice
- * moving them further, and the drifted standing already counts it.
+ * moving them further, and the drifted standing already counts it; drift
+ * written down since their last choice is `drift.written`.
  */
 async function mainCastOf(tx: Executor, userId: string, main: CastPerson[]): Promise<CastMember[]> {
   if (!main.length) return [];
@@ -155,8 +156,14 @@ async function mainCastOf(tx: Executor, userId: string, main: CastPerson[]): Pro
         row && drifted
           ? { closeness: drifted.closeness, trust: row.trust, tension: row.tension }
           : null,
-      ...(drifted && drifted.drift > 0
-        ? { drift: { points: drifted.drift, daysUnseen: drifted.daysUnseen } }
+      ...(row && drifted && (drifted.drift > 0 || writtenDrift(row) > 0)
+        ? {
+            drift: {
+              points: drifted.drift,
+              daysUnseen: drifted.daysUnseen,
+              written: writtenDrift(row),
+            },
+          }
         : {}),
       baseline: baselineFor(person.relationshipType),
       changes: changes
@@ -226,7 +233,12 @@ async function picksBefore(
         isNotNull(storylineSessions.nextPickReason)
       )
     )
-    .orderBy(desc(storylineSessions.createdAt), desc(storylineSessions.id))
+    // By when each story ended: a resumed season was made long before.
+    .orderBy(
+      sql`${storylineSessions.endedAt} desc nulls last`,
+      desc(storylineSessions.createdAt),
+      desc(storylineSessions.id)
+    )
     .limit(DRIFT_PICK_EVERY - 1);
   return rows.flatMap((r) => (r.reason ? [r.reason] : []));
 }
