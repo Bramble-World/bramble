@@ -5,8 +5,15 @@ import {
   baselineFor,
   cleanText,
   clampStep,
+  daysUnseen,
   describeStanding,
+  driftedCloseness,
+  driftedStanding,
+  DRIFT_BELOW_BASELINE,
+  DRIFT_GRACE_DAYS,
   isEmptyChange,
+  MAX_DRIFT,
+  writtenDrift,
   MAX_BACKFILL_STEP,
   MAX_NEW_FACTS,
   MAX_STEP,
@@ -210,5 +217,100 @@ describe('relationshipKind', () => {
     expect(relationshipKind('your ex-boyfriend')).toBe('ex');
     expect(relationshipKind('ex')).toBe('ex');
     expect(relationshipKind('your ex-friend')).toBe('ex');
+  });
+});
+
+describe('drift (stage 2, unit 1)', () => {
+  const NOW = new Date('2026-12-08T12:00:00Z');
+  const daysAgo = (days: number, hours = 0) =>
+    new Date(NOW.getTime() - days * 86_400_000 - hours * 3_600_000);
+  const main = { tier: 'main' as const, relationshipType: 'your best friend' };
+  const at = (closeness: number, lastSeenAt: Date | null) => ({ closeness, lastSeenAt });
+
+  it('waits out the grace period', () => {
+    expect(driftedCloseness(at(80, daysAgo(0)), main, NOW).drift).toBe(0);
+    expect(driftedCloseness(at(80, daysAgo(DRIFT_GRACE_DAYS, 23)), main, NOW).drift).toBe(0);
+    expect(driftedCloseness(at(80, daysAgo(DRIFT_GRACE_DAYS + 1)), main, NOW)).toEqual({
+      closeness: 79,
+      drift: 1,
+      daysUnseen: DRIFT_GRACE_DAYS + 1,
+    });
+  });
+
+  it('falls a point per full day after it', () => {
+    expect(driftedCloseness(at(80, daysAgo(8)), main, NOW).closeness).toBe(75);
+    expect(driftedCloseness(at(80, daysAgo(8, 23)), main, NOW).closeness).toBe(75);
+    expect(driftedCloseness(at(80, daysAgo(9)), main, NOW).closeness).toBe(74);
+  });
+
+  it('stops at the relationship’s baseline minus ten', () => {
+    // A best friend (baseline 75) never drifts under 65.
+    expect(driftedCloseness(at(72, daysAgo(60)), main, NOW)).toMatchObject({
+      closeness: 75 - DRIFT_BELOW_BASELINE,
+      drift: 7,
+    });
+  });
+
+  it('never takes more than fifteen in all', () => {
+    expect(driftedCloseness(at(100, daysAgo(365)), main, NOW)).toMatchObject({
+      closeness: 100 - MAX_DRIFT,
+      drift: MAX_DRIFT,
+    });
+  });
+
+  it('never takes anyone under where a choice left them', () => {
+    // Already under the floor (65): no drift at all.
+    expect(driftedCloseness(at(50, daysAgo(30)), main, NOW)).toMatchObject({
+      closeness: 50,
+      drift: 0,
+    });
+    expect(driftedCloseness(at(65, daysAgo(30)), main, NOW).drift).toBe(0);
+  });
+
+  it('counts the cap from where the last choice left them, drift written down included', () => {
+    // A choice left her at 100; 10 already written down: only 5 more to go.
+    expect(
+      driftedCloseness({ closeness: 90, chosenCloseness: 100, lastSeenAt: daysAgo(60) }, main, NOW)
+    ).toMatchObject({ closeness: 85, drift: 5 });
+    // All 15 written down: no more, however long.
+    expect(
+      driftedCloseness({ closeness: 85, chosenCloseness: 100, lastSeenAt: daysAgo(60) }, main, NOW)
+        .drift
+    ).toBe(0);
+    expect(writtenDrift({ closeness: 85, chosenCloseness: 100 })).toBe(15);
+    expect(writtenDrift({ closeness: 85, chosenCloseness: null })).toBe(0);
+  });
+
+  it('uses the neutral floor for a relationship nobody recorded', () => {
+    // Neutral baseline 40: floor 30.
+    const unknown = { tier: 'main' as const, relationshipType: null };
+    expect(driftedCloseness(at(35, daysAgo(30)), unknown, NOW).closeness).toBe(30);
+  });
+
+  it('drifts only the main cast', () => {
+    for (const tier of ['supporting', 'extra', null] as const) {
+      expect(driftedCloseness(at(80, daysAgo(30)), { ...main, tier }, NOW)).toMatchObject({
+        closeness: 80,
+        drift: 0,
+      });
+    }
+  });
+
+  it('drifts nothing without a last-seen time, or one in the future', () => {
+    expect(driftedCloseness(at(80, null), main, NOW)).toEqual({
+      closeness: 80,
+      drift: 0,
+      daysUnseen: 0,
+    });
+    expect(
+      driftedCloseness(at(80, new Date(NOW.getTime() + 86_400_000 * 9)), main, NOW).drift
+    ).toBe(0);
+    expect(daysUnseen(new Date(Number.NaN), NOW)).toBe(0);
+  });
+
+  it('only closeness drifts: trust and tension are memories', () => {
+    expect(
+      driftedStanding({ closeness: 80, trust: 30, tension: 70, lastSeenAt: daysAgo(13) }, main, NOW)
+    ).toEqual({ standing: { closeness: 70, trust: 30, tension: 70 }, drift: 10, daysUnseen: 13 });
   });
 });

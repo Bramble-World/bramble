@@ -12,7 +12,10 @@
  * 2. Unfinished business: someone in the main cast who is hurt or drifting gets
  *    a story with a role for them (the repair arc), and recasting puts them in
  *    it. Never without recasting, never the same person twice in a row, and
- *    nobody new is invented when nothing fits.
+ *    nobody new is invented when nothing fits. Someone only drift has made
+ *    distant (not seen in a while, nothing else wrong) gets one too (`drift`),
+ *    as someone reaching out, but at most once in `DRIFT_PICK_EVERY` stories,
+ *    so a returning player doesn't get only "we drifted apart" stories.
  * 3. Reconnect (unit 7, where "your life" covers the player too): when their
  *    social standing is low, a story with a role for someone in their main
  *    cast they haven't just seen, so that person reaches out. Recasting puts
@@ -44,6 +47,7 @@ export const PICK_REASONS = [
   'duet',
   'repair',
   'reconnect',
+  'drift',
   'relief',
   'twist',
   'fit',
@@ -88,8 +92,14 @@ export type CastMember = {
   standing: Standing | null;
   /** Where they started, from what they are to the player (`baselineFor`). */
   baseline: Standing;
-  /** Their changes, newest first. */
+  /** Their changes, newest first: choices' and the backfill's, never drift's. */
   changes: StandingChange[];
+  /**
+   * Drift since the last choice that moved them: `points` not yet written
+   * down (`driftedCloseness`; `standing` is already drifted by it) and
+   * `written` already written down (`writtenDrift`). Absent when neither.
+   */
+  drift?: { points: number; daysUnseen: number; written?: number };
 };
 
 /** Closeness lost from their best, in points, that reads as drifting. */
@@ -102,12 +112,21 @@ const FURTHER_AT = 2;
 /** Net closeness + trust − tension over the last story at or below which it ended badly with them. */
 export const ENDED_BADLY = -10;
 
-export type HurtSignal = 'drop' | 'further' | 'tension' | 'ended_badly';
+/** Drift, in closeness points, at which someone unseen reads as drifting. */
+export const DRIFTING_POINTS = 5;
+/** Days unseen at which someone drifted reads as drifting. */
+export const DRIFTING_DAYS = 7;
+/** At most one drift-only repair (`drift`) in this many picks. */
+export const DRIFT_PICK_EVERY = 3;
+
+export type HurtSignal = 'drop' | 'further' | 'tension' | 'ended_badly' | 'drifting';
 
 /**
  * Whether someone is hurt or drifting, and how much: closeness fallen from its
- * best, their last changes moving them further away, high tension, or the
- * story that just ended going badly with them. Someone who never moved isn't.
+ * best (drift included), their last changes moving them further away, high
+ * tension, the story that just ended going badly with them, or drifting for
+ * not being seen (`DRIFTING_POINTS` of drift and `DRIFTING_DAYS` unseen).
+ * Someone who never moved isn't.
  */
 export function hurt(
   member: CastMember,
@@ -128,6 +147,11 @@ export function hurt(
 
   if (now.tension >= HIGH_TENSION) signals.push('tension');
 
+  const drift = member.drift;
+  if (drift && drift.points >= DRIFTING_POINTS && drift.daysUnseen >= DRIFTING_DAYS) {
+    signals.push('drifting');
+  }
+
   const inLast = lastStorylineId
     ? member.changes.filter((change) => change.storylineId === lastStorylineId)
     : [];
@@ -142,6 +166,30 @@ export function hurt(
     (signals.includes('further') ? 10 : 0) +
     (endedBadly ? 15 : 0);
   return { signals, score };
+}
+
+/**
+ * Whether only drift makes someone hurt: with their standing as the last
+ * choice left it (drift written down or not undone), nothing would be wrong.
+ * Such a repair is a `drift` pick, and capped.
+ */
+export function onlyDrift(member: CastMember, lastStorylineId: string | null): boolean {
+  const points = (member.drift?.points ?? 0) + (member.drift?.written ?? 0);
+  if (points <= 0 || !member.standing) return false;
+  const undrifted: CastMember = {
+    ...member,
+    standing: { ...member.standing, closeness: member.standing.closeness + points },
+    drift: undefined,
+  };
+  return (
+    hurt(member, lastStorylineId).signals.length > 0 &&
+    hurt(undrifted, lastStorylineId).signals.length === 0
+  );
+}
+
+/** Whether a drift-only repair was one of the last `DRIFT_PICK_EVERY - 1` picks. */
+export function driftPickedRecently(recentPicks: readonly (PickReason | null)[]): boolean {
+  return recentPicks.slice(0, DRIFT_PICK_EVERY - 1).includes('drift');
 }
 
 // ---------------------------------------------------------------------------
@@ -190,6 +238,12 @@ export type StorytellerState = {
   deck: DeckStory[];
   /** The player's mood and social standing, when "your life" covers them. */
   life?: LifeSteer | null;
+  /**
+   * Why the player's earlier next stories were picked, newest first (the
+   * story that just ended's own pick first): at most one `drift` in
+   * `DRIFT_PICK_EVERY`. Absent: none.
+   */
+  recentPicks?: readonly (PickReason | null)[];
 };
 
 export type StoryPick = {
@@ -236,27 +290,40 @@ function fit(story: DeckStory, cast: CastMember[], avoid: string[]): number {
  * The person to repair and the stories that can carry it, or null: the most
  * hurt in the main cast with a story that has a role of their kind, not the
  * one the last story repaired, and never a story that may be heavy right after
- * a heavy one they were in.
+ * a heavy one they were in. Someone only drift has hurt (`onlyDrift`) is a
+ * `drift` repair, and is passed over while one was picked lately
+ * (`driftPickedRecently`).
  */
-function repairArc(state: StorytellerState): { personId: string; stories: Set<string> } | null {
+function repairArc(
+  state: StorytellerState
+): { personId: string; stories: Set<string>; onlyDrift: boolean } | null {
   if (!state.recasts) return null;
+  const capped = driftPickedRecently(state.recentPicks ?? []);
   const hurtFirst = state.mainCast
     .filter((m) => m.kind && m.personId !== state.last.repairedPersonId)
-    .map((m) => ({ member: m, ...hurt(m, state.last.storylineId) }))
-    .filter((h) => h.signals.length > 0)
+    .map((m) => ({
+      member: m,
+      ...hurt(m, state.last.storylineId),
+      onlyDrift: onlyDrift(m, state.last.storylineId),
+    }))
+    .filter((h) => h.signals.length > 0 && !(capped && h.onlyDrift))
     .sort(
       (a, b) =>
         b.score - a.score ||
         (a.member.personId < b.member.personId ? -1 : a.member.personId > b.member.personId ? 1 : 0)
     );
-  for (const { member } of hurtFirst) {
+  for (const { member, onlyDrift: driftOnly } of hurtFirst) {
     const crisisJustNow =
       state.last.weight === 'heavy' && state.last.personIds.includes(member.personId);
     const stories = state.deck.filter(
       (story) => story.kinds.includes(member.kind) && !(crisisJustNow && mayBeHeavy(story.weight))
     );
     if (stories.length) {
-      return { personId: member.personId, stories: new Set(stories.map((s) => s.templateId)) };
+      return {
+        personId: member.personId,
+        stories: new Set(stories.map((s) => s.templateId)),
+        onlyDrift: driftOnly,
+      };
     }
   }
   return null;
@@ -314,7 +381,9 @@ export function rankDeck(state: StorytellerState): StoryPick[] {
       const tone = toneRank(last, story.weight, lowMood);
       const fits = state.recasts ? fit(story, state.mainCast, avoid) : 0;
       const reason: PickReason = repairs
-        ? 'repair'
+        ? repair!.onlyDrift
+          ? 'drift'
+          : 'repair'
         : reconnects
           ? 'reconnect'
           : (last === 'heavy' && tone <= 1) || (lowMood && story.weight === 'light')
@@ -424,9 +493,10 @@ export function daysShelvedBucket(
   return '14-30';
 }
 
-/** What's logged for a pick: the reason, and for a repair or a reconnect the person's id. Never a name. */
+/** What's logged for a pick: the reason, and for a repair, a drift or a reconnect the person's id. Never a name. */
 export function reasonCode(pick: Pick<StoryPick, 'reason' | 'focusPersonId'>): string {
-  return (pick.reason === 'repair' || pick.reason === 'reconnect') && pick.focusPersonId
+  return (pick.reason === 'repair' || pick.reason === 'drift' || pick.reason === 'reconnect') &&
+    pick.focusPersonId
     ? `${pick.reason}:${pick.focusPersonId}`
     : pick.reason;
 }

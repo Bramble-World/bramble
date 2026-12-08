@@ -34,7 +34,7 @@ import {
   withExactNames,
   type CastPerson,
 } from '@/lib/life/recast';
-import { describeStanding } from '@/lib/life/standing';
+import { describeStanding, driftedStanding } from '@/lib/life/standing';
 import { cleanTeaser } from '@/lib/life/storyteller';
 import { storytellerFor } from './storyteller.service';
 import { hasYourLife } from './your-life.service';
@@ -401,15 +401,24 @@ async function asPromptPeople(userId: string, people: CastPerson[]): Promise<Rec
       .where(and(eq(personFacts.userId, userId), inArray(personFacts.personId, ids)))
       .orderBy(desc(personFacts.createdAt)),
   ]);
+  const now = new Date();
   return people.map((person) => {
     const standing = standings.find((s) => s.personId === person.personId);
+    // As of now: drifted since they were last seen (`driftedStanding`).
+    const drifted = standing
+      ? driftedStanding(
+          standing,
+          { tier: person.tier, relationshipType: person.relationshipType },
+          now
+        ).standing
+      : null;
     return {
       personId: person.personId,
       name: person.name,
       pronouns: person.pronouns,
       toYou: person.relationshipType,
       tier: person.tier === 'main' ? 'main' : 'supporting',
-      standing: standing ? describeStanding(standing) : null,
+      standing: drifted ? describeStanding(drifted) : null,
       line: standing?.line ?? null,
       memory: standing?.memory ?? null,
       facts: facts
@@ -788,7 +797,10 @@ export async function storedSteer(
 ): Promise<RecastSteer> {
   const avoid = row.avoid ?? [];
   if (!(await pickStands(userId, row.pick))) return { focus: null, avoid };
-  return { focus: row.focus, avoid, ...(row.pick === 'reconnect' ? { reconnect: true } : {}) };
+  // A drift pick is someone the player hasn't seen in a while: they reach out,
+  // as in a reconnect.
+  const reachesOut = row.pick === 'reconnect' || row.pick === 'drift';
+  return { focus: row.focus, avoid, ...(reachesOut ? { reconnect: true } : {}) };
 }
 
 /** Who the model gave each role, in the template's order: a person of the player's, or null. */

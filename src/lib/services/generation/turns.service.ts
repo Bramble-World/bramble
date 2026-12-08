@@ -43,6 +43,7 @@ import { NewEvent } from '../timeline/timeline.types';
 import { assembleSessionContext, assembleStorylineContext } from './context.reader';
 import type { StorylineContext } from './generation.types';
 import { contextAsOf, scriptExhausted } from './playhead';
+import { seenInBeat } from '@/lib/life/seen';
 import * as sessionWriter from '../sessions/sessions.writer';
 import { assertMayPlay } from '../sessions/energy.service';
 import { track } from '@/lib/analytics/analytics';
@@ -1101,16 +1102,28 @@ async function workOutConsequences(
   // After the story's own consequences have committed, and only by the caller
   // that won the claim, so a retry never records a decision twice. Its own
   // transaction: a failure here is logged and dropped, never the story's.
-  if (standings && claimed && 'standing' in value) {
+  // Everyone in the beat was seen (drift starts again from now), even when
+  // the life prompt failed and nothing else is recorded.
+  if (standings && claimed) {
     try {
       await life.recordStandings({
         userId,
         storylineId: session.storylineId,
         turnId,
         shown: standings,
-        proposed: value.standing.flatMap((update) => {
-          const characterId = character(update.characterId);
-          return characterId ? [{ ...update, characterId }] : [];
+        proposed:
+          'standing' in value
+            ? value.standing.flatMap((update) => {
+                const characterId = character(update.characterId);
+                return characterId ? [{ ...update, characterId }] : [];
+              })
+            : [],
+        seen: seenInBeat({
+          characters: storyline.characters,
+          timeline: storyline.timeline,
+          playheadOrder: session.playheadOrder,
+          writtenParticipantIds: events.flatMap((event) => event.participantCharacterIds ?? []),
+          surfaces: turn.surfaces,
         }),
       });
     } catch (error) {

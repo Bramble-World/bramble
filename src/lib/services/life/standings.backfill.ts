@@ -585,6 +585,8 @@ async function writeAll(
         ...after,
         ...(line !== null ? { line } : {}),
         ...(memory !== null ? { memory } : {}),
+        // Where a choice left them, as far as drift is concerned.
+        chosenCloseness: after.closeness,
       })
       .where(eq(personStandings.id, current.id));
     await tx.insert(personStandingChanges).values({
