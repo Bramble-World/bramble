@@ -27,12 +27,45 @@ export type StandingOnScreen = {
   line: string | null;
   /** The one thing they'd bring up. Null until there is one. */
   remembers: string | null;
-  /** Which way closeness last moved, from the latest change in this story. Null before any, or when it didn't. */
-  moved: Moved;
+  /**
+   * Which way closeness last moved, from the latest change in this story. Null
+   * before any, or when it didn't. `drifting` (grey, never red) while they've
+   * drifted for not being seen (`DRIFTING_MARK` or more) and no choice has
+   * moved them since.
+   */
+  moved: StandingMoved;
 };
 
 /** Which way a change moved closeness: never by how much. */
 export type Moved = 'closer' | 'further' | null;
+
+/** How a standing on screen last moved: a choice's way, or drifting for not being seen. */
+export type StandingMoved = Moved | 'drifting';
+
+/**
+ * Closeness points of drift at which the bar says `drifting`: about three days
+ * past the grace period. Smaller than a cell, so the mark can come before the
+ * bar visibly moves: it says why it will.
+ */
+export const DRIFTING_MARK = 3;
+
+/** The latest recorded change, as the mark reads it. */
+export type LatestChange = { closenessDelta: number; source: 'consequence' | 'backfill' | 'drift' };
+
+/**
+ * How the bar last moved: `drifting` while drift not yet written down is at
+ * least `DRIFTING_MARK` (`pendingDrift`, from `driftedStanding`), or while the
+ * latest change is drift written down when they were seen again and nothing
+ * has moved them since (a smaller drift shows nothing, never `further`);
+ * otherwise the latest change's direction (`movedBy`).
+ */
+export function movedFor(pendingDrift: number, latest: LatestChange | null): StandingMoved {
+  if (pendingDrift >= DRIFTING_MARK) return 'drifting';
+  if (latest?.source === 'drift') {
+    return -latest.closenessDelta >= DRIFTING_MARK ? 'drifting' : null;
+  }
+  return movedBy(latest?.closenessDelta ?? null);
+}
 
 /** A closeness delta's direction; null for none (or no change at all). */
 export function movedBy(closenessDelta: number | null): Moved {
@@ -55,18 +88,22 @@ export function cellsFor(closeness: number): number {
  * someone in the story the reader hasn't met are dropped (`withoutUnmet`).
  */
 export function standingOnScreen(input: {
+  /** As of now: closeness already drifted (`driftedStanding`). */
   recorded: { closeness: number; line: string | null; memory: string | null } | null;
-  /** The closeness delta of the latest recorded change in this story, or null when there is none. */
-  lastDelta: number | null;
+  /** The latest recorded change in this story, or null when there is none. */
+  latest: LatestChange | null;
+  /** Closeness drift not yet written down (`driftedStanding`'s `drift`); 0 when none. */
+  pendingDrift?: number;
   relationshipType: string | null;
   unmet: readonly string[];
 }): StandingOnScreen {
+  const moved = movedFor(input.pendingDrift ?? 0, input.latest);
   if (!input.recorded) {
     return {
       cells: cellsFor(baselineFor(input.relationshipType).closeness),
       line: null,
       remembers: null,
-      moved: movedBy(input.lastDelta),
+      moved,
     };
   }
   const words = withoutUnmet(
@@ -77,7 +114,7 @@ export function standingOnScreen(input: {
     cells: cellsFor(input.recorded.closeness),
     line: words.line,
     remembers: words.memory,
-    moved: movedBy(input.lastDelta),
+    moved,
   };
 }
 

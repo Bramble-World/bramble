@@ -16,6 +16,7 @@ import * as sessions from '../sessions/sessions.service';
 import { CONSEQUENCE_LEASE_MS } from '../sessions/sessions.writer';
 import * as timelineReader from '../timeline/timeline.reader';
 import { lifeStateCovers, type LifeStateRollout } from './life.service';
+import { driftedRows } from './drift.service';
 import { failureCode, unmetNames, withoutUnmet } from '@/lib/life/shown';
 import {
   movedBy,
@@ -164,17 +165,21 @@ async function currentStandings(
         closeness: personStandings.closeness,
         line: personStandings.line,
         memory: personStandings.memory,
+        lastSeenAt: personStandings.lastSeenAt,
+        chosenCloseness: personStandings.chosenCloseness,
       })
       .from(personStandings)
       .where(
         and(eq(personStandings.userId, user.id), inArray(personStandings.personId, personIds))
       ),
     relationshipsInStory(user.id, current.storylineId, everyone),
-    // The latest change per person in this story: which way the bar last moved.
+    // The latest change per person in this story: which way the bar last
+    // moved, or drift written down since and nothing after it.
     db
       .selectDistinctOn([personStandingChanges.personId], {
         personId: personStandingChanges.personId,
         closenessDelta: personStandingChanges.closenessDelta,
+        source: personStandingChanges.source,
       })
       .from(personStandingChanges)
       .where(
@@ -190,17 +195,24 @@ async function currentStandings(
         desc(personStandingChanges.id)
       ),
   ]);
+  // As of now: drifted since they were last seen (`driftedCloseness`).
+  const drifted = await driftedRows(user.id, rows);
   const unmet = unmetNames(everyone, met);
   return new Map(
-    shown.map((c) => [
-      c.personId,
-      standingOnScreen({
-        recorded: rows.find((r) => r.personId === c.personId) ?? null,
-        lastDelta: latest.find((r) => r.personId === c.personId)?.closenessDelta ?? null,
-        relationshipType: relationships.get(c.personId) ?? null,
-        unmet,
-      }),
-    ])
+    shown.map((c) => {
+      const row = rows.find((r) => r.personId === c.personId);
+      const now = row ? drifted.get(row.personId) : undefined;
+      return [
+        c.personId,
+        standingOnScreen({
+          recorded: row ? { ...row, closeness: now?.closeness ?? row.closeness } : null,
+          latest: latest.find((r) => r.personId === c.personId) ?? null,
+          pendingDrift: now?.drift ?? 0,
+          relationshipType: relationships.get(c.personId) ?? null,
+          unmet,
+        }),
+      ];
+    })
   );
 }
 

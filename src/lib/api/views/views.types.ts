@@ -121,8 +121,11 @@ export type PersonStandingView = {
   /**
    * Which way closeness last moved: the latest recorded change for them in
    * this story. Null before any change, or when that change left closeness alone.
+   * `drifting` (draw it grey, never red) while they've drifted a little for
+   * not being in the reader's stories lately and no choice has moved them
+   * since. A client that doesn't know a value reads it as null.
    */
-  moved: 'closer' | 'further' | null;
+  moved: 'closer' | 'further' | 'drifting' | null;
 };
 
 /** A person in a storyline's cast: who they are, and how they see the reader. */

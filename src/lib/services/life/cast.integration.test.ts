@@ -216,6 +216,25 @@ describe('judging a story', () => {
     expect(await tierOf(s.people.Maya.personId)).toBe('supporting');
   });
 
+  it('never counts drift as involvement', async () => {
+    const s = await story(adminId, ['Maya']);
+    await db.insert(personStandingChanges).values({
+      userId: adminId,
+      personId: s.people.Maya.personId,
+      source: 'drift',
+      closenessDelta: -15,
+      trustDelta: 0,
+      tensionDelta: 0,
+      closenessAfter: 31,
+      trustAfter: 50,
+      tensionAfter: 25,
+    });
+    judges({ [s.people.Maya.characterId]: 'extra' });
+
+    await judgeCast(adminId, s.sessionId, { generator: fake, rollout: 'admins' });
+    expect(await tierOf(s.people.Maya.personId)).toBe('extra');
+  });
+
   it("makes the other player's character in a story for two main", async () => {
     const s = await story(adminId, ['Riley']);
     await db.insert(duets).values({

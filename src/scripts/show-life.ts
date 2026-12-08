@@ -20,6 +20,7 @@ import {
   persons,
   users,
 } from '@/db/schema/tables';
+import { driftedRows } from '@/lib/services/life/drift.service';
 
 async function main() {
   const [email] = process.argv.slice(2);
@@ -51,6 +52,8 @@ async function main() {
       tension: personStandings.tension,
       line: personStandings.line,
       memory: personStandings.memory,
+      lastSeenAt: personStandings.lastSeenAt,
+      chosenCloseness: personStandings.chosenCloseness,
       updatedAt: personStandings.updatedAt,
     })
     .from(personStandings)
@@ -88,9 +91,12 @@ async function main() {
   ]);
 
   const signed = (n: number) => (n > 0 ? `+${n}` : `${n}`);
+  const drifted = await driftedRows(user.id, standings);
   for (const s of standings) {
+    const now = drifted.get(s.personId);
+    const drift = now && now.drift > 0 ? ` (drifted ${now.drift} to ${now.closeness})` : '';
     console.log(
-      `\n${s.name}${s.castTier ? ` (${s.castTier})` : ''}  closeness ${s.closeness} · trust ${s.trust} · tension ${s.tension}`
+      `\n${s.name}${s.castTier ? ` (${s.castTier})` : ''}  closeness ${s.closeness}${drift} · trust ${s.trust} · tension ${s.tension} · seen ${s.lastSeenAt.toISOString()}`
     );
     if (s.line) console.log(`  now: ${s.line}`);
     if (s.memory) console.log(`  remembers: ${s.memory}`);
@@ -99,7 +105,7 @@ async function main() {
     }
     for (const c of changes.filter((c) => c.personId === s.personId).slice(0, 10)) {
       console.log(
-        `  ${c.createdAt.toISOString()}  ${signed(c.closenessDelta)}/${signed(c.trustDelta)}/${signed(c.tensionDelta)}${c.line ? `  "${c.line}"` : ''}`
+        `  ${c.createdAt.toISOString()}  ${c.source === 'consequence' ? '' : `${c.source} `}${signed(c.closenessDelta)}/${signed(c.trustDelta)}/${signed(c.tensionDelta)}${c.line ? `  "${c.line}"` : ''}`
       );
     }
   }

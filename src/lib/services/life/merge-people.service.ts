@@ -371,6 +371,7 @@ async function mergeGroup(
         personId: personStandings.personId,
         line: personStandings.line,
         memory: personStandings.memory,
+        lastSeenAt: personStandings.lastSeenAt,
         updatedAt: personStandings.updatedAt,
       })
       .from(personStandings)
@@ -409,6 +410,8 @@ async function mergeGroup(
           personId: survivor.personId,
           line: line ?? keep.line,
           memory: memory ?? keep.memory,
+          // Seen whenever any of them was: drift reads from the latest.
+          lastSeenAt: new Date(Math.max(...standings.map((st) => st.lastSeenAt.getTime()))),
           updatedAt: sql`now()`,
         })
         .where(eq(personStandings.id, keep.id));

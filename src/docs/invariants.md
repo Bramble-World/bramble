@@ -238,6 +238,21 @@ the model call, and `openTurn` and `answerTurn` again under the session's lock
 takes, so a beat written while the season is being shelved is never saved or
 charged; `resumeOrStart` refuses to resume one.
 
+**A morning text** (`replyDueKind = 'morning'`, morning-text.ts) is a reply
+owed that is never a pause: it never shows as `waiting`, never refuses a beat,
+never silences anyone (`waitingOn`) and never holds the story open. A `/turn`
+before it's due drops it (`dropMorningTextNotDue`, then `morningOnRequest` in
+`generateTurn`), and taking the player's own story at the break drops it too.
+Written, it is free (`free`, and `assertMayPlay(…, { spends: false })`): it must
+never spend battery. It does wait for some (set no sooner than the next point
+back, and held by the reply sweep at 0%), since the app has nothing lit to open
+at 0%. It is set only with nothing owed or open in the playthrough
+(`setMorningText` takes the session's lock and checks again in its UPDATE),
+never for a guest, and never from a story-for-two partner's character. Its
+notification never names anyone, and says "a reply" or "a new text" only when
+the beat written opens with its sender's message. A dropped one clears
+`morningTextDueAt`, so only one that landed counts toward the day's one.
+
 These _could_ become CHECK constraints later — e.g.
 `CHECK ((status = 'failed') = (failure_reason IS NOT NULL))`. Worth doing if any
 of them actually drifts.
@@ -356,6 +371,13 @@ playhead, and never any other story. It never touches a standing the live
 consequence step has changed (checked again under the row's lock), writes only
 the player's own people, and writes everything for a story in one transaction
 with the mark that it ran, so a failure leaves nothing.
+Drift (closeness lost by someone in the main cast while unseen) is worked out
+on read by one pure function (`driftedCloseness`), and every reader of a
+standing, prompt or screen, goes through it, so none disagree. It never runs a
+job, never takes anyone below their relationship's baseline − 10, more than 15
+below where the last choice left them, or below where they already are, and is written down (a `drift`
+change, then the decision's change on the drifted value) only by the
+consequence step when they're next seen, so the log still adds up.
 What the player is shown of it (`standing`, `remembered`;
 `src/lib/services/life/on-screen.service.ts`) is closeness as a 10-cell bar, the
 `line` and the `memory`, only for people met in their current story, and only
