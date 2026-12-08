@@ -379,7 +379,9 @@ export async function generateTurn(
   const quiet =
     replyPending && morning !== 'write' ? await pausedConversation(db, sessionId) : null;
   // A morning text is owed by whoever it's from (`morningSenderFor`): the
-  // person the reader texted back, or the first texter. If that can't be read
+  // person the reader texted back, the one whose texts they left open (the
+  // beat being set aside, still the latest until this is saved), or the
+  // first texter. If that can't be read
   // the beat is still written, free, as an ordinary one.
   const morningFrom =
     morning === 'write'
@@ -697,7 +699,8 @@ export async function generateTurn(
             properties: {
               delay: 'tomorrow',
               beats_during_wait: 0,
-              set_aside: false,
+              // The beat they left open, set aside for it (as for a pause's reply).
+              set_aside: settingAside !== null,
               source: 'morning',
             },
           });
@@ -713,8 +716,10 @@ export async function generateTurn(
           });
         }
         // Episodes (story-phase.ts): the reader went on from a break, and an
-        // episode ended (the last one with the story).
-        if (episode && episode.number > 1 && episode.beat === 1) {
+        // episode ended (the last one with the story). Not for a beat taking
+        // a set-aside beat's place: that beat started the episode, and was
+        // recorded then.
+        if (episode && episode.number > 1 && episode.beat === 1 && !settingAside) {
           await track(userId, {
             name: 'episode_started',
             properties: {

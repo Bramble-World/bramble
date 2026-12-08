@@ -3,10 +3,10 @@ import { and, eq, inArray } from 'drizzle-orm';
 
 /**
  * The morning text, against a real database and the fake generator: the
- * sweep sets one for a new player who left between beats, the reply sweep
- * writes it when due (free, whatever the battery) and announces it without a
- * name, and a player who comes back first has it dropped. Only Apple and
- * analytics are stubbed.
+ * sweep sets one for a new player who left between beats or with a beat left
+ * open, the reply sweep writes it when due (free, whatever the battery),
+ * setting an open beat aside, and announces it without a name, and a player
+ * who comes back first has it dropped. Only Apple and analytics are stubbed.
  */
 vi.mock('@/env', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/env')>();
@@ -123,6 +123,52 @@ async function answeredBeat(
   return turn;
 }
 
+/**
+ * A beat left open, unanswered, as the app leaves one (it writes the next
+ * beat as soon as a choice is answered): Maya's texts (`texts`) or a plain
+ * beat. An answered beat before it, then the player leaves.
+ */
+async function openBeat(userId: string, sessionId: string, how: 'texts' | 'plain', ago = HOUR) {
+  await answeredBeat(userId, sessionId, 'action', ago);
+  const turn = await sessions.openTurn(userId, sessionId, {
+    headline: 'Maya wants to know where you are.',
+    narrativeContent: 'Your phone lights up again.',
+    choices: [{ label: 'Text back', reply: 'almost there' }, { label: 'Ignore it' }],
+    surfaces:
+      how === 'plain'
+        ? []
+        : [
+            {
+              type: 'imessage_notifications',
+              version: 1,
+              payload: {
+                clockTime: '9:45',
+                dateLabel: null,
+                notifications: [
+                  { characterId: mayaCharacterId, personId: mayaPersonId, text: 'where are you' },
+                ],
+              },
+            },
+          ],
+  });
+  await leftAgo(sessionId, ago);
+  return turn;
+}
+
+/**
+ * Moves the player's last visit to `ago` before the afternoon the reply
+ * sweep runs at (which is earlier than the real clock), so whether they're
+ * still with an open beat is read against it.
+ */
+async function lastHereBefore(sessionId: string, ago: number) {
+  const at = new Date(AFTERNOON.getTime() - ago);
+  await db.update(storyTurns).set({ createdAt: at }).where(eq(storyTurns.sessionId, sessionId));
+  await db
+    .update(storylineSessions)
+    .set({ lastActiveAt: at, lastSeenAt: at })
+    .where(eq(storylineSessions.id, sessionId));
+}
+
 async function leftAgo(sessionId: string, ago: number) {
   const at = new Date(Date.now() - ago);
   await db.update(storyTurns).set({ createdAt: at }).where(eq(storyTurns.sessionId, sessionId));
@@ -221,7 +267,7 @@ describe('setting a morning text', () => {
     expect(row.replyDueAt!.getTime()).toBeGreaterThan(Date.now());
     expect(tracked).toContainEqual({
       name: 'morning_text_set',
-      properties: { source: 'reply', day: 0 },
+      properties: { source: 'reply', day: 0, open_beat: false },
     });
 
     // Never twice: it's owed, and once dropped, today's is spent.
@@ -283,18 +329,44 @@ describe('setting a morning text', () => {
     await sweepMorningTexts();
     expect(tracked).toContainEqual({
       name: 'morning_text_set',
-      properties: { source: 'first_text', day: 0 },
+      properties: { source: 'first_text', day: 0, open_beat: false },
     });
   });
 
-  it('nothing for a player still around, or with a beat left unanswered', async () => {
+  it('for a new player who left a beat open: the one whose texts they left texts again', async () => {
+    const session = await sessions.startSession(playerId, storylineId);
+    await openBeat(playerId, session.id, 'texts');
+
+    expect(await sweepMorningTexts()).toMatchObject({ set: 1 });
+    const row = await sessionRow(session.id);
+    expect(row.replyDueKind).toBe(MORNING_KIND);
+    expect(row.morningTextDueAt).toEqual(row.replyDueAt);
+    expect(tracked).toContainEqual({
+      name: 'morning_text_set',
+      properties: { source: 'follow_up', day: 0, open_beat: true },
+    });
+    // The beat is still theirs to answer until the text is written.
+    expect(await sessionReader.getOpenTurn(db, session.id)).not.toBeNull();
+  });
+
+  it('a plain beat left open: someone in their cast texts first', async () => {
+    const session = await sessions.startSession(playerId, storylineId);
+    await openBeat(playerId, session.id, 'plain');
+    expect(await sweepMorningTexts()).toMatchObject({ set: 1 });
+    expect(tracked).toContainEqual({
+      name: 'morning_text_set',
+      properties: { source: 'first_text', day: 0, open_beat: true },
+    });
+  });
+
+  it('nothing for a player still around, between beats or with one open', async () => {
     const session = await sessions.startSession(playerId, storylineId);
     await answeredBeat(playerId, session.id, 'reply', 30 * MINUTE);
     expect(await sweepMorningTexts()).toMatchObject({ set: 0 });
 
-    await leftAgo(session.id, HOUR);
+    // The next beat written at once, as the app does: open, and read 30 minutes ago.
     await advanceSession(playerId, session.id, { generator: fake });
-    await leftAgo(session.id, HOUR);
+    await leftAgo(session.id, 30 * MINUTE);
     expect(await sweepMorningTexts()).toMatchObject({ set: 0 });
     expect((await sessionRow(session.id)).replyDueAt).toBeNull();
   });
@@ -483,6 +555,114 @@ describe('delivering a morning text', () => {
       body: 'pick up where you left off.',
     });
     expect(tracked.some((e) => e.name === 'reply_landed')).toBe(false);
+  });
+
+  it('a beat left open is set aside: the text written in its place, free, with "a new text"', async () => {
+    const session = await sessions.startSession(playerId, storylineId);
+    const left = await openBeat(playerId, session.id, 'texts');
+    await sweepMorningTexts();
+    await bringDue(session.id);
+    await lastHereBefore(session.id, 12 * HOUR);
+    const before = (await energyFor(playerId)).remaining;
+
+    expect(await sweepReplies({ generator: fake, now: AFTERNOON })).toMatchObject({
+      morningNotified: 1,
+      morningSetAside: 1,
+    });
+
+    // Set aside as for a pause's reply: kept, unanswered, no longer the open turn.
+    const [aside] = await db.select().from(storyTurns).where(eq(storyTurns.id, left.id));
+    expect(aside.setAsideAt).not.toBeNull();
+    expect(aside.selectedChoiceId).toBeNull();
+    const open = await sessionReader.getOpenTurn(db, session.id);
+    expect(open?.id).not.toBe(left.id);
+    const [written] = await db.select().from(storyTurns).where(eq(storyTurns.id, open!.id));
+    expect(written.free).toBe(true);
+    expect((await energyFor(playerId)).remaining).toBe(before);
+
+    // Maya, whose texts they left, texts again; told what it takes the place of.
+    const told = fake.calls.filter((c) => c.promptName.startsWith('turn.')).at(-1);
+    expect((told?.vars as { reply?: unknown }).reply).toMatchObject({
+      fromCharacterId: mayaCharacterId,
+      morning: 'follow_up',
+      setAside: 'Maya wants to know where you are.',
+    });
+    expect(told?.prompt).toContain('never got an answer');
+    // The set-aside beat is out of the story told from here.
+    expect(JSON.stringify(told?.vars)).not.toContain('Your phone lights up again.');
+
+    expect(apns.sendPush).toHaveBeenCalledOnce();
+    const message = apns.sendPush.mock.calls[0][1];
+    expect(message).toEqual({
+      title: 'you’ve got a new text in your story.',
+      body: 'they’re waiting on your answer.',
+    });
+    expect(JSON.stringify(message)).not.toContain('Maya');
+    expect(tracked).toContainEqual(
+      expect.objectContaining({
+        name: 'reply_landed',
+        properties: expect.objectContaining({ source: 'morning', set_aside: true }),
+      })
+    );
+    const row = await sessionRow(session.id);
+    expect(row.replyDueAt).toBeNull();
+    expect(row.morningTextDueAt).not.toBeNull();
+  });
+
+  it('a player with the open beat now is waited for, and set aside once they leave it', async () => {
+    const session = await sessions.startSession(playerId, storylineId);
+    const left = await openBeat(playerId, session.id, 'texts');
+    await sweepMorningTexts();
+    await bringDue(session.id);
+    // Read five minutes before the sweep: they're with it.
+    await lastHereBefore(session.id, 5 * MINUTE);
+
+    expect(await sweepReplies({ generator: fake, now: AFTERNOON })).toMatchObject({
+      morningWaiting: 1,
+      morningNotified: 0,
+    });
+    expect((await sessionReader.getOpenTurn(db, session.id))?.id).toBe(left.id);
+    const [kept] = await db.select().from(storyTurns).where(eq(storyTurns.id, left.id));
+    expect(kept.setAsideAt).toBeNull();
+    expect(apns.sendPush).not.toHaveBeenCalled();
+    // Still owed, not dropped.
+    expect((await sessionRow(session.id)).replyDueKind).toBe(MORNING_KIND);
+
+    // Ten minutes on, they've left it.
+    expect(
+      await sweepReplies({ generator: fake, now: new Date(AFTERNOON.getTime() + 6 * MINUTE) })
+    ).toMatchObject({ morningSetAside: 1, morningNotified: 1 });
+  });
+
+  it('a player who answered the open beat meanwhile gets the text after their answer', async () => {
+    const session = await sessions.startSession(playerId, storylineId);
+    const left = await openBeat(playerId, session.id, 'texts');
+    await sweepMorningTexts();
+    await bringDue(session.id);
+    // They answer it (texting Maya back) once it's due, and the app asks for the next beat.
+    await sessions.answerTurn(playerId, left.id, left.choices[0].id);
+    fake.calls.length = 0;
+    const turn = await advanceSession(playerId, session.id, { generator: fake });
+
+    const [written] = await db.select().from(storyTurns).where(eq(storyTurns.id, turn.id));
+    expect(written.free).toBe(true);
+    const [answered] = await db.select().from(storyTurns).where(eq(storyTurns.id, left.id));
+    expect(answered.setAsideAt).toBeNull();
+    // As before: Maya answers what they texted.
+    const told = fake.calls.filter((c) => c.promptName.startsWith('turn.')).at(-1);
+    expect((told?.vars as { reply?: { morning?: string; setAside?: string } }).reply).toEqual(
+      expect.objectContaining({ fromCharacterId: mayaCharacterId, morning: 'reply' })
+    );
+    expect((told?.vars as { reply?: { setAside?: string } }).reply?.setAside).toBeUndefined();
+    expect(tracked).toContainEqual(
+      expect.objectContaining({
+        name: 'reply_landed',
+        properties: expect.objectContaining({ source: 'morning', set_aside: false }),
+      })
+    );
+    expect((await sessionRow(session.id)).replyDueAt).toBeNull();
+    // Nothing left for the reply sweep.
+    expect(await sweepReplies({ generator: fake, now: AFTERNOON })).toMatchObject({ due: 0 });
   });
 
   it('nothing before it’s due', async () => {

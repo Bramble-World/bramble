@@ -10,7 +10,7 @@ import { localDate, pausedConversationOf, type PausedConversation } from './paus
 
 /**
  * The morning text (the user's calls, 2026-12-08): a new player who leaves
- * between beats hears from the story the next day. New players came back the
+ * their story hears from it the next day. New players came back the
  * next day at about 8%, and once they left nothing in the story happened
  * while they were away; a reply that comes later, with its `reply_arrived`
  * notification, was opened about 26% of the time against about 4% for "story
@@ -20,8 +20,12 @@ import { localDate, pausedConversationOf, type PausedConversation } from './paus
  * Set when the player leaves (`sweepMorningTexts`, run with the reply sweep):
  * a signed-up player in their first `MORNING_TEXT_DAYS` days (from their
  * earliest beat on any story, as pauses count it), away from their current
- * story for `MORNING_TEXT_AWAY_MS` with its latest beat answered (an episode
- * break included) and no reply already owed, at most once a local day. The
+ * story for `MORNING_TEXT_AWAY_MS`, between beats (an episode break
+ * included) or with a beat left open and unanswered, and no reply already
+ * owed, at most once a local day. The open beat is the usual case: the app
+ * writes the next beat as soon as a choice is answered, so most players
+ * leave one waiting (2026-12-08, when the first sweeps found 3 players and
+ * then none). The
  * session's `reply_due_at` is set for tomorrow at their usual hour, with
  * `reply_due_kind` `morning` (`MORNING_KIND`), and `morning_text_due_at`
  * records when it lands, for the once-a-day rule. A player out of battery
@@ -29,13 +33,18 @@ import { localDate, pausedConversationOf, type PausedConversation } from './paus
  *
  * Who texts (`morningSourceOf`, `firstTexterOf`): when the beat they last
  * answered was someone's texts or DMs and the choice they picked texted back
- * (it had a `reply`), that person replies, in the same app (`reply`).
- * Otherwise (an action, or an episode break) the next beat opens with a text
- * from the most involved of their main cast in this story (`first_text`).
+ * (it had a `reply`), that person replies, in the same app (`reply`). When
+ * the beat left open is someone's texts or DMs, that person texts again, in
+ * the same app (`follow_up`: "you there?"). Otherwise (an action, a plain
+ * beat, or an episode break) the next beat opens with a text from the most
+ * involved of their main cast in this story (`first_text`).
  *
  * Delivered by the reply sweep like any due reply, but free: it spends no
  * battery. It still waits while the player has none, since the app shows a
- * charging desk with nothing to open then. Its notification never names
+ * charging desk with nothing to open then. With a beat still open, it is set
+ * aside for the morning text as for a pause's reply (pauses.ts,
+ * `sweepAction`), once the player has been away from it 10 minutes; a player
+ * with it now gets the morning text as the beat after their answer. Its notification never names
  * anyone (`morningTextMessage`), and says "a reply" or "a new text" only
  * when the beat written really is that (`carriesMorningText`). A player who asks for a beat before it's due
  * came back on their own: it's dropped (`morningOnRequest`), and a real
@@ -53,7 +62,7 @@ export const MORNING_TEXT_AWAY_MS = 45 * MINUTE_MS;
 /** Only in a player's first week, from their earliest beat on any story. */
 export const MORNING_TEXT_DAYS = 7;
 
-export type MorningSource = 'reply' | 'first_text';
+export type MorningSource = 'reply' | 'follow_up' | 'first_text';
 
 export type MorningFacts = {
   isGuest: boolean;
@@ -61,8 +70,11 @@ export type MorningFacts = {
   storyOpen: boolean;
   /** A reply is already owed in it (a real pause, or a morning text already set). */
   replyOwed: boolean;
-  /** Its latest beat exists and is answered (awaiting the next beat), a break included. */
-  latestAnswered: boolean;
+  /**
+   * Its latest beat (set-aside ones not counted): `answered` (awaiting the
+   * next beat, a break included), `open` (left unanswered), or null before any.
+   */
+  latestBeat: 'answered' | 'open' | null;
   /** The latest of its last answer, its last read and its latest beat's writing. */
   lastActivityAt: Date;
   /** How long ago their first beat on any story was written, in ms; null before any. */
@@ -80,7 +92,9 @@ export type MorningFacts = {
 
 /** Whether this player gets a morning text set now. Pure, so every rule is testable. */
 export function morningTextAllowed(facts: MorningFacts): boolean {
-  if (facts.isGuest || !facts.storyOpen || facts.replyOwed || !facts.latestAnswered) return false;
+  if (facts.isGuest || !facts.storyOpen || facts.replyOwed || facts.latestBeat === null) {
+    return false;
+  }
   if (facts.sinceFirstBeatMs === null || facts.sinceFirstBeatMs >= MORNING_TEXT_DAYS * DAY_MS) {
     return false;
   }
@@ -129,31 +143,35 @@ export function morningOnRequest(input: {
   return input.dueReply || input.dueAt.getTime() <= input.now.getTime() ? 'write' : 'drop';
 }
 
-/** The beat the player last answered: its first surface, and the reply the picked choice sent. */
-export type AnsweredBeat = {
+/**
+ * The playthrough's latest beat (set-aside ones not counted): whether it's
+ * open (unanswered), its first surface, and the reply the picked choice sent.
+ */
+export type LatestBeat = {
+  open: boolean;
   surface: { type: string; payload: unknown } | undefined;
-  /** The chosen choice's `reply` (what the player texted back), or null for an action. */
+  /** The chosen choice's `reply` (what the player texted back), or null for an action or open. */
   chosenReply: string | null;
 };
 
 /**
  * `reply` when the player texted someone back (the beat was texts or DMs and
- * the choice they picked had a `reply`): that person, in that app. Otherwise
- * `first_text`.
+ * the choice they picked had a `reply`): that person, in that app.
+ * `follow_up` when the beat left open is someone's texts or DMs: that
+ * person, in that app, texting again. Otherwise `first_text`.
  */
 export function morningSourceOf(
-  beat: AnsweredBeat | null
+  beat: LatestBeat | null
 ):
-  | { source: 'reply'; conversation: PausedConversation }
+  | { source: 'reply' | 'follow_up'; conversation: PausedConversation }
   | { source: 'first_text'; conversation: null } {
+  const messages = beat?.surface?.type === IMESSAGE_TYPE || beat?.surface?.type === DM_TYPE;
   const conversation =
-    beat?.chosenReply?.trim() &&
-    (beat.surface?.type === IMESSAGE_TYPE || beat.surface?.type === DM_TYPE)
+    beat && messages && (beat.open || beat.chosenReply?.trim())
       ? pausedConversationOf(beat.surface)
       : null;
-  return conversation
-    ? { source: 'reply', conversation }
-    : { source: 'first_text', conversation: null };
+  if (!beat || !conversation) return { source: 'first_text', conversation: null };
+  return { source: beat.open ? 'follow_up' : 'reply', conversation };
 }
 
 export type CastCandidate = {
@@ -189,6 +207,7 @@ export function firstTexterOf(candidates: readonly CastCandidate[]): string | nu
  * stays in the story.
  */
 export function morningTextMessage(source: MorningSource): PushMessage {
+  // Texting again after being left unanswered is a new text, not a reply.
   return source === 'reply'
     ? { title: 'you’ve got a reply in your story.', body: 'they’re waiting on your answer.' }
     : { title: 'you’ve got a new text in your story.', body: 'they’re waiting on your answer.' };
@@ -220,29 +239,36 @@ export async function firstSurfaceOf(
   return surface;
 }
 
-/** The newest beat of the playthrough (set-aside ones not counted), if it's answered. */
-export async function answeredBeatOf(
-  tx: Executor,
-  sessionId: string
-): Promise<AnsweredBeat | null> {
+/**
+ * The newest beat of the playthrough (set-aside ones not counted), answered
+ * or open; null before any. An ending is never open here: the story is over.
+ */
+export async function latestBeatOf(tx: Executor, sessionId: string): Promise<LatestBeat | null> {
   const [latest] = await tx
-    .select({ id: storyTurns.id, selectedChoiceId: storyTurns.selectedChoiceId })
+    .select({
+      id: storyTurns.id,
+      selectedChoiceId: storyTurns.selectedChoiceId,
+      isEnding: storyTurns.isEnding,
+    })
     .from(storyTurns)
     .where(and(eq(storyTurns.sessionId, sessionId), isNull(storyTurns.setAsideAt)))
     .orderBy(desc(storyTurns.turnOrder))
     .limit(1);
-  if (!latest?.selectedChoiceId) return null;
+  if (!latest || (latest.isEnding && !latest.selectedChoiceId)) return null;
+  const selected = latest.selectedChoiceId;
   const [[surface], [choice]] = await Promise.all([
     tx
       .select({ type: turnSurfaces.type, payload: turnSurfaces.payload })
       .from(turnSurfaces)
       .where(and(eq(turnSurfaces.turnId, latest.id), eq(turnSurfaces.position, 0))),
-    tx
-      .select({ reply: turnChoices.reply })
-      .from(turnChoices)
-      .where(eq(turnChoices.id, latest.selectedChoiceId)),
+    selected
+      ? tx
+          .select({ reply: turnChoices.reply })
+          .from(turnChoices)
+          .where(eq(turnChoices.id, selected))
+      : Promise.resolve([]),
   ]);
-  return { surface, chosenReply: choice?.reply ?? null };
+  return { open: selected === null, surface, chosenReply: choice?.reply ?? null };
 }
 
 export type MorningSender = {
@@ -252,8 +278,12 @@ export type MorningSender = {
 
 /**
  * Who the morning text is from, in this story as the player has met it
- * (`visible`, `contextAsOf`): the person they texted back, or the first
- * texter. Null with nobody met to send it. Never a story-for-two partner.
+ * (`visible`, `contextAsOf`): the person they texted back, the person whose
+ * texts they left open, or the first texter. Null with nobody met to send
+ * it. Never a story-for-two partner. The one place this is decided: the
+ * sweep that sets it, the reply sweep announcing it and the beat that writes
+ * it all ask here, and read the same latest beat (an open beat being set
+ * aside is still the latest until the morning text is saved).
  */
 export async function morningSenderFor(
   tx: Executor,
@@ -265,9 +295,9 @@ export async function morningSenderFor(
   // by the crossings rules (crossings.service.ts), never as a morning text.
   const partnerId = (await crossings.duetSideOf(tx, storylineId))?.partnerCharacterId ?? null;
   const met = visible.characters.filter((c) => !c.isSelf && c.id !== partnerId);
-  const picked = morningSourceOf(await answeredBeatOf(tx, sessionId));
-  if (picked.source === 'reply' && met.some((c) => c.id === picked.conversation.characterId)) {
-    return { source: 'reply', conversation: picked.conversation };
+  const picked = morningSourceOf(await latestBeatOf(tx, sessionId));
+  if (picked.conversation && met.some((c) => c.id === picked.conversation.characterId)) {
+    return { source: picked.source, conversation: picked.conversation };
   }
   if (!met.length) return null;
   const tiers = new Map(

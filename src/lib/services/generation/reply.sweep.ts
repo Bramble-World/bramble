@@ -52,9 +52,9 @@ const QUIET_UNTIL = 9;
  * answer to it (`sweepAction`).
  *
  * A morning text (morning-text.ts) is written here too, its own way
- * (`deliverMorningText`): free, but waiting while there's no battery, never
- * setting a beat aside, announced as "you've got a reply" or "a new text"
- * when that's what was written.
+ * (`deliverMorningText`): free, but waiting while there's no battery,
+ * setting aside a beat the player left open as a reply does, announced as
+ * "you've got a reply" or "a new text" when that's what was written.
  */
 export async function sweepReplies(
   deps: { generator?: Generator; now?: Date; limit?: number } = {}
@@ -99,6 +99,9 @@ export async function sweepReplies(
     setAsideLost: 0,
     morningWritten: 0,
     morningNotified: 0,
+    morningSetAside: 0,
+    morningWaiting: 0,
+    morningSetAsideLost: 0,
     morningDropped: 0,
     morningQuiet: 0,
     morningNoBattery: 0,
@@ -106,11 +109,12 @@ export async function sweepReplies(
   };
 
   for (const reply of due) {
-    // A morning text (morning-text.ts) has its own ways: free, never
-    // waiting for battery, never setting a beat aside.
+    // A morning text (morning-text.ts) has its own ways: free, but waiting
+    // for battery, and setting aside a beat left open whatever the switch.
     if (reply.kind === MORNING_KIND) {
-      const outcome = await deliverMorningText(reply, now, deps.generator);
-      result[outcome] += 1;
+      for (const outcome of await deliverMorningText(reply, now, deps.generator)) {
+        result[outcome] += 1;
+      }
       continue;
     }
     const open = await sessionReader.getOpenTurn(db, reply.sessionId);
@@ -201,52 +205,91 @@ type DueRow = {
   sessionId: string;
   userId: string;
   dueAt: Date | null;
+  lastActiveAt: Date;
+  lastSeenAt: Date | null;
   pushEnabled: boolean;
   role: UserRole;
 };
+
+type MorningOutcome =
+  | 'morningWritten'
+  | 'morningNotified'
+  | 'morningSetAside'
+  | 'morningWaiting'
+  | 'morningSetAsideLost'
+  | 'morningDropped'
+  | 'morningQuiet'
+  | 'morningNoBattery'
+  | 'morningFailed';
 
 /**
  * Writes a morning text that has come due (morning-text.ts), and announces
  * it. Free: it spends no battery, but it waits (like a reply) while the
  * player has none, since the app shows a charging desk then, with nothing
- * lit to open. A beat already open (the reader came back and played) or
- * their own story waiting at the break drops it instead. Its notification
- * says "a reply" or "a new text" only when the beat written really opens
- * with its sender's message; otherwise the usual reply wording. A failure
- * is logged and left due, as a reply's is; it never stops the run.
+ * lit to open. A beat left open (how most players leave: the app writes the
+ * next beat at once) is set aside for it as for a pause's reply
+ * (`sweepAction`, pauses.ts), once the player has been away from it
+ * `SET_ASIDE_AFTER_MS`, whatever `PAUSE_STORY_GOES_ON` says (a morning text
+ * is no pause). A player with it now is waited for: their answer's next
+ * beat is the morning text (`morningOnRequest` writes it, due), and one who
+ * leaves it is set aside on a later run. Their own story waiting at the
+ * break drops it. Its notification says "a reply" or "a new text" only when
+ * the beat written really opens with its sender's message; otherwise the
+ * usual reply wording. A failure is logged and left due, as a reply's is; it
+ * never stops the run. Returns the outcomes to count.
  */
 async function deliverMorningText(
   reply: DueRow,
   now: Date,
   generator: Generator | undefined
-): Promise<
-  | 'morningWritten'
-  | 'morningNotified'
-  | 'morningDropped'
-  | 'morningQuiet'
-  | 'morningNoBattery'
-  | 'morningFailed'
-> {
+): Promise<MorningOutcome[]> {
   try {
-    if (
-      (await sessionReader.getOpenTurn(db, reply.sessionId)) ||
-      (await ownStoryWaitsAtBreak(reply.userId, reply.sessionId))
-    ) {
+    if (await ownStoryWaitsAtBreak(reply.userId, reply.sessionId)) {
       await dropMorningText(db, reply.sessionId);
-      return 'morningDropped';
+      return ['morningDropped'];
     }
+    const open = await sessionReader.getOpenTurn(db, reply.sessionId);
+    const [written] = open
+      ? await db
+          .select({ at: storyTurns.createdAt })
+          .from(storyTurns)
+          .where(eq(storyTurns.id, open.id))
+      : [];
+    const action = sweepAction({
+      openTurnAt: written?.at ?? null,
+      lastActiveAt: reply.lastActiveAt,
+      lastSeenAt: reply.lastSeenAt,
+      now,
+      goesOn: 'on',
+    });
+    if (action === 'wait') return ['morningWaiting'];
     const timeZone = await timeZoneOf(db, reply.userId);
     const hour = localHour(now, timeZone);
-    if (hour >= QUIET_FROM || hour < QUIET_UNTIL) return 'morningQuiet';
-    if ((await energyFor(reply.userId, reply.role)).remaining <= 0) return 'morningNoBattery';
+    if (hour >= QUIET_FROM || hour < QUIET_UNTIL) return ['morningQuiet'];
+    if ((await energyFor(reply.userId, reply.role)).remaining <= 0) return ['morningNoBattery'];
 
-    // Who it's meant to be from, as `generateTurn` works it out.
+    // Who it's meant to be from, as `generateTurn` works it out (the open
+    // beat is still the latest until the text is saved in its place).
     const sender = await intendedSender(reply.userId, reply.sessionId);
-    const turn = await withDeadline(
-      (signal) =>
-        advanceSession(reply.userId, reply.sessionId, { generator, signal, dueReply: true }),
-      TURN_DEADLINE_MS
-    );
+    const setAside = action === 'set_aside' && open ? open.id : null;
+    let turn: TurnWithChoices;
+    try {
+      turn = await withDeadline(
+        (signal) =>
+          advanceSession(reply.userId, reply.sessionId, {
+            generator,
+            signal,
+            dueReply: true,
+            ...(setAside ? { setAside } : {}),
+          }),
+        TURN_DEADLINE_MS
+      );
+    } catch (error) {
+      // They answered the open beat meanwhile: rolled back, and their own
+      // request writes the morning text after their answer (it's due).
+      if (error instanceof SetAsideLostError) return ['morningSetAsideLost'];
+      throw error;
+    }
     await withIosClient(() =>
       track(reply.userId, {
         name: 'reply_arrived',
@@ -266,7 +309,10 @@ async function deliverMorningText(
       turn,
       landed ? morningTextMessage(sender.source) : replyArrivedMessage(turn)
     );
-    return notified ? 'morningNotified' : 'morningWritten';
+    return [
+      notified ? 'morningNotified' : 'morningWritten',
+      ...(setAside ? (['morningSetAside'] as const) : []),
+    ];
   } catch (error) {
     // Ids and codes only. The due time stays, so the next run tries again.
     console.warn(
@@ -276,7 +322,7 @@ async function deliverMorningText(
         ...failureFields(error),
       })
     );
-    return 'morningFailed';
+    return ['morningFailed'];
   }
 }
 

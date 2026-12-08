@@ -28,7 +28,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * with the reply sweep, every five minutes, before it.
  *
  * Each player's current story (their most recently active one, never on the
- * shelf or dropped) is read; one that qualifies (`morningTextAllowed`), with
+ * shelf or dropped) is read, between beats or with a beat left open; one that qualifies (`morningTextAllowed`), with
  * someone in it to send the text (`morningSenderFor`) and no own story of
  * theirs waiting at its break (`ownStoryWaitsAtBreak`), gets `reply_due_at`
  * for tomorrow at their usual hour (`dueFor`, as a `tomorrow` pause's reply:
@@ -83,7 +83,7 @@ export async function sweepMorningTexts(
 
   // The cheap rule-outs here, so the batch is players who may qualify, the
   // most recently away first: nothing owed, away 45 minutes, a beat played
-  // and none open, no beat older than their first week, and no morning text
+  // (answered, or left open), no beat older than their first week, and no morning text
   // still to land (one already due later than now would land on or after
   // the day the next one could). The exact rules follow (`consider`).
   const rows = await db
@@ -103,7 +103,6 @@ export async function sweepMorningTexts(
         sql`${current.lastActiveAt} <= ${away}`,
         sql`(${current.lastSeenAt} is null or ${current.lastSeenAt} <= ${away})`,
         sql`exists (select 1 from ${storyTurns} where ${storyTurns.sessionId} = ${current.sessionId} and ${storyTurns.setAsideAt} is null)`,
-        sql`not exists (select 1 from ${storyTurns} where ${storyTurns.sessionId} = ${current.sessionId} and ${storyTurns.setAsideAt} is null and ${storyTurns.selectedChoiceId} is null)`,
         sql`not exists (select 1 from ${storyTurns} t join ${storylineSessions} mine on mine.id = t.session_id where mine.user_id = ${current.userId} and t.created_at < ${weekAgo})`,
         sql`not exists (select 1 from ${storylineSessions} mine where mine.user_id = ${current.userId} and mine.morning_text_due_at > ${now})`
       )
@@ -148,7 +147,11 @@ async function consider(
 ): Promise<'set' | 'noSender' | 'ownStory' | 'skipped'> {
   const [[latest], [first], [morning], timeZone, usual, energy] = await Promise.all([
     db
-      .select({ createdAt: storyTurns.createdAt, selectedChoiceId: storyTurns.selectedChoiceId })
+      .select({
+        id: storyTurns.id,
+        createdAt: storyTurns.createdAt,
+        selectedChoiceId: storyTurns.selectedChoiceId,
+      })
       .from(storyTurns)
       .where(and(eq(storyTurns.sessionId, s.sessionId), isNull(storyTurns.setAsideAt)))
       .orderBy(desc(storyTurns.turnOrder))
@@ -176,11 +179,14 @@ async function consider(
     s.lastSeenAt?.getTime() ?? 0,
     latest?.createdAt.getTime() ?? 0
   );
+  // Left open: the app writes the next beat as soon as a choice is answered,
+  // so this is how most players leave. Set aside for the text when it's due.
+  const openTurnId = latest && latest.selectedChoiceId === null ? latest.id : null;
   const allowed = morningTextAllowed({
     isGuest: false,
     storyOpen: true,
     replyOwed: false,
-    latestAnswered: latest !== undefined && latest.selectedChoiceId !== null,
+    latestBeat: latest ? (openTurnId ? 'open' : 'answered') : null,
     lastActivityAt: new Date(lastActivity),
     sinceFirstBeatMs: firstAt ? now.getTime() - firstAt.getTime() : null,
     lastMorningDueAt: morning?.at ? new Date(morning.at) : null,
@@ -200,7 +206,7 @@ async function consider(
   const sender = await morningSenderFor(db, s.sessionId, visible, s.storylineId);
   if (!sender) return 'noSender';
 
-  const set = await db.transaction((tx) => setMorningText(tx, s.sessionId, dueAt));
+  const set = await db.transaction((tx) => setMorningText(tx, s.sessionId, dueAt, openTurnId));
   if (!set) return 'skipped';
 
   await withIosClient(() =>
@@ -209,6 +215,7 @@ async function consider(
       properties: {
         source: sender.source,
         day: dayOfPlay(now.getTime() - firstAt.getTime()),
+        open_beat: openTurnId !== null,
       },
     })
   );

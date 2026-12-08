@@ -30,7 +30,7 @@ const facts = (change: Partial<MorningFacts> = {}): MorningFacts => ({
   isGuest: false,
   storyOpen: true,
   replyOwed: false,
-  latestAnswered: true,
+  latestBeat: 'answered',
   lastActivityAt: new Date(NOW.getTime() - MORNING_TEXT_AWAY_MS),
   sinceFirstBeatMs: 2 * HOUR,
   lastMorningDueAt: null,
@@ -45,6 +45,10 @@ describe('who gets a morning text', () => {
     expect(morningTextAllowed(facts())).toBe(true);
   });
 
+  it('a new player who left a beat open, unanswered (the app writes the next beat at once)', () => {
+    expect(morningTextAllowed(facts({ latestBeat: 'open' }))).toBe(true);
+  });
+
   it('on their sixth day too, and the first day', () => {
     expect(morningTextAllowed(facts({ sinceFirstBeatMs: 7 * DAY - 1 }))).toBe(true);
     expect(morningTextAllowed(facts({ sinceFirstBeatMs: 0 }))).toBe(true);
@@ -54,7 +58,11 @@ describe('who gets a morning text', () => {
     ['a guest', { isGuest: true }],
     ['with the story ended, shelved or dropped', { storyOpen: false }],
     ['with a reply already owed (a real pause keeps priority)', { replyOwed: true }],
-    ['with a beat left unanswered', { latestAnswered: false }],
+    ['before any beat in the story', { latestBeat: null }],
+    [
+      'away from an open beat for less than 45 minutes',
+      { latestBeat: 'open' as const, lastActivityAt: new Date(NOW.getTime() - 44 * MINUTE) },
+    ],
     ['away for less than 45 minutes', { lastActivityAt: new Date(NOW.getTime() - 44 * MINUTE) }],
     ['from day 7 on', { sinceFirstBeatMs: 7 * DAY }],
     ['before any beat', { sinceFirstBeatMs: null }],
@@ -132,12 +140,15 @@ describe('who texts', () => {
   });
 
   it('the person the player texted back, in the same app', () => {
-    expect(morningSourceOf({ surface: texts('maya'), chosenReply: 'on my way' })).toEqual({
+    expect(
+      morningSourceOf({ open: false, surface: texts('maya'), chosenReply: 'on my way' })
+    ).toEqual({
       source: 'reply',
       conversation: { channel: 'texts', characterId: 'maya' },
     });
     expect(
       morningSourceOf({
+        open: false,
         surface: { type: 'dm_messages', payload: { characterId: 'jo' } },
         chosenReply: 'ok',
       })
@@ -145,18 +156,42 @@ describe('who texts', () => {
   });
 
   it.each([
-    ['an action on a beat of texts', { surface: texts('maya'), chosenReply: null }],
-    ['a blank reply', { surface: texts('maya'), chosenReply: '  ' }],
-    ['a plain beat', { surface: undefined, chosenReply: 'hey' }],
+    ['an action on a beat of texts', { open: false, surface: texts('maya'), chosenReply: null }],
+    ['a blank reply', { open: false, surface: texts('maya'), chosenReply: '  ' }],
+    ['a plain beat', { open: false, surface: undefined, chosenReply: 'hey' }],
     [
       'an email',
       {
+        open: false,
         surface: { type: 'email_message', payload: { fromCharacterId: 'boss' } },
         chosenReply: 'ok',
       },
     ],
+    ['a plain beat left open', { open: true, surface: undefined, chosenReply: null }],
+    [
+      'an email left open',
+      {
+        open: true,
+        surface: { type: 'email_message', payload: { fromCharacterId: 'boss' } },
+        chosenReply: null,
+      },
+    ],
   ])('someone texts first after %s', (_why, beat) => {
     expect(morningSourceOf(beat).source).toBe('first_text');
+  });
+
+  it('texts left unanswered: the one who sent the newest texts again, in the same app', () => {
+    expect(morningSourceOf({ open: true, surface: texts('maya'), chosenReply: null })).toEqual({
+      source: 'follow_up',
+      conversation: { channel: 'texts', characterId: 'maya' },
+    });
+    expect(
+      morningSourceOf({
+        open: true,
+        surface: { type: 'dm_messages', payload: { characterId: 'jo' } },
+        chosenReply: null,
+      })
+    ).toEqual({ source: 'follow_up', conversation: { channel: 'dms', characterId: 'jo' } });
   });
 
   it('someone texts first at an episode break with nothing read (no beat)', () => {
@@ -209,6 +244,8 @@ describe('the notification', () => {
       title: 'you’ve got a new text in your story.',
       body: 'they’re waiting on your answer.',
     });
+    // Texting again after being left unanswered is a new text, not a reply.
+    expect(morningTextMessage('follow_up')).toEqual(morningTextMessage('first_text'));
   });
 });
 
