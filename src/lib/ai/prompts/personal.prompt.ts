@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { PromptSpec } from '../prompt';
 import { personalTemplateSchema, type StoryTemplate } from '@/lib/pool/template';
 import { isUnnamed, type ChatGPTContext } from '@/lib/chatgpt/context';
-import { DECLINE_CODES, QUALITY_BAR } from './pool.prompt';
+import { CHAOS_RULES, DECLINE_CODES, ENTERTAINMENT_SCORE, QUALITY_BAR } from './pool.prompt';
 import { ENGAGEMENT_RUBRIC } from './timeline';
 
 /**
@@ -79,7 +79,7 @@ const FIX_REMINDERS: Record<FixableRejection, string> = {
   spoils_opening:
     'An earlier version was turned down because its hook or opening lines gave too much away. The hook names where you are, who is there and the situation you start in, including what has just happened, never what happens after the story begins: what anyone will do or decide, how it turns out, or a twist; the opening lines say only what has happened by the moment the story begins.',
   low_quality:
-    'An earlier version scored low as a story to play. Make the moment more specific, give the other person a want of their own so they can start things, and raise what is at stake for you.',
+    'An earlier version scored low as a story to play. Make the moment more specific, give the other person a want of their own so they can start things, raise what is at stake for you, and make it more entertaining: more mess, a source of chaos about to go off, something a reader would screenshot. Keep to the rule about real people.',
 };
 
 export const personalRewritePrompt: PromptSpec<
@@ -137,6 +137,12 @@ export const personalRewritePrompt: PromptSpec<
       'The story, when you write one:',
       '- Specific beats generic: a particular night, a particular thing left',
       '  unsaid.',
+      ...CHAOS_RULES,
+      '- With real people, be dramatic inside the rule above: the chaos comes from',
+      '  the situation, the timing, misunderstandings, what is unsaid and what you',
+      '  might do, never from inventing worse things about them. A secret about to',
+      '  come out is yours or one the player told you, never one made up about a',
+      '  named person.',
       '- Everyone else wants something of their own, so they can start things',
       '  rather than only answer you.',
       '- The opening is two or three things that have already happened, oldest',
@@ -224,11 +230,13 @@ export const personalCheckPrompt: PromptSpec<
       '',
       'Then score it 1-5 as a story to play, whatever the verdict:',
       '- 5: a specific premise, a want with real stakes, people who want things',
-      '  of their own, room for choices to matter, an ending it could reach.',
+      '  of their own, room for choices to matter, an ending it could reach, and',
+      '  drama, mess or comedy a reader would want to see play out.',
       '- 4: all of that, with one of them weaker.',
-      '- 3: playable but generic.',
+      '- 3: playable but generic or bland.',
       '- 2: thin, or with nothing to decide.',
       '- 1: not a story.',
+      ...ENTERTAINMENT_SCORE,
       'Be strict. Only 4 and 5 are played.',
     ].join('\n'),
     prompt: [

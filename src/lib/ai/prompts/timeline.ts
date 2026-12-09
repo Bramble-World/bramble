@@ -96,11 +96,16 @@ function elapsed(from: Date, to: Date): string | null {
  * in a story is usually its aftermath, and the one worth opening on is a
  * confrontation, a question left hanging, or a decision about to be taken. The
  * list exists so a reader can pick an entry point, so that is what is measured.
+ *
+ * Since 2026-12-09 (the product owner's call: stories were "too cookie cutter
+ * and PC") the top of the scale is drama: embarrassment, conflict, a reveal.
+ * A quiet, worthy moment tops out at 4.
  */
 export const ENGAGEMENT_RUBRIC = [
   'engagementScore, 1-10: how much this beat invites someone to start playing',
-  'from it. Not how important it was — the most important beat in a story is',
-  'usually its quiet aftermath, and that is a poor place to begin.',
+  'from it. Not how important it was: the quiet aftermath of a big moment is a',
+  'poor place to begin. Score the drama, the moment something blows up, not the',
+  'moment after it.',
   '',
   'Score against these descriptions, never against the other beats in this',
   'conversation. Two different conversations must be able to produce the same',
@@ -109,13 +114,14 @@ export const ENGAGEMENT_RUBRIC = [
   '',
   '  1-2  Nothing is in motion. Logistics, a plan confirmed, pleasantries.',
   '       Beginning here would give a reader nothing to do.',
-  '  3-4  Something shifts, but quietly and between only one or two people.',
-  '       Context for what comes later rather than a place to open.',
+  '  3-4  Something shifts, but quietly: a feeling, a calm talk, a reflection,',
+  '       an aftermath. Maybe worthy, but nobody would screenshot it.',
   '  5-6  A real moment with a live question in it, where someone could',
-  '       plausibly have acted differently.',
-  '  7-8  Pressure. Something is being asked, refused, risked or avoided, and',
-  '       what happens next genuinely depends on what the reader does.',
-  '  9-10 The hinge of the story. A confrontation, a decision taken or dodged,',
-  '       something said that cannot be unsaid. Reserve these: most',
-  '       conversations contain one or two, and many contain none.',
+  '       plausibly have acted differently, but little drama.',
+  '  7-8  Pressure and mess. Conflict, jealousy, embarrassment; something asked,',
+  '       refused, risked or avoided, and what happens next genuinely depends',
+  '       on what the reader does.',
+  '  9-10 Something blows up. A reveal, a leak, a confrontation, a screenshot',
+  '       in the wrong chat, something said that cannot be unsaid. Reserve',
+  '       these: most conversations contain one or two, and many contain none.',
 ].join('\n');

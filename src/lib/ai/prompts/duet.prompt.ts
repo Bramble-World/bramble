@@ -3,6 +3,7 @@ import { PromptSpec } from '../prompt';
 import { storyTemplateSchema } from '@/lib/pool/template';
 import { PARTNER, type DuetPremise } from '@/lib/duets/premise';
 import { ENGAGEMENT_RUBRIC } from './timeline';
+import { CHAOS_RULES } from './pool.prompt';
 
 /**
  * Writing and checking duet premises: one setup played from two sides by two
@@ -73,6 +74,7 @@ export const duetWritePrompt: PromptSpec<DuetWriteVars, DuetWriteOutput> = {
       '',
       'Each side, like any story here:',
       '- Specific beats generic: a particular night, a particular thing unsaid.',
+      ...CHAOS_RULES,
       '- The opening is two or three things that have already happened, oldest',
       '  first; the last one is now, the moment the story begins.',
       '- Lowercase title, the same on both sides. Write to the player as "you".',

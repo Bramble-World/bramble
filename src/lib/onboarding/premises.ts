@@ -435,7 +435,9 @@ export function choosePremise(opening: Opening, userId: string, naming: Naming):
  * what beat 5 leaves open, and where episodes 2–4 can go, as the background a
  * pool season is written from. A direction, not a script: the choices made
  * decide which way it goes. Never shown in the app; names are the model's from
- * the cast ("the one who texted" is the person the player named).
+ * the cast ("the one who texted" is the person the player named). Messier since
+ * 2026-12-09 (the product owner's call), each with its own kind of trouble
+ * rather than the same leak every time, within the same lines.
  *
  * Dating and relationships, for a 16+ audience that includes minors: feelings,
  * friendship, family and the people around them; no sexual content, no
@@ -448,21 +450,25 @@ export const SEASON_ARCS: Record<PremiseId, string> = {
   wedding: [
     'Open after beat 5: what the one who texted needed to say the night before the',
     'wedding, and whether the reader goes to it.',
-    'Episode 2: the wedding day. The reader is there, or hears about it from',
-    'someone who is; someone who knows them both notices more than they should.',
-    'Episode 3: the fallout. Did it go ahead? Someone close to the couple learns',
-    'about the 1:47 am texts, and the reader has to choose what to say about them.',
-    'Episode 4: the reader decides what this person is to them from now on, and',
-    'the story ends there.',
+    'Episode 2: the wedding day. The reader is there, or gets it all live from',
+    'someone who is; someone who knows them both saw more than they should have,',
+    'and is being weird about it.',
+    'Episode 3: the fallout. Did it go ahead? The 1:47 am texts get out (a',
+    'screenshot, someone who cannot keep anything to themselves), and the reader',
+    'has to choose: own them, play dumb, or point at someone else.',
+    'Episode 4: the reader decides what this person is to them from now on, with',
+    'everyone watching, and the story ends there.',
   ].join('\n'),
   // An ex (it ended before either was ready) or a crush (never said).
   moving_away: [
     'Open after beat 5: what the one who texted could not leave without saying,',
     'and whether the reader said goodbye before the 9 am flight.',
     'Episode 2: the first days apart. Texts across time zones; something in their',
-    'new city (a roommate, a new friend) changes how they sound.',
+    'new city (a roommate, a new friend who keeps turning up in their posts)',
+    'changes how they sound, and the reader is definitely not checking.',
     'Episode 3: a visit is planned, or almost; someone back home has an opinion',
-    'about the two of them, and whatever was left unsaid comes back.',
+    'about the two of them and tells exactly the wrong person, and whatever was',
+    'left unsaid comes back, loudly.',
     'Episode 4: distance forces the question: try for real, stay close as',
     'friends, or let it go kindly. The story ends there.',
   ].join('\n'),
@@ -472,9 +478,11 @@ export const SEASON_ARCS: Record<PremiseId, string> = {
     'Open after beat 5: why the one who texted came to the reader first, an hour',
     'after ending things with their partner, and what the reader said back.',
     'Episode 2: the next days. Their friends find out; the person they broke up',
-    'with wants to talk, and the reader gets pulled into the middle of it.',
+    'with wants to talk, and somehow it is the reader they want to talk to; the',
+    'reader ends up in the middle of it.',
     'Episode 3: getting back together threatens; a friend of the reader warns',
-    'them off, and the reader has to decide whether they are the comfort or more.',
+    'them off, with receipts, and the reader has to decide whether they are the',
+    'comfort or more.',
     'Episode 4: they both decide what that night meant, and whether it was only',
     'that night. The story ends there.',
   ].join('\n'),
@@ -483,9 +491,11 @@ export const SEASON_ARCS: Record<PremiseId, string> = {
     'Open after beat 5: who the one who texted thinks the reader was with at the',
     'party, and whether the misunderstanding gets cleared up.',
     'Episode 2: the person from the party turns up again, and a rumour that',
-    'started that night spreads through the group chat.',
+    'started that night spreads through the group chat, with a new detail every',
+    'time it is told.',
     'Episode 3: another party or a group plan puts everyone in one room; jealousy',
-    'and pride make honesty hard, and a friend pushes one of them to say it.',
+    'and pride make honesty impossible, and a friend tries to force it out of one',
+    'of them, in front of people.',
     'Episode 4: one of them finally says what they saw and what they felt, and the',
     'story ends on what they become.',
   ].join('\n'),
@@ -495,9 +505,11 @@ export const SEASON_ARCS: Record<PremiseId, string> = {
     'Open after beat 5: why the one who texted is asking about that photo now, and',
     'that the reader kept the same one without saying.',
     'Episode 2: the photo brings that time back; someone who knew them both then',
-    'has their own version of what was going on between them.',
+    'has their own, very different version of what was going on between them,',
+    'and is not shy about it.',
     'Episode 3: the reader and the one who texted go back to it (the place, a song',
-    'from then), and something they never knew about that day comes out.',
+    'from then), and something they never knew about that day comes out, and',
+    'someone else knew all along.',
     'Episode 4: they decide whether that day was the start of something or the',
     'end of it. The story ends there.',
   ].join('\n'),
