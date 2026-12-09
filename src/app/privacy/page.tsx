@@ -88,6 +88,18 @@ export default function Privacy() {
           starting point and those lines. Deleting your account deletes it.
         </li>
         <li>
+          We also keep a few facts about your character&rsquo;s life once your stories have settled
+          them, as the AI model writes them from what happens in your stories: whether they&rsquo;re
+          single, seeing someone or with someone (and who), where and with whom they live, and their
+          school or work. They are never something you type; they are about your character&rsquo;s
+          life in the stories. They are used only to keep your later stories consistent with them,
+          so they are sent to OpenAI as part of the story when it writes your scenes, endings and
+          next stories. They aren&rsquo;t shown in the app, and aren&rsquo;t shared with anyone
+          else, including the other player in a story for two. For stories you finished before we
+          added this, we send their ending pages and the names of the people you met in them to
+          OpenAI once, to work these facts out. Deleting your account deletes them.
+        </li>
+        <li>
           The people who matter most in your stories can come back in your later ones: when your
           next story is chosen, an AI model rewrites it so they play the parts that fit them, using
           how they feel about you and what they know about you. Which story comes next is chosen
@@ -466,8 +478,12 @@ export default function Privacy() {
           them; and what ChatGPT sends us when you ask it for a story, or what a Bramble link from
           ChatGPT holds when you tap it, to sort it, check it and write the stories; and, once, the
           ending pages of stories you finished before we kept how your own character is doing, to
-          write its starting point. Under OpenAI&rsquo;s terms for its API, it doesn&rsquo;t train
-          its models on this data; it may keep it for up to 30 days to detect abuse.
+          write its starting point; and the facts your stories have settled about your
+          character&rsquo;s life (who they&rsquo;re with, where they live, their school or work), to
+          keep each story consistent with them, and, once, the ending pages of stories you finished
+          before we kept those facts, with the names of the people you met in them, to work them
+          out. Under OpenAI&rsquo;s terms for its API, it doesn&rsquo;t train its models on this
+          data; it may keep it for up to 30 days to detect abuse.
         </li>
         <li>
           <strong>Clerk</strong>: sign-in and account security.

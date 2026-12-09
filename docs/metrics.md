@@ -632,6 +632,18 @@ line) and `life.backfill` (one per player, once). A failure anywhere logs
 backfill prints one `backfill_life` line of counts (`owed`, `queued`,
 `written`, `skipped`, `failed`, `lines`, `stats`).
 
+## The reader's canon (logs)
+
+The reader's canon (what stories have settled about "you": love life, home,
+school or work) sends no PostHog event: nothing about a player's character is
+analytics, and no fact's text is ever logged. It rides in the life
+consequence prompts' one call (`consequence.life*`), so it has no `generation`
+line of its own; the backfill's calls are `canon.backfill` (one per player,
+once). A failure logs `player_canon_failed` with `stage` (`read`,
+`consequence`, `backfill`), ids and the error's code; nothing else is lost.
+The backfill prints one `backfill_player_canon` line of counts (`owed`,
+`queued`, `written`, `skipped`, `failed`).
+
 ## soon, the calendar (PostHog)
 
 Two server events, kinds and counts only: never a plan's title, place, date or

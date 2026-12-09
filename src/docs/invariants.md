@@ -459,6 +459,27 @@ one before it existed and no response carries it. The 0–100 numbers never
 reach a response or a prompt: the screen gets 10 cells and a fixed word, the
 models get the word. Only ever the player's own rows (§3).
 
+**The reader's canon never costs a story anything, and a set-up never
+overwrites it.** `player_canon` and `player_canon_household` (what stories have
+settled about "you": love life and partner, home and who they live with, school
+or work) are written only for players `LIFE_STATE` covers, by the consequence
+step's life call (`aboutReader`), after the story's own consequences have
+committed, in a transaction of their own under the player's canon lock
+(`lockPlayerCanon`), only by the caller that won `claimConsequences`; a failure
+is logged as `player_canon_failed` (stage, ids and codes only) and dropped. A
+fact a story's set-up (`source: story`) proposes is written only while it is
+unknown; only a decision's change (`source: choice`) overwrites one
+(`canonAfter`, pure and tested). Partner and household are only ever the
+player's own non-self persons (§3), checked under the lock. The backfill
+(`backfill-player-canon`) writes as a set-up does, once per player
+(`backfilled_at`, set in the same transaction). Read (`readerCanon`, never
+throwing) only where `LIFE_STATE` covers the player, so `LIFE_STATE=off` stops
+reads and writes alike. Model-written facts only, never player text; never
+logged, never in analytics, never in a response, never read into another
+player's story. One row per player: a guest's canon moves into an account
+without one and gives way to an account's own (`makeRoomForGuestCanon`, under
+the same lock); a merge of duplicate people re-points it (`PERSON_REFERENCES`).
+
 **A plan never costs a story anything, and the calendar never disagrees with
 it.** soon's plans (`plans`, `plan_people`) are the player's alone, like every
 story row (§3): written only on their own playthroughs, read only for them,
@@ -594,6 +615,15 @@ WHERE consequences_generated_at IS NULL` inside the write transaction, so two
   a writer, and a stretch before a break is reused only while it repeats word
   for word, so pronouns in either would split the cache by reader, silently,
   as a cost rather than an error. `you.prompt.test.ts` holds both.
+- **The reader's canon ("## About the reader", `renderAboutReader`) is never
+  in a system prompt, and never before a cache break.** It sits in the user
+  section of every prompt that writes "you": in the beat writer just after
+  `## The reader`; in the consequence step after the timeline (unlike the
+  pronouns, a decision can change it, so it can't sit in the first stretch);
+  in the ending, the recast and `personal.rewrite` beside the reader's
+  pronouns. With nothing known it still renders (saying so, and the romance
+  rule), so every reader gets the same section shape. `canon.prompt.test.ts`
+  holds that system prompts and cache breaks are the same whatever it says.
 - **`arcSummary` recompute dedup** is by comparing `arcSummaryGeneratedAt`
   against the newest event's `createdAt`. Nothing marks a session as already
   summarised, so a sweep that ignores this will recompute forever.
