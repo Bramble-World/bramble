@@ -80,6 +80,8 @@ export type NewTurn = {
   isEnding?: boolean;
   /** Written without spending energy (the first beat of a next story). */
   free?: boolean;
+  /** Written by the reply sweep: a pause's reply or a morning text (`storyTurns.writtenBySweep`). */
+  writtenBySweep?: boolean;
   /** The story pauses after this beat (pauses.ts). */
   replyLater?: 'soon' | 'tonight' | 'tomorrow';
   /** In an episodic playthrough, the episode this beat is in. */

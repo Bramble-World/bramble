@@ -68,7 +68,7 @@ describe('who gets a morning text', () => {
       { latestBeat: 'open' as const, answeredBeats: 0 },
     ],
     [
-      'with the open beat a reply the reply sweep wrote and announced',
+      'with the open beat one the reply sweep wrote',
       { latestBeat: 'open' as const, openBeatFromSweep: true },
     ],
     [

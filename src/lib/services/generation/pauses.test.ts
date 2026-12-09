@@ -113,48 +113,91 @@ describe('who gets pauses', () => {
 describe('when a reply is due', () => {
   // 15:00 in New York.
   const afternoon = new Date('2026-11-25T20:00:00Z');
+  const usualAt = (usualHour: number) => ({ window: null, usualHour });
+  const windowAt = (start: number) => ({ window: { start }, usualHour: 10 });
 
   it('soon: 30 to 90 minutes', () => {
-    expect(replyDueAt('soon', afternoon, NY, 12, () => 0).getTime() - afternoon.getTime()).toBe(
-      30 * MINUTE
-    );
-    expect(replyDueAt('soon', afternoon, NY, 12, () => 0.999).getTime()).toBeLessThan(
+    expect(
+      replyDueAt('soon', afternoon, NY, usualAt(12), () => 0).getTime() - afternoon.getTime()
+    ).toBe(30 * MINUTE);
+    expect(replyDueAt('soon', afternoon, NY, usualAt(12), () => 0.999).getTime()).toBeLessThan(
       afternoon.getTime() + 90 * MINUTE
     );
   });
 
   it('tonight: 2 to 4 hours', () => {
-    const due = replyDueAt('tonight', afternoon, NY, 12, () => 0.5);
+    const due = replyDueAt('tonight', afternoon, NY, usualAt(12), () => 0.5);
     expect(due.getTime() - afternoon.getTime()).toBe(3 * 60 * MINUTE);
   });
 
-  it('tomorrow: the next local day, at the usual hour', () => {
-    const due = replyDueAt('tomorrow', afternoon, NY, 18, () => 0);
+  it('tomorrow: the next local day, at the usual hour without a play window', () => {
+    const due = replyDueAt('tomorrow', afternoon, NY, usualAt(18), () => 0);
     expect(due.toISOString()).toBe('2026-11-26T23:00:00.000Z');
     expect(localHour(due, NY)).toBe(18);
+  });
+
+  it('tomorrow: where the play window opens, when it is known', () => {
+    const due = replyDueAt('tomorrow', afternoon, NY, windowAt(21), () => 0);
+    expect(due.toISOString()).toBe('2026-11-27T02:00:00.000Z');
+    expect(localHour(due, NY)).toBe(21);
+    // Within half an hour of it.
+    const late = replyDueAt('tomorrow', afternoon, NY, windowAt(21), () => 0.999);
+    expect(late.getTime() - due.getTime()).toBe(29 * MINUTE);
+  });
+
+  it('tomorrow: a window in the night lands at its nearest edge, never 00:00–08:00', () => {
+    // Starting 02:00: 23:00 the evening before, within half an hour.
+    const night = replyDueAt('tomorrow', afternoon, NY, windowAt(2), () => 0.999);
+    expect(night.toISOString()).toBe('2026-11-27T04:29:00.000Z');
+    // Never past 23:50, a sweep before the floor.
+    const latest = replyDueAt('tomorrow', afternoon, NY, windowAt(23), () => 0.999);
+    expect(latest.toISOString()).toBe('2026-11-27T04:29:00.000Z');
+    // Starting 06:00: 08:00.
+    const early = replyDueAt('tomorrow', afternoon, NY, windowAt(6), () => 0);
+    expect(localHour(early, NY)).toBe(8);
+  });
+
+  it('tomorrow for a night owl answering after midnight is that evening, not the next', () => {
+    // 00:30 in New York on the 26th: still the 25th's play.
+    const justAfterMidnight = new Date('2026-11-26T05:30:00Z');
+    const due = replyDueAt('tomorrow', justAfterMidnight, NY, windowAt(1), () => 0);
+    // 23:00 on the 26th, 22.5 hours on (not the 27th, 46.5 hours on).
+    expect(due.toISOString()).toBe('2026-11-27T04:00:00.000Z');
+    const late = replyDueAt('tomorrow', justAfterMidnight, NY, windowAt(22), () => 0);
+    expect(late.toISOString()).toBe('2026-11-27T03:00:00.000Z');
+    // From 04:00 on, tomorrow is the next day again.
+    const early = replyDueAt(
+      'tomorrow',
+      new Date('2026-11-26T09:30:00Z'),
+      NY,
+      windowAt(1),
+      () => 0
+    );
+    expect(early.toISOString()).toBe('2026-11-28T04:00:00.000Z');
   });
 
   it('tomorrow is the next day where the reader is, not in UTC', () => {
     // 23:30 in New York is already the 27th in UTC.
     const lateEvening = new Date('2026-11-27T04:30:00Z');
-    const due = replyDueAt('tomorrow', lateEvening, NY, 10, () => 0);
+    const due = replyDueAt('tomorrow', lateEvening, NY, usualAt(10), () => 0);
     expect(due.toISOString()).toBe('2026-11-27T15:00:00.000Z');
   });
 
-  it('one that would land in quiet hours waits for 09:00 to 09:30', () => {
-    // 21:50 in New York: an hour on is 22:50.
+  it('keeps the story’s own time at night: only the notification waits', () => {
+    // 21:50 in New York: an hour on is 22:50, and it's due then.
     const late = new Date('2026-11-26T02:50:00Z');
-    const due = replyDueAt('soon', late, NY, 12, () => 0.5);
-    expect(localHour(due, NY)).toBe(9);
-    expect(due.toISOString()).toBe('2026-11-26T14:15:00.000Z');
+    const due = replyDueAt('soon', late, NY, usualAt(12), () => 0.5);
+    expect(due.toISOString()).toBe('2026-11-26T03:50:00.000Z');
   });
 
   it('works across a daylight-saving change', () => {
     // The evening of 7 March 2026 in New York, before clocks go forward.
     const before = new Date('2026-03-07T20:00:00Z');
-    const due = replyDueAt('tomorrow', before, NY, 10, () => 0);
+    const due = replyDueAt('tomorrow', before, NY, usualAt(10), () => 0);
     expect(localHour(due, NY)).toBe(10);
     expect(due.toISOString()).toBe('2026-03-08T14:00:00.000Z');
+    const windowed = replyDueAt('tomorrow', before, NY, windowAt(19), () => 0);
+    expect(windowed.toISOString()).toBe('2026-03-08T23:00:00.000Z');
   });
 });
 

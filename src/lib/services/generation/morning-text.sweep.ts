@@ -1,6 +1,6 @@
 import { and, count, desc, eq, gte, inArray, isNotNull, isNull, max, min, sql } from 'drizzle-orm';
 import { db } from '@/index';
-import { pushSends, storylineSessions, storyTurns, users } from '@/db/schema/tables';
+import { storylineSessions, storyTurns, users } from '@/db/schema/tables';
 import { failureFields } from '@/lib/ai/failure';
 import { track } from '@/lib/analytics/analytics';
 import { withIosClient } from '@/lib/analytics/client-context';
@@ -31,8 +31,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * shelf or dropped) is read, between beats or with a beat left open; one that qualifies (`morningTextAllowed`), with
  * someone in it to send the text (`morningSenderFor`) and no own story of
  * theirs waiting at its break (`ownStoryWaitsAtBreak`), gets `reply_due_at`
- * for tomorrow at their usual hour (`dueFor`, as a `tomorrow` pause's reply:
- * 10:00–20:00 and never in quiet hours; with no battery, no sooner than
+ * for tomorrow when they usually play (`dueFor`, as a `tomorrow` pause's
+ * reply: where their play window opens, or without one their usual hour,
+ * 10:00–20:00; with no battery, no sooner than
  * their next point back, `morningDueAt`) with `reply_due_kind` `morning`.
  * The batch is the most recently away first, the cheap rules applied in SQL,
  * so players who can't qualify don't take its places.
@@ -151,6 +152,7 @@ async function consider(
         id: storyTurns.id,
         createdAt: storyTurns.createdAt,
         selectedChoiceId: storyTurns.selectedChoiceId,
+        writtenBySweep: storyTurns.writtenBySweep,
       })
       .from(storyTurns)
       .where(and(eq(storyTurns.sessionId, s.sessionId), isNull(storyTurns.setAsideAt)))
@@ -182,33 +184,27 @@ async function consider(
   // Left open: the app writes the next beat as soon as a choice is answered,
   // so this is how most players leave. Set aside for the text when it's due.
   const openTurnId = latest && latest.selectedChoiceId === null ? latest.id : null;
-  const [[answered], [announced]] = openTurnId
-    ? await Promise.all([
-        db
-          .select({ n: count() })
-          .from(storyTurns)
-          .where(
-            and(
-              eq(storyTurns.sessionId, s.sessionId),
-              isNull(storyTurns.setAsideAt),
-              isNotNull(storyTurns.selectedChoiceId)
-            )
-          ),
-        // Written and announced by the reply sweep: a reply waiting to be read.
-        db
-          .select({ id: pushSends.id })
-          .from(pushSends)
-          .where(and(eq(pushSends.kind, 'reply_arrived'), eq(pushSends.anchorTurnId, openTurnId)))
-          .limit(1),
-      ])
-    : [[{ n: 1 }], []];
+  const [answered] = openTurnId
+    ? await db
+        .select({ n: count() })
+        .from(storyTurns)
+        .where(
+          and(
+            eq(storyTurns.sessionId, s.sessionId),
+            isNull(storyTurns.setAsideAt),
+            isNotNull(storyTurns.selectedChoiceId)
+          )
+        )
+    : [{ n: 1 }];
   const allowed = morningTextAllowed({
     isGuest: false,
     storyOpen: true,
     replyOwed: false,
     latestBeat: latest ? (openTurnId ? 'open' : 'answered') : null,
     answeredBeats: answered?.n ?? 0,
-    openBeatFromSweep: announced !== undefined,
+    // A reply the sweep wrote (a pause's or a morning text), whatever became
+    // of its notification: never set aside for another.
+    openBeatFromSweep: openTurnId !== null && latest?.writtenBySweep === true,
     lastActivityAt: new Date(lastActivity),
     sinceFirstBeatMs: firstAt ? now.getTime() - firstAt.getTime() : null,
     lastMorningDueAt: morning?.at ? new Date(morning.at) : null,

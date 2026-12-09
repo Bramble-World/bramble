@@ -452,6 +452,17 @@ export type AnalyticsEvent =
          * the wording test ended.
          */
         copy?: 'today' | 'episode';
+        /**
+         * Whether the player's play window (the three hours they usually
+         * play, from their answers' local hours over two weeks; push.policy.ts)
+         * was known when it went. Since 2026-12-08.
+         */
+        window_known?: boolean;
+        /**
+         * Hours between the local hour it went and the window's start, the
+         * short way round the clock (0–12); null without a window.
+         */
+        hours_from_window?: number | null;
       };
     };
 
@@ -512,4 +523,6 @@ export const ALLOWED_PROPERTY_KEYS = [
   'people',
   'day',
   'open_beat',
+  'window_known',
+  'hours_from_window',
 ] as const;

@@ -69,6 +69,7 @@ export async function insertTurn(
       headline: turn.headline,
       isEnding: turn.isEnding ?? false,
       free: turn.free ?? false,
+      writtenBySweep: turn.writtenBySweep ?? false,
       replyLater: turn.replyLater ?? null,
       episode: turn.episode ?? null,
       endsEpisode: turn.endsEpisode ?? false,
@@ -516,7 +517,7 @@ export async function setTurnAside(tx: Executor, turnId: string): Promise<number
 }
 
 /** How stale `lastSeenAt` may get before a read writes it again. */
-const SEEN_EVERY_MS = 60 * 1000;
+export const SEEN_EVERY_MS = 60 * 1000;
 
 /**
  * The reader is reading this playthrough now (pauses.ts: a due reply never
