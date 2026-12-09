@@ -69,9 +69,26 @@ product's central claim, not an implementation detail.
   (`pool.rewrite`) replaces identifying details and may decline; the check
   (`pool.check`) rejects any identifier or quote that survives, and anything
   about minors, abuse or self-harm, and scores quality (4 and up only); then the
-  whole text goes through moderation. Nothing declined or rejected keeps its
-  content. The pool lane logs ids, attempts and outcome codes, never an error,
-  because a failure's cause can carry the answer.
+  whole text goes through moderation. Nothing declined or rejected by the
+  writer, the check or moderation keeps its content. Two refusals of a story
+  that was already `ready` do keep it, so a mistake can be put back: one the
+  team pulls after a report (`reported`), and one the audience audit retires
+  (`adult_life`, below). The pool lane logs ids, attempts and outcome codes,
+  never an error, because a failure's cause can carry the answer.
+- **A pool story fits the audience, and is offered only to players it's
+  written for.** The audience judge (`story.audience`, `audience.service.ts`)
+  sees only the written story, never the answer or what ChatGPT sent, and
+  returns two codes: `fits` or `adult_life` (the player holds adult-only life:
+  their own wedding, a pregnancy, a mortgage, a household's lease, a business),
+  and who "you" is written as (`you_pronouns`). A pool story judged
+  `adult_life` is rejected (in the pool job, before it is ever `ready`; by the
+  audit, after); a player's own ChatGPT story never is, and only its
+  `you_pronouns` is kept. `choose()` and a re-read of an already chosen next
+  story offer a pool story only when its `you_pronouns` is null or the
+  player's own (`writtenForYou`), unless nothing written for them is left.
+  Its logs carry ids, verdict and pronoun codes only. **Fails:** silently: a
+  story judged wrongly, or never judged (`audience_checked_at` null: the arc
+  sweep and `judge-pool-audience` fill it), is still offered.
 - **What ChatGPT sends goes nowhere but OpenAI and `chatgpt_contexts`, and
   not for long.** `write_my_story` (`/api/mcp`) moderates it first and keeps
   nothing flagged. The pool job writes its story (`personal.rewrite`, which

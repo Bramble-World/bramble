@@ -58,3 +58,25 @@ export const SEED_CARDS: Record<string, { weight: StoryWeight; teaser: string }>
   'the-leak': { weight: 'twist', teaser: 'the group chat leaked. your name is on the worst one.' },
   'two-tickets': { weight: 'light', teaser: 'two tickets, and three of you.' },
 };
+
+/**
+ * Who "you" is written as in each seed (`story_templates.you_pronouns`), read
+ * by hand rather than judged (`story.audience`): the team knows its own
+ * stories. Every seed needs one, and every seed fits the audience: a seed that
+ * hands the player adult-only life (their own wedding, a pregnancy, a lease, a
+ * business) doesn't belong here. Null: "you" is never gendered, so it's for
+ * anyone. Who you date isn't your gender: "your ex" being a he doesn't make
+ * you a girl.
+ */
+export const SEED_AUDIENCE: Record<string, { youPronouns: 'he' | 'she' | 'they' | null }> = {
+  'close-friends': { youPronouns: null },
+  'decision-day': { youPronouns: null },
+  'group-project': { youPronouns: null },
+  'location-shared': { youPronouns: null },
+  'new-roommate': { youPronouns: null },
+  'soft-launch': { youPronouns: null },
+  'summer-shift': { youPronouns: null },
+  'the-account': { youPronouns: null },
+  'the-leak': { youPronouns: null },
+  'two-tickets': { youPronouns: null },
+};

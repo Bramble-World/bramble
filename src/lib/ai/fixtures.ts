@@ -26,6 +26,7 @@ import { castPrompt } from './prompts/cast.prompt';
 import { standingsBackfillPrompt } from './prompts/standings-backfill.prompt';
 import { recastPrompt, type RecastVars } from './prompts/recast.prompt';
 import { cardPrompt } from './prompts/card.prompt';
+import { audiencePrompt } from './prompts/audience.prompt';
 import { relationshipKind } from '@/lib/life/standing';
 import { MAX_LINK_SITUATIONS, situationsPrompt } from './prompts/situations.prompt';
 import { SEED_STORIES } from '@/lib/pool/seeds';
@@ -731,6 +732,9 @@ export function registerFixtures(fake: FakeGenerator): void {
     weight: 'twist' as const,
     teaser: 'something you said is about to come back.',
   }));
+
+  // Every story fits the audience, and never genders "you".
+  fake.register(audiencePrompt, () => ({ verdict: 'fits' as const, youPronouns: null }));
 }
 
 /** The fixture's recast; see `registerFixtures`. Exported for tests that build on it. */
