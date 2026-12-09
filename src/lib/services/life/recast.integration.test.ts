@@ -239,6 +239,17 @@ describe('recasting the next story', () => {
     expect(row.status).toBe('used');
   });
 
+  it("writes the story to the reader's own pronouns, from their self person", async () => {
+    const me = await player('pronouns');
+    await db.update(persons).set({ pronouns: 'she' }).where(eq(persons.id, me.self));
+    await nextStoryFor(me.userId, me.sessionId);
+
+    expect(await runNext()).toBe('ready');
+    const call = fake.calls.find((c) => c.promptName === 'story.recast')!;
+    expect(call.vars).toMatchObject({ reader: 'she' });
+    expect(call.prompt).toContain('## The reader\nThe reader is she/her.');
+  });
+
   it('asks once more, with the problems listed, when the first version has any', async () => {
     const me = await player('repair');
     await nextStoryFor(me.userId, me.sessionId);

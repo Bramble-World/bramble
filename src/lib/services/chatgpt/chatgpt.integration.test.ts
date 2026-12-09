@@ -153,6 +153,7 @@ describe('writing a story from what ChatGPT sent', () => {
     expect(fake.calls.map((c) => c.promptName)).toEqual([
       'personal.rewrite',
       'personal.check',
+      'story.audience',
       'story.card',
     ]);
     expect(story).toMatchObject({
@@ -162,6 +163,30 @@ describe('writing a story from what ChatGPT sent', () => {
     expect(await listStories(player)).toMatchObject([
       { status: 'ready', title: story.content!.title },
     ]);
+  });
+
+  it("writes it to its owner's own pronouns, or from the notes when they gave none", async () => {
+    const he = await newUser('he');
+    await db
+      .update(persons)
+      .set({ pronouns: 'he' })
+      .where(and(eq(persons.userId, he), eq(persons.isSelf, true)));
+    await requestStory(he, CONTEXT, { safety: pass });
+    expect(await writeNext()).toBe('ready');
+    const told = fake.calls.find((c) => c.promptName === 'personal.rewrite')!;
+    expect(told.vars).toMatchObject({ reader: 'he' });
+    expect(told.prompt).toContain('## The reader\nThe reader is he/him.');
+
+    fake = createFakeGenerator();
+    registerFixtures(fake);
+    const unset = await newUser('unset');
+    await requestStory(unset, CONTEXT, { safety: pass });
+    expect(await writeNext()).toBe('ready');
+    const notes = fake.calls.find((c) => c.promptName === 'personal.rewrite')!;
+    expect(notes.vars).toMatchObject({ reader: null });
+    expect(notes.prompt).toContain(
+      "## The reader\nThe reader's gender is not known: follow only what the notes below say"
+    );
   });
 
   it('declines a thin one for good, and forgets it too', async () => {
@@ -470,14 +495,16 @@ describe('a second writing after the check', () => {
     expect(fake.calls.map((c) => c.promptName)).toEqual([
       'personal.rewrite',
       'personal.check',
+      'story.audience',
       'personal.rewrite',
       'personal.check',
+      'story.audience',
       'story.card',
     ]);
     // The second writing is reminded of the rule, by code; the first story never reaches it.
     expect(fake.calls[0].system).not.toContain('An earlier version');
-    expect(fake.calls[2].system).toContain('An earlier version was turned down');
-    expect((fake.calls[2].vars as { fix?: string }).fix).toBe('harms_real_person');
+    expect(fake.calls[3].system).toContain('An earlier version was turned down');
+    expect((fake.calls[3].vars as { fix?: string }).fix).toBe('harms_real_person');
     const [story] = await db.select().from(storyTemplates).where(eq(storyTemplates.userId, player));
     expect(story).toMatchObject({ status: 'ready', reason: null });
   });

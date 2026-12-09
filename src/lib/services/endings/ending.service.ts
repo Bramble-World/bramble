@@ -23,6 +23,7 @@ import * as sessions from '../sessions/sessions.service';
 import * as sessionReader from '../sessions/sessions.reader';
 import type { TurnWithChoices } from '../sessions/sessions.types';
 import { relationshipToReader } from '@/lib/ai/prompts/relationship';
+import { readerPronouns } from '@/lib/ai/prompts/you';
 import { unmetNames } from '@/lib/life/shown';
 import * as yourLife from '../life/your-life.service';
 
@@ -211,6 +212,7 @@ async function composeEnding(
     tone: storyline.storyline.tone,
     people,
     toYou,
+    reader: readerPronouns(storyline),
     session: played,
     ...(lifeLine ? { lifeLine } : {}),
   };

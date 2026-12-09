@@ -19,7 +19,7 @@ describe('the prompts for a player’s own story', () => {
   });
 
   it('tell the writer and the check the same rule about real people', () => {
-    const writer = personalRewritePrompt.render({ context, targetBeats: 20 }).system;
+    const writer = personalRewritePrompt.render({ context, reader: null, targetBeats: 20 }).system;
     const check = personalCheckPrompt.render({
       context,
       story: SEED_STORIES['close-friends'],
@@ -33,7 +33,7 @@ describe('the prompts for a player’s own story', () => {
   });
 
   it('tell the writer and the check the same rule about the hook', () => {
-    const writer = personalRewritePrompt.render({ context, targetBeats: 20 }).system;
+    const writer = personalRewritePrompt.render({ context, reader: null, targetBeats: 20 }).system;
     const check = personalCheckPrompt.render({
       context,
       story: SEED_STORIES['close-friends'],
@@ -55,10 +55,11 @@ describe('the prompts for a player’s own story', () => {
   });
 
   it('remind the writer of the rule an earlier version broke, and only then', () => {
-    const plain = personalRewritePrompt.render({ context, targetBeats: 20 }).system;
+    const plain = personalRewritePrompt.render({ context, reader: null, targetBeats: 20 }).system;
     expect(plain).not.toContain('An earlier version');
     const harms = personalRewritePrompt.render({
       context,
+      reader: null,
       targetBeats: 20,
       fix: 'harms_real_person',
     });
@@ -67,12 +68,20 @@ describe('the prompts for a player’s own story', () => {
     );
     const spoils = personalRewritePrompt.render({
       context,
+      reader: null,
       targetBeats: 20,
       fix: 'spoils_opening',
     });
     expect(spoils.system).toContain('its hook or opening lines gave too much away');
-    expect(spoils.prompt).toBe(personalRewritePrompt.render({ context, targetBeats: 20 }).prompt);
-    const weak = personalRewritePrompt.render({ context, targetBeats: 20, fix: 'low_quality' });
+    expect(spoils.prompt).toBe(
+      personalRewritePrompt.render({ context, reader: null, targetBeats: 20 }).prompt
+    );
+    const weak = personalRewritePrompt.render({
+      context,
+      reader: null,
+      targetBeats: 20,
+      fix: 'low_quality',
+    });
     expect(weak.system).toContain('An earlier version scored low as a story to play');
   });
 });
@@ -85,7 +94,11 @@ describe('someone the player gave no name', () => {
   };
 
   it('is shown to the writer and the check as having no name', () => {
-    const writer = personalRewritePrompt.render({ context: unnamed, targetBeats: 20 });
+    const writer = personalRewritePrompt.render({
+      context: unnamed,
+      reader: null,
+      targetBeats: 20,
+    });
     expect(writer.prompt).toContain('- a guy from class (no name given): quiet');
     expect(writer.system).toContain('Never give them one.');
     expect(writer.system).toContain('"someone" until it reveals');
@@ -93,7 +106,7 @@ describe('someone the player gave no name', () => {
   });
 
   it('changes nothing in the prompt for a story whose people are named', () => {
-    const writer = personalRewritePrompt.render({ context, targetBeats: 20 });
+    const writer = personalRewritePrompt.render({ context, reader: null, targetBeats: 20 });
     expect(writer.system).not.toContain('no name given');
     expect(writer.prompt).toContain('- Priya, best friend');
   });

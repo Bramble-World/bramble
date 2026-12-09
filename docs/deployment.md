@@ -478,6 +478,44 @@ light. Each pick is logged as `storyteller_picked` (session and template ids,
 `deck`, and how many people were kept out of a recast). `STORYTELLER=off` turns
 it off without a deploy (after the env sync).
 
+## The audience audit
+
+Every ready story is judged once for Bramble's audience by `story.audience`
+(`src/lib/services/pool/audience.service.ts`). A pool story whose premise hands
+the player adult-only life (their own wedding, a pregnancy, a mortgage, a
+household's lease, a business, divorce) is retired (`rejected`, `adult_life`;
+its content is kept, as a `reported` story's is). A player's own ChatGPT story
+is never retired for it (the user's call, 2026-12-09). Who "you" is written as
+is recorded for every story (`you_pronouns`), so a pool story written for a
+girl or a boy is offered only to players it fits.
+
+- New stories are judged in the pool job beside the check: at flex for a story
+  from an answer, at the normal tier for at most 15 s for a ChatGPT story (the
+  player is waiting); past that, or on any failure, the story goes ready
+  unjudged.
+- Seeds carry their verdict by hand (`SEED_AUDIENCE`).
+- A story for two's sides are never judged: their premise is the server's own,
+  and retiring one side would strand the other player.
+- Reddit stories are written outside the pool job, so only the backfill judges
+  them.
+- The arc sweep judges up to ten owed stories each hour (failed judgments,
+  Reddit stories), so nothing stays unjudged.
+
+Stories ready before it are judged once by hand, after a dry run, which calls
+the model and writes nothing (with `--limit`, on a random sample):
+
+```bash
+porter app run bramble -- node dist/scripts/judge-pool-audience.js --dry-run --limit 50
+porter app run bramble -- node dist/scripts/judge-pool-audience.js
+```
+
+`--limit N` and `--limit=N` both work; anything else stops it before it starts.
+It prints counts only: `owed`, `queued`, `fits`, `adult_life` and
+`adult_life_<origin>`, `adult_life_kept` (ChatGPT stories), `unreadable`,
+`failed`, `skipped`, `you_she`, `you_he`, `you_they`, `you_anyone`. It waits and
+tries again on the provider's 429s (30 s, 60 s, 120 s). A judged story is never
+judged again, and a failed one is tried on the next run.
+
 ## The cast sweep
 
 `cast-sweep` (`node dist/sweeps/cast-sweep.js`, cron `*/5 * * * *`) judges the

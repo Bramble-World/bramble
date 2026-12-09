@@ -4,6 +4,7 @@ import { personalTemplateSchema, type StoryTemplate } from '@/lib/pool/template'
 import { isUnnamed, type ChatGPTContext } from '@/lib/chatgpt/context';
 import { CHAOS_RULES, DECLINE_CODES, ENTERTAINMENT_SCORE, QUALITY_BAR } from './pool.prompt';
 import { ENGAGEMENT_RUBRIC } from './timeline';
+import { renderReader, type ReaderPronouns } from './you';
 
 /**
  * The two prompts that write a story for one player from what ChatGPT sent
@@ -83,14 +84,20 @@ const FIX_REMINDERS: Record<FixableRejection, string> = {
 };
 
 export const personalRewritePrompt: PromptSpec<
-  { context: ChatGPTContext; targetBeats: number; fix?: FixableRejection },
+  {
+    context: ChatGPTContext;
+    /** The player's own pronouns (their self person's), null when they gave none. */
+    reader: ReaderPronouns;
+    targetBeats: number;
+    fix?: FixableRejection;
+  },
   PersonalRewriteOutput
 > = {
   name: 'personal.rewrite',
   stage: 'personal',
   schema: personalRewriteOutputSchema,
 
-  render: ({ context, targetBeats, fix }) => ({
+  render: ({ context, reader, targetBeats, fix }) => ({
     system: [
       "You turn a real, unresolved situation in someone's life into the premise of",
       'an interactive story that they will play themselves, as a way to live it',
@@ -164,7 +171,9 @@ export const personalRewritePrompt: PromptSpec<
       ENGAGEMENT_RUBRIC,
       ...(fix ? ['', FIX_REMINDERS[fix]] : []),
     ].join('\n'),
-    prompt: contextBlock(context).join('\n'),
+    // The reader first, in the user section, so the system prompt is the same
+    // for every player.
+    prompt: [...renderReader(reader, { unknown: 'notes' }), ...contextBlock(context)].join('\n'),
   }),
 };
 

@@ -123,13 +123,15 @@ describe('writing stories from answers', () => {
     for (const word of ['adeyemi', 'leeds', 'conservatory', 'piano'])
       expect(text).not.toContain(word);
     // The writer and the checker both saw the answer; nothing else did. The
-    // card is judged from the story alone.
+    // audience and the card are judged from the story alone.
     expect(fake.calls.map((c) => c.promptName)).toEqual([
       'pool.rewrite',
       'pool.check',
+      'story.audience',
       'story.card',
     ]);
-    expect(JSON.stringify(fake.calls[2].vars)).not.toMatch(/adeyemi|leeds|conservatory|piano/i);
+    for (const call of fake.calls.slice(2))
+      expect(JSON.stringify(call.vars)).not.toMatch(/adeyemi|leeds|conservatory|piano/i);
     expect(story).toMatchObject({
       weight: 'twist',
       teaser: 'something you said is about to come back.',
