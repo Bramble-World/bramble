@@ -6,15 +6,24 @@ import { track } from '@/lib/analytics/analytics';
 import { withIosClient } from '@/lib/analytics/client-context';
 import { ENERGY_WINDOW_MS } from '../sessions/energy.service';
 import { apnsConfigured } from './apns';
-import { decidePush, MESSAGES, storyWaitingMessage, type PushFacts } from './push.policy';
+import {
+  decidePush,
+  MESSAGES,
+  ruledOutEarly,
+  storyWaitingMessage,
+  windowProperties,
+  type PushFacts,
+} from './push.policy';
+import { playWindowFor } from './play-window';
 import { sendToUser } from './push.service';
 import { crossingWaitingFor } from '../duets/crossings.service';
 import type { PushKind } from './push.types';
 
-/** The facts `decidePush` needs for one player, or null with no story. */
+/** The facts `decidePush` needs for one player, or null with no story or when the cheap rules already rule it out. */
 async function factsFor(
   userId: string,
-  unlimitedEnergy: boolean
+  unlimitedEnergy: boolean,
+  now: Date
 ): Promise<{ facts: PushFacts; lastTurnId: string } | null> {
   const [last] = await db
     .select({ id: storyTurns.id, createdAt: storyTurns.createdAt })
@@ -32,6 +41,16 @@ async function factsFor(
     .orderBy(desc(storyTurns.createdAt))
     .limit(1);
   if (!last) return null;
+
+  const sends = await db
+    .select({ kind: pushSends.kind, sentAt: pushSends.sentAt, anchor: pushSends.anchorTurnId })
+    .from(pushSends)
+    .where(eq(pushSends.userId, userId))
+    .orderBy(desc(pushSends.sentAt));
+  // A week gone, or one sent in the last 20 hours: nothing more to read.
+  if (ruledOutEarly({ lastTurnAt: last.createdAt, lastSentAt: sends[0]?.sentAt ?? null }, now)) {
+    return null;
+  }
 
   const [window] = await db
     .select({
@@ -58,12 +77,6 @@ async function factsFor(
     .limit(1);
   if (!device) return null;
 
-  const sends = await db
-    .select({ kind: pushSends.kind, sentAt: pushSends.sentAt, anchor: pushSends.anchorTurnId })
-    .from(pushSends)
-    .where(eq(pushSends.userId, userId))
-    .orderBy(desc(pushSends.sentAt));
-
   const [owed] = await db
     .select({ id: storylineSessions.id })
     .from(storylineSessions)
@@ -75,6 +88,14 @@ async function factsFor(
         isNull(storylineSessions.droppedAt)
       )
     )
+    .limit(1);
+
+  // A reply's notification held for their window (reply.sweep.ts) is coming.
+  const [held] = await db
+    .select({ id: storyTurns.id })
+    .from(storyTurns)
+    .innerJoin(storylineSessions, eq(storylineSessions.id, storyTurns.sessionId))
+    .where(and(eq(storylineSessions.userId, userId), isNotNull(storyTurns.pushHeldUntil)))
     .limit(1);
 
   return {
@@ -90,7 +111,8 @@ async function factsFor(
         .map((send) => ({ kind: send.kind as PushKind, sentAt: send.sentAt })),
       lastSentAt: sends[0]?.sentAt ?? null,
       unlimitedEnergy,
-      replyOwed: owed !== undefined,
+      replyOwed: owed !== undefined || held !== undefined,
+      window: await playWindowFor(db, userId, device.timeZone, now),
       crossingWaiting: await crossingWaitingFor(db, userId, device.lastSeenAt),
     },
   };
@@ -129,7 +151,7 @@ export async function sweepPush(now = new Date()): Promise<Record<string, number
     .where(eq(users.pushEnabled, true));
 
   for (const { id, role } of players) {
-    const found = await factsFor(id, role === 'admin');
+    const found = await factsFor(id, role === 'admin', now);
     const decision = found && decidePush(found.facts, now);
     if (!found || !decision) continue;
     result.due += 1;
@@ -158,7 +180,11 @@ export async function sweepPush(now = new Date()): Promise<Record<string, number
       await withIosClient(() =>
         track(id, {
           name: 'push_sent',
-          properties: { kind: decision.kind, ...(copy ? { copy } : {}) },
+          properties: {
+            kind: decision.kind,
+            ...(copy ? { copy } : {}),
+            ...windowProperties(now, found.facts.timeZone, found.facts.window ?? null),
+          },
         })
       );
     } else {

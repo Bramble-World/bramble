@@ -29,7 +29,7 @@ export const metadata: Metadata = {
 
 export default function Privacy() {
   return (
-    <LegalPage title="Privacy Policy" effective="December 5, 2026">
+    <LegalPage title="Privacy Policy" effective="December 8, 2026">
       <p>
         Bramble turns conversations you choose, or on iPhone the people you name, into interactive
         stories you can play. That means handling some of the most personal data there is, so this
@@ -406,7 +406,9 @@ export default function Privacy() {
         On iPhone, if you have an account and allow notifications, we can also send them from our
         servers through Apple&rsquo;s push notification service. For that we store the push token
         Apple gives your installation of the app, which build type issued it, your time zone and
-        when we last heard from the app, so we can reach you at a reasonable hour. Push
+        when we last heard from the app, so we can reach you at a reasonable hour. We send them
+        around the time of day you usually play, which we work out from when you answered in your
+        stories over the last two weeks: times we already keep, nothing new is collected. Push
         notifications say they&rsquo;re from Bramble and never name the people in your stories or
         quote them. We delete the token when you sign out, when you delete your account, or when
         Apple tells us it no longer works. We also record when we sent each one and what kind it
