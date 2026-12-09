@@ -6,6 +6,7 @@ import { chatgptStatus } from '@/lib/services/chatgpt/chatgpt.service';
 import { clientShowsPhoneApps } from '@/lib/api/client-version';
 import { writesPhoneApps } from '@/lib/phone/rollout';
 import { rememberTimeZone } from '@/lib/services/users/time-zone';
+import { ownPronouns } from '@/lib/services/persons/self';
 
 // The reference shape for every protected handler: call requireCurrentUser with
 // the Request, and let the thrown AppError fall through to handleError. The auth
@@ -36,6 +37,10 @@ async function handleGET(request: Request) {
     // (gleam, then tab and soon): `PHONE_APPS` covers the reader, the app's
     // build can show them, and it's an account. Exactly when DMs can be
     // written (`writesPhoneApps`), so the two never disagree.
+    //
+    // `pronouns` is the player's own ("he", "she" or "they"), from their self
+    // person; null when unset or there is no self person yet. Set through
+    // PUT /api/v1/me/pronouns.
     return NextResponse.json({
       id: user.id,
       email: user.email,
@@ -46,6 +51,7 @@ async function handleGET(request: Request) {
         { isAdmin: user.role === 'admin', isGuest: user.isGuest },
         clientShowsPhoneApps(request)
       ),
+      pronouns: await ownPronouns(user.id),
       chatgpt: user.isGuest ? { connected: false, writing: false } : await chatgptStatus(user.id),
     });
   } catch (error) {
