@@ -473,7 +473,27 @@ porter app run bramble -- node dist/scripts/judge-story-cards.js --limit 50
 
 `--dry-run` counts and calls no model; a judged story is never judged again. A
 story without a card is still offered; it just counts as neither heavy nor
-light. Each pick is logged as `storyteller_picked` (session and template ids,
+light.
+
+## The audience audit
+
+Every ready story is judged once for Bramble's audience by `story.audience`:
+one whose premise hands the player adult-only life (their own wedding, a
+pregnancy, a mortgage, a lease, a business, divorce) is retired (`rejected`,
+`adult_life`), and who "you" is written as is recorded (`you_pronouns`), so a
+story written for a girl or a boy is offered only to players it fits. New
+stories are judged in the pool job; seeds carry their verdict by hand
+(`SEED_AUDIENCE`). Stories ready before it are judged once by hand, after a dry
+run, which calls the model and writes nothing:
+
+```bash
+porter app run bramble -- node dist/scripts/judge-pool-audience.js --dry-run --limit 50
+porter app run bramble -- node dist/scripts/judge-pool-audience.js
+```
+
+It prints counts only (`owed`, `fits`, `adult_life` and `adult_life_<origin>`,
+`you_she`, `you_he`, `you_they`, `you_anyone`, `failed`); a judged story is
+never judged again, and a failed one is tried on the next run. Each pick is logged as `storyteller_picked` (session and template ids,
 `reason`: `chatgpt`, `duet`, `repair:<person id>`, `relief`, `twist`, `fit`,
 `deck`, and how many people were kept out of a recast). `STORYTELLER=off` turns
 it off without a deploy (after the env sync).

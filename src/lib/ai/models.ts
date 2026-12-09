@@ -36,7 +36,8 @@ export type StageName =
   | 'personal'
   | 'personalCheck'
   | 'situations'
-  | 'card';
+  | 'card'
+  | 'audience';
 
 export type StageModel = {
   model: string;
@@ -92,4 +93,8 @@ export const STAGE_MODELS: Record<StageName, StageModel> = {
   // A story's weight and teaser, judged once when it's ready: a label and one
   // line, after the story is written, so nobody waits on it.
   card: { model: DEFAULT_MODEL, reasoningEffort: 'low', flex: { withinMs: 60_000 } },
+  // Whether a story fits the audience, and who "you" is written as: two
+  // labels, judged beside the story's check, so a player's own story from
+  // ChatGPT waits on it. Never flex, for that reason.
+  audience: { model: DEFAULT_MODEL, reasoningEffort: 'low' },
 };

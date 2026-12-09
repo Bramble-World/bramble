@@ -239,16 +239,17 @@ async function choose(
   const mainCast = (await recastsFor(userId))
     ? (await castPeople(tx, userId)).filter((p) => p.tier === 'main')
     : [];
-  const rows = await tx
-    .select({
-      id: storyTemplates.id,
-      origin: storyTemplates.origin,
-      content: storyTemplates.content,
-      weight: storyTemplates.weight,
-    })
-    .from(storyTemplates)
-    .where(
-      sql`"story_templates"."status" = 'ready'
+  const deck = (fitsYou: boolean) =>
+    tx
+      .select({
+        id: storyTemplates.id,
+        origin: storyTemplates.origin,
+        content: storyTemplates.content,
+        weight: storyTemplates.weight,
+      })
+      .from(storyTemplates)
+      .where(
+        sql`"story_templates"."status" = 'ready'
         and "story_templates"."origin" not in ('chatgpt', 'duet')
         and ("story_templates"."user_id" is null or "story_templates"."user_id" <> ${userId})
         and (${lastAuthor}::uuid is null or "story_templates"."user_id" is null
@@ -256,10 +257,30 @@ async function choose(
         and not exists (
           select 1 from "storylines" "played"
           where "played"."user_id" = ${userId} and "played"."template_id" = "story_templates"."id"
-        )`
-    )
-    .orderBy(sql`("story_templates"."origin" = 'reborn') desc, random()`)
-    .limit(storyteller ? STORYTELLER_CANDIDATES : mainCast.length ? FIT_CANDIDATES : 1);
+        )
+        and (${!fitsYou}::boolean or "story_templates"."you_pronouns" is null
+             or "story_templates"."you_pronouns" = ${gendered}::text)`
+      )
+      .orderBy(sql`("story_templates"."origin" = 'reborn') desc, random()`)
+      .limit(storyteller ? STORYTELLER_CANDIDATES : mainCast.length ? FIT_CANDIDATES : 1);
+
+  // Only stories that write "you" the way this player is, or never gender
+  // them (`you_pronouns`). Should that leave nothing, the whole deck rather
+  // than no next story, counted in the log (ids only).
+  const gendered = youGenderFor(await selfPronouns(tx, userId));
+  let rows = await deck(true);
+  if (!rows.length) {
+    rows = await deck(false);
+    if (rows.length) {
+      console.log(
+        JSON.stringify({
+          event: 'next_story_you_fallback',
+          sessionId: ended.sessionId,
+          candidates: rows.length,
+        })
+      );
+    }
+  }
 
   // The storyteller weighs the same deck in the same order: see
   // `src/lib/life/storyteller.ts`.
@@ -286,6 +307,25 @@ async function choose(
     if (!best || score > best.score) best = { id: row.id, score };
   }
   return plain(best?.id);
+}
+
+/** The player's own pronouns: their `isSelf` person's, null when they haven't said. */
+async function selfPronouns(tx: Executor, userId: string): Promise<string | null> {
+  const [row] = await tx
+    .select({ pronouns: persons.pronouns })
+    .from(persons)
+    .where(and(eq(persons.userId, userId), eq(persons.isSelf, true)))
+    .limit(1);
+  return row?.pronouns ?? null;
+}
+
+/**
+ * Which gendered stories a player may be offered besides the ones written
+ * for anyone: `he` or `she` for a player who said so, none (null) for
+ * "they" or nobody's said, so they get only stories that never gender "you".
+ */
+export function youGenderFor(pronouns: string | null): 'he' | 'she' | null {
+  return pronouns === 'he' || pronouns === 'she' ? pronouns : null;
 }
 
 /** Pool stories weighed for fit with a main cast, per pick. */

@@ -32,6 +32,8 @@ import {
   MAX_TEMPLATE_ATTEMPTS,
 } from './pool.writer';
 import { judgeCard } from './card.service';
+import { judgeAudience } from './audience.service';
+import type { AudienceOutput } from '@/lib/ai/prompts/audience.prompt';
 
 /** The length a pool story is written for. Matches the storylines default. */
 export const POOL_TARGET_BEATS = 20;
@@ -89,12 +91,22 @@ type Writing = {
 type Verdict =
   | { kind: 'declined'; reason: Reason }
   | { kind: 'rejected'; reason: Reason; qualityScore: number }
-  | { kind: 'ready'; story: StoryTemplate; qualityScore: number };
+  | {
+      kind: 'ready';
+      story: StoryTemplate;
+      qualityScore: number;
+      /** Null when the judgment failed: ready anyway, for the backfill to judge. */
+      audience: AudienceOutput | null;
+    };
+
+/** Judges a story for the audience (`story.audience`); null on a failure, never throws. */
+type AudienceJudge = (story: StoryTemplate, signal?: AbortSignal) => Promise<AudienceOutput | null>;
 
 async function write(
   claim: ClaimedTemplate,
   writing: Writing,
   safety: SafetyCheck,
+  audience: AudienceJudge,
   signal?: AbortSignal,
   report?: (report: TemplateReport) => void
 ): Promise<TemplateOutcome> {
@@ -116,10 +128,14 @@ async function write(
     // Parsed again on its own: the union around it is loose by necessity.
     const story = writing.parse(written.story);
 
-    // Moderation beside the check rather than after it: it's quick and free,
-    // and the player is waiting on the slower of the two, not the sum.
-    const [checked, { flagged }] = await timed('checkMs', () =>
-      Promise.all([writing.check(story, signal), safety(templateText(story))])
+    // Moderation and the audience beside the check rather than after it:
+    // they're quick, and the player is waiting on the slowest, not the sum.
+    const [checked, { flagged }, fit] = await timed('checkMs', () =>
+      Promise.all([
+        writing.check(story, signal),
+        safety(templateText(story)),
+        audience(story, signal),
+      ])
     );
     if (checked.verdict === 'reject') {
       return {
@@ -133,7 +149,9 @@ async function write(
     }
     if (flagged)
       return { kind: 'rejected', reason: 'moderation', qualityScore: checked.qualityScore };
-    return { kind: 'ready', story, qualityScore: checked.qualityScore };
+    if (fit?.verdict === 'adult_life')
+      return { kind: 'rejected', reason: 'adult_life', qualityScore: checked.qualityScore };
+    return { kind: 'ready', story, qualityScore: checked.qualityScore, audience: fit };
   };
 
   try {
@@ -158,7 +176,7 @@ async function write(
         await markRefused(db, claim, 'rejected', verdict.reason, verdict.qualityScore);
         return done('rejected', verdict.reason, verdict.qualityScore);
       case 'ready':
-        await markReady(db, claim, verdict.story, verdict.qualityScore);
+        await markReady(db, claim, verdict.story, verdict.qualityScore, verdict.audience);
         return done('ready', undefined, verdict.qualityScore);
     }
   } catch {
@@ -188,6 +206,8 @@ export async function runTemplate(
 ): Promise<TemplateOutcome> {
   const generator = deps.generator ?? getGenerator();
   const safety = deps.safety ?? getSafetyCheck();
+  const audience: AudienceJudge = (story, signal) =>
+    judgeAudience(story, { generator, signal, templateId: claim.id });
 
   if (claim.sourceContextId) {
     const contextId = claim.sourceContextId;
@@ -223,6 +243,7 @@ export async function runTemplate(
         fixable: FIXABLE_REJECTIONS,
       },
       safety,
+      audience,
       deps.signal,
       deps.report
     );
@@ -272,6 +293,7 @@ export async function runTemplate(
       fixable: [],
     },
     safety,
+    audience,
     deps.signal,
     deps.report
   );

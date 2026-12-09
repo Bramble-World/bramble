@@ -1,4 +1,5 @@
 import {
+  check,
   index,
   integer,
   jsonb,
@@ -77,6 +78,10 @@ export const storyTemplateReasonEnum = pgEnum('story_template_reason', [
   'generation_failed',
   // The team pulled it after a player's report (src/scripts/review-reports.ts).
   'reported',
+  // The audience check (`story.audience`): the premise makes the player hold
+  // adult-only life (their own marriage, a pregnancy, a mortgage, a lease, a
+  // business, divorce). The audience is 16 to 24, some of them minors.
+  'adult_life',
 ]);
 
 /**
@@ -163,6 +168,27 @@ export const storyTemplates = pgTable(
     weight: storyWeightEnum(),
     teaser: text(),
 
+    /**
+     * Who "you" is written as in this story (`story.audience`,
+     * `src/lib/services/pool/audience.service.ts`): `he` or `she` when the
+     * story genders the player ("the girl who…", "she" about you), `they` when
+     * it calls the player "they" as their pronoun, and null when it never
+     * genders them, so it works for anyone. `choose()` offers a gendered story
+     * only to a player whose own pronouns match.
+     *
+     * Only meaningful once `audience_checked_at` is set: null before that is
+     * "not judged yet", not "anyone".
+     */
+    youPronouns: text('you_pronouns').$type<'he' | 'she' | 'they'>(),
+    /**
+     * When `story.audience` judged this story (or, for a seed, when its
+     * hand-written verdict was recorded): null until then. The backfill
+     * (`judge-pool-audience`) judges only stories without one, so it's safe to
+     * run again; a judgment that failed in the pool job leaves it null for the
+     * backfill to fill.
+     */
+    audienceCheckedAt: timestamp('audience_checked_at', { withTimezone: true }),
+
     /** For a `duet` template, the story for two it is one side of. */
     duetId: uuid('duet_id').references((): AnyPgColumn => duets.id, { onDelete: 'set null' }),
 
@@ -174,6 +200,7 @@ export const storyTemplates = pgTable(
     ...timestamps,
   },
   (table) => [
+    check('chk_story_templates_you_pronouns', sql`${table.youPronouns} IN ('he', 'she', 'they')`),
     index('idx_story_templates_user').on(table.userId),
     index('idx_story_templates_answer').on(table.sourceAnswerId),
     index('idx_story_templates_context').on(table.sourceContextId),
