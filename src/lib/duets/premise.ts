@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { storyTemplateSchema, type StoryTemplate } from '@/lib/pool/template';
+import {
+  storyTemplateSchema,
+  writtenStoryTemplateSchema,
+  type StoryTemplate,
+} from '@/lib/pool/template';
 
 /**
  * A duet premise: one setup, two points of view, for two players who know
@@ -17,6 +21,11 @@ import { storyTemplateSchema, type StoryTemplate } from '@/lib/pool/template';
  */
 export const PARTNER = '{partner}';
 
+const castsPartner = (premise: { a: StoryTemplate; b: StoryTemplate }) =>
+  [premise.a, premise.b].every((side) => partnerIndex(side) !== -1);
+const CASTS_PARTNER = 'Each side casts the other player exactly once';
+
+/** A premise as stored: written before texting profiles, a side's cast may have none. */
 export const duetPremiseSchema = z
   .object({
     /** Side A: the inviter's. */
@@ -24,10 +33,12 @@ export const duetPremiseSchema = z
     /** Side B: whoever accepted. */
     b: storyTemplateSchema,
   })
-  .refine(
-    (premise) => [premise.a, premise.b].every((side) => partnerIndex(side) !== -1),
-    'Each side casts the other player exactly once'
-  );
+  .refine(castsPartner, CASTS_PARTNER);
+
+/** A premise as a writer answers it, and as a seed is written: every texting profile given. */
+export const writtenDuetPremiseSchema = z
+  .object({ a: writtenStoryTemplateSchema, b: writtenStoryTemplateSchema })
+  .refine(castsPartner, CASTS_PARTNER);
 
 export type DuetPremise = z.infer<typeof duetPremiseSchema>;
 

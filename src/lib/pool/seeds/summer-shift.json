@@ -23,6 +23,23 @@
       "want": "A video that blows up.",
       "avoids": "Admitting he needs this job.",
       "voiceTone": "talks like a voiceover, then normal",
+      "texting": {
+        "case": "lowercase, caps for emphasis",
+        "punctuation": "\"!!\" on camera, nothing off it",
+        "shape": "bursts of 2 to 4 short texts",
+        "length": "a few words",
+        "abbreviations": "a lot",
+        "emoji": ["🔥", "📸"],
+        "emojiHowOften": "a lot",
+        "words": ["yo", "lowkey"],
+        "slang": ["dude"],
+        "feelings": "turns it into content, then gets real",
+        "samples": [
+          "yo dude you HAVE to be in this one",
+          "lowkey ur funnier than me 📸",
+          "ngl that was a lot"
+        ]
+      },
       "closeness": "you met on tuesday",
       "tension": "he filmed you without asking"
     },
@@ -35,6 +52,19 @@
       "want": "The shop to survive the summer.",
       "avoids": "Asking for help.",
       "voiceTone": "blunt, warm underneath",
+      "texting": {
+        "case": "normal capitals",
+        "punctuation": "periods",
+        "shape": "one text at a time",
+        "length": "a sentence or two",
+        "abbreviations": "never",
+        "emoji": ["👍"],
+        "emojiHowOften": "rarely",
+        "words": ["Please"],
+        "slang": [],
+        "feelings": "blunt, then one kind line",
+        "samples": ["Shift starts at 9. Please be on time.", "You did good today."]
+      },
       "closeness": null,
       "tension": null
     }

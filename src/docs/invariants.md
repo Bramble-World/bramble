@@ -534,6 +534,14 @@ and reason codes only (`repair:<person id>`).
 
 ---
 
+**A person's texting profile is only ever filled, never replaced.**
+`persons.voiceProfile.texting` is how that person texts in every story, so a
+later story's writer, a recast or the backfill may write one only where there
+is none (`fillTexting`: `WHERE voice_profile -> 'texting' IS NULL`), keeping the
+rest of the profile. Merging two of the same person keeps one
+(`mergedVoiceProfile`). **Fails:** silently: Maya starts texting like someone
+else halfway through her life, and nothing errors.
+
 ## 6. Conventions with no enforcement
 
 - **A guest token is only as good as its row.** Guest tokens are long-lived

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { textingSchema } from '@/lib/voices/texting';
 
 /**
  * A story in the shared pool, before it is anyone's.
@@ -40,7 +41,16 @@ const SETTING_RULE: Record<Names, string> = {
   given: 'Where and when, in a sentence.',
 };
 
-const castMemberSchema = (names: Names) =>
+/**
+ * Whether the schema is a writer's answer (`written`: every cast member's
+ * `texting` required, as structured output needs every field) or a template as
+ * stored (`stored`: `texting` may be missing, because templates written before
+ * it, and the pool's older stories, have none; their people get one later,
+ * `texting-voices.service.ts`).
+ */
+type Mode = 'written' | 'stored';
+
+const castMemberSchema = (names: Names, mode: Mode) =>
   z.object({
     name: z.string().min(1).max(40).describe(NAME_RULE[names]),
     pronouns: z.enum(TEMPLATE_PRONOUNS),
@@ -57,11 +67,15 @@ const castMemberSchema = (names: Names) =>
     want: z.string().min(1).describe('What they are after in this story.'),
     avoids: z.string().min(1).describe('What they will not do or say, or are hiding.'),
     voiceTone: z.string().nullable().describe('How they talk, briefly. Null if unremarkable.'),
+    texting:
+      mode === 'written'
+        ? textingSchema.describe('How they text, in every story they are in.')
+        : textingSchema.optional(),
     closeness: z.string().nullable().describe('How close you two are when the story starts.'),
     tension: z.string().nullable().describe('What is unresolved between you when it starts.'),
   });
 
-function templateSchema(names: Names) {
+function templateSchema(names: Names, mode: Mode) {
   return z.object({
     title: z.string().min(1).max(60).describe('Lowercase, a few words: "the night before".'),
     hook: z
@@ -90,7 +104,7 @@ function templateSchema(names: Names) {
       want: z.string().min(1),
       avoids: z.string().min(1),
     }),
-    cast: z.array(castMemberSchema(names)).min(1).max(3),
+    cast: z.array(castMemberSchema(names, mode)).min(1).max(3),
     opening: z
       .array(
         z.object({
@@ -109,13 +123,22 @@ function templateSchema(names: Names) {
   });
 }
 
-/** A pool story: every name and place invented. */
-export const storyTemplateSchema = templateSchema('invented');
+/** A pool story: every name and place invented. As stored, and as a seed is written. */
+export const storyTemplateSchema = templateSchema('invented', 'stored');
 
-/** A `chatgpt` story: the people keep the names ChatGPT gave. */
-export const personalTemplateSchema = templateSchema('given');
+/** A `chatgpt` story: the people keep the names ChatGPT gave. As stored. */
+export const personalTemplateSchema = templateSchema('given', 'stored');
+
+/** A pool story as a writer answers it (`pool.rewrite`, `duet.write`): every texting profile given. */
+export const writtenStoryTemplateSchema = templateSchema('invented', 'written');
+
+/** A `chatgpt` story as a writer answers it (`personal.rewrite`, `story.recast`). */
+export const writtenPersonalTemplateSchema = templateSchema('given', 'written');
 
 export type StoryTemplate = z.infer<typeof storyTemplateSchema>;
+
+/** A template as a writer answers it, every cast member's texting given. */
+export type WrittenStoryTemplate = z.infer<typeof writtenStoryTemplateSchema>;
 
 /**
  * Every piece of a template's text, in one string.

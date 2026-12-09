@@ -4,6 +4,7 @@ import { personRelationships } from '@/db/schema/tables';
 import { NotFoundError } from '@/lib/utils/errors';
 import { EMAIL_TYPE, surfaceHistoryLine } from '@/lib/surfaces';
 import { resolveTurnSurfaces } from '../sessions/sessions.reader';
+import { readTexting } from '@/lib/voices/texting';
 import {
   BeatContext,
   RelationshipContext,
@@ -78,6 +79,13 @@ export async function assembleStorylineContext(
     // Resolved once, here. A storyline-specific voice wins over the person's
     // canonical one; everything downstream just reads `voice`.
     voice: character.voiceProfileOverride ?? character.person.voiceProfile ?? null,
+    // How they text follows the person from story to story; a story's own is
+    // only read where the person has none. Never the reader's: their replies
+    // keep their own plain style.
+    texting: character.person.isSelf
+      ? null
+      : (readTexting(character.person.voiceProfile?.texting) ??
+        readTexting(character.voiceProfileOverride?.texting)),
     want: character.want,
     avoids: character.avoids,
     isSelf: character.person.isSelf,

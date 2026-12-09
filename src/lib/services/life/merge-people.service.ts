@@ -1,3 +1,4 @@
+import { mergedVoiceProfile } from '@/lib/voices/texting';
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { db } from '@/index';
 import { env } from '@/env';
@@ -613,7 +614,9 @@ async function mergeGroup(
         castTier: mergedTier(others.map((p) => p.castTier)),
         castTierAt: tierTimes.length ? new Date(Math.max(...tierTimes)) : null,
         pronouns: firstOf((p) => p.pronouns),
-        voiceProfile: firstOf((p) => p.voiceProfile),
+        // How they text is kept too: the survivor's voice profile, with the
+        // first texting profile any of them has where it has none.
+        voiceProfile: mergedVoiceProfile(others.map((p) => p.voiceProfile)),
         sourceContactRef: contact,
         createdAt: new Date(Math.max(...others.map((p) => p.createdAt.getTime()))),
         updatedAt: sql`now()`,

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { PromptSpec } from '../prompt';
-import { personalTemplateSchema, type StoryTemplate } from '@/lib/pool/template';
+import { renderTexting, TEXTING_RULES } from '@/lib/voices/texting';
+import { writtenPersonalTemplateSchema, type StoryTemplate } from '@/lib/pool/template';
 import { shortId } from './short-ids';
 import { TEASER_MAX_CHARS } from '@/lib/life/storyteller';
 import { renderReader, type ReaderPronouns } from './you';
@@ -64,7 +65,7 @@ export const recastOutputSchema = z.object({
       })
     )
     .describe('One entry per role, in order.'),
-  story: personalTemplateSchema.describe(
+  story: writtenPersonalTemplateSchema.describe(
     'The whole story, rewritten for the people who took roles. The same roles in the same order.'
   ),
   teaser: z
@@ -92,6 +93,7 @@ function renderStory(story: StoryTemplate, fixed: number[]): string[] {
         `${i + 1}. ${member.name} (${member.pronouns}), ${member.relationshipType}, ${member.role}${fixed.includes(i) ? ' — FIXED: never recast, keep exactly' : ''}`,
         `   ${member.description} Wants: ${member.want} Avoids: ${member.avoids}`,
         ...(member.voiceTone ? [`   voice: ${member.voiceTone}`] : []),
+        ...(member.texting ? renderTexting(member.texting).map((line) => ` ${line}`) : []),
         ...(member.closeness ? [`   closeness: ${member.closeness}`] : []),
         ...(member.tension ? [`   tension: ${member.tension}`] : []),
       ].join('\n')
@@ -142,6 +144,11 @@ export const recastPrompt: PromptSpec<RecastVars, RecastOutput> = {
       '- Keep every length limit: the hook one line, three lowercase opening lines',
       '  of at most 40 characters each that give nothing away past the first beat.',
       '- Never put numbers on feelings; never mention this recasting.',
+      '- Keep the texting profile of every role you do not recast, as written. For',
+      '  a role you recast, write how that person would text; a person who already',
+      '  has a way of texting keeps their own whatever you write.',
+      '',
+      ...TEXTING_RULES,
       '',
       ...(focusWhy === 'reconnect'
         ? [

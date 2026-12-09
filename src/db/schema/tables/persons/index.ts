@@ -1,3 +1,4 @@
+import type { TextingProfile } from '@/lib/voices/texting';
 import {
   pgTable,
   uuid,
@@ -52,6 +53,8 @@ export const persons = pgTable(
       vocabulary?: string[];
       tone?: string;
       quirks?: string[];
+      // How they text in every story: `src/lib/voices/texting.ts`.
+      texting?: TextingProfile;
       sampleTurns?: string[];
     }>(),
 

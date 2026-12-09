@@ -100,7 +100,13 @@ describe('the voice in every beat writer', () => {
   it('keeps slang in check, with the examples marked as register, not content', () => {
     const voice = VOICE.join('\n');
     expect(voice).toContain('The drama is in what people do, not in slang.');
-    expect(voice).toContain('At most one');
+    // Slang belongs to the people whose profile gives it to them; abbreviations
+    // are ordinary texting (2026-12-09, the owner's call).
+    expect(voice).toContain(
+      'Slang comes only from people whose profile gives it to them, and stays\n  theirs; never stack slang no one has, never explain it, never trends, memes\n  or brands.'
+    );
+    expect(voice).toContain('are\n  ordinary texting, not slang');
+    expect(voice).toContain('The profile wins over these general notes.');
     expect(voice).toContain('Register, not content');
     expect(voice).toContain('Never reuse them.');
     expect(voice).toContain('- too much:');

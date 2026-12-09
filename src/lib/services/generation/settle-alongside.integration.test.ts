@@ -40,7 +40,7 @@ const {
   users,
 } = await import('@/db/schema/tables');
 const { createFakeGenerator } = await import('@/lib/ai');
-const { registerFixtures } = await import('@/lib/ai/fixtures');
+const { FIXTURE_TEXTING, registerFixtures } = await import('@/lib/ai/fixtures');
 const { consequencePrompt } = await import('@/lib/ai/prompts/consequence.prompt');
 const { turnPrompt } = await import('@/lib/ai/prompts/turn.prompt');
 const sessionReader = await import('../sessions/sessions.reader');
@@ -155,7 +155,12 @@ beforeAll(async () => {
   storylineId = storyline.id;
   await storylines.markStatus(userId, storylineId, 'ready');
   const self = await persons.getOrCreateSelfPerson(userId, 'Blossom');
-  const maya = await persons.createPerson(userId, { name: 'Maya' });
+  const maya = await persons.createPerson(userId, {
+    name: 'Maya',
+    // How she texts, so a beat's \`later\` work is only the settle: a person
+    // without one is given one there (texting-voices.service.ts).
+    voiceProfile: { texting: FIXTURE_TEXTING[2] },
+  });
   const a = await storylines.castCharacter(userId, storylineId, self.id, { role: 'protagonist' });
   const b = await storylines.castCharacter(userId, storylineId, maya.id);
   await storylines.relateCharacters(userId, storylineId, a.id, b.id, { closeness: 'was close' });

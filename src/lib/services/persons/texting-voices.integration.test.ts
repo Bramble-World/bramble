@@ -1,0 +1,294 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { eq, like } from 'drizzle-orm';
+import { db } from '@/index';
+import { characters, persons, storylineSessions, storyTemplates, users } from '@/db/schema/tables';
+import { createFakeGenerator, type FakeGenerator } from '@/lib/ai';
+import { FIXTURE_TEXTING, registerFixtures } from '@/lib/ai/fixtures';
+import { textingPrompt } from '@/lib/ai/prompts/texting.prompt';
+import { SEED_STORIES } from '@/lib/pool/seeds';
+import { storyTemplateSchema, type StoryTemplate } from '@/lib/pool/template';
+import { readTexting } from '@/lib/voices/texting';
+import { instantiateTemplate } from '../pool/next.service';
+import { assembleStorylineContext } from '../generation/context.reader';
+import { advanceSession, commitChoice } from '../generation/turns.service';
+import { fillTexting } from './texting';
+import {
+  backfillTextingVoices,
+  ensureTextingVoices,
+  resetTextingVoices,
+} from './texting-voices.service';
+
+/**
+ * Texting profiles against a real database: a story's profile is carried onto
+ * its people and never over one they already have, anyone without one gets one
+ * once, after a beat and never in its way, and the backfill does each once.
+ */
+
+const CLERK = 'user_texting_voices_';
+const SLUG = 'texting-voices-test-';
+const [HYPE, MOM, DRY] = FIXTURE_TEXTING;
+
+let fake: FakeGenerator;
+
+async function newUser(name: string) {
+  const [user] = await db
+    .insert(users)
+    .values({ clerkId: `${CLERK}${name}`, email: `${name}@texting.local` })
+    .returning({ id: users.id });
+  await db.insert(persons).values({ userId: user.id, name: 'You', isSelf: true });
+  return user.id;
+}
+
+/** A seed with no texting profiles, as a story written before them. */
+function withoutTexting(story: StoryTemplate): StoryTemplate {
+  return storyTemplateSchema.parse({
+    ...story,
+    cast: story.cast.map((member) => ({ ...member, texting: undefined })),
+  });
+}
+
+async function template(content: StoryTemplate, origin: 'seed' | 'reddit' = 'seed') {
+  const [row] = await db
+    .insert(storyTemplates)
+    .values({ origin, slug: `${SLUG}${crypto.randomUUID()}`, status: 'ready', content })
+    .returning({ id: storyTemplates.id });
+  return row.id;
+}
+
+async function copy(userId: string, content: StoryTemplate, reuse?: (string | null)[]) {
+  const templateId = await template(content);
+  const sessionId = await db.transaction((tx) =>
+    instantiateTemplate(tx, userId, templateId, content, { reuse })
+  );
+  const [session] = await db
+    .select({ storylineId: storylineSessions.storylineId })
+    .from(storylineSessions)
+    .where(eq(storylineSessions.id, sessionId));
+  return { sessionId, storylineId: session.storylineId };
+}
+
+async function castOf(storylineId: string) {
+  return db
+    .select({
+      personId: persons.id,
+      name: persons.name,
+      voiceProfile: persons.voiceProfile,
+      override: characters.voiceProfileOverride,
+    })
+    .from(characters)
+    .innerJoin(persons, eq(persons.id, characters.personId))
+    .where(eq(characters.storylineId, storylineId))
+    .orderBy(characters.createdAt, persons.name);
+}
+
+const textingCalls = () => fake.calls.filter((c) => c.promptName === textingPrompt.name);
+
+beforeAll(async () => {
+  await db.delete(users).where(like(users.clerkId, `${CLERK}%`));
+  await db.delete(storyTemplates).where(like(storyTemplates.slug, `${SLUG}%`));
+});
+
+afterAll(async () => {
+  await db.delete(users).where(like(users.clerkId, `${CLERK}%`));
+  await db.delete(storyTemplates).where(like(storyTemplates.slug, `${SLUG}%`));
+});
+
+beforeEach(() => {
+  fake = createFakeGenerator();
+  registerFixtures(fake);
+  resetTextingVoices();
+});
+
+describe('copying a story', () => {
+  it("puts each cast member's profile on their new person, and only a tone on the character", async () => {
+    const userId = await newUser('copy');
+    const seed = SEED_STORIES['close-friends'];
+    const { storylineId } = await copy(userId, seed);
+    const cast = await castOf(storylineId);
+    for (const member of seed.cast) {
+      const copied = cast.find((c) => c.name === member.name);
+      expect(readTexting(copied?.voiceProfile?.texting)).toEqual(member.texting);
+      expect(copied?.override).toEqual({ tone: member.voiceTone });
+    }
+  });
+
+  it("never replaces a person's own profile, and fills one they lack, keeping the rest", async () => {
+    const userId = await newUser('reuse');
+    const [maya, nessa] = await db
+      .insert(persons)
+      .values([
+        { userId, name: 'Maya', voiceProfile: { texting: DRY } },
+        { userId, name: 'Nessa', voiceProfile: { tone: 'warm', quirks: ['no caps'] } },
+      ])
+      .returning({ id: persons.id });
+    const seed = SEED_STORIES['close-friends'];
+    await copy(userId, seed, [maya.id, nessa.id]);
+
+    const [mayaNow, nessaNow] = await Promise.all(
+      [maya.id, nessa.id].map(async (id) => {
+        const [row] = await db
+          .select({ voiceProfile: persons.voiceProfile })
+          .from(persons)
+          .where(eq(persons.id, id));
+        return row.voiceProfile;
+      })
+    );
+    expect(mayaNow).toEqual({ texting: DRY });
+    expect(nessaNow).toEqual({ tone: 'warm', quirks: ['no caps'], texting: seed.cast[1].texting });
+
+    // In the next story too, whatever it imagined for the role.
+    const other = SEED_STORIES['soft-launch'];
+    const { storylineId } = await copy(userId, other, [maya.id, null]);
+    const story = await assembleStorylineContext(userId, storylineId);
+    expect(story.characters.find((c) => c.personId === maya.id)?.texting).toEqual(DRY);
+    // The reader never has one.
+    expect(story.characters.find((c) => c.isSelf)?.texting).toBeNull();
+  });
+
+  it('fills a profile only where there is none', async () => {
+    const userId = await newUser('fill');
+    const [p] = await db
+      .insert(persons)
+      .values({ userId, name: 'Theo' })
+      .returning({ id: persons.id });
+    expect(await fillTexting(db, p.id, HYPE)).toBe(true);
+    expect(await fillTexting(db, p.id, MOM)).toBe(false);
+    const [row] = await db
+      .select({ voiceProfile: persons.voiceProfile })
+      .from(persons)
+      .where(eq(persons.id, p.id));
+    expect(row.voiceProfile).toEqual({ texting: HYPE });
+  });
+});
+
+describe('people without a profile, after a beat', () => {
+  it('get one once, after the beat and never before it, and the next beat has it', async () => {
+    const userId = await newUser('lazy');
+    const { sessionId, storylineId } = await copy(
+      userId,
+      withoutTexting(SEED_STORIES['decision-day'])
+    );
+    const queued: Array<() => Promise<void>> = [];
+    const later = (work: () => Promise<void>) => queued.push(work);
+
+    const first = await advanceSession(userId, sessionId, { generator: fake, later });
+    // The beat was written without a profile, and none was asked for yet.
+    expect(textingCalls()).toHaveLength(0);
+    expect(fake.calls.at(-1)?.prompt).not.toContain('Sounds like:');
+    for (const work of queued.splice(0)) await work();
+    expect(textingCalls()).toHaveLength(1);
+    const cast = (await castOf(storylineId)).filter((c) => c.name !== 'You');
+    expect(cast.every((c) => readTexting(c.voiceProfile?.texting) !== null)).toBe(true);
+    // Two people in one story, two different profiles.
+    expect(new Set(cast.map((c) => JSON.stringify(c.voiceProfile?.texting))).size).toBe(2);
+
+    await commitChoice(userId, first.id, first.choices[0].id);
+    await advanceSession(userId, sessionId, { generator: fake, later });
+    for (const work of queued.splice(0)) await work();
+    expect(textingCalls()).toHaveLength(1);
+    const beat = fake.calls.filter((c) => c.promptName.startsWith('turn.')).at(-1);
+    expect(beat?.prompt).toContain('Sounds like:');
+    expect(beat?.system).not.toContain('Sounds like:');
+  });
+
+  it('is asked once for two beats racing, and never without somewhere to run after the beat', async () => {
+    const userId = await newUser('once');
+    const { sessionId, storylineId } = await copy(userId, withoutTexting(SEED_STORIES['the-leak']));
+    // No `later` (a sweep, a script): nothing is asked for.
+    await advanceSession(userId, sessionId, { generator: fake });
+    expect(textingCalls()).toHaveLength(0);
+
+    const results = await Promise.all([
+      ensureTextingVoices(userId, storylineId, { generator: fake }),
+      ensureTextingVoices(userId, storylineId, { generator: fake }),
+    ]);
+    expect(results.sort()).toEqual([0, 2]);
+    expect(textingCalls()).toHaveLength(1);
+    expect(await ensureTextingVoices(userId, storylineId, { generator: fake })).toBe(0);
+    expect(textingCalls()).toHaveLength(1);
+  });
+
+  it('never blocks or breaks a beat when it fails, and waits before trying again', async () => {
+    const userId = await newUser('fails');
+    const { sessionId, storylineId } = await copy(
+      userId,
+      withoutTexting(SEED_STORIES['two-tickets'])
+    );
+    fake.register(textingPrompt, () => {
+      throw new Error('provider down');
+    });
+    const queued: Array<() => Promise<void>> = [];
+    const first = await advanceSession(userId, sessionId, {
+      generator: fake,
+      later: (work) => queued.push(work),
+    });
+    expect(first.choices.length).toBeGreaterThanOrEqual(2);
+    for (const work of queued.splice(0)) await expect(work()).resolves.toBeUndefined();
+    const cast = (await castOf(storylineId)).filter((c) => c.name !== 'You');
+    expect(cast.every((c) => !c.voiceProfile?.texting)).toBe(true);
+
+    // Not again on the next beat: it waits a while after a failure.
+    await commitChoice(userId, first.id, first.choices[0].id);
+    const before = fake.calls.length;
+    await advanceSession(userId, sessionId, {
+      generator: fake,
+      later: (work) => queued.push(work),
+    });
+    for (const work of queued.splice(0)) await work();
+    expect(fake.calls.slice(before).some((c) => c.promptName === textingPrompt.name)).toBe(false);
+  });
+});
+
+describe('the backfill', () => {
+  it('counts without calling on a dry run, fills each once, and does nothing the second time', async () => {
+    const userId = await newUser('backfill');
+    const { storylineId } = await copy(userId, withoutTexting(SEED_STORIES['group-project']));
+    const templateId = await template(withoutTexting(SEED_STORIES['summer-shift']), 'reddit');
+    const seedId = await template(withoutTexting(SEED_STORIES['the-account']), 'seed');
+
+    const dry = await backfillTextingVoices({ dryRun: true, generator: fake });
+    expect(dry.templates.owed).toBeGreaterThanOrEqual(1);
+    expect(dry.stories.owed).toBeGreaterThanOrEqual(1);
+    expect(textingCalls()).toHaveLength(0);
+
+    const first = await backfillTextingVoices({ generator: fake });
+    expect(first.templates.filled).toBeGreaterThanOrEqual(2);
+    expect(first.stories.filled).toBeGreaterThanOrEqual(2);
+
+    const [stored] = await db
+      .select({ content: storyTemplates.content })
+      .from(storyTemplates)
+      .where(eq(storyTemplates.id, templateId));
+    const story = storyTemplateSchema.parse(stored.content);
+    expect(story.cast.every((m) => m.texting)).toBe(true);
+    // Everything else in the story is as it was.
+    expect({ ...story, cast: story.cast.map((m) => ({ ...m, texting: undefined })) }).toEqual(
+      withoutTexting(SEED_STORIES['summer-shift'])
+    );
+    // Seeds are the repo's, written by the seed step: never touched here.
+    const [seedRow] = await db
+      .select({ content: storyTemplates.content })
+      .from(storyTemplates)
+      .where(eq(storyTemplates.id, seedId));
+    expect(storyTemplateSchema.parse(seedRow.content).cast.some((m) => m.texting)).toBe(false);
+    const cast = (await castOf(storylineId)).filter((c) => c.name !== 'You');
+    expect(cast.every((c) => readTexting(c.voiceProfile?.texting))).toBeTruthy();
+
+    const calls = textingCalls().length;
+    const second = await backfillTextingVoices({ generator: fake });
+    expect(second.templates.owed).toBe(0);
+    expect(second.stories.owed).toBe(0);
+    expect(textingCalls()).toHaveLength(calls);
+  });
+
+  it('stops at its limit', async () => {
+    const userId = await newUser('limit');
+    await copy(userId, withoutTexting(SEED_STORIES['new-roommate']));
+    await copy(userId, withoutTexting(SEED_STORIES['location-shared']));
+    const result = await backfillTextingVoices({ limit: 1, generator: fake });
+    expect(result.templates.called + result.stories.called).toBe(1);
+    expect(textingCalls()).toHaveLength(1);
+    // Tidy: what's left is filled, so other suites start from nothing owed.
+    await backfillTextingVoices({ generator: fake });
+  });
+});

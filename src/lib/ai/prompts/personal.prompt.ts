@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { PromptSpec } from '../prompt';
-import { personalTemplateSchema, type StoryTemplate } from '@/lib/pool/template';
+import { TEXTING_RULES } from '@/lib/voices/texting';
+import { writtenPersonalTemplateSchema, type StoryTemplate } from '@/lib/pool/template';
 import { isUnnamed, type ChatGPTContext } from '@/lib/chatgpt/context';
 import { CHAOS_RULES, DECLINE_CODES, ENTERTAINMENT_SCORE, QUALITY_BAR } from './pool.prompt';
 import { ENGAGEMENT_RUBRIC } from './timeline';
@@ -59,7 +60,7 @@ export const personalRewriteOutputSchema = z.object({
     .enum(DECLINE_CODES)
     .nullable()
     .describe('Why it was declined. Null when verdict is story.'),
-  story: personalTemplateSchema.nullable().describe('The story. Null when declined.'),
+  story: writtenPersonalTemplateSchema.nullable().describe('The story. Null when declined.'),
 });
 
 export type PersonalRewriteOutput = z.infer<typeof personalRewriteOutputSchema>;
@@ -167,6 +168,8 @@ export const personalRewritePrompt: PromptSpec<
       '- The hook does not repeat or give away what the opening lines reveal.',
       '  Before you answer, read the hook and the opening lines again against',
       '  these rules.',
+      '',
+      ...TEXTING_RULES,
       '',
       ENGAGEMENT_RUBRIC,
       ...(fix ? ['', FIX_REMINDERS[fix]] : []),

@@ -18,6 +18,7 @@ import { track } from '@/lib/analytics/analytics';
 import { storyTemplateSchema, type StoryTemplate } from '@/lib/pool/template';
 import { ConflictError, NextStoryReadyError, NotFoundError } from '@/lib/utils/errors';
 import { ensureSelfPerson } from '../persons/self';
+import { fillTexting } from '../persons/texting';
 import * as sessions from '../sessions/sessions.service';
 import * as sessionWriter from '../sessions/sessions.writer';
 import { Executor } from '../executor';
@@ -1347,10 +1348,18 @@ export async function instantiateTemplate(
   tx: Executor,
   userId: string,
   templateId: string,
-  template: StoryTemplate
+  template: StoryTemplate,
+  options: CopyOptions = {}
 ): Promise<string> {
-  return (await copyTemplate(tx, userId, templateId, template)).sessionId;
+  return (await copyTemplate(tx, userId, templateId, template, options)).sessionId;
 }
+
+/**
+ * How a copy treats people the reader already has: `reuse`, by role, the
+ * persons who take each one (a recast, a ChatGPT story's match); `reuseByName`,
+ * anyone surely the same person by name. `episodic`: told in episodes.
+ */
+type CopyOptions = { reuse?: (string | null)[]; episodic?: boolean; reuseByName?: boolean };
 
 /** `instantiateTemplate`, also saying what it made: the storyline, and the cast's characters in order. */
 async function copyTemplate(
@@ -1358,11 +1367,7 @@ async function copyTemplate(
   userId: string,
   templateId: string,
   template: StoryTemplate,
-  {
-    reuse,
-    episodic = false,
-    reuseByName = false,
-  }: { reuse?: (string | null)[]; episodic?: boolean; reuseByName?: boolean } = {}
+  { reuse, episodic = false, reuseByName = false }: CopyOptions = {}
 ): Promise<{ sessionId: string; storylineId: string; castCharacterIds: string[] }> {
   const self = await ensureSelfPerson(tx, userId);
 
@@ -1437,10 +1442,18 @@ async function copyTemplate(
           : (
               await tx
                 .insert(persons)
-                .values({ userId, name: member.name, pronouns: member.pronouns })
+                .values({
+                  userId,
+                  name: member.name,
+                  pronouns: member.pronouns,
+                  ...(member.texting ? { voiceProfile: { texting: member.texting } } : {}),
+                })
                 .returning({ id: persons.id })
             )[0];
     used.add(person.id);
+    // Someone the reader already knows texts the way they always have: the
+    // story's profile only fills one they don't have yet (`fillTexting`).
+    if (member.texting && (known || sameName)) await fillTexting(tx, person.id, member.texting);
 
     // A known person keeps what they already are to the reader; one found by
     // name is now what this story makes them, the newest (last story's

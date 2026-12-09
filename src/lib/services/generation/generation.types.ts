@@ -1,3 +1,4 @@
+import type { TextingProfile } from '@/lib/voices/texting';
 import { Dynamic } from '../storylines/storylines.types';
 import { VoiceProfile } from '../persons/persons.types';
 
@@ -48,6 +49,12 @@ export type CharacterContext = {
   description: string | null;
   /** `voiceProfileOverride` when this story deviates, else the person's own. */
   voice: VoiceProfile | null;
+  /**
+   * How they text (`src/lib/voices/texting.ts`): the person's, else this
+   * story's; null for the reader and for anyone without one yet. Optional so a
+   * context built by hand (tests, the lab) needn't say.
+   */
+  texting?: TextingProfile | null;
   /**
    * What they are trying to get, and what they steer around.
    *

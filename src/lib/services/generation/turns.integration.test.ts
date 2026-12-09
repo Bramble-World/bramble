@@ -20,7 +20,7 @@ import {
 } from '@/lib/utils/errors';
 import * as sessionReader from '../sessions/sessions.reader';
 import { createFakeGenerator, FakeGenerator } from '@/lib/ai';
-import { registerFixtures } from '@/lib/ai/fixtures';
+import { FIXTURE_TEXTING, registerFixtures } from '@/lib/ai/fixtures';
 import { consequencePrompt } from '@/lib/ai/prompts/consequence.prompt';
 import { turnMoreSurfacesPrompt, turnPrompt, type TurnOutput } from '@/lib/ai/prompts/turn.prompt';
 import { shortId } from '@/lib/ai/prompts/short-ids';
@@ -64,7 +64,12 @@ beforeAll(async () => {
   await storylines.markStatus(userId, storylineId, 'ready');
 
   const self = await persons.getOrCreateSelfPerson(userId, 'Blossom');
-  const maya = await persons.createPerson(userId, { name: 'Maya' });
+  const maya = await persons.createPerson(userId, {
+    name: 'Maya',
+    // How she texts, so a beat's \`later\` work is only the settle: a person
+    // without one is given one there (texting-voices.service.ts).
+    voiceProfile: { texting: FIXTURE_TEXTING[2] },
+  });
   const a = await storylines.castCharacter(userId, storylineId, self.id, { role: 'protagonist' });
   const b = await storylines.castCharacter(userId, storylineId, maya.id);
   await storylines.relateCharacters(userId, storylineId, a.id, b.id, { closeness: 'was close' });
@@ -570,7 +575,10 @@ describe('the playhead', () => {
    * anyway.
    */
   it('does not name a character the reader has not met', async () => {
-    const outsider = await persons.createPerson(userId, { name: 'Zenobia' });
+    const outsider = await persons.createPerson(userId, {
+      name: 'Zenobia',
+      voiceProfile: { texting: FIXTURE_TEXTING[0] },
+    });
     const cast = await storylines.castCharacter(userId, storylineId, outsider.id, {
       description: 'The investor who eventually wires the money.',
     });

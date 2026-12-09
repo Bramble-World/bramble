@@ -21,32 +21,38 @@ import { unchangedFingerprints } from './__golden__/fingerprints';
  * pin, `turn.*` and `consequence.*`, recomputed with the same file. The system
  * prompts are untouched by it; `you.prompt.test.ts` holds that for every
  * pronoun value.
+ *
+ * Then texting profiles (2026-12-09, `VOICE`'s lines on slang, abbreviations and
+ * each person's profile, and the reader's replies kept in their own style)
+ * moved every `turn.*` pin, recomputed with the same file. The fixture's cast
+ * has no profile, so the user sections are as they were; the consequence
+ * prompts are untouched, and their pins are as they were.
  */
 const BEFORE_SOON: Record<string, string> = {
-  'turn.generate:plain': 'f5c1902cf3375094',
-  'turn.generate:life': 'ea377a1086c141d5',
-  'turn.generate:paused': '3201c59028062e10',
-  'turn.generate:closing': 'a724ebde3dec0ca8',
-  'turn.generate:crossing': 'b37325b4899782de',
-  'turn.generate:episode': 'e3cb67b872d58235',
-  'turn.generate.more_surfaces:plain': '40b7c11fde5b047a',
-  'turn.generate.more_surfaces:life': '8d73c7c7d27cff14',
-  'turn.generate.more_surfaces:paused': 'b9dfbaccfa70cd1c',
-  'turn.generate.more_surfaces:closing': 'e815f55635d6ef32',
-  'turn.generate.more_surfaces:crossing': 'e882dffb497d698c',
-  'turn.generate.more_surfaces:episode': '15685593630395f7',
-  'turn.episode:plain': '57864f86ae6545b6',
-  'turn.episode:life': '0434bc50503d1fc0',
-  'turn.episode:paused': '8505868f03994407',
-  'turn.episode:closing': 'f1825bb266ae5136',
-  'turn.episode:crossing': '08ddac88d4d87c71',
-  'turn.episode:episode': '7c66b916a3161445',
-  'turn.episode.more_surfaces:plain': '26d8d2e9431cba46',
-  'turn.episode.more_surfaces:life': 'a05cb36f98be78e1',
-  'turn.episode.more_surfaces:paused': '640c8f58afbbc71a',
-  'turn.episode.more_surfaces:closing': 'f1c25a8a5e1159a5',
-  'turn.episode.more_surfaces:crossing': 'd022dd7c95fc6d1e',
-  'turn.episode.more_surfaces:episode': '8bdf6236a69a36d2',
+  'turn.generate:plain': '98ec38a13799ac6d',
+  'turn.generate:life': 'd8116e83db4dda07',
+  'turn.generate:paused': '61aa6395275322d8',
+  'turn.generate:closing': 'f5dac0e8621fd2a3',
+  'turn.generate:crossing': '8d0ed34fa0ea803a',
+  'turn.generate:episode': 'b171acc50c4c360f',
+  'turn.generate.more_surfaces:plain': '5a76cbcbe9f05a4d',
+  'turn.generate.more_surfaces:life': '05d9459405629827',
+  'turn.generate.more_surfaces:paused': '5f7eee0757928a5a',
+  'turn.generate.more_surfaces:closing': '8a76ff8d52ebf798',
+  'turn.generate.more_surfaces:crossing': '48fda0d2a6b08394',
+  'turn.generate.more_surfaces:episode': '38d9aea9945e8e32',
+  'turn.episode:plain': 'f76c4f984077acb1',
+  'turn.episode:life': '97e0575a47cbbaaf',
+  'turn.episode:paused': 'b27060135a926a60',
+  'turn.episode:closing': '5c35d3b05f298078',
+  'turn.episode:crossing': '99eab341387d1893',
+  'turn.episode:episode': 'a370788e89b5cd32',
+  'turn.episode.more_surfaces:plain': 'eee3ea57715e1177',
+  'turn.episode.more_surfaces:life': '8ae25949801354ff',
+  'turn.episode.more_surfaces:paused': '1c28789486e42ba7',
+  'turn.episode.more_surfaces:closing': '21b2fcfc1d77c309',
+  'turn.episode.more_surfaces:crossing': 'f2117cf3250e253b',
+  'turn.episode.more_surfaces:episode': 'd7dc7dfcf0aea90a',
   'consequence.commit:plain': '67469decc308b42c',
   'consequence.commit:life': '8d44c55fc1c8b716',
   'consequence.commit:lifeYou': 'd36f5783b001852c',
