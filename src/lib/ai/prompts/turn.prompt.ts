@@ -27,7 +27,7 @@ import { MODEL_ACTS, type ModelAct } from '@/lib/phone/acts';
 import { PLAN_DAYS, WEEKDAYS } from '@/lib/phone/soon/dates';
 import type { EpisodePlan, StoryPhase } from '@/lib/services/generation/story-phase';
 import { renderStandings, type PromptStanding } from './standings';
-import { renderYou } from './you';
+import { PRONOUN_LABELS, readerPronouns, renderReader, renderYou } from './you';
 import { moodIsLow, type LifeStats } from '@/lib/life/your-life';
 
 /** What a group's user-section rules may depend on. */
@@ -164,9 +164,6 @@ export type TurnVars = {
  * expresses "absent" as null. An `.optional()` field either gets rejected or
  * silently never appears, so the schema says nullable and the caller normalises.
  */
-/** How a cast line states someone's pronouns. Shared with the consequence prompt. */
-export const PRONOUN_LABELS = { he: 'he/him', she: 'she/her', they: 'they/them' } as const;
-
 const choiceSchema = z.object({
   label: z.string().min(1).describe('A short imperative, under 60 characters.'),
   description: z
@@ -1024,6 +1021,13 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
           ];
           return lines.length ? ['## Background (known, not stated)', ...lines, ''] : [];
         })(),
+        // The reader's pronouns, or that their gender is unknown, just before the
+        // cast. Here, in the user section and after the timeline's cache breaks,
+        // because they differ from reader to reader: the system prompt stays the
+        // same for everyone, and every stretch the cache cuts before this line
+        // repeats word for word whatever they are. They are the player's for the
+        // whole story, so nothing here moves from beat to beat either.
+        ...renderReader(readerPronouns(storyline)),
         '## Cast',
         ...storyline.characters.map((character) =>
           [

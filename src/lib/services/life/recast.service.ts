@@ -45,6 +45,7 @@ import * as userReader from '../users/users.reader';
 import { failureKind, onceMoreIfTransient } from '../endings/ending.service';
 import { recordsLifeState, type LifeStateRollout } from './life.service';
 import { judgeCast } from './cast.service';
+import { assembleReaderPronouns } from '../generation/context.reader';
 
 /**
  * Recasting the next story with the player's own people (unit 2 of the life
@@ -625,6 +626,7 @@ export async function runRecast(
     if (fixed.length >= story.cast.length) return skip('no_fit');
     const vars: RecastVars = {
       story,
+      reader: await assembleReaderPronouns(claim.userId),
       people: await asPromptPeople(claim.userId, people),
       fixed,
       focus: focus?.personId ?? null,

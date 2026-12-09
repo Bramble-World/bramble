@@ -12,6 +12,9 @@ import {
   UserContext,
 } from './generation.types';
 
+/** How the cast is ordered after the reader: the order the roles are declared in. */
+const ROLE_ORDER = { protagonist: 0, antagonist: 1, supporting: 2 } as const;
+
 /**
  * Assembles everything a prompt needs to know about a storyline.
  *
@@ -47,7 +50,21 @@ export async function assembleStorylineContext(
 
   if (!storyline) throw new NotFoundError('Storyline', storylineId);
 
-  const characters = storyline.characters.map((character) => ({
+  // In a fixed order, because the prompts list the cast in it: the rows come
+  // back in whatever order Postgres finds them, so the same story could render
+  // two different casts (and the first story's guest beats flaked on exactly
+  // that). The reader first, then by role, then when they were cast; a story's
+  // cast is inserted together, so ties are broken by name and then id.
+  const cast = [...storyline.characters].sort(
+    (a, b) =>
+      Number(b.person.isSelf) - Number(a.person.isSelf) ||
+      ROLE_ORDER[a.role] - ROLE_ORDER[b.role] ||
+      a.createdAt.getTime() - b.createdAt.getTime() ||
+      a.person.name.localeCompare(b.person.name) ||
+      a.id.localeCompare(b.id)
+  );
+
+  const characters = cast.map((character) => ({
     id: character.id,
     personId: character.personId,
     name: character.person.name,
@@ -278,4 +295,19 @@ export async function assembleUserContext(userId: string): Promise<UserContext> 
       description: motif.description,
     })),
   };
+}
+
+/**
+ * The reader's own pronouns, for a prompt that writes "you" without a
+ * storyline to read them from (a recast, a ChatGPT story): their self
+ * person's, null when unset or when there is no self person.
+ */
+export async function assembleReaderPronouns(
+  userId: string
+): Promise<'he' | 'she' | 'they' | null> {
+  const self = await db.query.persons.findFirst({
+    where: { userId, isSelf: true },
+    columns: { pronouns: true },
+  });
+  return self?.pronouns ?? null;
 }

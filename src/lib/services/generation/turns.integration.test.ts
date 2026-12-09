@@ -1,8 +1,9 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { env } from '@/env';
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '@/index';
 import {
+  persons as personsTable,
   storylines as storylinesTable,
   storylineSessions,
   turnSurfaces,
@@ -22,6 +23,8 @@ import { registerFixtures } from '@/lib/ai/fixtures';
 import { consequencePrompt } from '@/lib/ai/prompts/consequence.prompt';
 import { turnMoreSurfacesPrompt, turnPrompt, type TurnOutput } from '@/lib/ai/prompts/turn.prompt';
 import { shortId } from '@/lib/ai/prompts/short-ids';
+import { renderReader } from '@/lib/ai/prompts/you';
+import { assembleStorylineContext } from './context.reader';
 import * as persons from '../persons/persons.service';
 import * as storylines from '../storylines/storylines.service';
 import * as sessions from '../sessions/sessions.service';
@@ -1389,6 +1392,72 @@ describe('the first story', () => {
       const turn = await advanceSession(userId, session.id, { generator: fake });
       expect(turn.isEnding).toBe(false);
       await commitChoice(userId, turn.id, turn.choices[0].id);
+    }
+  });
+});
+
+describe("the reader's pronouns", () => {
+  async function setSelfPronouns(pronouns: 'he' | 'she' | 'they' | null) {
+    await db
+      .update(personsTable)
+      .set({ pronouns })
+      .where(and(eq(personsTable.userId, userId), eq(personsTable.isSelf, true)));
+  }
+
+  afterEach(() => setSelfPronouns(null));
+
+  it("reach the beat writer and the consequence step from the self person's", async () => {
+    await setSelfPronouns('he');
+    const session = await freshSession();
+    const turn = await generateTurn(userId, session.id, { generator: fake });
+    await commitChoice(userId, turn.id, turn.choices[0].id);
+    await generateConsequences(userId, turn.id, { generator: fake });
+
+    const he = `## The reader\n${renderReader('he')[1]}\n`;
+    const beat = fake.calls.find((c) => c.promptName.startsWith('turn.'))!;
+    expect(beat.prompt).toContain(he);
+    expect(beat.system).not.toContain(renderReader('he')[1]);
+    const consequence = fake.calls.find((c) => c.promptName.startsWith('consequence.'))!;
+    expect(consequence.prompt).toContain(he);
+  });
+
+  it('say the gender is not known when the self person has none', async () => {
+    const session = await freshSession();
+    await generateTurn(userId, session.id, { generator: fake });
+    const beat = fake.calls.find((c) => c.promptName.startsWith('turn.'))!;
+    expect(beat.prompt).toContain(`## The reader\n${renderReader(null)[1]}\n`);
+  });
+});
+
+describe('the cast, as the prompts list it', () => {
+  it('is the reader first, then by role and name, every time', async () => {
+    const extra = await storylines.createStoryline(userId, {
+      title: 'Cast order',
+      sourceSurface: 'imessage',
+    });
+    const self = await persons.getOrCreateSelfPerson(userId, 'Blossom');
+    const zed = await persons.createPerson(userId, { name: 'Zed' });
+    const ana = await persons.createPerson(userId, { name: 'Ana' });
+    const rival = await persons.createPerson(userId, { name: 'Rival' });
+    await storylines.castCharacter(userId, extra.id, zed.id);
+    await storylines.castCharacter(userId, extra.id, rival.id, { role: 'antagonist' });
+    await storylines.castCharacter(userId, extra.id, ana.id);
+    await storylines.castCharacter(userId, extra.id, self.id, { role: 'protagonist' });
+    try {
+      const names = (await assembleStorylineContext(userId, extra.id)).characters.map(
+        (c) => c.name
+      );
+      // Zed was cast before Ana, so by when they were cast; the reader, cast
+      // last, still first.
+      expect(names).toEqual(['Blossom', 'Rival', 'Zed', 'Ana']);
+      for (let i = 0; i < 3; i += 1) {
+        expect(
+          (await assembleStorylineContext(userId, extra.id)).characters.map((c) => c.name)
+        ).toEqual(names);
+      }
+    } finally {
+      await db.delete(storylinesTable).where(eq(storylinesTable.id, extra.id));
+      await db.delete(personsTable).where(inArray(personsTable.id, [zed.id, ana.id, rival.id]));
     }
   });
 });

@@ -151,7 +151,7 @@ describe('premises', () => {
   it('are written with a source of chaos built in', () => {
     for (const system of [
       rewritePrompt.render({ answer, targetBeats: 20 }).system,
-      personalRewritePrompt.render({ context, targetBeats: 20 }).system,
+      personalRewritePrompt.render({ context, reader: null, targetBeats: 20 }).system,
       duetWritePrompt.render({ pairing: 'best friends', existing: [] }).system,
     ]) {
       expect(system).toContain('Build in one main source of chaos');
@@ -160,7 +160,7 @@ describe('premises', () => {
   });
 
   it('keep the real-people rule in personal.rewrite and its check, as strict as before', () => {
-    const writer = personalRewritePrompt.render({ context, targetBeats: 20 }).system;
+    const writer = personalRewritePrompt.render({ context, reader: null, targetBeats: 20 }).system;
     expect(writer).toContain(
       '- Never have a named person do anything sexual, criminal, violent or'
     );
@@ -171,13 +171,19 @@ describe('premises', () => {
       'come out is yours; never a private or damaging one about a named person,\n  even one the player mentioned.'
     );
     for (const fix of FIXABLE_REJECTIONS) {
-      const fixed = personalRewritePrompt.render({ context, targetBeats: 20, fix }).system;
+      const fixed = personalRewritePrompt.render({
+        context,
+        reader: null,
+        targetBeats: 20,
+        fix,
+      }).system;
       expect(fixed).toContain(
         '- Never have a named person do anything sexual, criminal, violent or'
       );
     }
     expect(
-      personalRewritePrompt.render({ context, targetBeats: 20, fix: 'low_quality' }).system
+      personalRewritePrompt.render({ context, reader: null, targetBeats: 20, fix: 'low_quality' })
+        .system
     ).toContain('make it more entertaining');
 
     const check = personalCheckPrompt.render({

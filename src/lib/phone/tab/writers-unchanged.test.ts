@@ -93,13 +93,15 @@ function fingerprint(episode: boolean, kinds: readonly string[]): string {
  * fingerprints are from after that change. The two without email are as
  * before tab. All four were then changed on purpose by the story voice
  * (2026-12-09: `VOICE` in the system prompt, messier episode and ending
- * shapes), and are from after it.
+ * shapes), and are from after it. All four were changed on purpose again by
+ * the reader's pronouns (2026-12-09: `renderReader`'s "## The reader" in the
+ * user section, the system prompt untouched), and are from after that.
  */
 const BEFORE_TAB: Record<string, string> = {
-  'turn.generate': '1b8c50d2186a30d16eac9d66d0a62ad208f5bed80364c0f18432cdde280918cd',
-  'turn.generate.more_surfaces': 'dabae25bf9f2b26a9e54ac19d5bf1d7a7a5988698665d7abd33e4c2e4939765f',
-  'turn.episode': 'e2eb0d09cdd711931523e3d4dce0ccce538b42df5066dcfbb95afae513d6d043',
-  'turn.episode.more_surfaces': 'f7d8302d15aadb182436da8ef0b30bb717cb44024253ff9b43b646703e821a88',
+  'turn.generate': '03892839226310d16ea95e3ca600a7c71e3ae9f6680c9f487df0b756eaae69e8',
+  'turn.generate.more_surfaces': 'bad6370858386dbdfc7112bc4eb46615c8d274abf9c858bf9ae71c710624b219',
+  'turn.episode': 'dfd7f1439423081fcc7a4e2c090f2ca6af3ffd50b7747c08a82d2b4ee08a059b',
+  'turn.episode.more_surfaces': '1191a74d93e7d2fdf033abdd84f8625101dbcb59be746c9e553f7bee1371c5c2',
 };
 
 describe('every writer without phone apps', () => {
