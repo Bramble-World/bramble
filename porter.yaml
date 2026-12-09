@@ -126,7 +126,8 @@ services:
     run: node dist/sweeps/arc-sweep.js
     # Hourly. Recomputes arc summaries for storylines nobody is playing —
     # `arcSummary` is fed back into the turn prompt as "So far", so a stale one
-    # means the model is describing a story that has moved on.
+    # means the model is describing a story that has moved on. Also judges up
+    # to ten stories the audience check still owes (`story.audience`).
     cron: '0 * * * *'
     cpuCores: 0.5
     ramMegabytes: 1024

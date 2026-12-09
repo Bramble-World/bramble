@@ -169,15 +169,30 @@ const ownRun = (claim: ClaimedTemplate) =>
     eq(storyTemplates.attempts, claim.attempts)
   );
 
+/**
+ * Ready, with who "you" is written as when the audience was judged. A
+ * judgment that failed leaves `audience_checked_at` null, for
+ * `judge-pool-audience` to fill.
+ */
 export async function markReady(
   tx: Executor,
   claim: ClaimedTemplate,
   content: StoryTemplate,
-  qualityScore: number
+  qualityScore: number,
+  audience: { youPronouns: 'he' | 'she' | 'they' | null } | null = null
 ): Promise<void> {
+  const now = new Date();
   await tx
     .update(storyTemplates)
-    .set({ status: 'ready', content, qualityScore, reason: null, updatedAt: new Date() })
+    .set({
+      status: 'ready',
+      content,
+      qualityScore,
+      reason: null,
+      youPronouns: audience?.youPronouns ?? null,
+      audienceCheckedAt: audience ? now : null,
+      updatedAt: now,
+    })
     .where(ownRun(claim));
 }
 
