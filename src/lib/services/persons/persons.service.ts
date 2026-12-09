@@ -40,6 +40,10 @@ export async function getOrCreateSelfPerson(userId: string, name: string): Promi
   const existing = await reader.getSelfPerson(userId);
   if (existing) return existing;
 
+  // Not "You": an import names the account holder as it found them. A self
+  // person made earlier by `ensureSelfPerson` (persons/self.ts: the same
+  // find-or-insert, inside a caller's transaction) is already "You", and is
+  // kept with that name above.
   const inserted = await writer.insertPersonIfAbsent({ userId, name, isSelf: true });
   if (inserted) return inserted;
 

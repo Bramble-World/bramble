@@ -27,6 +27,7 @@ import { instantiateTemplate } from '@/lib/services/pool/next.service';
 import { createFakeGenerator } from '@/lib/ai';
 import { registerFixtures } from '@/lib/ai/fixtures';
 import * as persons from '../persons/persons.service';
+import { setOwnPronouns } from '../persons/self';
 import * as storylines from '../storylines/storylines.service';
 import * as sessions from '../sessions/sessions.service';
 import * as timeline from '../timeline/timeline.service';
@@ -64,6 +65,8 @@ async function makeAccount(clerkId: string, email: string) {
   await storylines.markStatus(userId, storyline.id, 'ready');
 
   const self = await persons.getOrCreateSelfPerson(userId, 'Blossom');
+  // The player's own pronouns live on this row, so they go with it.
+  await setOwnPronouns(userId, 'she');
   const maya = await persons.getOrCreatePersonByHandle(userId, 'c_0123456789abcdef', 'Maya');
   const a = await storylines.castCharacter(userId, storyline.id, self.id, { role: 'protagonist' });
   const b = await storylines.castCharacter(userId, storyline.id, maya.id);
