@@ -11,7 +11,7 @@ import {
   users,
 } from '@/db/schema/tables';
 import { createFakeGenerator, FakeGenerator } from '@/lib/ai';
-import { registerFixtures } from '@/lib/ai/fixtures';
+import { registerFixtures, NOTHING_ABOUT_THE_READER } from '@/lib/ai/fixtures';
 import { lifeConsequencePrompt } from '@/lib/ai/prompts/consequence.prompt';
 import { shortId } from '@/lib/ai/prompts/short-ids';
 import { baselineFor, MAX_FACTS_PER_PERSON, MAX_STEP } from '@/lib/life/standing';
@@ -92,6 +92,7 @@ async function answeredTurn(account: Account) {
 /** The life prompt answers with this standing change for Maya, and one beat. */
 function lifeAnswers(standing: Record<string, unknown>[]) {
   fake.register(lifeConsequencePrompt, () => ({
+    aboutReader: NOTHING_ABOUT_THE_READER,
     events: [
       {
         title: 'She heard it',
@@ -302,6 +303,7 @@ describe('recording a decision', () => {
 
   it('records a movement even when the choice wrote no beat', async () => {
     fake.register(lifeConsequencePrompt, () => ({
+      aboutReader: NOTHING_ABOUT_THE_READER,
       events: [],
       contextEntries: [],
       relationshipStates: [],

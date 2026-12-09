@@ -148,7 +148,15 @@ describe('the life output schemas', () => {
     }
   });
 
-  const base = { events: [], contextEntries: [], relationshipStates: [] };
+  const aboutReader = {
+    source: 'story' as const,
+    relationship: null,
+    partnerCharacterId: null,
+    home: null,
+    schoolOrWork: null,
+    household: [],
+  };
+  const base = { events: [], contextEntries: [], relationshipStates: [], aboutReader };
 
   it('accept a step past the cap, and more people than asked: code clamps them', () => {
     const parsed = lifeConsequenceOutputSchema.parse({
@@ -252,6 +260,14 @@ describe('the life consequence step with plans (soon)', () => {
       contextEntries: [],
       relationshipStates: [],
       standing: [],
+      aboutReader: {
+        source: 'story' as const,
+        relationship: null,
+        partnerCharacterId: null,
+        home: null,
+        schoolOrWork: null,
+        household: [],
+      },
       plans: [plan],
     };
     expect(schema.safeParse(output).success).toBe(true);

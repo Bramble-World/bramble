@@ -22,7 +22,7 @@ const {
   users,
 } = await import('@/db/schema/tables');
 const { createFakeGenerator } = await import('@/lib/ai');
-const { registerFixtures } = await import('@/lib/ai/fixtures');
+const { registerFixtures, NOTHING_ABOUT_THE_READER } = await import('@/lib/ai/fixtures');
 const { lifeYouConsequencePrompt, lifeDuetYouConsequencePrompt } =
   await import('@/lib/ai/prompts/consequence.prompt');
 const { endingLifePrompt } = await import('@/lib/ai/prompts/ending.prompt');
@@ -129,6 +129,7 @@ function youAnswers(moodStep: number | null, socialStep: number | null) {
     standing: [],
     moodStep,
     socialStep,
+    aboutReader: NOTHING_ABOUT_THE_READER,
   };
   fake.register(lifeYouConsequencePrompt, () => value);
   fake.register(lifeDuetYouConsequencePrompt, () => ({

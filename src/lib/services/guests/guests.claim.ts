@@ -21,6 +21,8 @@ import {
   personFacts,
   storyRecasts,
   playerLife,
+  playerCanon,
+  playerCanonHousehold,
   playerLifeChanges,
   plans,
   lifeStoryLines,
@@ -31,6 +33,7 @@ import * as userReader from '../users/users.reader';
 import { ClerkIdentity } from '../users/users.identity';
 import { Executor } from '../executor';
 import { lockPlayerLife } from '../life/your-life.service';
+import { lockPlayerCanon } from '../life/canon.service';
 import { mergePeopleQuietly } from '../life/merge-people.service';
 import { promoteFirstStoryCast } from '../life/cast.service';
 import { makeRoomForGuestAnswers } from '../onboarding/reborn-answers.service';
@@ -84,6 +87,9 @@ export const USER_OWNED_TABLES = [
   lifeStoryLines,
   // soon's plans: a guest never has any (no phone apps), but one would move.
   plans,
+  // The reader's canon: moves into an account without one (`makeRoomForGuestCanon`).
+  playerCanon,
+  playerCanonHousehold,
 ] as const;
 
 export type ClaimMethod = 'apple' | 'passkey' | 'email';
@@ -281,6 +287,24 @@ async function makeRoomForGuestLife(tx: Executor, guestId: string, accountId: st
 }
 
 /**
+ * Drops the guest's canon (and who they live with) when the account already
+ * has one (one row per player). Holds the account's canon lock until the
+ * claim commits, so a decision settling for the account meanwhile can't
+ * create its row between this check and the move (`lockPlayerCanon`).
+ */
+async function makeRoomForGuestCanon(tx: Executor, guestId: string, accountId: string) {
+  await lockPlayerCanon(tx, accountId);
+  const [account] = await tx
+    .select({ id: playerCanon.id })
+    .from(playerCanon)
+    .where(eq(playerCanon.userId, accountId))
+    .limit(1);
+  if (!account) return;
+  await tx.delete(playerCanonHousehold).where(eq(playerCanonHousehold.userId, guestId));
+  await tx.delete(playerCanon).where(eq(playerCanon.userId, guestId));
+}
+
+/**
  * The existing-account path: everything the guest owns moves to the account, the
  * two self persons become one, and the guest row is deleted.
  *
@@ -324,6 +348,10 @@ async function mergeInto(guestId: string, accountId: string): Promise<void> {
     // One "your life" per player: an account that already has one keeps its
     // own, the longer life; the guest's moves only into an account without.
     await makeRoomForGuestLife(tx, guestId, accountId);
+
+    // One canon per player, the same way: an account that already has one
+    // keeps its own, the longer life; the guest's moves only into one without.
+    await makeRoomForGuestCanon(tx, guestId, accountId);
 
     for (const table of USER_OWNED_TABLES) {
       await tx.update(table).set({ userId: accountId }).where(eq(table.userId, guestId));

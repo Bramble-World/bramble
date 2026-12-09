@@ -213,6 +213,7 @@ async function composeEnding(
     people,
     toYou,
     reader: readerPronouns(storyline),
+    aboutReader: storyline.aboutReader ?? null,
     session: played,
     ...(lifeLine ? { lifeLine } : {}),
   };
