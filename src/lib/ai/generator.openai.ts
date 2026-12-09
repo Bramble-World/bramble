@@ -26,6 +26,7 @@ import {
   RenderedPrompt,
   RunOptions,
 } from './prompt';
+import { withoutDashes } from './noDashes';
 import { promptShape, type PromptShape } from './prompt-shape';
 import { splitAt } from './prompts/cache';
 
@@ -118,7 +119,9 @@ export function createGenerator(resolveModel: (modelId: string) => LanguageModel
       durationMs: Date.now() - startedAt,
     };
     logGeneration(spec.stage, reasoningEffort, tier, meta, shape);
-    return { value: output, meta };
+    // No dashes in anything the reader sees (noDashes.ts): here, where every
+    // output is parsed, so no writer can forget it.
+    return { value: withoutDashes(output), meta };
   }
 
   /**
@@ -211,7 +214,8 @@ export function createGenerator(resolveModel: (modelId: string) => LanguageModel
           },
         });
         for await (const partial of result.partialOutputStream) {
-          opts.onPartial(partial as DeepPartial<Out>);
+          // Cleaned as the finished output is, so a draft shows what is saved.
+          opts.onPartial(withoutDashes(partial) as DeepPartial<Out>);
         }
         if (failure !== undefined) throw failure;
         const [output, usage, finishReason] = await Promise.all([
