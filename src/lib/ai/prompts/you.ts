@@ -1,5 +1,6 @@
 import { describeLife, type LifeStats } from '@/lib/life/your-life';
 import type { StorylineContext } from '@/lib/services/generation/generation.types';
+import { isEmptyCanon, type ReaderCanon } from '@/lib/life/canon';
 
 /**
  * How the reader is doing lately ("your life", `src/lib/life/your-life.ts`),
@@ -76,4 +77,97 @@ export function renderReader(
  */
 export function readerPronouns(storyline: Pick<StorylineContext, 'characters'>): ReaderPronouns {
   return storyline.characters.find((c) => c.isSelf)?.pronouns ?? null;
+}
+
+/** The reader's love life, as the section says it. */
+function loveLife(canon: ReaderCanon): string | null {
+  const partner = canon.partner?.name;
+  switch (canon.relationship) {
+    case 'single':
+      return 'single.';
+    case 'seeing_someone':
+      return partner ? `seeing ${partner}.` : 'seeing someone.';
+    case 'together':
+      return partner ? `together with ${partner}.` : 'in a relationship.';
+    default:
+      return null;
+  }
+}
+
+/** The household, by name and role: "Dana (mom), Theo (little brother)". */
+function householdLine(canon: ReaderCanon): string | null {
+  return canon.household.length
+    ? canon.household.map((m) => `${m.name} (${m.role})`).join(', ')
+    : null;
+}
+
+/** What wins: the canon over a story's set-up. */
+const CANON_OVERRIDE =
+  "These are true in every story: a new story must fit them, and where its set-up says otherwise, change the set-up's detail to fit, without remarking on it.";
+
+/**
+ * For a story written from the player's own notes (`personal.rewrite`): the
+ * notes are their own life, so they win where they speak; the canon fills the
+ * rest.
+ */
+const CANON_OVERRIDE_FROM_NOTES =
+  "These are true in every story. The notes below are the reader's own life, so where they say otherwise the notes win; everything they don't say must fit these.";
+
+/** What's open, and that it stays true once a story settles it. */
+const CANON_UNKNOWN_TAIL = 'Once a story settles one, it stays true in every story after.';
+
+/** The romance rule: drama, but coherent. One partner at a time. */
+function romanceRule(canon: ReaderCanon | null): string {
+  const partner = canon?.partner?.name ?? 'their partner';
+  if (canon?.relationship === 'seeing_someone' || canon?.relationship === 'together') {
+    return `Romance: the reader is with ${partner}. A story may tempt them with someone else, but then the story is about that mess: ${partner} exists, knows or finds out, and remembers. Never a quiet second relationship. If the cast lists someone else as the reader's partner, they are a temptation, not a partner.`;
+  }
+  if (canon?.relationship === 'single') {
+    return 'Romance: the reader is single. A story may start something, and the reader may be torn between two people, but ends up with at most one: never a quiet second relationship on the side.';
+  }
+  return 'Romance: one partner at a time. A story may start something with someone, but if the reader is with someone else, that person exists, knows or finds out, and it is a mess. Never a quiet second relationship.';
+}
+
+/**
+ * "## About the reader": the player's canon (`src/lib/life/canon.ts`), the
+ * facts about "you" that hold in every story, and the romance rule (one
+ * partner at a time; a temptation is a mess the partner knows about, never a
+ * quiet second relationship). With nothing known, it says so and still gives
+ * the romance rule. Rendered in the user section beside "## The reader",
+ * never in a system prompt and never before a cache break, so a writer's
+ * system prompt and every cached stretch are the same for every reader.
+ */
+export function renderAboutReader(
+  canon: ReaderCanon | null | undefined,
+  { notes = false }: { notes?: boolean } = {}
+): string[] {
+  const known = canon && !isEmptyCanon(canon) ? canon : null;
+  if (!known) {
+    return [
+      '## About the reader',
+      `Nothing about the reader's love life, home, or school or work is known yet. ${CANON_UNKNOWN_TAIL}`,
+      romanceRule(null),
+      '',
+    ];
+  }
+  const love = loveLife(known);
+  const household = householdLine(known);
+  const home = known.home ? `${known.home}.` : null;
+  const school = known.schoolOrWork ? `${known.schoolOrWork}.` : null;
+  const unknown = [
+    love ? null : 'love life',
+    home || household ? null : 'home',
+    school ? null : 'school or work',
+  ].filter((part): part is string => part !== null);
+  return [
+    '## About the reader',
+    `What stories have settled about the reader. ${notes ? CANON_OVERRIDE_FROM_NOTES : CANON_OVERRIDE}`,
+    love ? `- Love life: ${love}` : null,
+    home ? `- Home: ${home}` : null,
+    household ? `- Lives with: ${household}.` : null,
+    school ? `- School or work: ${school}` : null,
+    unknown.length ? `Not known yet: ${unknown.join(', ')}. ${CANON_UNKNOWN_TAIL}` : null,
+    romanceRule(known),
+    '',
+  ].filter((line): line is string => line !== null);
 }
