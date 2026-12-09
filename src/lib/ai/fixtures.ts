@@ -312,17 +312,6 @@ export function registerFixtures(fake: FakeGenerator): void {
     };
   }
 
-  // The reader's canon: the fixture establishes nothing about them, so a test
-  // that wants a fact registers its own answer.
-  const NOTHING_ABOUT_THE_READER = {
-    source: 'story' as const,
-    relationship: null,
-    partnerCharacterId: null,
-    home: null,
-    schoolOrWork: null,
-    household: [],
-  };
-
   fake.register(consequencePrompt, (args) => consequenceFixture(args));
   // A story for two: everything crosses except keeping quiet.
   fake.register(duetConsequencePrompt, (args) => {
@@ -757,6 +746,17 @@ export function registerFixtures(fake: FakeGenerator): void {
 }
 
 /** The fixture's recast; see `registerFixtures`. Exported for tests that build on it. */
+// The reader's canon: the fixture establishes nothing about them, so a test
+// that wants a fact registers its own answer.
+export const NOTHING_ABOUT_THE_READER = {
+  source: 'story' as const,
+  relationship: null,
+  partnerCharacterId: null,
+  home: null,
+  schoolOrWork: null,
+  household: [],
+};
+
 export function fakeRecast(vars: RecastVars) {
   const used = new Set<string>();
   const assignments = vars.story.cast.map((member, i) => {

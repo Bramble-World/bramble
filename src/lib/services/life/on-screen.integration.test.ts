@@ -66,6 +66,7 @@ const storylines = await import('@/lib/services/storylines/storylines.service');
 const sessions = await import('@/lib/services/sessions/sessions.service');
 const timeline = await import('@/lib/services/timeline/timeline.service');
 const { getGenerator } = await import('@/lib/ai');
+const { NOTHING_ABOUT_THE_READER } = await import('@/lib/ai/fixtures');
 const { lifeConsequencePrompt } = await import('@/lib/ai/prompts/consequence.prompt');
 const { shortId } = await import('@/lib/ai/prompts/short-ids');
 const { baselineFor } = await import('@/lib/life/standing');
@@ -176,6 +177,7 @@ let movesFor: Story;
 
 const fake = getGenerator() as import('@/lib/ai').FakeGenerator;
 fake.register(lifeConsequencePrompt, () => ({
+  aboutReader: NOTHING_ABOUT_THE_READER,
   events: [],
   contextEntries: [],
   relationshipStates: [],
