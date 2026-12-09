@@ -376,6 +376,17 @@ hour, `POINT_MS`) duplicate code. Change them with `ENERGY_LIMIT` and
 was a sliding 24 hours, so days before then counted under this rule show who
 would have run out, not who did.
 
+An ad hoc query: the recursive walk visits every turn of every reader one by
+one, so it gets slow as play grows. Narrow the 32 days, or count the refusals
+instead (the `energy_depleted` event in PostHog), before reaching for it on a
+large table.
+
+`energy_depleted`'s `retry_after_s` changed meaning on 2026-12-09 with the
+same release: under the sliding window it was the wait for the oldest spent
+point, up to about 86,400 s; now it's the wait for the next hourly point, up to
+about 3,600 s (longer only after a concurrent overshoot). Don't compare it
+across the release.
+
 ## Import success rate and median duration
 
 ```sql

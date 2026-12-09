@@ -4,9 +4,10 @@ import { db } from '@/index';
 import { pushDevices, pushSends, storylineSessions, storyTurns, users } from '@/db/schema/tables';
 import { track } from '@/lib/analytics/analytics';
 import { withIosClient } from '@/lib/analytics/client-context';
-import { ENERGY_LOOKBACK_MS, nextPointAfter } from '../sessions/energy.service';
+import { ENERGY_LOOKBACK_MS, pointsBackAt } from '../sessions/energy.service';
 import { apnsConfigured } from './apns';
 import {
+  BATTERY_BACK_POINTS,
   decidePush,
   MESSAGES,
   ruledOutEarly,
@@ -66,10 +67,10 @@ async function factsFor(
         eq(storyTurns.free, false)
       )
     );
-  const backAt = nextPointAfter(
-    spent.map((row) => row.at),
-    last.createdAt
-  );
+  const spentAt = spent.map((row) => row.at);
+  // Ran out: under a whole point after it. Back: half full again.
+  const ranOut = pointsBackAt(spentAt, last.createdAt, 1) !== null;
+  const backAt = ranOut ? pointsBackAt(spentAt, last.createdAt, BATTERY_BACK_POINTS) : null;
 
   const [device] = await db
     .select({ lastSeenAt: pushDevices.lastSeenAt, timeZone: pushDevices.timeZone })
@@ -104,7 +105,7 @@ async function factsFor(
     lastTurnId: last.id,
     facts: {
       lastTurnAt: last.createdAt,
-      ranOut: backAt !== null,
+      ranOut,
       backAt,
       lastSeenAt: device.lastSeenAt,
       timeZone: device.timeZone,

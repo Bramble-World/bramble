@@ -138,16 +138,18 @@ export function batteryAt(spentAt: ReadonlyArray<Date>, now: Date): Energy {
 }
 
 /**
- * When the battery next reaches a whole point after `at`, or null when it
- * already holds one then. Pure.
+ * When the battery reaches `points` whole points after `at`, or null when it
+ * already holds that many then. Pure.
  *
- * What the push sweep's "battery back" reads at a player's last turn: null
- * means they didn't run out.
+ * What the push sweep's "battery back" reads at a player's last turn: whether
+ * they ran out (below one point), and when it's worth telling them it's back.
  */
-export function nextPointAfter(spentAt: ReadonlyArray<Date>, at: Date): Date | null {
+export function pointsBackAt(spentAt: ReadonlyArray<Date>, at: Date, points: number): Date | null {
   const balance = batteryMsAt(spentAt, at);
-  if (balance >= POINT_MS) return null;
-  return new Date(at.getTime() + POINT_MS - balance);
+  const target = Math.min(points, ENERGY_LIMIT) * POINT_MS;
+  if (balance >= target) return null;
+  // Below the cap the refill is a straight line, so this is exact.
+  return new Date(at.getTime() + target - balance);
 }
 
 /** A full balance, nothing coming back: always an admin's, and anyone's when full. */

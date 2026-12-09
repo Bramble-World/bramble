@@ -2563,7 +2563,9 @@ afternoon has most of the battery back by the next morning (20 spent at
 13:00–13:15 leaves 19 at 08:43, full at 09:00). There is no midnight and no
 timezone. Until 2026-12-09 it was a sliding window, each point returning 24
 hours after it was spent, which left that afternoon player empty the next
-morning. A reader who plays steadily can play up to 24 beats a day.
+morning. A reader who plays steadily can play up to 24 beats a day. The
+"battery back" notification (`battery_back`) goes once the battery is half full
+again after running out, at the reader's play window, not at the first point.
 
 **An admin is unlimited** (`GET /api/me`'s `isAdmin`): `energy` is always full —
 `remaining` equal to `limit`, `resetsAt` and `fullAt` null — and play never

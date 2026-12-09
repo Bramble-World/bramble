@@ -4,7 +4,7 @@ import {
   batteryMsAt,
   ENERGY_LIMIT,
   ENERGY_LOOKBACK_MS,
-  nextPointAfter,
+  pointsBackAt,
   POINT_MS,
 } from './energy.service';
 
@@ -125,20 +125,33 @@ describe('batteryAt', () => {
   });
 });
 
-describe('nextPointAfter (the push sweep\'s "battery back")', () => {
-  it('is null when the battery held a whole point after the last turn', () => {
-    expect(nextPointAfter(burst(19, T), T)).toBeNull();
-    expect(nextPointAfter([], T)).toBeNull();
+describe('pointsBackAt (the push sweep\'s "battery back")', () => {
+  it('is null when the battery already holds that many', () => {
+    expect(pointsBackAt(burst(19, T), T, 1)).toBeNull();
+    expect(pointsBackAt([], T, 1)).toBeNull();
+    expect(pointsBackAt(burst(10, T), T, 10)).toBeNull();
   });
 
   it('is when the first whole point comes back after running out', () => {
-    expect(nextPointAfter(burst(20, T), T)).toEqual(at(HOUR));
+    expect(pointsBackAt(burst(20, T), T, 1)).toEqual(at(HOUR));
     const spread = Array.from({ length: 20 }, (_, i) => at(i * MINUTE));
     // 19 minutes of refill by the last, so 41 minutes to go.
-    expect(nextPointAfter(spread, at(19 * MINUTE))).toEqual(at(HOUR));
+    expect(pointsBackAt(spread, at(19 * MINUTE), 1)).toEqual(at(HOUR));
+  });
+
+  it('is when it is half full again, ten hours after running out', () => {
+    expect(pointsBackAt(burst(20, T), T, 10)).toEqual(at(10 * HOUR));
+    const afternoon = Array.from({ length: 20 }, (_, i) => at(Math.round((i * 15 * MINUTE) / 19)));
+    // A quarter of an hour's refill by 13:15, so half full at 23:00.
+    expect(pointsBackAt(afternoon, at(15 * MINUTE), 10)).toEqual(new Date('2026-12-09T23:00:00Z'));
   });
 
   it('waits out a debt first', () => {
-    expect(nextPointAfter(burst(21, T), T)).toEqual(at(2 * HOUR));
+    expect(pointsBackAt(burst(21, T), T, 1)).toEqual(at(2 * HOUR));
+    expect(pointsBackAt(burst(21, T), T, 10)).toEqual(at(11 * HOUR));
+  });
+
+  it('never asks for more than the battery holds', () => {
+    expect(pointsBackAt(burst(20, T), T, 25)).toEqual(at(20 * HOUR));
   });
 });
