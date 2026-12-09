@@ -1,5 +1,4 @@
 import { atLocal, localParts } from '@/lib/utils/local-time';
-import { ENERGY_WINDOW_MS, TURN_ENERGY_PER_DAY } from '../sessions/energy.service';
 import type { PushKind, PushMessage } from './push.types';
 
 /**
@@ -7,8 +6,9 @@ import type { PushKind, PushMessage } from './push.types';
  *
  * The sweep's kinds, and the rules are the ones the iPhone's battery reminder kept:
  *
- * - **battery_back:** the player ran out, the first point has returned, and they
- *   haven't played since. Once. Never for an admin, who can't run out.
+ * - **battery_back:** the player ran out (their last turn left the battery
+ *   below a whole point), a point has come back, and they haven't played
+ *   since. Once. Never for an admin, who can't run out.
  * - **story_waiting:** a story in progress and a day away, then three days away.
  *   Two at most, and never while they're charging, when they couldn't play.
  * - **duet_moved:** in a story for two, the other player did something.
@@ -119,9 +119,13 @@ export function newTextsMessage(texts: number): PushMessage {
 export type PushFacts = {
   /** The player's latest turn. */
   lastTurnAt: Date;
-  /** Turns in the 24 hours up to and including it, and the oldest of them. */
-  turnsInWindow: number;
-  oldestInWindow: Date;
+  /**
+   * The battery was below a whole point just after the latest turn: they ran
+   * out (`nextPointAfter`).
+   */
+  ranOut: boolean;
+  /** When it next reached a whole point after the latest turn; null unless `ranOut`. */
+  backAt: Date | null;
   /** The last time the app opened, which also says they're around. */
   lastSeenAt: Date;
   timeZone: string;
@@ -336,9 +340,8 @@ export function decidePush(facts: PushFacts, now: Date): PushDecision | null {
   const prompt = promptMomentOk(now, facts.timeZone, window);
   if (!goodMoment && !prompt) return null;
 
-  if (!facts.unlimitedEnergy && facts.turnsInWindow >= TURN_ENERGY_PER_DAY) {
-    const back = facts.oldestInWindow.getTime() + ENERGY_WINDOW_MS;
-    if (at < back) return null;
+  if (!facts.unlimitedEnergy && facts.ranOut && facts.backAt) {
+    if (at < facts.backAt.getTime()) return null;
     // At their window. Outside it, a due `duet_moved` may still go (below);
     // "story waiting" waits for the window anyway.
     if (goodMoment && !facts.sends.some((send) => send.kind === 'battery_back')) {

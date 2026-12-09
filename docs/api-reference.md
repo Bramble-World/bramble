@@ -2526,8 +2526,8 @@ field by spreading a database row fails the build rather than shipping.
 
 ## Energy
 
-Playing a turn costs one point from a daily allowance. Imports have their own
-separate limit — three per account, ever.
+Playing a turn costs one point from a battery of 20, which refills one point
+an hour. Imports have their own separate limit — three per account, ever.
 
 ```json
 "energy": {
@@ -2548,20 +2548,28 @@ beats instead of energy (see _Guests and onboarding_):
 | `GET /api/v1/sessions/{id}`       | the resume probe                                                        |
 | `POST /api/v1/sessions/{id}/turn` | read _after_ the turn, so it already shows the point this request spent |
 
-- **`remaining`** — turns the reader may start right now, 0..`limit`.
-- **`resetsAt`** — when the next point returns, or `null` at a full balance.
-- **`fullAt`** — when the balance is full again: the last point spent coming
-  back. `null` at a full balance. The iPhone's battery shows it as "full again".
+- **`remaining`** — whole points: turns the reader may start right now,
+  0..`limit`.
+- **`resetsAt`** — when the next whole point arrives (within the hour), or
+  `null` at a full balance.
+- **`fullAt`** — when the balance is full again: an hour for each point
+  missing. `null` at a full balance. The iPhone's battery shows it as "full
+  again".
 
-**A sliding window, not a daily reset.** Each point returns exactly 24 hours
-after it was spent, so energy trickles back through the day rather than arriving
-in a lump at midnight — and there is no timezone to get wrong.
+**A steady refill, not a daily reset** (since 2026-12-09). The battery gains one
+point (5%) every hour, cumulatively, up to `limit`: empty to full in 20 hours.
+Spent points have no return time of their own: a reader who spends all 20 in an
+afternoon has most of the battery back by the next morning (20 spent at
+13:00–13:15 leaves 19 at 08:43, full at 09:00). There is no midnight and no
+timezone. Until 2026-12-09 it was a sliding window, each point returning 24
+hours after it was spent, which left that afternoon player empty the next
+morning. A reader who plays steadily can play up to 24 beats a day.
 
 **An admin is unlimited** (`GET /api/me`'s `isAdmin`): `energy` is always full —
 `remaining` equal to `limit`, `resetsAt` and `fullAt` null — and play never
 answers `RATE_LIMITED` for energy, so no "battery back" notification is sent
-either. Removing the role brings the ordinary count back at once, including the
-turns played in the last 24 hours. Every other limit (ChatGPT's stories a day,
+either. Removing the role brings the ordinary balance back at once, counted
+from the turns they played as anyone's is. Every other limit (ChatGPT's stories a day,
 a guest's beats) is the same for an admin.
 
 ### What costs a point
@@ -2589,6 +2597,7 @@ Only **generating a new turn**. Specifically:
 { "error": { "code": "RATE_LIMITED", "message": "Rate limit exceeded", "retryAfter": 3041 } }
 ```
 
-Treat it as expected, not exceptional: show the balance, show when it returns,
-and re-enable play then. The reader can still read their open turn and browse
+Treat it as expected, not exceptional: show the balance, show when the next
+point arrives (`resetsAt`; `Retry-After` is the same moment), and re-enable play
+then. The reader can still read their open turn and browse
 everything else.

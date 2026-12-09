@@ -330,33 +330,51 @@ select status, reason, count(*) from story_reports group by 1, 2 order by 1, 3 d
 
 ## Readers who hit zero energy, per day
 
-Who the limit is actually biting. A reader is counted on a day if they created
-the full allowance within any rolling 24 hours that day — which is the same
-window `energy.service.ts` uses, rather than a calendar day.
+Who the limit is actually biting. A reader is counted on a day if a turn they
+played that day left their battery below one whole point, so the next would be
+refused until a point came back. The same rule as `energy.service.ts`
+(`batteryAt`): 20 points, one back every hour, capped at 20, free beats spending
+nothing. Run as a recursive walk over each reader's turns, starting them full at
+their first turn in the last 32 days; the two extra days make that exact for
+anyone who was full at any point in them, as the service's lookback does.
 
 ```sql
-with spends as (
+with recursive spends as (
   select s.user_id,
          t.created_at,
-         count(*) over (
-           partition by s.user_id
-           order by t.created_at
-           range between interval '24 hours' preceding and current row
-         ) as in_window
+         row_number() over (partition by s.user_id order by t.created_at) as n
   from story_turns t
   join storyline_sessions s on s.id = t.session_id
-  where t.created_at >= now() - interval '30 days'
+  where t.free = false
+    and t.created_at >= now() - interval '32 days'
+),
+bucket as (
+  -- Points left just after each turn: full before the first, less one.
+  select user_id, n, created_at, 19::numeric as points
+  from spends
+  where n = 1
+  union all
+  select s.user_id,
+         s.n,
+         s.created_at,
+         least(20, b.points + extract(epoch from s.created_at - b.created_at) / 3600) - 1
+  from bucket b
+  join spends s on s.user_id = b.user_id and s.n = b.n + 1
 )
 select date_trunc('day', created_at) as day,
        count(distinct user_id)       as readers_at_the_cap
-from spends
-where in_window >= 20            -- keep in step with TURN_ENERGY_PER_DAY
+from bucket
+where points < 1                 -- ran out
+  and created_at >= now() - interval '30 days'
 group by 1
 order by 1 desc;
 ```
 
-The literal `20` is the one thing here that duplicates code. Change it with
-`TURN_ENERGY_PER_DAY` or this quietly measures the wrong thing.
+The literals `20` and `19` (the limit, and the limit less one) and `3600` (an
+hour, `POINT_MS`) duplicate code. Change them with `ENERGY_LIMIT` and
+`POINT_MS` or this quietly measures the wrong thing. Until 2026-12-09 the rule
+was a sliding 24 hours, so days before then counted under this rule show who
+would have run out, not who did.
 
 ## Import success rate and median duration
 

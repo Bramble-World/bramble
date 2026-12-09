@@ -1,10 +1,10 @@
-import { and, desc, eq, gte, isNotNull, isNull, lte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, isNotNull, isNull, lte } from 'drizzle-orm';
 import { env } from '@/env';
 import { db } from '@/index';
 import { pushDevices, pushSends, storylineSessions, storyTurns, users } from '@/db/schema/tables';
 import { track } from '@/lib/analytics/analytics';
 import { withIosClient } from '@/lib/analytics/client-context';
-import { ENERGY_WINDOW_MS } from '../sessions/energy.service';
+import { ENERGY_LOOKBACK_MS, nextPointAfter } from '../sessions/energy.service';
 import { apnsConfigured } from './apns';
 import {
   decidePush,
@@ -52,22 +52,24 @@ async function factsFor(
     return null;
   }
 
-  const [window] = await db
-    .select({
-      count: sql<number>`count(*)::int`,
-      oldest: sql<string>`min(${storyTurns.createdAt})`,
-    })
+  // The battery just after the latest turn, from the spends up to it, counted
+  // as energy counts them: a free beat spent nothing.
+  const spent = await db
+    .select({ at: storyTurns.createdAt })
     .from(storyTurns)
     .innerJoin(storylineSessions, eq(storylineSessions.id, storyTurns.sessionId))
     .where(
       and(
         eq(storylineSessions.userId, userId),
-        gte(storyTurns.createdAt, new Date(last.createdAt.getTime() - ENERGY_WINDOW_MS)),
+        gte(storyTurns.createdAt, new Date(last.createdAt.getTime() - ENERGY_LOOKBACK_MS)),
         lte(storyTurns.createdAt, last.createdAt),
-        // Counted as energy counts them: a free beat spent nothing.
         eq(storyTurns.free, false)
       )
     );
+  const backAt = nextPointAfter(
+    spent.map((row) => row.at),
+    last.createdAt
+  );
 
   const [device] = await db
     .select({ lastSeenAt: pushDevices.lastSeenAt, timeZone: pushDevices.timeZone })
@@ -102,8 +104,8 @@ async function factsFor(
     lastTurnId: last.id,
     facts: {
       lastTurnAt: last.createdAt,
-      turnsInWindow: window.count,
-      oldestInWindow: new Date(window.oldest),
+      ranOut: backAt !== null,
+      backAt,
       lastSeenAt: device.lastSeenAt,
       timeZone: device.timeZone,
       sends: sends

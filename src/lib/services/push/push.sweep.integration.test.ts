@@ -195,8 +195,9 @@ describe('sweepPush', () => {
   });
 
   it('tells the battery from a story waiting', async () => {
+    // 20 spent a few minutes apart: the battery was under a point after the last.
     for (let i = 0; i < 20; i += 1) {
-      await addTurn(new Date(NOW.getTime() - (30 + i * 0.1) * HOUR), i + 1);
+      await addTurn(new Date(NOW.getTime() - (30 + i * 0.01) * HOUR), i + 1);
     }
     await sweepPush(NOW);
     expect(await sent()).toMatchObject([{ kind: 'battery_back' }]);
