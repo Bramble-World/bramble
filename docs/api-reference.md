@@ -33,8 +33,8 @@ the two" are the guest routes that come before a token exists
 `POST /api/v1/guests/claim`, which takes both.
 
 A guest may use the whole play loop, `/api/me`, `/api/v1/me/preferences`,
-`/api/v1/world`, people and storylines — all scoped to their own story, as for
-anyone. **Imports need an account:** a guest gets `403 SIGNUP_REQUIRED` from
+`/api/v1/me/pronouns`, `/api/v1/world`, people and storylines — all scoped to
+their own story, as for anyone. **Imports need an account:** a guest gets `403 SIGNUP_REQUIRED` from
 every `/api/v1/imports` route.
 
 **Caching** — every `/api/v1` response sets `Cache-Control: private, no-store`.
@@ -182,12 +182,17 @@ No auth.
   "isGuest": false,
   "isAdmin": false,
   "phoneApps": false,
+  "pronouns": "she",
   "chatgpt": { "connected": true, "writing": false }
 }
 ```
 
 A guest gets the same shape with `"email": null`, `"isGuest": true`,
 `"isAdmin": false`, `"phoneApps": false` and `chatgpt` both false.
+
+**`pronouns`** is the player's own, as the story should refer to them: `"he"`,
+`"she"`, `"they"`, or `null` when they haven't said (or have no self person
+yet). Always present; a guest's too. Set with `PUT /api/v1/me/pronouns`.
 
 **`phoneApps`** is whether this app shows the phone's home screen and its apps
 (gleam, the DM app; then tab and soon): `PHONE_APPS` covers the reader, this
@@ -233,6 +238,27 @@ counts, durations and enums about the app's own behaviour, never anything the
 reader wrote.
 
 A non-boolean is a **400** with `fields.shareUsage`. Works for a guest too.
+
+### `PUT /api/v1/me/pronouns`
+
+```json
+{ "pronouns": "he", "source": "onboarding" }   →   200 { "pronouns": "he" }
+```
+
+The player's own pronouns, used to write their stories. `pronouns` is `"he"`,
+`"she"` or `"they"`; anything else (another word, a different case, null,
+missing) is a **400 `VALIDATION_ERROR`** with `fields.pronouns`, and changes
+nothing. `source` says which screen asked, `"onboarding"`, `"settings"` or
+`"ask"`; missing, null or any other value is read as `"settings"`, so it never
+fails the request. It's for analytics only (`you_pronouns_set`, which never
+carries the value). Works for a guest too.
+
+Kept on the player's self person (`persons.pronouns`), which is made now for
+an account that doesn't have one. When a guest is claimed into an existing
+account, the account's pronouns win if it has them; otherwise it takes the
+guest's. Deleted with the account. A separate route from
+`/me/preferences`, whose body is the whole of that resource; sending this twice
+gives the same answer.
 
 ### `PUT /api/v1/me/devices`
 
@@ -2526,8 +2552,8 @@ field by spreading a database row fails the build rather than shipping.
 
 ## Energy
 
-Playing a turn costs one point from a daily allowance. Imports have their own
-separate limit — three per account, ever.
+Playing a turn costs one point from a battery of 20, which refills one point
+an hour. Imports have their own separate limit — three per account, ever.
 
 ```json
 "energy": {
@@ -2548,20 +2574,30 @@ beats instead of energy (see _Guests and onboarding_):
 | `GET /api/v1/sessions/{id}`       | the resume probe                                                        |
 | `POST /api/v1/sessions/{id}/turn` | read _after_ the turn, so it already shows the point this request spent |
 
-- **`remaining`** — turns the reader may start right now, 0..`limit`.
-- **`resetsAt`** — when the next point returns, or `null` at a full balance.
-- **`fullAt`** — when the balance is full again: the last point spent coming
-  back. `null` at a full balance. The iPhone's battery shows it as "full again".
+- **`remaining`** — whole points: turns the reader may start right now,
+  0..`limit`.
+- **`resetsAt`** — when the next whole point arrives (within the hour), or
+  `null` at a full balance.
+- **`fullAt`** — when the balance is full again: an hour for each point
+  missing. `null` at a full balance. The iPhone's battery shows it as "full
+  again".
 
-**A sliding window, not a daily reset.** Each point returns exactly 24 hours
-after it was spent, so energy trickles back through the day rather than arriving
-in a lump at midnight — and there is no timezone to get wrong.
+**A steady refill, not a daily reset** (since 2026-12-09). The battery gains one
+point (5%) every hour, cumulatively, up to `limit`: empty to full in 20 hours.
+Spent points have no return time of their own: a reader who spends all 20 in an
+afternoon has most of the battery back by the next morning (20 spent at
+13:00–13:15 leaves 19 at 08:43, full at 09:00). There is no midnight and no
+timezone. Until 2026-12-09 it was a sliding window, each point returning 24
+hours after it was spent, which left that afternoon player empty the next
+morning. A reader who plays steadily can play up to 24 beats a day. The
+"battery back" notification (`battery_back`) goes once the battery is half full
+again after running out, at the reader's play window, not at the first point.
 
 **An admin is unlimited** (`GET /api/me`'s `isAdmin`): `energy` is always full —
 `remaining` equal to `limit`, `resetsAt` and `fullAt` null — and play never
 answers `RATE_LIMITED` for energy, so no "battery back" notification is sent
-either. Removing the role brings the ordinary count back at once, including the
-turns played in the last 24 hours. Every other limit (ChatGPT's stories a day,
+either. Removing the role brings the ordinary balance back at once, counted
+from the turns they played as anyone's is. Every other limit (ChatGPT's stories a day,
 a guest's beats) is the same for an admin.
 
 ### What costs a point
@@ -2589,6 +2625,7 @@ Only **generating a new turn**. Specifically:
 { "error": { "code": "RATE_LIMITED", "message": "Rate limit exceeded", "retryAfter": 3041 } }
 ```
 
-Treat it as expected, not exceptional: show the balance, show when it returns,
-and re-enable play then. The reader can still read their open turn and browse
+Treat it as expected, not exceptional: show the balance, show when the next
+point arrives (`resetsAt`; `Retry-After` is the same moment), and re-enable play
+then. The reader can still read their open turn and browse
 everything else.

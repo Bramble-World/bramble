@@ -45,7 +45,7 @@ const storylines = await import('../storylines/storylines.service');
 const sessions = await import('../sessions/sessions.service');
 const sessionReader = await import('../sessions/sessions.reader');
 const { dropMorningTextNotDue } = await import('../sessions/sessions.writer');
-const { energyFor, TURN_ENERGY_PER_DAY } = await import('../sessions/energy.service');
+const { energyFor, ENERGY_LIMIT } = await import('../sessions/energy.service');
 const timeline = await import('../timeline/timeline.service');
 const { advanceSession } = await import('./turns.service');
 const { sendHeldPushes, sweepReplies } = await import('./reply.sweep');
@@ -190,7 +190,7 @@ async function leftAgo(sessionId: string, ago: number) {
 async function spendAll(ago: number) {
   const spent = await sessions.startSession(playerId, storylineId);
   await db.insert(storyTurns).values(
-    Array.from({ length: TURN_ENERGY_PER_DAY }, (_, i) => ({
+    Array.from({ length: ENERGY_LIMIT }, (_, i) => ({
       sessionId: spent.id,
       turnOrder: i,
       narrativeContent: 'spent',
@@ -330,7 +330,7 @@ describe('setting a morning text', () => {
   it('out of battery, lands no sooner than their next point back', async () => {
     const session = await sessions.startSession(playerId, storylineId);
     await answeredBeat(playerId, session.id, 'reply');
-    // Spent just now: the first point is back almost a day from now.
+    // Spent just now, and the reply beat besides: the first point is back within the hour.
     await spendAll(10 * MINUTE);
     const energy = await energyFor(playerId);
     expect(energy.remaining).toBe(0);
@@ -559,8 +559,8 @@ describe('delivering a morning text', () => {
     await answeredBeat(playerId, session.id, 'reply');
     await sweepMorningTexts();
     await bringDue(session.id);
-    // Out of battery: twenty beats in the last day.
-    const spent = await spendAll(2 * HOUR);
+    // Out of battery: twenty beats in the last few minutes.
+    const spent = await spendAll(10 * MINUTE);
     expect((await energyFor(playerId)).remaining).toBe(0);
 
     // At 0% the app shows a charging desk with nothing to open: it waits.
@@ -571,21 +571,13 @@ describe('delivering a morning text', () => {
     expect(await sessionReader.getOpenTurn(db, session.id)).toBeNull();
     expect(apns.sendPush).not.toHaveBeenCalled();
 
-    // A point comes back (the 21st beat, their own, is still in the day): written, spending nothing.
-    const back = await db
-      .select({ id: storyTurns.id })
-      .from(storyTurns)
-      .where(eq(storyTurns.sessionId, spent.id))
-      .limit(2);
+    // A point comes back: the twenty were spent 2 h 10 min ago, so with an hour
+    // of refill each side of their own beat (an hour ago) one point is back:
+    // written, spending nothing.
     await db
       .update(storyTurns)
-      .set({ createdAt: new Date(Date.now() - DAY - HOUR) })
-      .where(
-        inArray(
-          storyTurns.id,
-          back.map((t) => t.id)
-        )
-      );
+      .set({ createdAt: new Date(Date.now() - 2 * HOUR - 10 * MINUTE) })
+      .where(eq(storyTurns.sessionId, spent.id));
     expect((await energyFor(playerId)).remaining).toBe(1);
 
     expect(await sweepReplies({ generator: fake, now: AFTERNOON })).toMatchObject({

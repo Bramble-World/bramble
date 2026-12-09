@@ -436,6 +436,14 @@ export type AnalyticsEvent =
       };
     }
   | {
+      /**
+       * The player set their own pronouns (`PUT /api/v1/me/pronouns`). Where
+       * from, never which: the value itself is never in analytics.
+       */
+      name: 'you_pronouns_set';
+      properties: { source: 'onboarding' | 'settings' | 'ask' };
+    }
+  | {
       name: 'push_sent';
       properties: {
         /** An enum: what a notification says is decided by this, and never stored. */

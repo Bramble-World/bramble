@@ -17,7 +17,7 @@ import {
 import { track } from '@/lib/analytics/analytics';
 import { storyTemplateSchema, type StoryTemplate } from '@/lib/pool/template';
 import { ConflictError, NextStoryReadyError, NotFoundError } from '@/lib/utils/errors';
-import { GUEST_SELF_NAME } from '../guests/guests.service';
+import { ensureSelfPerson } from '../persons/self';
 import * as sessions from '../sessions/sessions.service';
 import * as sessionWriter from '../sessions/sessions.writer';
 import { Executor } from '../executor';
@@ -1299,19 +1299,7 @@ async function copyTemplate(
     reuseByName = false,
   }: { reuse?: (string | null)[]; episodic?: boolean; reuseByName?: boolean } = {}
 ): Promise<{ sessionId: string; storylineId: string; castCharacterIds: string[] }> {
-  const self =
-    (
-      await tx
-        .select({ id: persons.id })
-        .from(persons)
-        .where(and(eq(persons.userId, userId), eq(persons.isSelf, true)))
-    )[0] ??
-    (
-      await tx
-        .insert(persons)
-        .values({ userId, name: GUEST_SELF_NAME, isSelf: true })
-        .returning({ id: persons.id })
-    )[0];
+  const self = await ensureSelfPerson(tx, userId);
 
   const [storyline] = await tx
     .insert(storylines)

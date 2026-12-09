@@ -29,7 +29,7 @@ export const metadata: Metadata = {
 
 export default function Privacy() {
   return (
-    <LegalPage title="Privacy Policy" effective="December 8, 2026">
+    <LegalPage title="Privacy Policy" effective="December 9, 2026">
       <p>
         Bramble turns conversations you choose, or on iPhone the people you name, into interactive
         stories you can play. That means handling some of the most personal data there is, so this
@@ -126,6 +126,16 @@ export default function Privacy() {
         We keep a copy of your email address with your account so we can recognise you and contact
         you about your account. Clerk also records sign-in activity, such as your device, browser
         and IP address, to keep your account secure.
+      </p>
+
+      <h3>Your pronouns</h3>
+      <p>
+        The app may ask for the pronouns you choose for yourself (he, she or they), so your stories
+        refer to you the way you want. We keep them with your account, or with your guest account
+        until you sign up. They are sent to OpenAI as part of the story so far, to write your
+        stories, and are never sent to our analytics provider: analytics only records that you set
+        them, and from which screen. You can change them at any time, and deleting your account
+        deletes them.
       </p>
 
       <h3>Before you start (iPhone)</h3>
@@ -450,14 +460,14 @@ export default function Privacy() {
       <ul>
         <li>
           <strong>OpenAI</strong>: writes stories. It receives the conversations you send (to create
-          a story) and the story so far, including the names and pronouns you give people, to write
-          each scene; and your answers to the questions about your last life, to check them with its
-          moderation service and to write stories from them; and what ChatGPT sends us when you ask
-          it for a story, or what a Bramble link from ChatGPT holds when you tap it, to sort it,
-          check it and write the stories; and, once, the ending pages of stories you finished before
-          we kept how your own character is doing, to write its starting point. Under OpenAI&rsquo;s
-          terms for its API, it doesn&rsquo;t train its models on this data; it may keep it for up
-          to 30 days to detect abuse.
+          a story) and the story so far, including the names and pronouns you give people and the
+          pronouns you choose for yourself, to write each scene; and your answers to the questions
+          about your last life, to check them with its moderation service and to write stories from
+          them; and what ChatGPT sends us when you ask it for a story, or what a Bramble link from
+          ChatGPT holds when you tap it, to sort it, check it and write the stories; and, once, the
+          ending pages of stories you finished before we kept how your own character is doing, to
+          write its starting point. Under OpenAI&rsquo;s terms for its API, it doesn&rsquo;t train
+          its models on this data; it may keep it for up to 30 days to detect abuse.
         </li>
         <li>
           <strong>Clerk</strong>: sign-in and account security.
@@ -522,8 +532,9 @@ export default function Privacy() {
           never kept.
         </li>
         <li>
-          Your account and stories, including your story phone&rsquo;s balance and transactions, the
-          plans on its calendar, and your time zone: until you delete them, or ask us to.
+          Your account and stories, including the pronouns you choose for yourself, your story
+          phone&rsquo;s balance and transactions, the plans on its calendar, and your time zone:
+          until you delete them, or ask us to.
         </li>
         <li>Your story reports: until you delete your account.</li>
         <li>Download-page IP addresses: 15 minutes.</li>

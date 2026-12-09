@@ -27,8 +27,8 @@ const ago = (hours: number) => new Date(NOW.getTime() - hours * HOUR);
 function facts(change: Partial<PushFacts> = {}): PushFacts {
   return {
     lastTurnAt: ago(30),
-    turnsInWindow: 5,
-    oldestInWindow: ago(32),
+    ranOut: false,
+    backAt: null,
     lastSeenAt: ago(30),
     timeZone: 'America/New_York',
     sends: [],
@@ -38,7 +38,7 @@ function facts(change: Partial<PushFacts> = {}): PushFacts {
   };
 }
 
-const ranOut = { turnsInWindow: 20, oldestInWindow: ago(26) };
+const ranOut = { ranOut: true, backAt: ago(29) };
 
 describe('battery_back', () => {
   it('goes once the first point is back', () => {
@@ -52,10 +52,17 @@ describe('battery_back', () => {
     });
   });
 
+  it('never goes when the last turn left a point or more', () => {
+    expect(decidePush(facts({ ranOut: false, backAt: null }), NOW)).toEqual({
+      kind: 'story_waiting',
+      ordinal: 0,
+    });
+  });
+
   it('waits while the phone is still charging, and sends nothing else', () => {
     const charging = facts({
-      turnsInWindow: 20,
-      oldestInWindow: ago(10),
+      ranOut: true,
+      backAt: new Date(NOW.getTime() + HOUR / 2),
       lastTurnAt: ago(2),
       lastSeenAt: ago(2),
     });

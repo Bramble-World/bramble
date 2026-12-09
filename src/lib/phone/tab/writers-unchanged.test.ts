@@ -91,13 +91,15 @@ function fingerprint(episode: boolean, kinds: readonly string[]): string {
  * The two email writers were then changed on purpose by post (#330: a choice
  * can answer an email, a rule and `reply`'s description), not by tab; their
  * fingerprints are from after that change. The two without email are as
- * before tab.
+ * before tab. All four were then changed on purpose by the story voice
+ * (2026-12-09: `VOICE` in the system prompt, messier episode and ending
+ * shapes), and are from after it.
  */
 const BEFORE_TAB: Record<string, string> = {
-  'turn.generate': 'ef3ae4761faed276bd7de59f96ec208f9bbff0021b2505f587a22ffd3926d173',
-  'turn.generate.more_surfaces': '1d1065f678ab7b21bb47dc53158b49e778d527f93168c165c66bdd7638145c1a',
-  'turn.episode': '6c3236ab4a2bf8e3f3d1db21b87a07f18e81d277946e83d8fcea365bc7ff1a4f',
-  'turn.episode.more_surfaces': '60bd6166d2fd6d4d7895fcacf98b7844f0c9331350b92ed65a7cd54f23a0fe7f',
+  'turn.generate': '1b8c50d2186a30d16eac9d66d0a62ad208f5bed80364c0f18432cdde280918cd',
+  'turn.generate.more_surfaces': 'dabae25bf9f2b26a9e54ac19d5bf1d7a7a5988698665d7abd33e4c2e4939765f',
+  'turn.episode': 'e2eb0d09cdd711931523e3d4dce0ccce538b42df5066dcfbb95afae513d6d043',
+  'turn.episode.more_surfaces': 'f7d8302d15aadb182436da8ef0b30bb717cb44024253ff9b43b646703e821a88',
 };
 
 describe('every writer without phone apps', () => {

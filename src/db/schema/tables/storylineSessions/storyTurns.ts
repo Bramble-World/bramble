@@ -189,10 +189,11 @@ export const storyTurns = pgTable(
       'chk_story_turns_reply_later',
       sql`${table.replyLater} IS NULL OR ${table.replyLater} IN ('soon', 'tonight', 'tomorrow')`
     ),
-    // Backs the energy count: how many turns this reader has created in the last
-    // 24 hours. The count joins through `storyline_sessions.user_id`, since turns
-    // carry no owner of their own, and without a `created_at` here the window
-    // predicate is a filter over every turn in every session they own.
+    // Backs the battery: the times of this reader's spends over the 48-hour
+    // lookback (`spentTurnTimesSince`). The read joins through
+    // `storyline_sessions.user_id`, since turns carry no owner of their own, and
+    // without a `created_at` here the lookback predicate is a filter over every
+    // turn in every session they own.
     index('idx_story_turns_session_created').on(table.sessionId, table.createdAt),
     // Finds the turns that still owe consequences — answered, unresolved, and
     // not given up on — which is the retry question and otherwise a full scan.

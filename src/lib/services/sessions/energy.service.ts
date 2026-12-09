@@ -8,70 +8,155 @@ import type { UserRole } from '../users/users.types';
  * How much a reader may play, and when more becomes available.
  *
  * Playing a turn is the only thing in this product that spends money on demand,
- * and until now nothing bounded it: any authenticated reader could run the model
- * as often as they liked, and the first signal would have been the bill.
+ * so it is bounded: each turn spends a point of a battery that holds
+ * `ENERGY_LIMIT`.
  *
- * A **sliding window**, not a daily reset. Each turn costs a point that returns
- * exactly 24 hours after it was spent, so energy trickles back through the day
- * rather than arriving in a lump at midnight. That avoids the cliff a reset
- * creates — run out at nine in the evening and you have something back by
- * morning rather than nothing until it flips — and it avoids a timezone decision
- * entirely, since there is no "start of day" to define. Nothing in this codebase
- * has ever needed one.
+ * **A steady refill.** The battery gains one point (5% on the iPhone) every
+ * hour, cumulatively, up to the cap: empty to full in 20 hours. It replaced a
+ * sliding window (2026-12-09, the product owner's call), in which each point
+ * came back exactly 24 hours after it was spent. Under that rule a player who
+ * spent all twenty in an afternoon came back the next morning to an empty
+ * battery, because nothing they had spent was a day old yet, and the data
+ * showed them leaving there. Now the afternoon player comes back to most of a
+ * battery, and the rule is one line in the app: "+5% every hour". There is
+ * still no midnight reset and so still no timezone to decide. A steady player
+ * can now play up to 24 beats a day rather than 20; that cost was accepted.
  *
- * **Derived, never stored.** The balance is counted from `story_turns` itself
- * rather than from a column that is incremented. Three things follow for free:
- * a generation that fails writes no turn and therefore charges nothing, without
- * a refund path to get wrong; the count cannot drift from reality, because the
- * number of turns *is* the number of turns; and the moment a point returns is
- * exact rather than approximated.
+ * **Derived, never stored.** The balance is computed from the times of the
+ * turns in `story_turns` that spent a point (`free = false`), as a token bucket
+ * (`batteryAt`), rather than kept in a column that is incremented. Three things
+ * follow for free: a generation that fails writes no turn and therefore charges
+ * nothing, without a refund path to get wrong; the balance cannot drift from
+ * reality, because it is read from the turns themselves; and the moment the
+ * next point arrives is exact rather than approximated.
  *
  * **Admins are unlimited.** The team plays its own game far past twenty turns a
  * day, so an admin (`users.role`, copied from Clerk) always has a full balance
  * and is never refused. Still derived, never stored: nothing is written for
- * them, and removing the role brings the ordinary count straight back — the
- * turns they played in the last 24 hours count from that moment.
+ * them, and removing the role brings the ordinary balance straight back,
+ * counted from the turns they played in the lookback.
  */
 
 /**
- * Turns a reader may create in any 24-hour period.
+ * The most points the battery holds: turns a reader can play back to back from
+ * full.
  *
- * A volume limit, not a cost one — and the difference matters. A turn late in a
+ * A volume limit, not a cost one, and the difference matters. A turn late in a
  * long playthrough costs considerably more than an early one, because the
  * consequence stage that follows it sends the whole timeline. Defending this
  * number properly needs the token counts that `GenerationMeta` currently
  * captures and discards.
  */
-export const TURN_ENERGY_PER_DAY = 20;
+export const ENERGY_LIMIT = 20;
 
-export const ENERGY_WINDOW_MS = 24 * 60 * 60 * 1000;
+/** How long one point takes to come back: an hour, so 5% an hour on the iPhone. */
+export const POINT_MS = 60 * 60 * 1000;
+
+/**
+ * How far back the turns are read.
+ *
+ * The bucket is taken to be full at the start of the lookback. That is exact for
+ * anyone who was full at any moment in it, because a full bucket forgets
+ * everything before: from that moment on the true balance and this one are the
+ * same. An empty bucket refills in 20 hours, so a player has to have played
+ * steadily at the cap for the whole 48 hours not to have been full somewhere in
+ * them, and even then the error is only ever in their favour (they are started
+ * full, never emptier than they truly were).
+ */
+export const ENERGY_LOOKBACK_MS = 48 * 60 * 60 * 1000;
+
+/** The bucket's capacity in its own unit, milliseconds of refill. */
+const CAPACITY_MS = ENERGY_LIMIT * POINT_MS;
 
 export type Energy = {
-  /** 0..limit. */
+  /** Whole points, 0..limit. */
   remaining: number;
   limit: number;
   /**
-   * When the next point returns, or null when nothing is spent.
+   * When the next whole point arrives, or null when full.
    *
-   * The oldest turn in the window plus the window — the instant it ages out and
-   * its point comes back. Null at a full balance, because there is nothing
-   * regenerating to report.
+   * With a point arriving every hour, at most an hour away; further only when
+   * a concurrent overshoot left the balance in debt (`batteryAt`).
    */
   resetsAt: Date | null;
   /**
-   * When the balance is full again, or null when it already is.
-   *
-   * The newest turn in the window plus the window: the last point spent is the
-   * last to return. The iPhone's battery shows it as "full again".
+   * When the balance is full again, or null when it already is. The iPhone's
+   * battery shows it as "full again".
    */
   fullAt: Date | null;
 };
 
-/** An admin's balance: always full, so nothing to report as returning. */
-function unlimited(): Energy {
+/**
+ * The battery's balance in milliseconds of refill (`POINT_MS` to a point) at
+ * `now`, from the times points were spent. Pure.
+ *
+ * A token bucket: full at the start of the lookback (`ENERGY_LOOKBACK_MS`);
+ * for each spend in time order, refill for the time since the one before,
+ * capped at the limit, then take a point; finally refill up to `now`. Whole
+ * milliseconds throughout, so there is no rounding to drift.
+ *
+ * May be negative: the check cannot be held in a transaction across a model
+ * call, so a burst of concurrent requests can overshoot the cap slightly, and
+ * the debt is kept so it is repaid before the next point counts. Spends before
+ * the lookback are ignored; one after `now` (written while it was read) is
+ * counted as at `now`.
+ */
+export function batteryMsAt(spentAt: ReadonlyArray<Date>, now: Date): number {
+  const end = now.getTime();
+  const start = end - ENERGY_LOOKBACK_MS;
+  const times = spentAt
+    .map((at) => Math.min(at.getTime(), end))
+    .filter((at) => at >= start)
+    .sort((a, b) => a - b);
+
+  let balance = CAPACITY_MS;
+  let previous = start;
+  for (const at of times) {
+    balance = Math.min(CAPACITY_MS, balance + (at - previous)) - POINT_MS;
+    previous = at;
+  }
+  return Math.min(CAPACITY_MS, balance + (end - previous));
+}
+
+/** The `Energy` a balance in milliseconds (`batteryMsAt`) reads as at `now`. */
+export function energyOf(balanceMs: number, now: Date): Energy {
+  if (balanceMs >= CAPACITY_MS) return full();
+  // Clamped at zero: a debt is a true statement that no client should render.
+  const remaining = Math.min(ENERGY_LIMIT, Math.max(0, Math.floor(balanceMs / POINT_MS)));
+  const at = now.getTime();
   return {
-    remaining: TURN_ENERGY_PER_DAY,
-    limit: TURN_ENERGY_PER_DAY,
+    remaining,
+    limit: ENERGY_LIMIT,
+    resetsAt: new Date(at + (remaining + 1) * POINT_MS - balanceMs),
+    fullAt: new Date(at + CAPACITY_MS - balanceMs),
+  };
+}
+
+/** The battery at `now`, from the times points were spent. Pure. */
+export function batteryAt(spentAt: ReadonlyArray<Date>, now: Date): Energy {
+  return energyOf(batteryMsAt(spentAt, now), now);
+}
+
+/**
+ * When the battery reaches `points` whole points after `at`, or null when it
+ * already holds that many then. Pure.
+ *
+ * What the push sweep's "battery back" reads at a player's last turn: whether
+ * they ran out (below one point), and when it's worth telling them it's back.
+ */
+export function pointsBackAt(spentAt: ReadonlyArray<Date>, at: Date, points: number): Date | null {
+  const balance = batteryMsAt(spentAt, at);
+  const target = Math.min(points, ENERGY_LIMIT) * POINT_MS;
+  if (balance >= target) return null;
+  // Below the cap the refill is a straight line, so this is exact.
+  return new Date(at.getTime() + target - balance);
+}
+
+/** A full balance, nothing coming back: always an admin's, and anyone's when full. */
+function full(): Energy {
+  return {
+    remaining: ENERGY_LIMIT,
+    limit: ENERGY_LIMIT,
     resetsAt: null,
     fullAt: null,
   };
@@ -86,22 +171,14 @@ function unlimited(): Energy {
  */
 export async function energyFor(userId: string, role?: UserRole): Promise<Energy> {
   const admin = role === undefined ? await userReader.isAdmin(userId) : role === 'admin';
-  if (admin) return unlimited();
+  if (admin) return full();
 
-  const since = new Date(Date.now() - ENERGY_WINDOW_MS);
-  const { used, oldest, newest } = await reader.turnsCreatedSince(userId, since);
-
-  // Clamped at zero: the check cannot be held in a transaction across a model
-  // call, so a burst of concurrent requests can overshoot the cap slightly. A
-  // negative balance is a true statement that no client should have to render.
-  const remaining = Math.max(0, TURN_ENERGY_PER_DAY - used);
-
-  return {
-    remaining,
-    limit: TURN_ENERGY_PER_DAY,
-    resetsAt: oldest ? new Date(oldest.getTime() + ENERGY_WINDOW_MS) : null,
-    fullAt: newest ? new Date(newest.getTime() + ENERGY_WINDOW_MS) : null,
-  };
+  const now = new Date();
+  const spent = await reader.spentTurnTimesSince(
+    userId,
+    new Date(now.getTime() - ENERGY_LOOKBACK_MS)
+  );
+  return batteryAt(spent, now);
 }
 
 /**
