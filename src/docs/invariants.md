@@ -568,6 +568,15 @@ and reason codes only (`repair:<person id>`).
   answer/consequence split was built around. The claim is a guarded `UPDATE …
 WHERE consequences_generated_at IS NULL` inside the write transaction, so two
   concurrent generations cannot both commit beats for one decision.
+- **The reader's pronouns are never in a system prompt, and in a beat
+  writer's prompt never before a cache break.** `renderReader` (`you.ts`) puts
+  them, or that the reader's gender is not known, in the user section: in the
+  beat writer just before `## Cast`, after every one of the timeline's breaks;
+  in the consequence step inside its first stretch, which holds only what is
+  fixed for the story. A system prompt is cached and shared by every reader of
+  a writer, and a stretch before a break is reused only while it repeats word
+  for word, so pronouns in either would split the cache by reader, silently,
+  as a cost rather than an error. `you.prompt.test.ts` holds both.
 - **`arcSummary` recompute dedup** is by comparing `arcSummaryGeneratedAt`
   against the newest event's `createdAt`. Nothing marks a session as already
   summarised, so a sweep that ignores this will recompute forever.

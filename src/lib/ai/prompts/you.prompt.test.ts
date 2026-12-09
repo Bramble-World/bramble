@@ -20,21 +20,33 @@ import { cardPrompt } from './card.prompt';
 
 const VALUES: ReaderPronouns[] = ['he', 'she', 'they', null];
 
-const HE =
-  'The reader is he/him. Everyone refers to the reader this way, and the reader\'s body, life and roles fit it (never a pregnancy, never "the girl who…", never "she"). Where the set-up implies otherwise, follow this.';
-const SHE =
-  'The reader is she/her. Everyone refers to the reader this way, and the reader\'s body, life and roles fit it (never "the guy who…", never "he"). Where the set-up implies otherwise, follow this.';
-const THEY =
-  'The reader is they/them. Everyone refers to the reader this way, and the reader\'s body, life and roles fit it (never "he" or "she", and no gendered words for them (girl, guy, bridesmaid, groomsman)). Where the set-up implies otherwise, follow this.';
+const OVERRIDE =
+  'If anything else in this prompt (your line in the cast, what has happened, the background) implies otherwise, these pronouns win: change that detail to fit, without remarking on it.';
+const HE = `The reader is he/him. Everyone refers to the reader this way, and the reader's body, life and roles fit it: the reader is never pregnant, never "the girl who…", never called "she". ${OVERRIDE}`;
+const SHE = `The reader is she/her. Everyone refers to the reader this way, and the reader's body, life and roles fit it: the reader is never "the guy who…", never called "he". ${OVERRIDE}`;
+const THEY = `The reader is they/them. Everyone refers to the reader this way, and the reader's body, life and roles fit it: the reader is never called "he" or "she", and no gendered words for the reader. ${OVERRIDE}`;
 const UNKNOWN =
-  'The reader\'s gender is not known, so never give them one: no gendered words for the reader (girl, guy, bridesmaid, groomsman, girlfriend, boyfriend), no "he" or "she" for them, and no plot that needs a gender.';
+  'The reader\'s gender is not known, and that outranks anything else in this prompt that implies one: never give the reader a gender. No gendered words for the reader (girl, guy, bridesmaid, groomsman, girlfriend, boyfriend): keep the role and drop the word ("maid of honor" becomes "in the wedding party"). No plot that needs a gender, and when anyone mentions the reader they say "they".';
+const UNKNOWN_FROM_NOTES =
+  "The reader's gender is not known: follow only what the notes below say about the reader, and never add a gender they don't.";
 
 const LINES: Record<string, string> = { he: HE, she: SHE, they: THEY, null: UNKNOWN };
-const lineFor = (pronouns: ReaderPronouns) => LINES[String(pronouns)];
+/** The line a prompt should carry: `personal.rewrite` has its own for null. */
+const lineFor = (pronouns: ReaderPronouns, name?: string) =>
+  pronouns === null && name === 'personal.rewrite' ? UNKNOWN_FROM_NOTES : LINES[String(pronouns)];
 
 describe('renderReader', () => {
   it.each(VALUES)('says who the reader is for %s', (pronouns) => {
     expect(renderReader(pronouns)).toEqual(['## The reader', lineFor(pronouns), '']);
+  });
+
+  it("from the player's own notes, follows them when there are no pronouns", () => {
+    expect(renderReader(null, { unknown: 'notes' })).toEqual([
+      '## The reader',
+      UNKNOWN_FROM_NOTES,
+      '',
+    ]);
+    expect(renderReader('he', { unknown: 'notes' })).toEqual(renderReader('he'));
   });
 });
 
@@ -231,10 +243,10 @@ describe('every prompt that writes "you"', () => {
     (name) => {
       for (const pronouns of VALUES) {
         const { system, prompt } = PROMPTS[name](pronouns);
-        expect(prompt).toContain(`## The reader\n${lineFor(pronouns)}\n`);
-        for (const any of VALUES) expect(system).not.toContain(lineFor(any));
+        expect(prompt).toContain(`## The reader\n${lineFor(pronouns, name)}\n`);
+        for (const any of VALUES) expect(system).not.toContain(lineFor(any, name));
         for (const other of VALUES.filter((v) => v !== pronouns)) {
-          expect(prompt).not.toContain(lineFor(other));
+          expect(prompt).not.toContain(lineFor(other, name));
         }
       }
     }
@@ -295,6 +307,15 @@ describe('the recast', () => {
     const { system } = PROMPTS['story.recast']('he');
     expect(system).toContain(
       '- Rewrite the `you:` line and every reference to the reader to fit the\n  reader\'s pronouns ("## The reader"), whoever you cast.'
+    );
+  });
+});
+
+describe('the recast, casting nobody', () => {
+  it("still fits the reader's pronouns, so the two rules never disagree", () => {
+    const { system } = PROMPTS['story.recast']('she');
+    expect(system).toContain(
+      "- If nobody fits any role, assign nobody and return the story unchanged except\n  where the reader's pronouns need it."
     );
   });
 });

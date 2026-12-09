@@ -173,7 +173,7 @@ export const personalRewritePrompt: PromptSpec<
     ].join('\n'),
     // The reader first, in the user section, so the system prompt is the same
     // for every player.
-    prompt: [...renderReader(reader), ...contextBlock(context)].join('\n'),
+    prompt: [...renderReader(reader, { unknown: 'notes' }), ...contextBlock(context)].join('\n'),
   }),
 };
 

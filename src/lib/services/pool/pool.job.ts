@@ -32,7 +32,7 @@ import {
   MAX_TEMPLATE_ATTEMPTS,
 } from './pool.writer';
 import { judgeCard } from './card.service';
-import { assembleReaderPronouns } from '../generation/context.reader';
+import { ownPronouns } from '../persons/self';
 
 /** The length a pool story is written for. Matches the storylines default. */
 export const POOL_TARGET_BEATS = 20;
@@ -207,7 +207,7 @@ export async function runTemplate(
     if (!row) return 'gone';
     const context = chatgptContextSchema.parse(row.content);
     // The story is played only by its player, so it is written to their pronouns.
-    const reader = await assembleReaderPronouns(row.userId);
+    const reader = await ownPronouns(row.userId);
 
     const outcome = await write(
       claim,

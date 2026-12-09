@@ -12,6 +12,11 @@ import {
   UserContext,
 } from './generation.types';
 
+/** Compares by code unit, not locale, so the order never depends on the runtime's ICU data. */
+function byCodeUnit(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 /** How the cast is ordered after the reader: the order the roles are declared in. */
 const ROLE_ORDER = { protagonist: 0, antagonist: 1, supporting: 2 } as const;
 
@@ -60,8 +65,8 @@ export async function assembleStorylineContext(
       Number(b.person.isSelf) - Number(a.person.isSelf) ||
       ROLE_ORDER[a.role] - ROLE_ORDER[b.role] ||
       a.createdAt.getTime() - b.createdAt.getTime() ||
-      a.person.name.localeCompare(b.person.name) ||
-      a.id.localeCompare(b.id)
+      byCodeUnit(a.person.name, b.person.name) ||
+      byCodeUnit(a.id, b.id)
   );
 
   const characters = cast.map((character) => ({
@@ -295,19 +300,4 @@ export async function assembleUserContext(userId: string): Promise<UserContext> 
       description: motif.description,
     })),
   };
-}
-
-/**
- * The reader's own pronouns, for a prompt that writes "you" without a
- * storyline to read them from (a recast, a ChatGPT story): their self
- * person's, null when unset or when there is no self person.
- */
-export async function assembleReaderPronouns(
-  userId: string
-): Promise<'he' | 'she' | 'they' | null> {
-  const self = await db.query.persons.findFirst({
-    where: { userId, isSelf: true },
-    columns: { pronouns: true },
-  });
-  return self?.pronouns ?? null;
 }

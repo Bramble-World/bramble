@@ -3,6 +3,7 @@ import { env } from '@/env';
 import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '@/index';
 import {
+  characters as charactersTable,
   persons as personsTable,
   storylines as storylinesTable,
   storylineSessions,
@@ -1430,34 +1431,47 @@ describe("the reader's pronouns", () => {
 });
 
 describe('the cast, as the prompts list it', () => {
-  it('is the reader first, then by role and name, every time', async () => {
+  it('is the reader first, then by role, when cast, and name, every time', async () => {
     const extra = await storylines.createStoryline(userId, {
       title: 'Cast order',
       sourceSurface: 'imessage',
     });
     const self = await persons.getOrCreateSelfPerson(userId, 'Blossom');
-    const zed = await persons.createPerson(userId, { name: 'Zed' });
-    const ana = await persons.createPerson(userId, { name: 'Ana' });
-    const rival = await persons.createPerson(userId, { name: 'Rival' });
-    await storylines.castCharacter(userId, extra.id, zed.id);
-    await storylines.castCharacter(userId, extra.id, rival.id, { role: 'antagonist' });
-    await storylines.castCharacter(userId, extra.id, ana.id);
-    await storylines.castCharacter(userId, extra.id, self.id, { role: 'protagonist' });
+    const made = await Promise.all(
+      ['Zed', 'Ana', 'Rival', 'Bo', 'Al'].map((name) => persons.createPerson(userId, { name }))
+    );
+    const [zed, ana, rival, bo, al] = made;
+    // When each was cast, set outright a second apart rather than left to the
+    // clock: Ana before Zed, and Bo and Al together, so their names decide.
+    const at = (seconds: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, seconds));
+    const cast = async (personId: string, seconds: number, role?: 'antagonist' | 'protagonist') => {
+      const character = await storylines.castCharacter(userId, extra.id, personId, { role });
+      await db
+        .update(charactersTable)
+        .set({ createdAt: at(seconds) })
+        .where(eq(charactersTable.id, character.id));
+    };
+    await cast(zed.id, 2);
+    await cast(bo.id, 3);
+    await cast(rival.id, 4, 'antagonist');
+    await cast(ana.id, 1);
+    await cast(al.id, 3);
+    await cast(self.id, 5, 'protagonist');
     try {
-      const names = (await assembleStorylineContext(userId, extra.id)).characters.map(
-        (c) => c.name
-      );
-      // Zed was cast before Ana, so by when they were cast; the reader, cast
-      // last, still first.
-      expect(names).toEqual(['Blossom', 'Rival', 'Zed', 'Ana']);
+      const names = async () =>
+        (await assembleStorylineContext(userId, extra.id)).characters.map((c) => c.name);
+      expect(await names()).toEqual(['Blossom', 'Rival', 'Ana', 'Zed', 'Al', 'Bo']);
       for (let i = 0; i < 3; i += 1) {
-        expect(
-          (await assembleStorylineContext(userId, extra.id)).characters.map((c) => c.name)
-        ).toEqual(names);
+        expect(await names()).toEqual(['Blossom', 'Rival', 'Ana', 'Zed', 'Al', 'Bo']);
       }
     } finally {
       await db.delete(storylinesTable).where(eq(storylinesTable.id, extra.id));
-      await db.delete(personsTable).where(inArray(personsTable.id, [zed.id, ana.id, rival.id]));
+      await db.delete(personsTable).where(
+        inArray(
+          personsTable.id,
+          made.map((p) => p.id)
+        )
+      );
     }
   });
 });

@@ -98,10 +98,10 @@ function fingerprint(episode: boolean, kinds: readonly string[]): string {
  * user section, the system prompt untouched), and are from after that.
  */
 const BEFORE_TAB: Record<string, string> = {
-  'turn.generate': '03892839226310d16ea95e3ca600a7c71e3ae9f6680c9f487df0b756eaae69e8',
-  'turn.generate.more_surfaces': 'bad6370858386dbdfc7112bc4eb46615c8d274abf9c858bf9ae71c710624b219',
-  'turn.episode': 'dfd7f1439423081fcc7a4e2c090f2ca6af3ffd50b7747c08a82d2b4ee08a059b',
-  'turn.episode.more_surfaces': '1191a74d93e7d2fdf033abdd84f8625101dbcb59be746c9e553f7bee1371c5c2',
+  'turn.generate': 'ddc38f7a20b16ee43da15696adcca4c286ea0620a0aac8a7b07836700c46c478',
+  'turn.generate.more_surfaces': '42bf28d36304efeb964a0bebc1435110df21a22cfce39b05751b915eadf76ed1',
+  'turn.episode': '3296ac6066d329c13040fe7fb2c2f8698d72eb8b94ea5118b4d375fed27d97ef',
+  'turn.episode.more_surfaces': '12ea67b94530016f4f52ae0b540f3ff3418aceeb52c99fe912a8cb55592951c9',
 };
 
 describe('every writer without phone apps', () => {

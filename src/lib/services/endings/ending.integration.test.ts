@@ -1,7 +1,12 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { db } from '@/index';
-import { storylines as storylinesTable, storylineSessions, users } from '@/db/schema/tables';
+import {
+  persons as personsTable,
+  storylines as storylinesTable,
+  storylineSessions,
+  users,
+} from '@/db/schema/tables';
 import { createFakeGenerator, FakeGenerator } from '@/lib/ai';
 import { registerFixtures } from '@/lib/ai/fixtures';
 import { endingPrompt } from '@/lib/ai/prompts/ending.prompt';
@@ -101,6 +106,22 @@ const failingOnce = () => {
     });
   });
 };
+
+describe("the reader's pronouns", () => {
+  it('are told to the ending page, from the self person', async () => {
+    const self = and(eq(personsTable.userId, userId), eq(personsTable.isSelf, true));
+    await db.update(personsTable).set({ pronouns: 'they' }).where(self);
+    try {
+      const { session } = await endedSession();
+      await writeEnding(userId, session.id, { generator: fake });
+      const call = fake.calls.find((c) => c.promptName.startsWith('ending.'))!;
+      expect(call.vars).toMatchObject({ reader: 'they' });
+      expect(call.prompt).toContain('## The reader\nThe reader is they/them.');
+    } finally {
+      await db.update(personsTable).set({ pronouns: null }).where(self);
+    }
+  });
+});
 
 describe('the attempt lease', () => {
   it('lets two writers at once make one model call between them', async () => {
