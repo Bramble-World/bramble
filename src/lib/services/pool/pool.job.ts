@@ -32,6 +32,9 @@ import {
   MAX_TEMPLATE_ATTEMPTS,
 } from './pool.writer';
 import { judgeCard } from './card.service';
+import { judgeAudience } from './audience.service';
+import type { AudienceOutput } from '@/lib/ai/prompts/audience.prompt';
+import { ownPronouns } from '../persons/self';
 
 /** The length a pool story is written for. Matches the storylines default. */
 export const POOL_TARGET_BEATS = 20;
@@ -84,17 +87,33 @@ type Writing = {
     signal?: AbortSignal
   ) => Promise<{ verdict: 'pass' | 'reject'; rejectCode: Reason | null; qualityScore: number }>;
   fixable: readonly Reason[];
+  /**
+   * Whether the audience check's `adult_life` keeps it out: a pool story's
+   * does, a player's own story from ChatGPT's never does (it's about their
+   * own life); there only who "you" is is recorded.
+   */
+  retiresAdultLife: boolean;
 };
 
 type Verdict =
   | { kind: 'declined'; reason: Reason }
   | { kind: 'rejected'; reason: Reason; qualityScore: number }
-  | { kind: 'ready'; story: StoryTemplate; qualityScore: number };
+  | {
+      kind: 'ready';
+      story: StoryTemplate;
+      qualityScore: number;
+      /** Null when the judgment failed: ready anyway, for the backfill to judge. */
+      audience: AudienceOutput | null;
+    };
+
+/** Judges a story for the audience (`story.audience`); null on a failure, never throws. */
+type AudienceJudge = (story: StoryTemplate, signal?: AbortSignal) => Promise<AudienceOutput | null>;
 
 async function write(
   claim: ClaimedTemplate,
   writing: Writing,
   safety: SafetyCheck,
+  audience: AudienceJudge,
   signal?: AbortSignal,
   report?: (report: TemplateReport) => void
 ): Promise<TemplateOutcome> {
@@ -116,10 +135,14 @@ async function write(
     // Parsed again on its own: the union around it is loose by necessity.
     const story = writing.parse(written.story);
 
-    // Moderation beside the check rather than after it: it's quick and free,
-    // and the player is waiting on the slower of the two, not the sum.
-    const [checked, { flagged }] = await timed('checkMs', () =>
-      Promise.all([writing.check(story, signal), safety(templateText(story))])
+    // Moderation and the audience beside the check rather than after it:
+    // they're quick, and the player is waiting on the slowest, not the sum.
+    const [checked, { flagged }, fit] = await timed('checkMs', () =>
+      Promise.all([
+        writing.check(story, signal),
+        safety(templateText(story)),
+        audience(story, signal),
+      ])
     );
     if (checked.verdict === 'reject') {
       return {
@@ -133,7 +156,9 @@ async function write(
     }
     if (flagged)
       return { kind: 'rejected', reason: 'moderation', qualityScore: checked.qualityScore };
-    return { kind: 'ready', story, qualityScore: checked.qualityScore };
+    if (fit?.verdict === 'adult_life' && writing.retiresAdultLife)
+      return { kind: 'rejected', reason: 'adult_life', qualityScore: checked.qualityScore };
+    return { kind: 'ready', story, qualityScore: checked.qualityScore, audience: fit };
   };
 
   try {
@@ -158,7 +183,7 @@ async function write(
         await markRefused(db, claim, 'rejected', verdict.reason, verdict.qualityScore);
         return done('rejected', verdict.reason, verdict.qualityScore);
       case 'ready':
-        await markReady(db, claim, verdict.story, verdict.qualityScore);
+        await markReady(db, claim, verdict.story, verdict.qualityScore, verdict.audience);
         return done('ready', undefined, verdict.qualityScore);
     }
   } catch {
@@ -188,6 +213,12 @@ export async function runTemplate(
 ): Promise<TemplateOutcome> {
   const generator = deps.generator ?? getGenerator();
   const safety = deps.safety ?? getSafetyCheck();
+  // A player waits on their story from ChatGPT: there the judge runs at the
+  // normal tier for at most 15 s, and the story goes on unjudged past it.
+  const audience =
+    (urgent: boolean): AudienceJudge =>
+    (story, signal) =>
+      judgeAudience(story, { generator, signal, templateId: claim.id, urgent });
 
   if (claim.sourceContextId) {
     const contextId = claim.sourceContextId;
@@ -198,13 +229,15 @@ export async function runTemplate(
       return 'failed';
     }
     const [row] = await db
-      .select({ content: chatgptContexts.content })
+      .select({ content: chatgptContexts.content, userId: chatgptContexts.userId })
       .from(chatgptContexts)
       .where(eq(chatgptContexts.id, contextId))
       .limit(1);
     // Deleted with its story between the claim and now.
     if (!row) return 'gone';
     const context = chatgptContextSchema.parse(row.content);
+    // The story is played only by its player, so it is written to their pronouns.
+    const reader = await ownPronouns(row.userId);
 
     const outcome = await write(
       claim,
@@ -213,7 +246,7 @@ export async function runTemplate(
           (
             await generator.run(
               personalRewritePrompt,
-              { context, targetBeats: POOL_TARGET_BEATS, ...(fix ? { fix } : {}) },
+              { context, reader, targetBeats: POOL_TARGET_BEATS, ...(fix ? { fix } : {}) },
               { signal }
             )
           ).value,
@@ -221,8 +254,10 @@ export async function runTemplate(
         check: async (story, signal) =>
           (await generator.run(personalCheckPrompt, { context, story }, { signal })).value,
         fixable: FIXABLE_REJECTIONS,
+        retiresAdultLife: false,
       },
       safety,
+      audience(true),
       deps.signal,
       deps.report
     );
@@ -270,8 +305,10 @@ export async function runTemplate(
       check: async (story, signal) =>
         (await generator.run(checkPrompt, { answer, story }, { signal })).value,
       fixable: [],
+      retiresAdultLife: true,
     },
     safety,
+    audience(false),
     deps.signal,
     deps.report
   );

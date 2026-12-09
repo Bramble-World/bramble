@@ -3,6 +3,7 @@ import { PromptSpec } from '../prompt';
 import { personalTemplateSchema, type StoryTemplate } from '@/lib/pool/template';
 import { shortId } from './short-ids';
 import { TEASER_MAX_CHARS } from '@/lib/life/storyteller';
+import { renderReader, type ReaderPronouns } from './you';
 
 /**
  * Recasts a next story with the reader's own people (unit 2 of the life build).
@@ -30,6 +31,8 @@ export type RecastPersonVars = {
 
 export type RecastVars = {
   story: StoryTemplate;
+  /** The reader's own pronouns (their self person's), null when they gave none. */
+  reader: ReaderPronouns;
   people: RecastPersonVars[];
   /** Cast members nobody may replace (in a story for two, the other player's character), by index. */
   fixed: number[];
@@ -107,7 +110,7 @@ export const recastPrompt: PromptSpec<RecastVars, RecastOutput> = {
   stage: 'pool',
   schema: recastOutputSchema,
 
-  render: ({ story, people, fixed, focus, focusWhy, problems, previous }) => ({
+  render: ({ story, reader, people, fixed, focus, focusWhy, problems, previous }) => ({
     system: [
       "The reader's stories are episodes of one ongoing life, cast like a TV show:",
       'the people they care about come back. Recast this next story with them.',
@@ -121,13 +124,16 @@ export const recastPrompt: PromptSpec<RecastVars, RecastOutput> = {
       '- Main cast first. Supporting cast only for roles nobody in the main cast fits.',
       '- Each person at most once. Never recast a role marked FIXED.',
       '- If nobody fits a role, keep it as it is: its name and who it is.',
-      '- If nobody fits any role, assign nobody and return the story unchanged.',
+      '- If nobody fits any role, assign nobody and return the story unchanged except',
+      "  where the reader's pronouns need it.",
       '',
       'Rewriting:',
       '- Rewrite whatever the casting touches, everywhere: the cast entry, the hook,',
       '  the opening lines, the setting, who you are, what has happened, the',
       '  background. Write each recast person by their exact name and pronouns.',
       '  No trace of a replaced name may remain.',
+      '- Rewrite the `you:` line and every reference to the reader to fit the',
+      '  reader\'s pronouns ("## The reader"), whoever you cast.',
       "- Fit the story to the reader's history with them: how they feel, what they",
       '  remember, what they know. Never contradict any of it. A best friend who',
       '  trusts the reader less lately walks in with that.',
@@ -158,6 +164,8 @@ export const recastPrompt: PromptSpec<RecastVars, RecastOutput> = {
       '# The story',
       ...renderStory(story, fixed),
       '',
+      // After the story, so the system prompt is the same for every reader.
+      ...renderReader(reader),
       '## Your people',
       ...people.map((person) =>
         [

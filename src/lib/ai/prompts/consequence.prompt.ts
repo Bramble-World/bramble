@@ -4,10 +4,9 @@ import { StorylineContext } from '@/lib/services/generation/generation.types';
 import { renderTimeline, STAKES_WINDOW } from './timeline';
 import { shortId } from './short-ids';
 import { CACHE_BREAK, joinLines, PromptLine, steppedBreaks, withBreaks } from './cache';
-import { PRONOUN_LABELS } from './turn.prompt';
 import { relationshipToReader } from './relationship';
 import { renderStandings, type PromptStanding } from './standings';
-import { renderYou } from './you';
+import { PRONOUN_LABELS, readerPronouns, renderReader, renderYou } from './you';
 import type { LifeStats } from '@/lib/life/your-life';
 import { PLAN_DAYS, WEEKDAYS } from '@/lib/phone/soon/dates';
 
@@ -319,6 +318,11 @@ export const consequencePrompt: PromptSpec<ConsequenceVars, ConsequenceOutput> =
     ...joinLines([
       `# ${storyline.storyline.title}`,
       '',
+      // The reader's pronouns, or that their gender is unknown: in the user
+      // section, so the system prompt is the same for every reader, and inside
+      // the first stretch the cache cuts, which is fine because they are the
+      // player's for the whole story and repeat on every decision like the cast.
+      ...renderReader(readerPronouns(storyline)),
       '## Cast',
       ...storyline.characters.map(
         (c) =>

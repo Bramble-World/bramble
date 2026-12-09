@@ -4,6 +4,7 @@ import { storyTemplateSchema } from '@/lib/pool/template';
 import { PARTNER, type DuetPremise } from '@/lib/duets/premise';
 import { ENGAGEMENT_RUBRIC } from './timeline';
 import { CHAOS_RULES, ENTERTAINMENT_SCORE } from './pool.prompt';
+import { renderReader } from './you';
 
 /**
  * Writing and checking duet premises: one setup played from two sides by two
@@ -87,12 +88,21 @@ export const duetWritePrompt: PromptSpec<DuetWriteVars, DuetWriteOutput> = {
       '',
       ENGAGEMENT_RUBRIC,
     ].join('\n'),
-    prompt: existing.length
-      ? [
-          'Already written, so make this one different in setting and situation:',
-          ...existing.map((p) => `- ${p.title}: ${p.setting}`),
-        ].join('\n')
-      : 'Write the first one.',
+    // Each side's reader is whoever later sends or accepts an invite, unknown
+    // when a premise is written for the stock, so neither side may gender its
+    // "you"; the beat writer then writes each player to their own pronouns.
+    // In the user section, so the system prompt stays as it was.
+    prompt: [
+      ...renderReader(null).filter(Boolean),
+      'That holds on both sides: each side\'s "you" is whoever plays it, not known yet.',
+      '',
+      ...(existing.length
+        ? [
+            'Already written, so make this one different in setting and situation:',
+            ...existing.map((p) => `- ${p.title}: ${p.setting}`),
+          ]
+        : ['Write the first one.']),
+    ].join('\n'),
   }),
 };
 

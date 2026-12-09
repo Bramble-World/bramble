@@ -12,6 +12,14 @@ import {
   UserContext,
 } from './generation.types';
 
+/** Compares by code unit, not locale, so the order never depends on the runtime's ICU data. */
+function byCodeUnit(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** How the cast is ordered after the reader: the order the roles are declared in. */
+const ROLE_ORDER = { protagonist: 0, antagonist: 1, supporting: 2 } as const;
+
 /**
  * Assembles everything a prompt needs to know about a storyline.
  *
@@ -47,7 +55,21 @@ export async function assembleStorylineContext(
 
   if (!storyline) throw new NotFoundError('Storyline', storylineId);
 
-  const characters = storyline.characters.map((character) => ({
+  // In a fixed order, because the prompts list the cast in it: the rows come
+  // back in whatever order Postgres finds them, so the same story could render
+  // two different casts (and the first story's guest beats flaked on exactly
+  // that). The reader first, then by role, then when they were cast; a story's
+  // cast is inserted together, so ties are broken by name and then id.
+  const cast = [...storyline.characters].sort(
+    (a, b) =>
+      Number(b.person.isSelf) - Number(a.person.isSelf) ||
+      ROLE_ORDER[a.role] - ROLE_ORDER[b.role] ||
+      a.createdAt.getTime() - b.createdAt.getTime() ||
+      byCodeUnit(a.person.name, b.person.name) ||
+      byCodeUnit(a.id, b.id)
+  );
+
+  const characters = cast.map((character) => ({
     id: character.id,
     personId: character.personId,
     name: character.person.name,
