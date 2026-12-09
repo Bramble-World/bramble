@@ -7,6 +7,7 @@ import { shortId } from './short-ids';
 const story = SEED_STORIES['soft-launch'] as StoryTemplate;
 const vars: RecastVars = {
   story,
+  reader: null,
   fixed: [],
   people: [
     {

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { PromptSpec } from '../prompt';
 import { STORY_WEIGHTS, TEASER_MAX_CHARS } from '@/lib/life/storyteller';
 import type { StoryTemplate } from '@/lib/pool/template';
+import { renderReader } from './you';
 
 /**
  * A story's card for the storyteller (unit 6 of the life build): how heavy it
@@ -49,7 +50,10 @@ export const cardPrompt: PromptSpec<CardVars, CardOutput> = {
       '  them instead ("your best friend", "your mom").',
       '- The situation, never what happens in the opening.',
     ].join('\n'),
+    // A card is judged once per story and shown to whoever plays it, so its
+    // teaser never genders the reader. In the user section, as everywhere.
     prompt: [
+      ...renderReader(null),
       `title: ${story.title}`,
       `hook: ${story.hook}`,
       `setting: ${story.setting}`,

@@ -34,6 +34,7 @@ import {
 import { judgeCard } from './card.service';
 import { judgeAudience } from './audience.service';
 import type { AudienceOutput } from '@/lib/ai/prompts/audience.prompt';
+import { ownPronouns } from '../persons/self';
 
 /** The length a pool story is written for. Matches the storylines default. */
 export const POOL_TARGET_BEATS = 20;
@@ -228,13 +229,15 @@ export async function runTemplate(
       return 'failed';
     }
     const [row] = await db
-      .select({ content: chatgptContexts.content })
+      .select({ content: chatgptContexts.content, userId: chatgptContexts.userId })
       .from(chatgptContexts)
       .where(eq(chatgptContexts.id, contextId))
       .limit(1);
     // Deleted with its story between the claim and now.
     if (!row) return 'gone';
     const context = chatgptContextSchema.parse(row.content);
+    // The story is played only by its player, so it is written to their pronouns.
+    const reader = await ownPronouns(row.userId);
 
     const outcome = await write(
       claim,
@@ -243,7 +246,7 @@ export async function runTemplate(
           (
             await generator.run(
               personalRewritePrompt,
-              { context, targetBeats: POOL_TARGET_BEATS, ...(fix ? { fix } : {}) },
+              { context, reader, targetBeats: POOL_TARGET_BEATS, ...(fix ? { fix } : {}) },
               { signal }
             )
           ).value,

@@ -49,6 +49,7 @@ const { claimGuest } = await import('../guests/guests.claim');
 const { createGuestStory } = await import('../onboarding/onboarding.service');
 const { SEASON_ARCS } = await import('@/lib/onboarding/premises');
 const { advanceSession, commitChoice } = await import('./turns.service');
+const { renderReader } = await import('@/lib/ai/prompts/you');
 
 const CLERK = 'user_first_season_';
 const made: string[] = [];
@@ -271,5 +272,34 @@ describe('claiming the first story', () => {
     expect(held).toHaveLength(1);
     await held[0]();
     expect(await tier()).toBe('main');
+  });
+});
+
+describe("a claimed guest's pronouns", () => {
+  it('reach the next beat once merged into an account that had none', async () => {
+    const { guestId, sessionId } = await firstStory(false);
+    await db
+      .update(persons)
+      .set({ pronouns: 'he' })
+      .where(and(eq(persons.userId, guestId), eq(persons.isSelf, true)));
+    const clerkId = `${CLERK}claim-pronouns`;
+    const [account] = await db
+      .insert(users)
+      .values({ clerkId, email: 'claim-pronouns@first-season.local' })
+      .returning({ id: users.id });
+    await db.insert(persons).values({ userId: account.id, name: 'Blossom', isSelf: true });
+
+    const claimed = await claimGuest({
+      guestId,
+      clerkId,
+      fetchIdentity: async () =>
+        ({ email: 'claim-pronouns@first-season.local', verified: true }) as never,
+    });
+    expect(claimed).toEqual({ merged: true, userId: account.id });
+
+    await play(account.id, sessionId); // the scripted beat 1, written with the story
+    await advanceSession(account.id, sessionId, { generator: fake });
+    const beat = fake.calls.findLast((c) => c.promptName.startsWith('turn.'))!;
+    expect(beat.prompt).toContain(`## The reader\n${renderReader('he')[1]}\n`);
   });
 });

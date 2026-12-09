@@ -146,6 +146,34 @@ afterAll(async () => {
   await db.delete(storyTemplates).where(eq(storyTemplates.slug, SEED_SLUG));
 });
 
+describe("a story for two's readers", () => {
+  it("writes each side to its own player's pronouns", async () => {
+    const { maya, sam } = await pair({});
+    for (const [userId, pronouns] of [
+      [maya, 'she'],
+      [sam, 'he'],
+    ] as const) {
+      await db
+        .update(persons)
+        .set({ pronouns })
+        .where(and(eq(persons.userId, userId), eq(persons.isSelf, true)));
+    }
+    const mayaSession = await startSide(maya);
+    const samSession = await startSide(sam);
+    await advanceSession(maya, mayaSession, { generator: fake });
+    await advanceSession(sam, samSession, { generator: fake });
+
+    const beatOf = (sessionId: string) =>
+      fake.calls.findLast(
+        (c) =>
+          c.promptName.startsWith('turn.') &&
+          (c.vars as { session: { sessionId: string } }).session.sessionId === sessionId
+      )!;
+    expect(beatOf(mayaSession).prompt).toContain('## The reader\nThe reader is she/her.');
+    expect(beatOf(samSession).prompt).toContain('## The reader\nThe reader is he/him.');
+  });
+});
+
 describe('a crossing', () => {
   it("opens the other side's next beat with texts from that player's character", async () => {
     const { maya, sam, duetId, mayaSession, samSession } = await pair();

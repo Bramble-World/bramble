@@ -220,6 +220,7 @@ const endingVars = {
   tone: 'tender',
   people: ['Maya'],
   toYou: [],
+  reader: null,
   session: {
     sessionId: 's',
     storylineId: 'l',

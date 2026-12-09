@@ -32,6 +32,7 @@ describe('ending.summarise', () => {
     tone: 'tender',
     people: ['Maya'],
     toYou: ['Maya is your crush: you have never been together.'],
+    reader: null,
     session,
   });
 
