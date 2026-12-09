@@ -86,7 +86,7 @@ describe('episodes in the turn prompt', () => {
     );
     expect(prompt).toContain('Episode 2 is near its end');
     expect(prompt).toContain('Do not end it just because');
-    expect(prompt).toContain('ends on a hook');
+    expect(prompt).toContain('ends on a real cliffhanger');
     expect(prompt).toContain('2-4 choices');
     // The story itself stays open.
     expect(prompt).toContain('Do not resolve the story yet');

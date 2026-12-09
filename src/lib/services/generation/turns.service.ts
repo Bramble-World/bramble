@@ -8,7 +8,12 @@ import {
   ValidationError,
 } from '@/lib/utils/errors';
 import { Generator, getGenerator } from '@/lib/ai';
-import { turnIsUsable, turnPromptFor, type TurnOutput } from '@/lib/ai/prompts/turn.prompt';
+import {
+  turnIsUsable,
+  turnPromptFor,
+  type TurnOutput,
+  type TurnVars,
+} from '@/lib/ai/prompts/turn.prompt';
 import { receivableSurfaceKinds } from '@/lib/surfaces/receivable';
 import {
   beatEndsEpisode,
@@ -424,6 +429,14 @@ export async function generateTurn(
   // Where the people already on the page stand with the reader, when life
   // state covers them; otherwise, or if it can't be read, the usual prompt.
   const standings = turnStandings(await recorded, sessionId, cast, storyline);
+  // Whether real people are in it (the voice's mess stays off them): the
+  // other player in a story for two, everyone in a story from ChatGPT.
+  const origin = await storylineReader.storyOrigin(session.storylineId);
+  const realPeople: TurnVars['realPeople'] | null = duet
+    ? 'duet'
+    : origin === 'chatgpt'
+      ? 'personal'
+      : null;
   const you = await youRead;
   const vars = {
     storyline: cast,
@@ -439,6 +452,7 @@ export async function generateTurn(
       : {}),
     ...(toldEpisode ? { episode: toldEpisode } : {}),
     ...(arc ? { seasonArc: arc } : {}),
+    ...(realPeople ? { realPeople } : {}),
     ...(crossing
       ? {
           crossing: {
@@ -675,8 +689,6 @@ export async function generateTurn(
       // good turn on the resumed branch and to a race loser, and counting those
       // would inflate every figure derived from beats played.
       onCreated: async (written) => {
-        // Looked up only for a beat this call wrote, so a resume pays nothing.
-        const origin = await storylineReader.storyOrigin(session.storylineId);
         // How long this first story is written to be (story-phase.ts): 5, or 10 for
         // one written during the length test of 2026-11-25.
         const firstStory =

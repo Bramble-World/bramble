@@ -702,7 +702,7 @@ export type AnsweredTurnView = {
 };
 
 /**
- * What the reader has left to play with today.
+ * What the reader has left to play with now.
  *
  * A denominator, which this file otherwise refuses — and the exception is worth
  * stating so nobody thinks the rule was broken. Progress denominators are banned
@@ -717,15 +717,15 @@ export type EnergyView = {
   remaining: number;
   limit: number;
   /**
-   * When the next point returns, ISO, or null at a full balance.
+   * When the next whole point arrives, ISO, or null at a full balance.
    *
-   * A sliding window: each turn's point comes back 24 hours after it was spent,
-   * so this is the oldest spent point ageing out rather than a daily reset.
+   * A steady refill, not a daily reset: one point comes back every hour, up to
+   * the limit, so this is within the hour (`batteryAt`).
    */
   resetsAt: string | null;
   /**
-   * When the balance is full again, ISO, or null at a full balance: the newest
-   * spent point ageing out. Additive, so older clients ignore it.
+   * When the balance is full again, ISO, or null at a full balance: an hour
+   * for each point missing. Additive, so older clients ignore it.
    */
   fullAt: string | null;
 };

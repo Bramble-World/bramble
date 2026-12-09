@@ -21,7 +21,7 @@ import * as sessionReader from '../sessions/sessions.reader';
 import * as sessionWriter from '../sessions/sessions.writer';
 import { TurnWithChoices } from '../sessions/sessions.types';
 import { FIRST_STORY_BEATS } from '../generation/story-phase';
-import { GUEST_SELF_NAME } from '../guests/guests.service';
+import { ensureSelfPerson } from '../persons/self';
 import { Executor } from '../executor';
 
 /**
@@ -138,19 +138,7 @@ async function writeStory(
 
   // The self person is provisioned with the guest; this only covers a guest
   // row made some other way, so the story never fails for want of one.
-  const self =
-    (
-      await tx
-        .select({ id: persons.id })
-        .from(persons)
-        .where(and(eq(persons.userId, userId), eq(persons.isSelf, true)))
-    )[0] ??
-    (
-      await tx
-        .insert(persons)
-        .values({ userId, name: GUEST_SELF_NAME, isSelf: true })
-        .returning({ id: persons.id })
-    )[0];
+  const self = await ensureSelfPerson(tx, userId);
 
   const [named] = await tx
     .insert(persons)

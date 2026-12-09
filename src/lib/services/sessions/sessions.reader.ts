@@ -691,12 +691,9 @@ export async function listAnsweredTurns(
 }
 
 /**
- * How many turns this reader has created since a point in time, and the oldest
- * of them.
- *
- * The two halves of an energy balance in one query: the count is what has been
- * spent, and the oldest is when the first point comes back. Asking separately
- * would read the same rows twice and could straddle a turn being written.
+ * How many turns that spent a point this reader has created since a point in
+ * time: a guest's beats so far (`assertMayPlay`), and the beats in a day for
+ * pauses (`pauseFactsFor`).
  *
  * `story_turns` carries no owner — ownership runs through
  * `storyline_sessions.user_id` — so the join predicate is not a filter but the
@@ -705,30 +702,37 @@ export async function listAnsweredTurns(
  * a subquery they bind to the inner table, which is how `turnsAnswered` once
  * silently counted zero (see `playthroughsForEvents`).
  */
-export async function turnsCreatedSince(
-  userId: string,
-  since: Date
-): Promise<{ used: number; oldest: Date | null; newest: Date | null }> {
+export async function turnsCreatedSince(userId: string, since: Date): Promise<{ used: number }> {
   const [row] = await db
-    .select({
-      used: sql<number>`count(*)::int`,
-      oldest: sql<Date | null>`min(${storyTurns.createdAt})`,
-      newest: sql<Date | null>`max(${storyTurns.createdAt})`,
-    })
+    .select({ used: sql<number>`count(*)::int` })
     .from(storyTurns)
     .innerJoin(storylineSessions, eq(storylineSessions.id, storyTurns.sessionId))
-    .where(
-      and(
-        eq(storylineSessions.userId, userId),
-        gte(storyTurns.createdAt, since),
-        // The first beat of a story begun from an ending spends nothing.
-        eq(storyTurns.free, false)
-      )
-    );
+    .where(spentSince(userId, since));
 
-  return {
-    used: row?.used ?? 0,
-    oldest: row?.oldest ? new Date(row.oldest) : null,
-    newest: row?.newest ? new Date(row.newest) : null,
-  };
+  return { used: row?.used ?? 0 };
+}
+
+/**
+ * When each turn that spent a point since `since` was created, oldest first:
+ * what the battery is computed from (`batteryAt`). The same rows
+ * `turnsCreatedSince` counts.
+ */
+export async function spentTurnTimesSince(userId: string, since: Date): Promise<Date[]> {
+  const rows = await db
+    .select({ at: storyTurns.createdAt })
+    .from(storyTurns)
+    .innerJoin(storylineSessions, eq(storylineSessions.id, storyTurns.sessionId))
+    .where(spentSince(userId, since))
+    .orderBy(asc(storyTurns.createdAt));
+  return rows.map((row) => row.at);
+}
+
+/** This reader's turns since `since` that spent a point; the caller joins sessions to turns. */
+function spentSince(userId: string, since: Date) {
+  return and(
+    eq(storylineSessions.userId, userId),
+    gte(storyTurns.createdAt, since),
+    // A free beat (the first of a story begun from an ending, say) spends nothing.
+    eq(storyTurns.free, false)
+  );
 }

@@ -330,33 +330,62 @@ select status, reason, count(*) from story_reports group by 1, 2 order by 1, 3 d
 
 ## Readers who hit zero energy, per day
 
-Who the limit is actually biting. A reader is counted on a day if they created
-the full allowance within any rolling 24 hours that day — which is the same
-window `energy.service.ts` uses, rather than a calendar day.
+Who the limit is actually biting. A reader is counted on a day if a turn they
+played that day left their battery below one whole point, so the next would be
+refused until a point came back. The same rule as `energy.service.ts`
+(`batteryAt`): 20 points, one back every hour, capped at 20, free beats spending
+nothing. Run as a recursive walk over each reader's turns, starting them full at
+their first turn in the last 32 days; the two extra days make that exact for
+anyone who was full at any point in them, as the service's lookback does.
 
 ```sql
-with spends as (
+with recursive spends as (
   select s.user_id,
          t.created_at,
-         count(*) over (
-           partition by s.user_id
-           order by t.created_at
-           range between interval '24 hours' preceding and current row
-         ) as in_window
+         row_number() over (partition by s.user_id order by t.created_at) as n
   from story_turns t
   join storyline_sessions s on s.id = t.session_id
-  where t.created_at >= now() - interval '30 days'
+  where t.free = false
+    and t.created_at >= now() - interval '32 days'
+),
+bucket as (
+  -- Points left just after each turn: full before the first, less one.
+  select user_id, n, created_at, 19::numeric as points
+  from spends
+  where n = 1
+  union all
+  select s.user_id,
+         s.n,
+         s.created_at,
+         least(20, b.points + extract(epoch from s.created_at - b.created_at) / 3600) - 1
+  from bucket b
+  join spends s on s.user_id = b.user_id and s.n = b.n + 1
 )
 select date_trunc('day', created_at) as day,
        count(distinct user_id)       as readers_at_the_cap
-from spends
-where in_window >= 20            -- keep in step with TURN_ENERGY_PER_DAY
+from bucket
+where points < 1                 -- ran out
+  and created_at >= now() - interval '30 days'
 group by 1
 order by 1 desc;
 ```
 
-The literal `20` is the one thing here that duplicates code. Change it with
-`TURN_ENERGY_PER_DAY` or this quietly measures the wrong thing.
+The literals `20` and `19` (the limit, and the limit less one) and `3600` (an
+hour, `POINT_MS`) duplicate code. Change them with `ENERGY_LIMIT` and
+`POINT_MS` or this quietly measures the wrong thing. Until 2026-12-09 the rule
+was a sliding 24 hours, so days before then counted under this rule show who
+would have run out, not who did.
+
+An ad hoc query: the recursive walk visits every turn of every reader one by
+one, so it gets slow as play grows. Narrow the 32 days, or count the refusals
+instead (the `energy_depleted` event in PostHog), before reaching for it on a
+large table.
+
+`energy_depleted`'s `retry_after_s` changed meaning on 2026-12-09 with the
+same release: under the sliding window it was the wait for the oldest spent
+point, up to about 86,400 s; now it's the wait for the next hourly point, up to
+about 3,600 s (longer only after a concurrent overshoot). Don't compare it
+across the release.
 
 ## Import success rate and median duration
 
@@ -632,6 +661,24 @@ The consequence step's prompt names carry `.plans` when plans were on offer
 and cost read off the `generation` log lines. A failure to store a decision's
 plans logs `soon_plans_failed` with `stage` (`gate`, `record`) and the error's
 code; nothing else is lost.
+
+## Your pronouns (PostHog)
+
+One server event, never the pronouns themselves.
+
+- **`you_pronouns_set`**: the player set their own pronouns
+  (`PUT /api/v1/me/pronouns`). `source`: `onboarding`, `settings` or `ask`
+  (the screen that asked; `settings` when the app didn't say). Like every
+  server event, not sent for a player who turned usage data off, or an admin.
+
+Questions it answers:
+
+- **How many players say:** distinct people with `you_pronouns_set`, against
+  new players, by `source`.
+- **Whether the ask works:** `you_pronouns_set` with `source = 'ask'`, against
+  players who saw it (the app's own event).
+
+Which pronouns people choose is deliberately not counted.
 
 ## What is deliberately not here
 
