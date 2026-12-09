@@ -1,16 +1,23 @@
-import { and, asc, eq, isNotNull, isNull, lte } from 'drizzle-orm';
+import { and, asc, eq, gt, isNotNull, isNull, lte } from 'drizzle-orm';
 import { db } from '@/index';
 import { env } from '@/env';
-import { pushSends, storylineSessions, storyTurns, users } from '@/db/schema/tables';
+import { pushDevices, pushSends, storylineSessions, storyTurns, users } from '@/db/schema/tables';
 import type { Generator } from '@/lib/ai';
 import { TURN_DEADLINE_MS, withDeadline } from '@/lib/ai/deadline';
 import { failureFields } from '@/lib/ai/failure';
 import { track } from '@/lib/analytics/analytics';
 import { withIosClient } from '@/lib/analytics/client-context';
 import { apnsConfigured } from '../push/apns';
-import { newTextsMessage } from '../push/push.policy';
+import {
+  inGoodMoment,
+  newTextsMessage,
+  nextGoodMoment,
+  windowProperties,
+  type PlayWindow,
+} from '../push/push.policy';
+import { pushTimingFor } from '../push/play-window';
 import { ownStoryWaitsAtBreak } from '../pool/next.service';
-import { dropMorningText } from '../sessions/sessions.writer';
+import { dropMorningText, SEEN_EVERY_MS } from '../sessions/sessions.writer';
 import type { UserRole } from '../users/users.types';
 import { assembleStorylineContext } from './context.reader';
 import { contextAsOf } from './playhead';
@@ -28,14 +35,13 @@ import type { TurnWithChoices } from '../sessions/sessions.types';
 import type { PushMessage } from '../push/push.types';
 import { DM_TYPE } from '@/lib/surfaces/dm.surface';
 import { SetAsideLostError } from '@/lib/utils/errors';
-import { localHour, sweepAction, timeZoneOf, type ReplyLater } from './pauses';
+import { sweepAction, type ReplyLater } from './pauses';
 import { advanceSession } from './turns.service';
 
 /** At most this many replies a run. Usually a handful. */
 const LIMIT = 30;
-/** Replies are never written into, or announced in, these local hours. */
-const QUIET_FROM = 22;
-const QUIET_UNTIL = 9;
+/** At most this many held notifications looked at a run. */
+const HELD_LIMIT = 100;
 
 /**
  * Writes the replies that have come due, and says so by notification (the
@@ -43,8 +49,11 @@ const QUIET_UNTIL = 9;
  *
  * A reply is the next beat, written the ordinary way (`advanceSession`): it
  * spends a point of battery, and settles what the last choice changed first.
- * One that finds the reader out of battery waits for the next run with some,
- * and one that would arrive in the reader's quiet hours waits for the morning.
+ * One that finds the reader out of battery waits for the next run with some.
+ * The story keeps its own time (2026-12-08): a reply is written when it's
+ * due, night or day, and only its notification waits for a good moment, the
+ * reader's play window (`announce`, `nextGoodMoment`); a held one goes from
+ * a later run (`sendHeldPushes`), unless the reader has been back since.
  * A reader who asked for it once it was due already has it: the open turn
  * cleared the due time, and nothing is sent. An open turn with the stamp still
  * set is a beat written during the wait (`PAUSE_STORY_GOES_ON`): set aside for
@@ -60,6 +69,9 @@ export async function sweepReplies(
   deps: { generator?: Generator; now?: Date; limit?: number } = {}
 ): Promise<Record<string, number>> {
   const now = deps.now ?? new Date();
+  // A test's fixed time, or the real one read again: a long run's last
+  // notification is timed by when it goes, not when the run began.
+  const clock = () => deps.now ?? new Date();
   const due = await db
     .select({
       sessionId: storylineSessions.id,
@@ -91,7 +103,7 @@ export async function sweepReplies(
     due: due.length,
     written: 0,
     notified: 0,
-    quiet: 0,
+    held: 0,
     noBattery: 0,
     failed: 0,
     waiting: 0,
@@ -103,16 +115,29 @@ export async function sweepReplies(
     morningPresent: 0,
     morningSetAsideLost: 0,
     morningDropped: 0,
-    morningQuiet: 0,
+    morningHeld: 0,
     morningNoBattery: 0,
     morningFailed: 0,
+    heldSent: 0,
+    heldSkipped: 0,
+    heldWaiting: 0,
+    heldFailed: 0,
   };
+
+  // Notifications held for the reader's window, before this run's new ones.
+  // Never stops the replies: a failure is counted, and they run all the same.
+  try {
+    Object.assign(result, await sendHeldPushes(deps.now));
+  } catch (error) {
+    console.warn(JSON.stringify({ event: 'held_push_failed', ...failureFields(error) }));
+    result.heldFailed += 1;
+  }
 
   for (const reply of due) {
     // A morning text (morning-text.ts) has its own ways: free, but waiting
     // for battery, and setting aside a beat left open whatever the switch.
     if (reply.kind === MORNING_KIND) {
-      for (const outcome of await deliverMorningText(reply, now, deps.generator)) {
+      for (const outcome of await deliverMorningText(reply, now, deps.generator, clock)) {
         result[outcome] += 1;
       }
       continue;
@@ -140,12 +165,6 @@ export async function sweepReplies(
       continue;
     }
 
-    const timeZone = await timeZoneOf(db, reply.userId);
-    const hour = localHour(now, timeZone);
-    if (hour >= QUIET_FROM || hour < QUIET_UNTIL) {
-      result.quiet += 1;
-      continue;
-    }
     if ((await energyFor(reply.userId, reply.role)).remaining <= 0) {
       result.noBattery += 1;
       continue;
@@ -197,7 +216,9 @@ export async function sweepReplies(
       })
     );
 
-    if (await announce(reply.userId, reply.pushEnabled, turn)) result.notified += 1;
+    const announced = await announce(reply.userId, reply.pushEnabled, turn, clock);
+    if (announced === 'sent') result.notified += 1;
+    if (announced === 'held') result.held += 1;
   }
   return result;
 }
@@ -219,7 +240,7 @@ type MorningOutcome =
   | 'morningPresent'
   | 'morningSetAsideLost'
   | 'morningDropped'
-  | 'morningQuiet'
+  | 'morningHeld'
   | 'morningNoBattery'
   | 'morningFailed';
 
@@ -242,7 +263,8 @@ type MorningOutcome =
 async function deliverMorningText(
   reply: DueRow,
   now: Date,
-  generator: Generator | undefined
+  generator: Generator | undefined,
+  clock: () => Date
 ): Promise<MorningOutcome[]> {
   try {
     if (await ownStoryWaitsAtBreak(reply.userId, reply.sessionId)) {
@@ -267,9 +289,6 @@ async function deliverMorningText(
       await dropMorningText(db, reply.sessionId);
       return ['morningDropped', 'morningPresent'];
     }
-    const timeZone = await timeZoneOf(db, reply.userId);
-    const hour = localHour(now, timeZone);
-    if (hour >= QUIET_FROM || hour < QUIET_UNTIL) return ['morningQuiet'];
     if ((await energyFor(reply.userId, reply.role)).remaining <= 0) return ['morningNoBattery'];
 
     // Who it's meant to be from, as `generateTurn` works it out (the open
@@ -311,16 +330,18 @@ async function deliverMorningText(
     const landed = sender !== null && carriesMorningText(surface, sender.conversation.characterId);
     // Said as what was written: DMs are messages (a DM may arrive as texts on
     // an app that can't show them).
-    const notified = await announce(
+    const announced = await announce(
       reply.userId,
       reply.pushEnabled,
       turn,
+      clock,
       landed
         ? morningTextMessage(sender.source, surface?.type === DM_TYPE ? 'dms' : 'texts')
         : replyArrivedMessage(turn)
     );
     return [
-      notified ? 'morningNotified' : 'morningWritten',
+      announced === 'sent' ? 'morningNotified' : 'morningWritten',
+      ...(announced === 'held' ? (['morningHeld'] as const) : []),
       ...(setAside ? (['morningSetAside'] as const) : []),
     ];
   } catch (error) {
@@ -386,31 +407,204 @@ export function replyArrivedMessage(turn: Pick<TurnWithChoices, 'surfaces'>): Pu
 }
 
 /**
- * "2 new texts in your story." Once per reply: the row is claimed before the
- * send, as the push sweep does, and given back if nothing arrived.
+ * "2 new texts in your story." Once per reply, at a good moment for the
+ * reader (`nextGoodMoment`: their play window, never 00:00–08:00): now, if
+ * it is one (`sent`), otherwise held on the beat for a later run (`held`,
+ * `sendHeldPushes`). Nothing with notifications off (`none`).
  */
 async function announce(
   userId: string,
   pushEnabled: boolean,
   turn: TurnWithChoices,
+  clock: () => Date,
   message: PushMessage = replyArrivedMessage(turn)
-) {
-  if (!pushEnabled || env.PUSH_ENABLED !== 'true' || !apnsConfigured()) return false;
+): Promise<'sent' | 'held' | 'none'> {
+  if (!pushEnabled || env.PUSH_ENABLED !== 'true' || !apnsConfigured()) return 'none';
 
+  // Read again here, not the run's start: a long run must never send in the floor.
+  const now = clock();
+  const { timeZone, window } = await pushTimingFor(userId, now);
+  const at = nextGoodMoment(now, timeZone, window);
+  if (at.getTime() > now.getTime()) {
+    await db
+      .update(storyTurns)
+      .set({ pushHeldUntil: at, pushHeldMessage: message })
+      .where(eq(storyTurns.id, turn.id));
+    return 'held';
+  }
+  return (await sendReplyArrived(userId, turn.id, message, now, timeZone, window)) === 'sent'
+    ? 'sent'
+    : 'none';
+}
+
+/**
+ * Sends `reply_arrived` for this beat, once: the row is claimed before the
+ * send, as the push sweep does, and given back if nothing arrived
+ * (`failed`). `taken` when it had already gone.
+ */
+async function sendReplyArrived(
+  userId: string,
+  turnId: string,
+  message: PushMessage,
+  now: Date,
+  timeZone: string,
+  window: PlayWindow | null
+): Promise<'sent' | 'taken' | 'failed'> {
   const [claimed] = await db
     .insert(pushSends)
-    .values({ userId, kind: 'reply_arrived', anchorTurnId: turn.id, ordinal: 0 })
+    .values({ userId, kind: 'reply_arrived', anchorTurnId: turnId, ordinal: 0 })
     .onConflictDoNothing()
     .returning({ id: pushSends.id });
-  if (!claimed) return false;
+  if (!claimed) return 'taken';
 
-  const sent = await sendToUser(userId, message, 'reply_arrived');
+  const sent = await sendToUser(
+    userId,
+    { title: message.title, body: message.body },
+    'reply_arrived'
+  );
   if (sent.delivered === 0) {
     await db.delete(pushSends).where(eq(pushSends.id, claimed.id));
-    return false;
+    return 'failed';
   }
   await withIosClient(() =>
-    track(userId, { name: 'push_sent', properties: { kind: 'reply_arrived' } })
+    track(userId, {
+      name: 'push_sent',
+      properties: { kind: 'reply_arrived', ...windowProperties(now, timeZone, window) },
+    })
   );
-  return true;
+  return 'sent';
+}
+
+/**
+ * The `reply_arrived` notifications held for the reader's window that are due
+ * now. Each is taken off its beat first (so a repeated run never sends it
+ * twice), then dropped when the reader has been back since the beat was
+ * written (an answer, a read of the story, or the app opening: the beat
+ * answered or set aside, the session's `lastActiveAt` or `lastSeenAt`, or a
+ * push device's `lastSeenAt` after it), when notifications are off, or when
+ * the story has been shelved or dropped since (one the beat ended is still
+ * told, as it was when sent at once); held again if the run
+ * comes outside a good moment (a sweep that didn't run for hours); and sent
+ * otherwise. One that doesn't arrive (`heldFailed`) is held again for the
+ * next run, once (`retried` on the message); after that, the beat is there.
+ * `now` is a test's fixed clock; without it the time is read again for each.
+ */
+export async function sendHeldPushes(
+  fixedNow?: Date,
+  limit = HELD_LIMIT
+): Promise<{ heldSent: number; heldSkipped: number; heldWaiting: number; heldFailed: number }> {
+  const result = { heldSent: 0, heldSkipped: 0, heldWaiting: 0, heldFailed: 0 };
+  if (env.PUSH_ENABLED !== 'true' || !apnsConfigured()) return result;
+  const clock = () => fixedNow ?? new Date();
+  const now = clock();
+
+  const held = await db
+    .select({
+      id: storyTurns.id,
+      at: storyTurns.pushHeldUntil,
+      message: storyTurns.pushHeldMessage,
+    })
+    .from(storyTurns)
+    .where(and(isNotNull(storyTurns.pushHeldUntil), lte(storyTurns.pushHeldUntil, now)))
+    .orderBy(asc(storyTurns.pushHeldUntil))
+    .limit(limit);
+
+  for (const { id, at, message } of held) {
+    try {
+      // Taken first, so two runs never both send it.
+      const [taken] = await db
+        .update(storyTurns)
+        .set({ pushHeldUntil: null, pushHeldMessage: null })
+        .where(and(eq(storyTurns.id, id), eq(storyTurns.pushHeldUntil, at!)))
+        .returning({
+          id: storyTurns.id,
+          sessionId: storyTurns.sessionId,
+          createdAt: storyTurns.createdAt,
+          selectedChoiceId: storyTurns.selectedChoiceId,
+          setAsideAt: storyTurns.setAsideAt,
+        });
+      if (!taken) continue;
+
+      const [session] = await db
+        .select({
+          userId: storylineSessions.userId,
+          lastActiveAt: storylineSessions.lastActiveAt,
+          lastSeenAt: storylineSessions.lastSeenAt,
+          shelvedAt: storylineSessions.shelvedAt,
+          droppedAt: storylineSessions.droppedAt,
+          pushEnabled: users.pushEnabled,
+        })
+        .from(storylineSessions)
+        .innerJoin(users, eq(users.id, storylineSessions.userId))
+        .where(eq(storylineSessions.id, taken.sessionId));
+      const since = taken.createdAt;
+      const [opened] = session
+        ? await db
+            .select({ id: pushDevices.id })
+            .from(pushDevices)
+            .where(and(eq(pushDevices.userId, session.userId), gt(pushDevices.lastSeenAt, since)))
+            .limit(1)
+        : [];
+      const back =
+        taken.selectedChoiceId !== null ||
+        taken.setAsideAt !== null ||
+        !session ||
+        session.lastActiveAt.getTime() > since.getTime() ||
+        // `markSeen` writes at most once a minute: a read just after the beat
+        // landed may have left the stamp up to a minute before it.
+        (session.lastSeenAt?.getTime() ?? 0) > since.getTime() - SEEN_EVERY_MS ||
+        opened !== undefined;
+      if (
+        back ||
+        !session.pushEnabled ||
+        session.shelvedAt !== null ||
+        session.droppedAt !== null ||
+        !message
+      ) {
+        result.heldSkipped += 1;
+        continue;
+      }
+
+      const current = clock();
+      const { timeZone, window } = await pushTimingFor(session.userId, current);
+      if (!inGoodMoment(current, timeZone, window)) {
+        await db
+          .update(storyTurns)
+          .set({
+            pushHeldUntil: nextGoodMoment(current, timeZone, window),
+            pushHeldMessage: message,
+          })
+          .where(eq(storyTurns.id, id));
+        result.heldWaiting += 1;
+        continue;
+      }
+      const outcome = await sendReplyArrived(
+        session.userId,
+        id,
+        message,
+        current,
+        timeZone,
+        window
+      );
+      if (outcome === 'sent') result.heldSent += 1;
+      else if (outcome === 'taken') result.heldSkipped += 1;
+      else {
+        result.heldFailed += 1;
+        // Nothing arrived: once more on the next run, then never.
+        if (!message.retried) {
+          await db
+            .update(storyTurns)
+            .set({ pushHeldUntil: current, pushHeldMessage: { ...message, retried: true } })
+            .where(eq(storyTurns.id, id));
+        }
+      }
+    } catch (error) {
+      // Ids and codes only.
+      console.warn(
+        JSON.stringify({ event: 'held_push_failed', turnId: id, ...failureFields(error) })
+      );
+      result.heldFailed += 1;
+    }
+  }
+  return result;
 }

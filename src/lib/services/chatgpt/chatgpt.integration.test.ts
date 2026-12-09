@@ -30,6 +30,7 @@ import {
   requestStory,
   requestStoriesFromLink,
   storyReadyRecipient,
+  storyReadyWaits,
   storyReason,
 } from './chatgpt.service';
 
@@ -797,5 +798,26 @@ describe('/api/mcp', () => {
     expect(response.headers.get('www-authenticate')).toContain(
       '/.well-known/oauth-protected-resource/api/mcp'
     );
+  });
+});
+
+describe('"your story\u2019s ready." and the floor', () => {
+  const NY = 'America/New_York';
+  // 02:00 and 15:00 in New York.
+  const night = new Date('2026-11-05T07:00:00Z');
+  const day = new Date('2026-11-04T20:00:00Z');
+  const minutesBefore = (at: Date, m: number) => new Date(at.getTime() - m * 60 * 1000);
+
+  it('goes at night when asked for in the last half hour', () => {
+    expect(storyReadyWaits(minutesBefore(night, 10), night, NY)).toBe(false);
+  });
+
+  it('waits at night for a request older than that, or of unknown age', () => {
+    expect(storyReadyWaits(minutesBefore(night, 45), night, NY)).toBe(true);
+    expect(storyReadyWaits(null, night, NY)).toBe(true);
+  });
+
+  it('goes outside the floor whenever it was asked for', () => {
+    expect(storyReadyWaits(minutesBefore(day, 600), day, NY)).toBe(false);
   });
 });

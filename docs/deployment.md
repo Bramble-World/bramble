@@ -541,11 +541,17 @@ which records nothing for it.
 replies that have come due in stories that paused for one (the story texts you,
 `pauses.ts`), and sends a `reply_arrived` notification for each. It takes at
 most 30 sessions a run whose `storyline_sessions.reply_due_at` has passed,
-oldest first, one at a time. A reply waits for the next run while it's 22:00 to
-09:00 where the reader is, or while they're out of battery. A session that
+oldest first, one at a time, at any hour (since 2026-12-08). A reply waits for
+the next run while they're out of battery. Its notification goes when the
+reader usually plays (push.policy.ts, `nextGoodMoment`): at once inside their
+play window, otherwise held on the beat (`story_turns.push_held_until`) and
+sent by a later run, first thing each run (`sendHeldPushes`), unless they've
+been back since; one that doesn't arrive is tried once more on the next run. A session that
 already has an open turn (the reader asked for the reply themselves) only has
 its due time cleared. It logs one `reply-sweep` line of counts per run (`due`,
-`written`, `notified`, `quiet`, `noBattery`, `failed`, `waiting`, `setAside`), and each failure as
+`written`, `notified`, `held`, `noBattery`, `failed`, `waiting`, `setAside`, and
+for held notifications `heldSent`, `heldSkipped`, `heldWaiting`, `heldFailed`;
+`quiet` until 2026-12-08), and each failure as
 `reply_failed` with the session id and the error's code; a failed reply stays
 due and is tried again next run.
 
