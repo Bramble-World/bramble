@@ -26,9 +26,10 @@ import { unchangedFingerprints } from './__golden__/fingerprints';
  * reader" section in the user section of every writer and consequence prompt,
  * here the "nothing known yet" version with the romance rule, as the fixture's
  * reader has no canon) moved every pin again, recomputed with the same file.
- * The writers' system prompts are untouched by it; the life consequence
- * prompts (`consequence.life*`, `consequence.duet.life*`) also gain the canon's
- * rules in their system prompt and `aboutReader` in their schema, the same
+ * The writers' system prompts are untouched by it; every consequence prompt,
+ * plain and life (facts for everyone, the product owner's call), also gains
+ * the canon's rules in its system prompt (and, on a story for two, that a
+ * crossing beat never restates it) and `aboutReader` in its schema, the same
  * for every reader. `canon.prompt.test.ts` holds that the system prompts and
  * cache breaks are the same whatever the canon says.
  */
@@ -57,30 +58,30 @@ const BEFORE_SOON: Record<string, string> = {
   'turn.episode.more_surfaces:closing': '66674e9024f015d9',
   'turn.episode.more_surfaces:crossing': '983722ae84aaec57',
   'turn.episode.more_surfaces:episode': 'e5b703a566cf3501',
-  'consequence.commit:plain': '00ef230df8ec053e',
-  'consequence.commit:life': '4952acb644dfa49a',
-  'consequence.commit:lifeYou': '436f0f8b4671c558',
-  'consequence.commit:duet': 'a12b3890f72515f8',
-  'consequence.duet:plain': '3595c1acb233d204',
-  'consequence.duet:life': '6303b702631a486a',
-  'consequence.duet:lifeYou': 'b5615c4472fb1c1c',
-  'consequence.duet:duet': 'b7dd5b6392121741',
-  'consequence.life:plain': '2a8615555918b1cd',
-  'consequence.life:life': 'a0cb65971cb9c6b7',
-  'consequence.life:lifeYou': 'f83ca1c7bd9a4c8e',
-  'consequence.life:duet': '8ac4f08710d46395',
-  'consequence.duet.life:plain': 'a7843a67ee177f7e',
-  'consequence.duet.life:life': '0de496fcaa90f564',
-  'consequence.duet.life:lifeYou': '904468e03c10d072',
-  'consequence.duet.life:duet': '5ee0f09209b67d42',
-  'consequence.life.you:plain': 'd83aba068fe3888b',
-  'consequence.life.you:life': 'ed5a1cf147c13f55',
-  'consequence.life.you:lifeYou': 'f44d7b11a6043f11',
-  'consequence.life.you:duet': 'bfd6af444d15b54b',
-  'consequence.duet.life.you:plain': 'b90cd55a5939addf',
-  'consequence.duet.life.you:life': 'a031c5fa84daf442',
-  'consequence.duet.life.you:lifeYou': '73101403790a12e8',
-  'consequence.duet.life.you:duet': '5898a1f602303271',
+  'consequence.commit:plain': 'c6232cd4aac67ca6',
+  'consequence.commit:life': '72e479255459998e',
+  'consequence.commit:lifeYou': 'c97cb11988fefb06',
+  'consequence.commit:duet': '4c2363ee0b12c1f1',
+  'consequence.duet:plain': 'b149681c857f486a',
+  'consequence.duet:life': '2cbf1f8404eb93e5',
+  'consequence.duet:lifeYou': '7b08e7f6f56c4b99',
+  'consequence.duet:duet': 'a80c4d33bd6ffec8',
+  'consequence.life:plain': '933f4de0e88ea766',
+  'consequence.life:life': '803b91ef10a75779',
+  'consequence.life:lifeYou': '3982315aa4c8afc1',
+  'consequence.life:duet': '16465cdfc56a2ed0',
+  'consequence.duet.life:plain': 'bdcb11746fb99d56',
+  'consequence.duet.life:life': '2e62519e7dd707b4',
+  'consequence.duet.life:lifeYou': '689e8133a7a19b56',
+  'consequence.duet.life:duet': '3c6aee699cb8b94e',
+  'consequence.life.you:plain': '1f848387e02d126c',
+  'consequence.life.you:life': 'dfeb3a2355fcb87f',
+  'consequence.life.you:lifeYou': '78d5e1092bae2798',
+  'consequence.life.you:duet': 'd86e7de93c0d9e01',
+  'consequence.duet.life.you:plain': 'dea087d5ee9fc64e',
+  'consequence.duet.life.you:life': 'b1f8184f05911c12',
+  'consequence.duet.life.you:lifeYou': 'e741d9c167f06589',
+  'consequence.duet.life.you:duet': '2351af60b47451a9',
 };
 
 describe('everyone without phone apps', () => {

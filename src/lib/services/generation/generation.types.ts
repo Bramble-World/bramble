@@ -41,8 +41,8 @@ export type StorylineContext = {
   motifs: MotifContext[];
   /**
    * The player's canon (`src/lib/life/canon.ts`): what earlier stories
-   * established about "you", read for players `LIFE_STATE` covers. Absent or
-   * null, every prompt says nothing is established yet.
+   * established about "you", read for every player. Absent or null, every
+   * prompt says nothing is established yet.
    */
   aboutReader?: ReaderCanon | null;
 };

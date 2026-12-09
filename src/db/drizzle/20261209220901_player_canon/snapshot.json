@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "d4eed219-81a8-4be8-a2fb-fd8154235886",
+  "id": "26707ec3-527c-433d-854c-5ded72595d00",
   "prevIds": [
     "c10ef7a4-03d2-4dc9-adb2-280ea4615a9f"
   ],
@@ -3135,6 +3135,19 @@
       "generated": null,
       "identity": null,
       "name": "partner_person_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "player_canon"
+    },
+    {
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "love_life_storyline_id",
       "entityType": "columns",
       "schema": "public",
       "table": "player_canon"
@@ -9354,6 +9367,23 @@
       "onUpdate": "NO ACTION",
       "onDelete": "SET NULL",
       "name": "player_canon_partner_person_id_persons_id_fkey",
+      "entityType": "fks",
+      "schema": "public",
+      "table": "player_canon"
+    },
+    {
+      "nameExplicit": false,
+      "columns": [
+        "love_life_storyline_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "storylines",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "SET NULL",
+      "name": "player_canon_love_life_storyline_id_storylines_id_fkey",
       "entityType": "fks",
       "schema": "public",
       "table": "player_canon"

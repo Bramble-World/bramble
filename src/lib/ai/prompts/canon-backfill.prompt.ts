@@ -49,7 +49,9 @@ export const canonBackfillOutputSchema = z.object({
   schoolOrWork: z
     .string()
     .nullable()
-    .describe("The reader's school or work, under 12 words, lowercase. Null if no story says."),
+    .describe(
+      'The reader\'s school or work, under 12 words, lowercase and generic, never the name of a school, college, company or place: "high school senior". Null if no story says.'
+    ),
   household: z
     .array(
       z.object({
@@ -80,8 +82,9 @@ export const canonBackfillPrompt: PromptSpec<CanonBackfillVars, CanonBackfillOut
       '  A crush, flirting or a kiss is not a relationship. seeing_someone is dating,',
       '  together is committed. single only when a story says so (a breakup counts).',
       '- home and schoolOrWork are short plain facts, never the drama, and never a',
-      '  gendered word for the reader. household is who of the people listed the',
-      '  reader lives with.',
+      '  gendered word for the reader. schoolOrWork stays generic: never the name of',
+      '  a school, college, company or place. household is who of the people listed',
+      '  the reader lives with.',
       '- Answer people only by their keys.',
     ].join('\n'),
     prompt: [

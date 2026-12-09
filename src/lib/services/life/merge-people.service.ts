@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { lockPlayerCanon } from './canon.service';
 import { db } from '@/index';
 import { env } from '@/env';
 import {
@@ -276,6 +277,11 @@ async function mergeGroup(
   group: DuplicateGroup
 ): Promise<{ counts: MergeCounts; merged: DuplicateGroup }> {
   return db.transaction(async (tx) => {
+    // The reader's canon lock first, before the people: a canon write takes
+    // it and then touches people (its household's keys), so taking them in
+    // the same order means the two queue instead of deadlocking, and the
+    // canon is never written from a person this merge is folding away.
+    await lockPlayerCanon(tx, userId);
     await tx
       .select({ id: persons.id })
       .from(persons)

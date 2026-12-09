@@ -1,10 +1,18 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { db } from '@/index';
-import { playerCanon, playerCanonHousehold, storylineSessions, users } from '@/db/schema/tables';
+import {
+  playerCanon,
+  playerCanonHousehold,
+  storylineSessions,
+  storylines as storylinesTable,
+  storyTemplates,
+  users,
+} from '@/db/schema/tables';
+import { SEED_STORIES } from '@/lib/pool/seeds';
 import { createFakeGenerator, FakeGenerator } from '@/lib/ai';
-import { registerFixtures } from '@/lib/ai/fixtures';
-import { lifeConsequencePrompt } from '@/lib/ai/prompts/consequence.prompt';
+import { NOTHING_ABOUT_THE_READER, registerFixtures } from '@/lib/ai/fixtures';
+import { consequencePrompt, lifeConsequencePrompt } from '@/lib/ai/prompts/consequence.prompt';
 import { canonBackfillPrompt } from '@/lib/ai/prompts/canon-backfill.prompt';
 import { shortId } from '@/lib/ai/prompts/short-ids';
 import type { StoredEnding } from '@/lib/endings/ending';
@@ -117,6 +125,15 @@ function aboutReaderAnswers(aboutReader: Record<string, unknown>) {
   }));
 }
 
+const NOTHING = {
+  source: 'story' as const,
+  relationship: null,
+  partnerPersonId: null,
+  home: null,
+  schoolOrWork: null,
+  household: [],
+};
+
 async function canonRow(userId: string) {
   const [row] = await db.select().from(playerCanon).where(eq(playerCanon.userId, userId));
   return row;
@@ -221,46 +238,127 @@ describe('the consequence step writes the canon', () => {
     expect(await canonRow(admin.userId)).toBeUndefined();
   });
 
-  it('never for a player life state does not cover: the usual prompt, nothing known', async () => {
+  it('for every player, life state or not: the usual prompt asks for it too', async () => {
+    fake.register(consequencePrompt, () => ({
+      events: [],
+      contextEntries: [],
+      relationshipStates: [],
+      aboutReader: {
+        ...NOTHING_ABOUT_THE_READER,
+        home: 'lives with mom',
+        household: [{ characterId: shortId(player.danaCharacterId), role: 'mom' }],
+      },
+    }));
     const turn = await answeredTurn(player);
     await generateConsequences(player.userId, turn.id, { generator: fake });
     const call = fake.calls.at(-1)!;
     expect(call.promptName).toBe('consequence.commit');
+    expect(call.system).toContain('record what this story establishes about them (aboutReader)');
     expect(call.prompt).toContain(
       "Nothing about the reader's love life, home, or school or work is known yet."
     );
-    expect(await canonRow(player.userId)).toBeUndefined();
+    expect(await canonRow(player.userId)).toMatchObject({ home: 'lives with mom' });
+    // And read back for them, without the rest of the life layer.
+    expect(
+      (await assembleStorylineContext(player.userId, player.storylineId)).aboutReader
+    ).toMatchObject({
+      home: 'lives with mom',
+      household: [{ personId: player.danaPersonId, name: 'Dana', role: 'mom' }],
+    });
   });
 
-  it('is read only where life state covers the player, so the switch stops it', async () => {
+  it('is never read for a deleted account', async () => {
     await recordCanon({
       userId: player.userId,
-      proposed: {
-        source: 'choice',
-        relationship: 'single',
-        partnerPersonId: null,
-        home: null,
-        schoolOrWork: null,
-        household: [],
-      },
+      proposed: { ...NOTHING, source: 'choice', relationship: 'single' },
     });
-    expect(await readerCanon(player.userId)).toBeNull();
-    expect(await readerCanon(player.userId, 'on')).toMatchObject({ relationship: 'single' });
-    expect((await assembleStorylineContext(player.userId, player.storylineId)).aboutReader).toBe(
-      undefined
-    );
+    expect(await readerCanon(player.userId)).toMatchObject({ relationship: 'single' });
+    await db.update(users).set({ deletedAt: new Date() }).where(eq(users.id, player.userId));
+    try {
+      expect(await readerCanon(player.userId)).toBeNull();
+    } finally {
+      await db.update(users).set({ deletedAt: null }).where(eq(users.id, player.userId));
+    }
+  });
+
+  it('believes a new partner only when the old one was in this story', async () => {
+    const riley = await persons.createPerson(admin.userId, { name: 'Riley' });
     await recordCanon({
       userId: admin.userId,
       proposed: {
+        ...NOTHING,
         source: 'choice',
-        relationship: 'single',
-        partnerPersonId: null,
-        home: null,
-        schoolOrWork: null,
-        household: [],
+        relationship: 'together',
+        partnerPersonId: riley.id,
       },
     });
-    expect(await readerCanon(admin.userId, 'off')).toBeNull();
+    // Riley was never in this story: "together with Maya" isn't believed.
+    aboutReaderAnswers({
+      source: 'choice',
+      relationship: 'together',
+      partnerCharacterId: shortId(admin.mayaCharacterId),
+      home: 'lives with mom',
+    });
+    await generateConsequences(admin.userId, (await answeredTurn(admin)).id, { generator: fake });
+    expect(await canonRow(admin.userId)).toMatchObject({
+      relationship: 'together',
+      partnerPersonId: riley.id,
+      home: 'lives with mom',
+    });
+  });
+
+  it("lets a story from the player's real life set the love life, once", async () => {
+    const riley = await persons.createPerson(admin.userId, { name: 'Riley' });
+    await recordCanon({
+      userId: admin.userId,
+      proposed: {
+        ...NOTHING,
+        source: 'choice',
+        relationship: 'together',
+        partnerPersonId: riley.id,
+      },
+    });
+    // Made from what ChatGPT sent.
+    const [template] = await db
+      .insert(storyTemplates)
+      .values({
+        origin: 'chatgpt',
+        userId: admin.userId,
+        status: 'ready',
+        content: SEED_STORIES['soft-launch'],
+      })
+      .returning({ id: storyTemplates.id });
+    await db
+      .update(storylinesTable)
+      .set({ templateId: template.id })
+      .where(eq(storylinesTable.id, admin.storylineId));
+    try {
+      aboutReaderAnswers({
+        source: 'story',
+        relationship: 'together',
+        partnerCharacterId: shortId(admin.mayaCharacterId),
+      });
+      await generateConsequences(admin.userId, (await answeredTurn(admin)).id, { generator: fake });
+      expect(await canonRow(admin.userId)).toMatchObject({
+        relationship: 'together',
+        partnerPersonId: admin.mayaPersonId,
+        loveLifeStorylineId: admin.storylineId,
+      });
+
+      // Once: later set-up from the same story only fills.
+      aboutReaderAnswers({ source: 'story', relationship: 'single' });
+      await generateConsequences(admin.userId, (await answeredTurn(admin)).id, { generator: fake });
+      expect(await canonRow(admin.userId)).toMatchObject({
+        relationship: 'together',
+        partnerPersonId: admin.mayaPersonId,
+      });
+    } finally {
+      await db
+        .update(storylinesTable)
+        .set({ templateId: null })
+        .where(eq(storylinesTable.id, admin.storylineId));
+      await db.delete(storyTemplates).where(eq(storyTemplates.id, template.id));
+    }
   });
 
   it("keeps only the player's own people: never the reader, never another player's", async () => {
@@ -309,6 +407,8 @@ describe('the backfill', () => {
   }
 
   const calls = () => fake.calls.filter((c) => c.promptName === 'canon.backfill');
+  // Only this file's players: other files' players share the database.
+  const only = () => [admin.userId, player.userId];
 
   beforeEach(() => {
     fake.register(canonBackfillPrompt, ({ vars }) => {
@@ -326,15 +426,15 @@ describe('the backfill', () => {
   it('says who is owed on a dry run, and makes no call', async () => {
     await endedStory(admin);
     await endedStory(player);
-    const result = await backfillCanon({ generator: fake, dryRun: true });
-    // Only players life state covers.
-    expect(result).toMatchObject({ queued: 1, written: 0 });
+    const result = await backfillCanon({ generator: fake, dryRun: true, userIds: only() });
+    // Every player now, life state or not.
+    expect(result).toMatchObject({ queued: 2, written: 0 });
     expect(calls()).toHaveLength(0);
   });
 
   it('reads the ending pages and who was met, and writes the canon once', async () => {
     await endedStory(admin);
-    const first = await backfillCanon({ generator: fake });
+    const first = await backfillCanon({ generator: fake, userIds: only() });
     expect(first).toMatchObject({ written: 1, failed: 0 });
     expect(calls()).toHaveLength(1);
     expect(calls()[0].prompt).toContain('You and Maya made it official');
@@ -346,7 +446,7 @@ describe('the backfill', () => {
     expect(await canonBackfilled(admin.userId)).toBe(true);
 
     // Idempotent: a second run is owed nothing and makes no call.
-    const second = await backfillCanon({ generator: fake });
+    const second = await backfillCanon({ generator: fake, userIds: only() });
     expect(second).toMatchObject({ queued: 0, written: 0 });
     expect(await backfillPlayerCanon(admin.userId, { generator: fake })).toBe('skipped');
     expect(calls()).toHaveLength(1);
@@ -374,14 +474,35 @@ describe('the backfill', () => {
     });
   });
 
+  it('skips a player another run is backfilling (a lease per player)', async () => {
+    await endedStory(admin);
+    const held = await db.$client.connect();
+    try {
+      await held.query('select pg_advisory_lock(hashtext($1))', [
+        `player_canon_backfill:${admin.userId}`,
+      ]);
+      expect(await backfillPlayerCanon(admin.userId, { generator: fake })).toBe('skipped');
+      expect(calls()).toHaveLength(0);
+    } finally {
+      await held.query('select pg_advisory_unlock_all()');
+      held.release();
+    }
+    expect(await backfillPlayerCanon(admin.userId, { generator: fake })).toBe('written');
+  });
+
   it('leaves nothing behind when the call fails, and tries again next run', async () => {
     await endedStory(admin);
     fake.register(canonBackfillPrompt, () => {
       throw new Error('provider down');
     });
-    expect(await backfillCanon({ generator: fake })).toMatchObject({ failed: 1, written: 0 });
+    expect(await backfillCanon({ generator: fake, userIds: only() })).toMatchObject({
+      failed: 1,
+      written: 0,
+    });
     expect(await canonRow(admin.userId)).toBeUndefined();
-    expect(await backfillCanon({ generator: fake, dryRun: true })).toMatchObject({ queued: 1 });
+    expect(await backfillCanon({ generator: fake, dryRun: true, userIds: only() })).toMatchObject({
+      queued: 1,
+    });
   });
 });
 

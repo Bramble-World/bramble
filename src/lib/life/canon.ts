@@ -69,7 +69,25 @@ export type ProposedCanon = {
   household: HouseholdMember[];
 };
 
-/** A phrase as it's kept: one line, trimmed, at most `max` characters; null when empty or too long. */
+/** What `canonAfter` knows about where a proposal came from. */
+export type ProposalContext = {
+  /** The reader's own person: never a partner or someone they live with. */
+  selfPersonId?: string;
+  /**
+   * The people in the story the proposal came from. A decision that swaps
+   * the partner for someone else is believed only when the old partner is
+   * among them: the breakup could have happened on screen. Unknown
+   * (undefined), as for the backfill, which never proposes a `choice`: no swap.
+   */
+  castPersonIds?: readonly string[];
+  /**
+   * The story was made from what ChatGPT sent (the player's real life) and
+   * hasn't yet settled the reader's love life: what it says about it
+   * overwrites the canon's relationship and partner, once.
+   */
+  realLife?: boolean;
+};
+
 export function cleanCanonPhrase(text: unknown, max = MAX_CANON_PHRASE): string | null {
   if (typeof text !== 'string') return null;
   const cleaned = text
@@ -107,7 +125,7 @@ export function isWithSomeone(relationship: CanonRelationship | null): boolean {
   return relationship === 'seeing_someone' || relationship === 'together';
 }
 
-/** The household as kept: each person once, roles cleaned, never the reader, at most `MAX_HOUSEHOLD`. */
+/** The household as kept: each person once, roles cleaned, never the reader. */
 function tidyHousehold(members: HouseholdMember[], selfPersonId?: string): HouseholdMember[] {
   const seen = new Set<string>();
   const kept: HouseholdMember[] = [];
@@ -118,7 +136,12 @@ function tidyHousehold(members: HouseholdMember[], selfPersonId?: string): House
     seen.add(member.personId);
     kept.push({ personId: member.personId, role });
   }
-  return kept.slice(0, MAX_HOUSEHOLD);
+  return kept;
+}
+
+/** Two home phrases that say the same thing ("Lives with dad" and "lives with dad."). */
+function sameHome(a: string | null, b: string | null): boolean {
+  return a !== null && b !== null && a.toLowerCase() === b.toLowerCase();
 }
 
 /**
@@ -126,22 +149,31 @@ function tidyHousehold(members: HouseholdMember[], selfPersonId?: string): House
  *
  * - `story` (the set-up, or anything the story says was already true) fills
  *   only what is unknown: the relationship (with its partner) only while it's
- *   unknown; home, and the household with it, only while home is unknown (or,
- *   with no home given, the household only while it's empty); school or work
- *   only while unknown. Never over a fact an earlier story established.
+ *   unknown, or just the partner while the reader is with someone unnamed and
+ *   the story says the same relationship; home, and the household with it,
+ *   only while home is unknown (or, with no home given, the household only
+ *   while it's empty); school or work only while unknown. Never over a fact an
+ *   earlier story established.
  * - `choice` (this decision changed it) overwrites what it gives: a new
  *   relationship (single has no partner; with someone keeps the current
- *   partner when the model named none and the reader was already with them), a
- *   new home with the household given (none given: nobody, they moved out),
- *   and, without a new home, anyone given joins the household.
+ *   partner when the model named none). A new partner in place of the current
+ *   one only when the current one is in this story's cast (a breakup the
+ *   reader could have seen); otherwise the love-life part is dropped. A new
+ *   home with the household given (none given: nobody, they moved out); the
+ *   same home again, or no home, and anyone given joins the household, the
+ *   newest kept when it's full.
+ * - `realLife` (a story from what ChatGPT sent, the first time it settles the
+ *   love life): its relationship and partner overwrite, whatever `source`.
  * - A partner is only kept with `seeing_someone` or `together`, and never the
- *   reader's own person.
+ *   reader's own person. Someone at home in a romantic role ("girlfriend",
+ *   "crush") only when they are the partner.
  */
 export function canonAfter(
   current: StoredCanon | null,
   proposed: ProposedCanon,
-  selfPersonId?: string
+  context: ProposalContext = {}
 ): StoredCanon | null {
+  const { selfPersonId, castPersonIds, realLife = false } = context;
   const now = current ?? EMPTY_CANON;
   const next: StoredCanon = { ...now, household: [...now.household] };
   const home = cleanCanonPhrase(proposed.home);
@@ -153,25 +185,53 @@ export function canonAfter(
       : null;
   const fills = proposed.source === 'story';
 
-  if (proposed.relationship && (!fills || now.relationship === null)) {
-    next.relationship = proposed.relationship;
-    next.partnerPersonId = isWithSomeone(proposed.relationship)
-      ? (partner ??
-        (isWithSomeone(now.relationship) && !fills ? now.partnerPersonId : null) ??
-        null)
-      : null;
+  if (proposed.relationship) {
+    const withSomeone = isWithSomeone(proposed.relationship);
+    if (realLife) {
+      next.relationship = proposed.relationship;
+      next.partnerPersonId = withSomeone ? partner : null;
+    } else if (fills) {
+      if (now.relationship === null) {
+        next.relationship = proposed.relationship;
+        next.partnerPersonId = withSomeone ? partner : null;
+      } else if (
+        withSomeone &&
+        proposed.relationship === now.relationship &&
+        now.partnerPersonId === null &&
+        partner
+      ) {
+        // With someone the canon never named: the story names them.
+        next.partnerPersonId = partner;
+      }
+    } else {
+      const current = isWithSomeone(now.relationship) ? now.partnerPersonId : null;
+      const swaps = withSomeone && partner !== null && current !== null && partner !== current;
+      // Someone new in place of a partner this story never showed: no breakup
+      // happened on screen, so the love-life part is not believed.
+      const believed = !swaps || (castPersonIds?.includes(current!) ?? false);
+      if (believed) {
+        next.relationship = proposed.relationship;
+        next.partnerPersonId = withSomeone ? (partner ?? current) : null;
+      }
+    }
   }
 
-  if (home && (!fills || now.home === null)) {
+  const movesHome = home !== null && !sameHome(home, now.home);
+  if (home && movesHome && (!fills || now.home === null)) {
     next.home = home;
     next.household = household;
   } else if (household.length && (!fills || now.household.length === 0)) {
-    const known = new Set(next.household.map((m) => m.personId));
-    next.household = [...next.household, ...household.filter((m) => !known.has(m.personId))].slice(
-      0,
-      MAX_HOUSEHOLD
-    );
+    const added = household.filter((m) => !next.household.some((k) => k.personId === m.personId));
+    // Full: the newest stay.
+    next.household = [...next.household, ...added].slice(-MAX_HOUSEHOLD);
   }
+  next.household = next.household.slice(0, MAX_HOUSEHOLD);
+
+  // Nobody lives with the reader as a romance unless they are the partner.
+  const partnerNow = isWithSomeone(next.relationship) ? next.partnerPersonId : null;
+  next.household = next.household.filter(
+    (m) => !isRomanticRole(m.role) || m.personId === partnerNow
+  );
 
   if (schoolOrWork && (!fills || now.schoolOrWork === null)) next.schoolOrWork = schoolOrWork;
 
@@ -303,6 +363,11 @@ export function canonProblems(
           `The reader is already with someone else: ${nameOf(personId)} can't be their partner (role ${i + 1}).`
         );
       }
+      if (kind === 'crush' && !personId && partnerOffered && !partnerCast) {
+        problems.push(
+          `Role ${i + 1} (${role.relationshipType}) is a romance, and the reader is with ${nameOf(partner)}: cast ${nameOf(partner)} in it, or cast ${nameOf(partner)} in the story too so the temptation is that mess.`
+        );
+      }
       if (kind === 'crush' && personId && personId !== partner && !partnerCast) {
         problems.push(
           `The reader is with ${nameOf(partner)}: ${nameOf(personId)} can be a temptation (role ${i + 1}) only in a story that keeps ${nameOf(partner)} in the cast and is about that mess. Cast ${nameOf(partner)} too, or don't cast ${nameOf(personId)} in a romantic role.`
@@ -362,4 +427,65 @@ export function canonPersonIds(canon: StoredCanon | null): string[] {
       ].filter((id): id is string => !!id)
     ),
   ];
+}
+
+/** Whether a story has a role that is the reader's partner ("your girlfriend"). */
+export function hasPartnerRole(story: Pick<StoryTemplate, 'cast'>): boolean {
+  return story.cast.some((member) => relationshipKind(member.relationshipType) === 'partner');
+}
+
+/**
+ * Who a recast may cast, in order, at most `max`: the person the story is for
+ * first, then the reader's partner, then the rest as given; nobody the
+ * storyteller said to leave out but the partner. The partner is exempt from
+ * both, as the person it's for is from the limit: a romantic role can always
+ * be theirs (`canonProblems`).
+ */
+export function recastCandidates<T extends { personId: string }>(
+  people: T[],
+  steer: { focus: string | null; avoid: readonly string[] },
+  partner: string | null,
+  max: number
+): T[] {
+  return people
+    .filter((p) => p.personId === partner || !steer.avoid.includes(p.personId))
+    .map((p, i) => ({ p, i }))
+    .sort(
+      (a, b) =>
+        Number(b.p.personId === steer.focus) - Number(a.p.personId === steer.focus) ||
+        Number(b.p.personId === partner) - Number(a.p.personId === partner) ||
+        a.i - b.i
+    )
+    .map(({ p }) => p)
+    .slice(0, max);
+}
+
+/** Whether a pool story has a role that is the reader's partner. */
+export function partnerRoleIn(row: { content: unknown }): boolean {
+  // Read leniently: only the cast's relationships matter here, and a story
+  // the deck can't otherwise read is simply not one with a partner role.
+  const cast = (row.content as { cast?: unknown } | null)?.cast;
+  if (!Array.isArray(cast)) return false;
+  return cast.some(
+    (member) =>
+      typeof member?.relationshipType === 'string' &&
+      relationshipKind(member.relationshipType) === 'partner'
+  );
+}
+
+/**
+ * The deck with stories that have a partner role ("your girlfriend") after
+ * the rest, keeping the usual order otherwise (players' stories from answers
+ * first): for a reader whose canon has a partner, whom such a role would make
+ * a second relationship. Only an order: when nothing else is left, they're
+ * still offered, and recasting gives the role to the partner.
+ */
+export function partnerRolesLast<T extends { origin: string; content: unknown }>(rows: T[]): T[] {
+  return rows
+    .map((row, i) => ({ row, i, reborn: row.origin === 'reborn', partner: partnerRoleIn(row) }))
+    .sort(
+      (a, b) =>
+        Number(b.reborn) - Number(a.reborn) || Number(a.partner) - Number(b.partner) || a.i - b.i
+    )
+    .map(({ row }) => row);
 }

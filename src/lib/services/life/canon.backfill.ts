@@ -1,6 +1,5 @@
 import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { db } from '@/index';
-import { env } from '@/env';
 import {
   characters,
   personRelationships,
@@ -18,7 +17,6 @@ import {
 } from '@/lib/ai/prompts/canon-backfill.prompt';
 import { firstName } from '@/lib/life/shown';
 import type { StoredEnding } from '@/lib/endings/ending';
-import type { LifeStateRollout } from './life.service';
 import { logCanonFailure, recordCanon } from './canon.service';
 
 /**
@@ -29,8 +27,9 @@ import { logCanonFailure, recordCanon } from './canon.service';
  * anything the consequence step has established since stays). Run by hand
  * (`src/scripts/backfill-player-canon.ts`).
  *
- * - Only players `LIFE_STATE` covers (the canon is written and read only
- *   there); off, nothing.
+ * - Every live player (the canon is for everyone), never a deleted account.
+ * - One run at a time per player: a lease (a session advisory lock on its own
+ *   connection) skips a player another run is backfilling.
  * - Idempotent: a player whose canon row has `backfilled_at` is never read
  *   again, and the mark is set in the same transaction as the facts.
  * - A failed call or write leaves nothing behind; a later run tries again.
@@ -52,17 +51,9 @@ type Owed = {
   people: Map<string, string>;
 };
 
-/** The players `LIFE_STATE` covers, as a filter on `users`; null when it covers nobody. */
-function covered(lifeState: LifeStateRollout) {
-  if (lifeState === 'off') return null;
-  const live = isNull(users.deletedAt);
-  return lifeState === 'on' ? live : and(live, eq(users.role, 'admin'));
-}
-
-/** Covered players with a finished story and no backfilled canon, in id order. */
-async function candidates(lifeState: LifeStateRollout): Promise<string[]> {
-  const filter = covered(lifeState);
-  if (!filter) return [];
+/** Live players with a finished story and no backfilled canon, in id order; only `only` when given. */
+async function candidates(only?: readonly string[]): Promise<string[]> {
+  if (only && !only.length) return [];
   const rows = await db
     .selectDistinct({ userId: storylineSessions.userId })
     .from(storylineSessions)
@@ -70,7 +61,8 @@ async function candidates(lifeState: LifeStateRollout): Promise<string[]> {
     .leftJoin(playerCanon, eq(playerCanon.userId, storylineSessions.userId))
     .where(
       and(
-        filter,
+        isNull(users.deletedAt),
+        only ? inArray(storylineSessions.userId, [...only]) : undefined,
         isNotNull(storylineSessions.endedAt),
         isNotNull(storylineSessions.ending),
         isNull(playerCanon.backfilledAt)
@@ -78,6 +70,31 @@ async function candidates(lifeState: LifeStateRollout): Promise<string[]> {
     )
     .orderBy(storylineSessions.userId);
   return rows.map((r) => r.userId);
+}
+
+/**
+ * Runs `work` holding this player's backfill lease, or returns null when
+ * another run holds it. A session advisory lock on a connection of its own,
+ * held across the model call (no transaction stays open meanwhile) and let go
+ * when it's done, whatever happens.
+ */
+async function withLease<T>(userId: string, work: () => Promise<T>): Promise<T | null> {
+  const key = `player_canon_backfill:${userId}`;
+  const client = await db.$client.connect();
+  try {
+    const { rows } = await client.query<{ got: boolean }>(
+      'select pg_try_advisory_lock(hashtext($1)) as got',
+      [key]
+    );
+    if (!rows[0]?.got) return null;
+    try {
+      return await work();
+    } finally {
+      await client.query('select pg_advisory_unlock(hashtext($1))', [key]);
+    }
+  } finally {
+    client.release();
+  }
 }
 
 /** What one player is owed, or null: already backfilled, or no finished story. */
@@ -204,6 +221,14 @@ export async function backfillPlayerCanon(
   userId: string,
   deps: { generator?: Generator } = {}
 ): Promise<'written' | 'skipped'> {
+  const done = await withLease(userId, () => backfillLeased(userId, deps));
+  return done ?? 'skipped';
+}
+
+async function backfillLeased(
+  userId: string,
+  deps: { generator?: Generator }
+): Promise<'written' | 'skipped'> {
   const owed = await canonOwedFor(userId);
   if (!owed) return 'skipped';
 
@@ -234,7 +259,7 @@ export async function backfillPlayerCanon(
 }
 
 /**
- * Backfills every covered player owed a canon, up to `limit`. Counts only. A
+ * Backfills every player owed a canon, up to `limit`. Counts only. A
  * dry run says how many are owed and makes no call.
  */
 export async function backfillCanon(
@@ -242,10 +267,11 @@ export async function backfillCanon(
     generator?: Generator;
     limit?: number;
     dryRun?: boolean;
-    lifeState?: LifeStateRollout;
+    /** Only these players (tests, or a run for a few accounts). */
+    userIds?: readonly string[];
   } = {}
 ): Promise<Record<string, number>> {
-  const players = await candidates(deps.lifeState ?? env.LIFE_STATE);
+  const players = await candidates(deps.userIds);
   const queue = players.slice(0, deps.limit ?? players.length);
   const result = { owed: players.length, queued: queue.length, written: 0, skipped: 0, failed: 0 };
   if (deps.dryRun) return result;

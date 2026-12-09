@@ -120,10 +120,10 @@ const CANON_UNKNOWN_TAIL = 'Once a story settles one, it stays true in every sto
 function romanceRule(canon: ReaderCanon | null): string {
   const partner = canon?.partner?.name ?? 'their partner';
   if (canon?.relationship === 'seeing_someone' || canon?.relationship === 'together') {
-    return `Romance: the reader is with ${partner}. A story may tempt them with someone else, but then the story is about that mess: ${partner} exists, knows or finds out, and remembers. Never a quiet second relationship.`;
+    return `Romance: the reader is with ${partner}. A story may tempt them with someone else, but then the story is about that mess: ${partner} exists, knows or finds out, and remembers. Never a quiet second relationship. If the cast lists someone else as the reader's partner, they are a temptation, not a partner.`;
   }
   if (canon?.relationship === 'single') {
-    return 'Romance: the reader is single. A story may start something with one person at a time: never a quiet second relationship on the side.';
+    return 'Romance: the reader is single. A story may start something, and the reader may be torn between two people, but ends up with at most one: never a quiet second relationship on the side.';
   }
   return 'Romance: one partner at a time. A story may start something with someone, but if the reader is with someone else, that person exists, knows or finds out, and it is a mess. Never a quiet second relationship.';
 }

@@ -12,6 +12,7 @@ import { sql } from 'drizzle-orm/sql/sql';
 import { timestamps } from '../../../util/timestamps';
 import { users } from '../users';
 import { persons } from '../persons';
+import { storylines } from '../storylines';
 
 /**
  * The player's canon: facts about "you" that hold in every story (2026-12-09:
@@ -21,7 +22,7 @@ import { persons } from '../persons';
  *
  * Model-written facts about the player's fictional life, drawn only from what
  * their stories established: never free text from the player. Written by the
- * consequence step (`consequence.life*`, behind `LIFE_STATE`) and once by the
+ * consequence step (every `consequence.*` prompt, for every player) and once by the
  * backfill; read into every prompt that writes "you" ("## About the reader").
  * Never shown in the app yet, never logged, never sent to analytics. Like every
  * story row, the player's alone (invariants.md §3).
@@ -55,9 +56,18 @@ export const playerCanon = pgTable(
     partnerPersonId: uuid('partner_person_id').references(() => persons.id, {
       onDelete: 'set null',
     }),
+    /**
+     * The story made from what ChatGPT sent (`personal.rewrite`) whose love
+     * life overwrote the canon's: the player's real life wins once, the first
+     * time such a story settles it, and later stories follow it. Null when no
+     * such story has; a later one of these overwrites again, once.
+     */
+    loveLifeStorylineId: uuid('love_life_storyline_id').references(() => storylines.id, {
+      onDelete: 'set null',
+    }),
     /** Where and with whom the reader lives, a short phrase: "lives with mom and her little brother". */
     home: text(),
-    /** School or work, a short phrase: "senior at westfield high, shifts at the boba place". */
+    /** School or work, a short phrase: "high school senior, shifts at a boba place" (never an institution's name). */
     schoolOrWork: text('school_or_work'),
     /** When `backfill-player-canon` read this player's finished stories: it never reads them twice. */
     backfilledAt: timestamp('backfilled_at', { withTimezone: true }),

@@ -7,6 +7,10 @@ import {
   cleanCanonPhrase,
   cleanHouseholdRole,
   EMPTY_CANON,
+  hasPartnerRole,
+  partnerRolesLast,
+  recastCandidates,
+  MAX_HOUSEHOLD,
   householdWord,
   isRomanticRole,
   storedFromReader,
@@ -27,7 +31,7 @@ const known: StoredCanon = {
   relationship: 'together',
   partnerPersonId: 'jordan',
   home: 'lives with mom and her little brother',
-  schoolOrWork: 'senior at westfield high',
+  schoolOrWork: 'high school senior',
   household: [
     { personId: 'dana', role: 'mom' },
     { personId: 'theo', role: 'little brother' },
@@ -42,7 +46,7 @@ describe('a story’s set-up seeds the canon', () => {
         relationship: 'together',
         partnerPersonId: 'jordan',
         home: '  lives with mom and her little brother. ',
-        schoolOrWork: 'senior at westfield high',
+        schoolOrWork: 'high school senior',
         household: [
           { personId: 'dana', role: 'Your Mom' },
           { personId: 'theo', role: 'little brother' },
@@ -161,9 +165,142 @@ describe('a decision changes the canon', () => {
           partnerPersonId: 'self',
           household: [{ personId: 'self', role: 'me' }],
         },
-        'self'
+        { selfPersonId: 'self' }
       )
     ).toEqual({ ...EMPTY_CANON, relationship: 'together' });
+  });
+});
+
+describe('the love life holds together', () => {
+  it('believes a decision that swaps the partner only when the old one is in this story', () => {
+    const swap: ProposedCanon = {
+      ...nothing,
+      source: 'choice',
+      relationship: 'together',
+      partnerPersonId: 'riley',
+      schoolOrWork: 'shifts at a boba place',
+    };
+    // Jordan never appeared: no breakup happened on screen. The rest still lands.
+    expect(canonAfter(known, swap, { castPersonIds: ['riley'] })).toEqual({
+      ...known,
+      schoolOrWork: 'shifts at a boba place',
+    });
+    expect(canonAfter(known, swap)).toEqual({ ...known, schoolOrWork: 'shifts at a boba place' });
+    // Jordan was there: it happened.
+    expect(canonAfter(known, swap, { castPersonIds: ['riley', 'jordan'] })).toEqual({
+      ...known,
+      partnerPersonId: 'riley',
+      schoolOrWork: 'shifts at a boba place',
+    });
+    // A breakup with nobody new needs no witness.
+    expect(
+      canonAfter(
+        known,
+        { ...nothing, source: 'choice', relationship: 'single' },
+        {
+          castPersonIds: [],
+        }
+      )?.relationship
+    ).toBe('single');
+  });
+
+  it('lets a set-up name a partner the canon knew of but never named', () => {
+    const unnamed: StoredCanon = { ...known, partnerPersonId: null };
+    expect(
+      canonAfter(unnamed, { ...nothing, relationship: 'together', partnerPersonId: 'jordan' })
+    ).toEqual(known);
+    // Only for the same relationship, and never over a named one.
+    expect(
+      canonAfter(unnamed, { ...nothing, relationship: 'seeing_someone', partnerPersonId: 'jordan' })
+    ).toBeNull();
+    expect(
+      canonAfter(known, { ...nothing, relationship: 'together', partnerPersonId: 'riley' })
+    ).toBeNull();
+  });
+
+  it('a story from real life sets the love life, whatever the canon said', () => {
+    const real: ProposedCanon = {
+      ...nothing,
+      source: 'story',
+      relationship: 'together',
+      partnerPersonId: 'sam',
+    };
+    expect(canonAfter(known, real)).toBeNull();
+    expect(canonAfter(known, real, { realLife: true })).toEqual({
+      ...known,
+      partnerPersonId: 'sam',
+    });
+    expect(
+      canonAfter(
+        known,
+        { ...real, relationship: 'single', partnerPersonId: null },
+        { realLife: true }
+      )
+    ).toEqual({ ...known, relationship: 'single', partnerPersonId: null });
+    // Only the love life: the rest of a real-life story's set-up still only fills.
+    expect(
+      canonAfter(
+        known,
+        { ...real, home: 'lives alone', partnerPersonId: 'jordan' },
+        { realLife: true }
+      )
+    ).toBeNull();
+  });
+});
+
+describe('the household holds together', () => {
+  it('a decision restating home with nobody named leaves who they live with', () => {
+    expect(
+      canonAfter(known, {
+        ...nothing,
+        source: 'choice',
+        home: 'Lives with mom and her little brother.',
+      })
+    ).toBeNull();
+    // A real move with nobody named: they moved out.
+    expect(canonAfter(known, { ...nothing, source: 'choice', home: 'lives alone' })).toEqual({
+      ...known,
+      home: 'lives alone',
+      household: [],
+    });
+  });
+
+  it('keeps nobody at home in a romantic role but the partner', () => {
+    expect(
+      canonAfter(known, {
+        ...nothing,
+        source: 'choice',
+        household: [
+          { personId: 'riley', role: 'girlfriend' },
+          { personId: 'jordan', role: 'boyfriend' },
+        ],
+      })?.household
+    ).toEqual([...known.household, { personId: 'jordan', role: 'boyfriend' }]);
+    // A breakup takes the ex out of the romantic role at home.
+    expect(
+      canonAfter(
+        { ...known, household: [{ personId: 'jordan', role: 'girlfriend' }] },
+        { ...nothing, source: 'choice', relationship: 'single' }
+      )?.household
+    ).toEqual([]);
+  });
+
+  it('keeps the newest when someone moves into a full house', () => {
+    const full: StoredCanon = {
+      ...known,
+      household: Array.from({ length: MAX_HOUSEHOLD }, (_, i) => ({
+        personId: `p${i}`,
+        role: 'roommate',
+      })),
+    };
+    const after = canonAfter(full, {
+      ...nothing,
+      source: 'choice',
+      household: [{ personId: 'new', role: 'roommate' }],
+    });
+    expect(after?.household).toHaveLength(MAX_HOUSEHOLD);
+    expect(after?.household.at(-1)).toEqual({ personId: 'new', role: 'roommate' });
+    expect(after?.household.map((m) => m.personId)).not.toContain('p0');
   });
 });
 
@@ -241,6 +378,26 @@ describe('recasting within the canon', () => {
     ).toEqual([]);
   });
 
+  it('never leaves a romantic role to the story while the partner sits out', () => {
+    expect(
+      canonProblems(story('your crush', 'your friend'), [null, 'riley'], people, known)
+    ).toEqual([
+      'Role 1 (your crush) is a romance, and the reader is with Jordan: cast Jordan in it, or cast Jordan in the story too so the temptation is that mess.',
+    ]);
+    expect(canonProblems(story('your boyfriend'), [null], people, known)).toEqual([
+      "Role 1 (your boyfriend) is the reader's partner, and the reader is with Jordan: cast Jordan in it.",
+    ]);
+    // With Jordan in the story, the story's own crush is that mess.
+    expect(
+      canonProblems(story('your crush', 'your best friend'), [null, 'jordan'], people, known)
+    ).toEqual([]);
+  });
+
+  it('knows a story with a partner role', () => {
+    expect(hasPartnerRole(story('your girlfriend', 'your mom'))).toBe(true);
+    expect(hasPartnerRole(story('your crush', 'your ex-boyfriend'))).toBe(false);
+  });
+
   it('never casts the partner as an ex', () => {
     expect(canonProblems(story('your ex'), ['jordan'], people, known)).toEqual([
       "Jordan is the reader's partner now, not their ex: don't cast them in role 1.",
@@ -272,6 +429,50 @@ describe('recasting within the canon', () => {
     expect(
       canonProblems(story('your boyfriend', 'your mom'), [null, null], people, known, [0, 1])
     ).toEqual([]);
+  });
+});
+
+describe('who a recast may cast', () => {
+  const p = (personId: string) => ({ personId });
+  const many = ['a', 'b', 'c', 'd', 'jordan'].map(p);
+
+  it('never leaves the partner out, whatever the storyteller avoids or the limit', () => {
+    expect(
+      recastCandidates(many, { focus: null, avoid: ['jordan', 'b'] }, 'jordan', 3).map(
+        (x) => x.personId
+      )
+    ).toEqual(['jordan', 'a', 'c']);
+    // The person it's for first, then the partner.
+    expect(
+      recastCandidates(many, { focus: 'd', avoid: [] }, 'jordan', 3).map((x) => x.personId)
+    ).toEqual(['d', 'jordan', 'a']);
+    // Without a partner, as before.
+    expect(
+      recastCandidates(many, { focus: null, avoid: ['jordan'] }, null, 3).map((x) => x.personId)
+    ).toEqual(['a', 'b', 'c']);
+  });
+});
+
+describe('the next story for a reader with a partner', () => {
+  const row = (id: string, origin: string, ...roles: string[]) => ({
+    id,
+    origin,
+    content: { ...story(...roles), title: id } as unknown,
+  });
+
+  it('puts stories with a partner role last, never out, keeping the usual order', () => {
+    const rows = [
+      row('reborn-gf', 'reborn', 'your girlfriend'),
+      row('seed-bf', 'seed', 'your boyfriend', 'your mom'),
+      row('reborn-friend', 'reborn', 'your best friend'),
+      row('seed-crush', 'seed', 'your crush'),
+    ];
+    expect(partnerRolesLast(rows).map((r) => r.id)).toEqual([
+      'reborn-friend',
+      'reborn-gf',
+      'seed-crush',
+      'seed-bf',
+    ]);
   });
 });
 

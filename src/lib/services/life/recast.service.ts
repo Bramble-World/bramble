@@ -50,6 +50,8 @@ import { readerCanon } from './canon.service';
 import {
   canonPersonIds,
   canonProblems,
+  isWithSomeone,
+  recastCandidates,
   storedFromReader,
   type StoredCanon,
 } from '@/lib/life/canon';
@@ -657,12 +659,13 @@ export async function runRecast(
     // recast is checked against it (`canonProblems`).
     const aboutReader = await readerCanon(claim.userId);
     const canon = storedFromReader(aboutReader);
-    const people = (
-      await withCanonPeople(db, claim.userId, await castPeople(db, claim.userId), canon)
-    )
-      .filter((p) => !steer.avoid.includes(p.personId))
-      .sort((a, b) => Number(b.personId === steer.focus) - Number(a.personId === steer.focus))
-      .slice(0, MAX_PEOPLE);
+    const partner = canon && isWithSomeone(canon.relationship) ? canon.partnerPersonId : null;
+    const people = recastCandidates(
+      await withCanonPeople(db, claim.userId, await castPeople(db, claim.userId), canon),
+      steer,
+      partner,
+      MAX_PEOPLE
+    );
     if (!people.length) return skip('no_cast');
     const focus = people.find((p) => p.personId === steer.focus) ?? null;
 

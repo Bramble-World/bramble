@@ -40,7 +40,7 @@ const {
   users,
 } = await import('@/db/schema/tables');
 const { createFakeGenerator } = await import('@/lib/ai');
-const { registerFixtures } = await import('@/lib/ai/fixtures');
+const { registerFixtures, NOTHING_ABOUT_THE_READER } = await import('@/lib/ai/fixtures');
 const { consequencePrompt } = await import('@/lib/ai/prompts/consequence.prompt');
 const { turnPrompt } = await import('@/lib/ai/prompts/turn.prompt');
 const sessionReader = await import('../sessions/sessions.reader');
@@ -179,6 +179,7 @@ beforeEach(async () => {
   registerFixtures(fake);
   // Every decision writes one beat of canon, so its writes can be seen.
   fake.register(consequencePrompt, () => ({
+    aboutReader: NOTHING_ABOUT_THE_READER,
     events: [
       {
         title: 'What the choice changed',
@@ -306,6 +307,7 @@ describe('settling alongside the beat', () => {
   it('writes nothing until the beat is written, so the beat reads the canon it always did', async () => {
     const marker = `What the choice changed ${Date.now()}`;
     fake.register(consequencePrompt, () => ({
+      aboutReader: NOTHING_ABOUT_THE_READER,
       events: [
         {
           title: marker,

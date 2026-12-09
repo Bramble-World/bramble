@@ -1,7 +1,13 @@
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { db } from '@/index';
-import { env } from '@/env';
-import { persons, playerCanon, playerCanonHousehold, users } from '@/db/schema/tables';
+import {
+  persons,
+  playerCanon,
+  playerCanonHousehold,
+  storylines,
+  storyTemplates,
+  users,
+} from '@/db/schema/tables';
 import {
   canonAfter,
   EMPTY_CANON,
@@ -11,7 +17,6 @@ import {
 } from '@/lib/life/canon';
 import { failureCode } from '@/lib/life/shown';
 import type { Executor } from '../executor';
-import type { LifeStateRollout } from './life.service';
 
 /**
  * The player's canon (`src/lib/life/canon.ts`): the facts about "you" that
@@ -19,22 +24,18 @@ import type { LifeStateRollout } from './life.service';
  * consequences commit, in a transaction of its own (`recordCanon`), and once by
  * the backfill; read into every prompt that writes "you" (`readerCanon`).
  *
- * Inside life state's gate: written only where `LIFE_STATE` covers the player
- * (the consequence step's life prompt carries it), and read only there too, so
- * `LIFE_STATE=off` stops both. Nothing here is logged but ids and codes: the
+ * For every player (the product owner's call, 2026-12-09: facts for
+ * everyone, without the rest of the life layer): every consequence prompt
+ * carries it, plain or life. Nothing here is logged but ids and codes: the
  * facts are story text about the player.
  */
 
 /**
  * The player's canon with their people by name, for a prompt; null when
- * `LIFE_STATE` doesn't cover them, nothing is recorded, or the read failed
- * (logged). Never throws: a prompt without it says nothing is established.
+ * nothing is recorded, the account is deleted, or the read failed (logged).
+ * Never throws: a prompt without it says nothing is established.
  */
-export async function readerCanon(
-  userId: string,
-  rollout: LifeStateRollout = env.LIFE_STATE
-): Promise<ReaderCanon | null> {
-  if (rollout === 'off') return null;
+export async function readerCanon(userId: string): Promise<ReaderCanon | null> {
   try {
     const [row] = await db
       .select({
@@ -50,13 +51,7 @@ export async function readerCanon(
         persons,
         and(eq(persons.id, playerCanon.partnerPersonId), eq(persons.userId, userId))
       )
-      .where(
-        and(
-          eq(playerCanon.userId, userId),
-          // One read for the gate and the row: an admin, unless it's on for everyone.
-          rollout === 'on' ? undefined : eq(users.role, 'admin')
-        )
-      )
+      .where(and(eq(playerCanon.userId, userId), isNull(users.deletedAt)))
       .limit(1);
     if (!row) return null;
     const household = await db
@@ -89,13 +84,20 @@ export async function readerCanon(
 export async function storedCanon(
   userId: string,
   executor: Executor = db
-): Promise<{ canon: StoredCanon; exists: boolean; backfilledAt: Date | null }> {
+): Promise<{
+  canon: StoredCanon;
+  exists: boolean;
+  backfilledAt: Date | null;
+  loveLifeStorylineId: string | null;
+}> {
   const [row] = await executor
     .select()
     .from(playerCanon)
     .where(eq(playerCanon.userId, userId))
     .limit(1);
-  if (!row) return { canon: EMPTY_CANON, exists: false, backfilledAt: null };
+  if (!row) {
+    return { canon: EMPTY_CANON, exists: false, backfilledAt: null, loveLifeStorylineId: null };
+  }
   const household = await executor
     .select({ personId: playerCanonHousehold.personId, role: playerCanonHousehold.role })
     .from(playerCanonHousehold)
@@ -111,6 +113,7 @@ export async function storedCanon(
     },
     exists: true,
     backfilledAt: row.backfilledAt,
+    loveLifeStorylineId: row.loveLifeStorylineId,
   };
 }
 
@@ -121,21 +124,40 @@ export async function storedCanon(
  * player's own non-self persons are kept as partner or household; anyone else
  * is dropped. Returns whether anything changed.
  *
- * `backfilled` marks the row read by the backfill, in the same write.
+ * - `storylineId` and `castPersonIds`: the story it came from and its people.
+ *   A decision that swaps the partner is believed only when the old one is
+ *   in that cast. A story made from what ChatGPT sent (the player's real
+ *   life) overwrites the love life the first time it settles it, and is
+ *   remembered as having done so (`love_life_storyline_id`).
+ * - `backfilled` marks the row read by the backfill, in the same write.
  */
 export async function recordCanon(
-  input: { userId: string; proposed: ProposedCanon; backfilled?: boolean },
+  input: {
+    userId: string;
+    proposed: ProposedCanon;
+    storylineId?: string;
+    castPersonIds?: readonly string[];
+    backfilled?: boolean;
+  },
   executor: typeof db = db
 ): Promise<boolean> {
   return executor.transaction(async (tx) => {
     // The player's canon lock, as a guest's claim into their account takes
     // it: two decisions settling at once queue, and neither races the move.
     await lockPlayerCanon(tx, input.userId);
-    const { canon: current } = await storedCanon(input.userId, tx);
+    const { canon: current, loveLifeStorylineId } = await storedCanon(input.userId, tx);
     const proposed = await ownPeopleOnly(tx, input.userId, input.proposed);
-    const next = canonAfter(current, proposed);
+    const realLife =
+      input.storylineId !== undefined &&
+      proposed.relationship !== null &&
+      loveLifeStorylineId !== input.storylineId &&
+      (await fromRealLife(tx, input.userId, input.storylineId));
+    const next = canonAfter(current, proposed, {
+      castPersonIds: input.castPersonIds,
+      realLife,
+    });
     // Nothing new: no row is made (most decisions establish nothing).
-    if (!next && !input.backfilled) return false;
+    if (!next && !input.backfilled && !realLife) return false;
     await tx
       .insert(playerCanon)
       .values({ userId: input.userId })
@@ -153,6 +175,8 @@ export async function recordCanon(
             }
           : {}),
         ...(input.backfilled ? { backfilledAt: sql`now()` } : {}),
+        // Once per story from real life: later facts from it only fill.
+        ...(realLife ? { loveLifeStorylineId: input.storylineId } : {}),
         updatedAt: sql`now()`,
       })
       .where(eq(playerCanon.userId, input.userId));
@@ -185,6 +209,17 @@ export async function recordCanon(
     }
     return next !== null;
   });
+}
+
+/** Whether a story of the player's was made from what ChatGPT sent (`personal.rewrite`). */
+async function fromRealLife(tx: Executor, userId: string, storylineId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ origin: storyTemplates.origin })
+    .from(storylines)
+    .innerJoin(storyTemplates, eq(storyTemplates.id, storylines.templateId))
+    .where(and(eq(storylines.id, storylineId), eq(storylines.userId, userId)))
+    .limit(1);
+  return row?.origin === 'chatgpt';
 }
 
 /**

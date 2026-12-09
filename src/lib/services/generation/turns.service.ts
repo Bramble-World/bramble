@@ -1177,12 +1177,15 @@ async function workOutConsequences(
 
   // The reader's canon (what this story established about "you"), the same
   // way: after the story's consequences, by the claim's winner, in its own
-  // transaction; a failure is logged and dropped, never the story's.
-  if (standings && claimed && 'aboutReader' in value) {
+  // transaction; a failure is logged and dropped, never the story's. Every
+  // consequence prompt asks for it, plain or life, so every player has one.
+  if (claimed && value.aboutReader) {
     try {
       await canon.recordCanon({
         userId,
         proposed: proposedCanon(value.aboutReader, storyline, character),
+        storylineId: session.storylineId,
+        castPersonIds: storyline.characters.filter((c) => !c.isSelf).map((c) => c.personId),
       });
     } catch (error) {
       canon.logCanonFailure('consequence', error, { turnId });
@@ -1233,7 +1236,7 @@ async function workOutConsequences(
  * the reader themselves, is dropped.
  */
 function proposedCanon(
-  about: LifeConsequenceOutput['aboutReader'],
+  about: ConsequenceOutput['aboutReader'],
   storyline: StorylineContext,
   character: (id: string | null | undefined) => string | undefined
 ): ProposedCanon {

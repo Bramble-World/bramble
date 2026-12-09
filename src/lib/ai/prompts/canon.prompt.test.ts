@@ -23,7 +23,7 @@ const TOGETHER: ReaderCanon = {
   relationship: 'together',
   partner: { personId: 'p-jordan', name: 'Jordan' },
   home: 'lives with mom and her little brother',
-  schoolOrWork: 'senior at westfield high, shifts at the boba place',
+  schoolOrWork: 'high school senior, shifts at a boba place',
   household: [
     { personId: 'p-dana', name: 'Dana', role: 'mom' },
     { personId: 'p-theo', name: 'Theo', role: 'little brother' },
@@ -40,7 +40,7 @@ const SINGLE: ReaderCanon = {
 const OVERRIDE =
   "These are true in every story: a new story must fit them, and where its set-up says otherwise, change the set-up's detail to fit, without remarking on it.";
 const ROMANCE_WITH_JORDAN =
-  'Romance: the reader is with Jordan. A story may tempt them with someone else, but then the story is about that mess: Jordan exists, knows or finds out, and remembers. Never a quiet second relationship.';
+  "Romance: the reader is with Jordan. A story may tempt them with someone else, but then the story is about that mess: Jordan exists, knows or finds out, and remembers. Never a quiet second relationship. If the cast lists someone else as the reader's partner, they are a temptation, not a partner.";
 const ROMANCE_ANYONE =
   'Romance: one partner at a time. A story may start something with someone, but if the reader is with someone else, that person exists, knows or finds out, and it is a mess. Never a quiet second relationship.';
 
@@ -52,7 +52,7 @@ describe('renderAboutReader', () => {
       '- Love life: together with Jordan.',
       '- Home: lives with mom and her little brother.',
       '- Lives with: Dana (mom), Theo (little brother).',
-      '- School or work: senior at westfield high, shifts at the boba place.',
+      '- School or work: high school senior, shifts at a boba place.',
       ROMANCE_WITH_JORDAN,
       '',
     ]);
@@ -65,7 +65,7 @@ describe('renderAboutReader', () => {
       '- Love life: single.',
       '- School or work: sophomore at a state school.',
       'Not known yet: home. Once a story settles one, it stays true in every story after.',
-      'Romance: the reader is single. A story may start something with one person at a time: never a quiet second relationship on the side.',
+      'Romance: the reader is single. A story may start something, and the reader may be torn between two people, but ends up with at most one: never a quiet second relationship on the side.',
       '',
     ]);
   });
@@ -339,7 +339,7 @@ describe('every prompt that writes "you"', () => {
   });
 });
 
-describe('the life consequence step writes the canon', () => {
+describe('every consequence step writes the canon', () => {
   it('asks for aboutReader in every life schema, and its rules in the system prompt', () => {
     for (const duet of [false, true]) {
       for (const you of [false, true]) {
@@ -355,9 +355,9 @@ describe('the life consequence step writes the canon', () => {
     }
   });
 
-  it('never asks the usual prompts for it (no life state: no standings)', () => {
+  it('asks the usual prompts for it too, with the same rules (facts for everyone)', () => {
     for (const spec of [consequencePrompt, duetConsequencePrompt]) {
-      expect('aboutReader' in spec.schema.shape).toBe(false);
+      expect('aboutReader' in spec.schema.shape).toBe(true);
       const { system, prompt } = spec.render({
         storyline: storyline(TOGETHER),
         playheadOrder: 6000,
@@ -370,10 +370,38 @@ describe('the life consequence step writes the canon', () => {
           rejectedLabels: [],
         },
       });
-      expect(system).not.toContain('aboutReader');
-      // Still told what's settled, so what it records fits it.
+      expect(system).toContain('record what this story establishes about them (aboutReader)');
+      expect(system).toContain('schoolOrWork stays generic');
+      // Told what's settled, so what it records fits it.
       expect(prompt).toContain(renderAboutReader(TOGETHER).join('\n'));
     }
+  });
+
+  it("keeps the reader's canon out of what crosses to the other player", () => {
+    const vars = {
+      storyline: storyline(TOGETHER),
+      playheadOrder: 6000,
+      partnerCharacterId: 'c-jordan',
+      decision: {
+        headline: null,
+        narrativeContent: 'You read it twice.',
+        surfaceLines: [],
+        chosenLabel: 'Say yes',
+        chosenDescription: null,
+        rejectedLabels: [],
+      },
+    };
+    for (const spec of [
+      duetConsequencePrompt,
+      lifeConsequencePromptFor({ duet: true, you: false, plans: false }),
+    ]) {
+      expect(spec.render(vars as never).system).toContain(
+        'A beat the other player would know never restates "## About the reader"'
+      );
+    }
+    expect(
+      consequencePrompt.render({ ...vars, partnerCharacterId: undefined } as never).system
+    ).not.toContain('never restates');
   });
 
   it('reads a source, a relationship, a partner, home, school and household', () => {

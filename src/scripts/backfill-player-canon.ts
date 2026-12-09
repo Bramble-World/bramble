@@ -2,8 +2,8 @@
  * The reader's canon for players whose stories ended before it existed: one
  * model call per player, reading their finished stories' ending pages and who
  * they met in each, sets their love life, home, household and school or work,
- * each only where it's still unknown. Only players `LIFE_STATE` covers; with it
- * off it does nothing.
+ * each only where it's still unknown. Every live player; two runs at once never
+ * backfill the same player (a lease per player).
  *
  * Prints counts only: nothing about anyone's story or life.
  *

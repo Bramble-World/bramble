@@ -36,8 +36,8 @@ export async function assembleStorylineContext(
   userId: string,
   storylineId: string
 ): Promise<StorylineContext> {
-  // The player's canon, read alongside (never throws; null when life state
-  // doesn't cover them): every prompt that writes "you" shows it.
+  // The player's canon, read alongside (never throws; null when nothing is
+  // known yet): every prompt that writes "you" shows it.
   const aboutReader = readerCanon(userId);
 
   // One nested read. This is what PR #22's relational graph was for; the

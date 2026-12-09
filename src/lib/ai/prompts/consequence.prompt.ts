@@ -69,6 +69,58 @@ const consequenceEventSchema = z.object({
 });
 
 /**
+ * What every consequence prompt records about the reader themselves (their canon,
+ * `src/lib/life/canon.ts`): only facts the story has established, mostly all
+ * null. Flat nullable fields, not optional ones (see `consequenceOutputSchema`).
+ * `source` decides how it lands: `story` (what the story says was already
+ * true) fills only facts "## About the reader" doesn't know; `choice` (this
+ * decision changed it) overwrites.
+ */
+const aboutReaderUpdateSchema = z.object({
+  source: z
+    .enum(['story', 'choice'])
+    .describe(
+      'story: what the story says was already true about the reader (its set-up, or something revealed), for a fact "## About the reader" does not know yet. choice: this decision or its narration changed it.'
+    ),
+  relationship: z
+    .enum(CANON_RELATIONSHIPS)
+    .nullable()
+    .describe(
+      "Where the reader's love life stands: single, seeing_someone (dating, a situationship) or together (a committed partner). Null if the story hasn't said or nothing changed."
+    ),
+  partnerCharacterId: z
+    .string()
+    .nullable()
+    .describe(
+      'With seeing_someone or together: who, a character id from the cast. Null otherwise, or if they are not in the cast.'
+    ),
+  home: z
+    .string()
+    .nullable()
+    .describe(
+      'Where and with whom the reader lives, under 12 words, lowercase, starting with a verb and no pronoun for the reader: "lives with mom and her little brother". Null if not said or unchanged.'
+    ),
+  schoolOrWork: z
+    .string()
+    .nullable()
+    .describe(
+      'The reader\'s school or work, under 12 words, lowercase and generic, never the name of a school, college, company or place: "high school senior, shifts at a boba place". Null if not said or unchanged.'
+    ),
+  household: z
+    .array(
+      z.object({
+        characterId: z.string().describe('A character id from the cast, never the reader.'),
+        role: z
+          .string()
+          .describe('What they are at home, one or two words: "mom", "little brother".'),
+      })
+    )
+    .describe(
+      'People from the cast the reader lives with, with home. Empty if none are in the cast or nothing is said.'
+    ),
+});
+
+/**
  * What a decision changed about the story.
  *
  * Everything is still allowed to be empty, because a model forced to produce an
@@ -114,6 +166,10 @@ export const consequenceOutputSchema = z.object({
     )
     .max(3)
     .describe('Only relationships this choice actually moved.'),
+
+  aboutReader: aboutReaderUpdateSchema.describe(
+    'What this story establishes about the reader themselves ("## About the reader"). Nearly always all null.'
+  ),
 });
 
 export type ConsequenceOutput = z.infer<typeof consequenceOutputSchema>;
@@ -161,65 +217,12 @@ const standingUpdateSchema = z.object({
     ),
 });
 
-/**
- * What the life version records about the reader themselves (their canon,
- * `src/lib/life/canon.ts`): only facts the story has established, mostly all
- * null. Flat nullable fields, not optional ones (see `consequenceOutputSchema`).
- * `source` decides how it lands: `story` (what the story says was already
- * true) fills only facts "## About the reader" doesn't know; `choice` (this
- * decision changed it) overwrites.
- */
-const aboutReaderUpdateSchema = z.object({
-  source: z
-    .enum(['story', 'choice'])
-    .describe(
-      'story: what the story says was already true about the reader (its set-up, or something revealed), for a fact "## About the reader" does not know yet. choice: this decision or its narration changed it.'
-    ),
-  relationship: z
-    .enum(CANON_RELATIONSHIPS)
-    .nullable()
-    .describe(
-      "Where the reader's love life stands: single, seeing_someone (dating, a situationship) or together (a committed partner). Null if the story hasn't said or nothing changed."
-    ),
-  partnerCharacterId: z
-    .string()
-    .nullable()
-    .describe(
-      'With seeing_someone or together: who, a character id from the cast. Null otherwise, or if they are not in the cast.'
-    ),
-  home: z
-    .string()
-    .nullable()
-    .describe(
-      'Where and with whom the reader lives, under 12 words, lowercase, starting with a verb and no pronoun for the reader: "lives with mom and her little brother". Null if not said or unchanged.'
-    ),
-  schoolOrWork: z
-    .string()
-    .nullable()
-    .describe(
-      'The reader\'s school or work, under 12 words, lowercase: "senior at westfield high, shifts at the boba place". Null if not said or unchanged.'
-    ),
-  household: z
-    .array(
-      z.object({
-        characterId: z.string().describe('A character id from the cast, never the reader.'),
-        role: z
-          .string()
-          .describe('What they are at home, one or two words: "mom", "little brother".'),
-      })
-    )
-    .describe(
-      'People from the cast the reader lives with, with home. Empty if none are in the cast or nothing is said.'
-    ),
-});
-
 export const lifeConsequenceOutputSchema = consequenceOutputSchema.extend({
   standing: z
     .array(standingUpdateSchema)
     .describe(
       'How this choice moved the way people see the reader: only people it really affected, at most three. Empty if nobody.'
     ),
-  aboutReader: aboutReaderUpdateSchema,
 });
 
 export type LifeConsequenceOutput = z.infer<typeof lifeConsequenceOutputSchema>;
@@ -299,9 +302,9 @@ const LIFE_RULES = [
 ];
 
 /**
- * The rules the life version adds for the reader's canon: the facts about
- * "you" that every later story must fit. In the system prompt, steady for a
- * covered player, as `LIFE_RULES` are.
+ * The rules every consequence prompt has for the reader's canon: the facts
+ * about "you" that every later story must fit. In the system prompt, the same
+ * for every reader (the product owner's call, 2026-12-09: facts for everyone).
  */
 const CANON_RULES = [
   '',
@@ -319,10 +322,11 @@ const CANON_RULES = [
   '  out and they said yes, you broke up, you moved out, you got the job.',
   '- One partner at a time. Flirting, a crush or a kiss is not a relationship;',
   '  seeing_someone is dating, together is committed. A new partner while the',
-  '  reader is with someone is recorded only if the story ended the old one.',
+  '  reader is with someone is recorded only if this story ended the old one.',
   "- home and schoolOrWork are short plain facts, never the story's drama, and",
-  '  never a gendered word for the reader. household is who from the cast lives',
-  '  with them, with home.',
+  '  never a gendered word for the reader. schoolOrWork stays generic: never the',
+  '  name of a school, college, company or place. household is who from the cast',
+  '  lives with them, with home.',
 ];
 
 /** The rules "your life" adds: how a choice touched the reader's own life. */
@@ -350,6 +354,9 @@ const PARTNER_RULES = [
   'it happened (partnerKnows): only when they were told, texted, shown, or there.',
   'Anything the reader keeps to themselves is false. Never decide what that',
   'character does next; only record what the reader did that reaches them.',
+  'A beat the other player would know never restates "## About the reader": only',
+  "what happened in this scene, never the reader's love life, home or school or",
+  'work as background.',
 ];
 
 export const consequencePrompt: PromptSpec<ConsequenceVars, ConsequenceOutput> = {
@@ -391,8 +398,11 @@ export const consequencePrompt: PromptSpec<ConsequenceVars, ConsequenceOutput> =
       '  nobody else ever does anything, and the story stops moving. When the other',
       '  person is the one who moved the scene, the beat is theirs.',
       '- Only reference character and relationship ids that appear below.',
+      // The reader's canon, for every reader: the same words in every
+      // consequence prompt, so the system prompt still never varies by reader.
+      ...CANON_RULES,
       ...(partnerCharacterId ? PARTNER_RULES : []),
-      ...(standings?.length ? [...LIFE_RULES, ...CANON_RULES] : []),
+      ...(standings?.length ? LIFE_RULES : []),
       ...(standings?.length && you ? YOU_RULES : []),
     ].join('\n'),
 
@@ -488,7 +498,6 @@ export const lifeConsequencePrompt: PromptSpec<ConsequenceVars, LifeConsequenceO
 
 export const lifeDuetConsequenceOutputSchema = duetConsequenceOutputSchema.extend({
   standing: lifeConsequenceOutputSchema.shape.standing,
-  aboutReader: lifeConsequenceOutputSchema.shape.aboutReader,
 });
 
 export type LifeDuetConsequenceOutput = z.infer<typeof lifeDuetConsequenceOutputSchema>;

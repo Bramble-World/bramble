@@ -460,11 +460,11 @@ error's code; nothing is written for that player and a later run tries again.
 Players whose stories ended before the reader's canon existed (who they're
 with, where and with whom they live, their school or work) get it from one
 model call each (`src/scripts/backfill-player-canon.ts`,
-`src/lib/services/life/canon.backfill.ts`), for the players `LIFE_STATE`
-covers. It reads only their finished stories' ending pages (the 12 newest) and
+`src/lib/services/life/canon.backfill.ts`), for every live player. It reads only their finished stories' ending pages (the 12 newest) and
 who they met in each, writes only facts still unknown (never over what a
 decision has set), and marks the player done (`player_canon.backfilled_at`) in
-the same transaction, so it's safe to run again. Counts only in its output.
+the same transaction, so it's safe to run again; two runs at once never
+backfill the same player (a lease per player). Counts only in its output.
 Run it locally first; running it against production is the user's decision:
 
 ```bash

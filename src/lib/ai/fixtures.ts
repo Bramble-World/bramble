@@ -324,7 +324,6 @@ export function registerFixtures(fake: FakeGenerator): void {
   fake.register(lifeConsequencePrompt, (args) => ({
     ...consequenceFixture(args),
     standing: standingFixture(args),
-    aboutReader: NOTHING_ABOUT_THE_READER,
   }));
   fake.register(lifeDuetConsequencePrompt, (args) => {
     const value = consequenceFixture(args);
@@ -333,7 +332,6 @@ export function registerFixtures(fake: FakeGenerator): void {
       ...value,
       events: value.events.map((event) => ({ ...event, partnerKnows: crosses })),
       standing: standingFixture(args),
-      aboutReader: NOTHING_ABOUT_THE_READER,
     };
   });
 
@@ -341,7 +339,6 @@ export function registerFixtures(fake: FakeGenerator): void {
   fake.register(lifeYouConsequencePrompt, (args) => ({
     ...consequenceFixture(args),
     standing: standingFixture(args),
-    aboutReader: NOTHING_ABOUT_THE_READER,
     ...youFixture(args.seed),
   }));
   fake.register(lifeDuetYouConsequencePrompt, (args) => {
@@ -351,7 +348,6 @@ export function registerFixtures(fake: FakeGenerator): void {
       ...value,
       events: value.events.map((event) => ({ ...event, partnerKnows: crosses })),
       standing: standingFixture(args),
-      aboutReader: NOTHING_ABOUT_THE_READER,
       ...youFixture(args.seed),
     };
   });
@@ -361,13 +357,11 @@ export function registerFixtures(fake: FakeGenerator): void {
   fake.register(lifePlansConsequencePrompt, (args) => ({
     ...consequenceFixture(args),
     standing: standingFixture(args),
-    aboutReader: NOTHING_ABOUT_THE_READER,
     plans: plansFixture(args),
   }));
   fake.register(lifeYouPlansConsequencePrompt, (args) => ({
     ...consequenceFixture(args),
     standing: standingFixture(args),
-    aboutReader: NOTHING_ABOUT_THE_READER,
     ...youFixture(args.seed),
     plans: plansFixture(args),
   }));
@@ -378,7 +372,6 @@ export function registerFixtures(fake: FakeGenerator): void {
       ...value,
       events: value.events.map((event) => ({ ...event, partnerKnows: crosses })),
       standing: standingFixture(args),
-      aboutReader: NOTHING_ABOUT_THE_READER,
       plans: plansFixture(args),
     };
   });
@@ -389,7 +382,6 @@ export function registerFixtures(fake: FakeGenerator): void {
       ...value,
       events: value.events.map((event) => ({ ...event, partnerKnows: crosses })),
       standing: standingFixture(args),
-      aboutReader: NOTHING_ABOUT_THE_READER,
       ...youFixture(args.seed),
       plans: plansFixture(args),
     };
@@ -446,10 +438,12 @@ export function registerFixtures(fake: FakeGenerator): void {
         events: [],
         contextEntries: [],
         relationshipStates: [],
+        aboutReader: NOTHING_ABOUT_THE_READER,
       };
     }
 
     return {
+      aboutReader: NOTHING_ABOUT_THE_READER,
       events: [
         {
           title: 'A different answer',
