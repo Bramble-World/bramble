@@ -372,10 +372,14 @@ never offered an act it can't show.
 a _second_ one, but nothing creates the first. Provision it when the user is
 provisioned. Guests are: `createGuest` writes the self person (named "You") in
 the same transaction as the row. Clerk-provisioned accounts still are not —
-extraction and the seed create it — so code must not assume an account has one.
-A guest claimed into an account that has a self person is merged into it
-(`guests.claim.ts`); into one that has none, the guest's simply becomes the
-account's.
+extraction and the seed create it — so code must not assume an account has one:
+code that needs it calls `ensureSelfPerson(tx, userId)` (`persons/self.ts`),
+which makes it race-safely (insert, do nothing on the one-self index, read
+again), as starting a pool story and setting the player's own pronouns
+(`PUT /api/v1/me/pronouns`) do. A guest claimed into an account that has a self
+person is merged into it (`guests.claim.ts`), the account's own pronouns kept
+when set and the guest's taken otherwise; into one that has none, the guest's
+simply becomes the account's, pronouns and all.
 
 **Moving a guest into an account touches every table with a `user_id`.**
 `USER_OWNED_TABLES` in `guests.claim.ts` lists them, and a test compares that

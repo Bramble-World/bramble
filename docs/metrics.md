@@ -633,6 +633,24 @@ and cost read off the `generation` log lines. A failure to store a decision's
 plans logs `soon_plans_failed` with `stage` (`gate`, `record`) and the error's
 code; nothing else is lost.
 
+## Your pronouns (PostHog)
+
+One server event, never the pronouns themselves.
+
+- **`you_pronouns_set`**: the player set their own pronouns
+  (`PUT /api/v1/me/pronouns`). `source`: `onboarding`, `settings` or `ask`
+  (the screen that asked; `settings` when the app didn't say). Like every
+  server event, not sent for a player who turned usage data off, or an admin.
+
+Questions it answers:
+
+- **How many players say:** distinct people with `you_pronouns_set`, against
+  new players, by `source`.
+- **Whether the ask works:** `you_pronouns_set` with `source = 'ask'`, against
+  players who saw it (the app's own event).
+
+Which pronouns people choose is deliberately not counted.
+
 ## What is deliberately not here
 
 **Cost, stored.** The token counts are logged per call (above) but not kept

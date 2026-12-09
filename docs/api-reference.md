@@ -33,7 +33,7 @@ the two" are the guest routes that come before a token exists
 `POST /api/v1/guests/claim`, which takes both.
 
 A guest may use the whole play loop, `/api/me`, `/api/v1/me/preferences`,
-`/api/v1/world`, people and storylines — all scoped to their own story, as for
+`/api/v1/me/pronouns`, `/api/v1/world`, people and storylines — all scoped to their own story, as for
 anyone. **Imports need an account:** a guest gets `403 SIGNUP_REQUIRED` from
 every `/api/v1/imports` route.
 
@@ -182,12 +182,17 @@ No auth.
   "isGuest": false,
   "isAdmin": false,
   "phoneApps": false,
+  "pronouns": "she",
   "chatgpt": { "connected": true, "writing": false }
 }
 ```
 
 A guest gets the same shape with `"email": null`, `"isGuest": true`,
 `"isAdmin": false`, `"phoneApps": false` and `chatgpt` both false.
+
+**`pronouns`** is the player's own, as the story should refer to them: `"he"`,
+`"she"`, `"they"`, or `null` when they haven't said (or have no self person
+yet). Always present; a guest's too. Set with `PUT /api/v1/me/pronouns`.
 
 **`phoneApps`** is whether this app shows the phone's home screen and its apps
 (gleam, the DM app; then tab and soon): `PHONE_APPS` covers the reader, this
@@ -233,6 +238,26 @@ counts, durations and enums about the app's own behaviour, never anything the
 reader wrote.
 
 A non-boolean is a **400** with `fields.shareUsage`. Works for a guest too.
+
+### `PUT /api/v1/me/pronouns`
+
+```json
+{ "pronouns": "he", "source": "onboarding" }   →   200 { "pronouns": "he" }
+```
+
+The player's own pronouns, used to write their stories. `pronouns` is `"he"`,
+`"she"` or `"they"`; anything else (another word, a different case, null,
+missing) is a **400 `VALIDATION_ERROR`** with `fields.pronouns`, and changes
+nothing. `source` says which screen asked, `"onboarding"`, `"settings"` or
+`"ask"`, and defaults to `"settings"`; it's for analytics only
+(`you_pronouns_set`, which never carries the value). Works for a guest too.
+
+Kept on the player's self person (`persons.pronouns`), which is made now for
+an account that doesn't have one. When a guest is claimed into an existing
+account, the account's pronouns win if it has them; otherwise it takes the
+guest's. Deleted with the account. A separate route from
+`/me/preferences`, whose body is the whole of that resource; sending this twice
+gives the same answer.
 
 ### `PUT /api/v1/me/devices`
 
