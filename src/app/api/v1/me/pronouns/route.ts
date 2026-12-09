@@ -7,8 +7,11 @@ import { PRONOUNS, setOwnPronouns } from '@/lib/services/persons/self';
 
 const bodySchema = z.object({
   pronouns: z.enum(PRONOUNS),
-  /** Which screen asked, for analytics only. */
-  source: z.enum(['onboarding', 'settings', 'ask']).default('settings'),
+  /**
+   * Which screen asked, for analytics only: missing, null or unknown (a newer
+   * app's screen) is `settings`, so it never costs the player their pronouns.
+   */
+  source: z.enum(['onboarding', 'settings', 'ask']).catch('settings'),
 });
 
 /**

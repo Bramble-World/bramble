@@ -33,8 +33,8 @@ the two" are the guest routes that come before a token exists
 `POST /api/v1/guests/claim`, which takes both.
 
 A guest may use the whole play loop, `/api/me`, `/api/v1/me/preferences`,
-`/api/v1/me/pronouns`, `/api/v1/world`, people and storylines — all scoped to their own story, as for
-anyone. **Imports need an account:** a guest gets `403 SIGNUP_REQUIRED` from
+`/api/v1/me/pronouns`, `/api/v1/world`, people and storylines — all scoped to
+their own story, as for anyone. **Imports need an account:** a guest gets `403 SIGNUP_REQUIRED` from
 every `/api/v1/imports` route.
 
 **Caching** — every `/api/v1` response sets `Cache-Control: private, no-store`.
@@ -249,8 +249,9 @@ The player's own pronouns, used to write their stories. `pronouns` is `"he"`,
 `"she"` or `"they"`; anything else (another word, a different case, null,
 missing) is a **400 `VALIDATION_ERROR`** with `fields.pronouns`, and changes
 nothing. `source` says which screen asked, `"onboarding"`, `"settings"` or
-`"ask"`, and defaults to `"settings"`; it's for analytics only
-(`you_pronouns_set`, which never carries the value). Works for a guest too.
+`"ask"`; missing, null or any other value is read as `"settings"`, so it never
+fails the request. It's for analytics only (`you_pronouns_set`, which never
+carries the value). Works for a guest too.
 
 Kept on the player's self person (`persons.pronouns`), which is made now for
 an account that doesn't have one. When a guest is claimed into an existing

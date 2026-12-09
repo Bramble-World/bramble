@@ -1,6 +1,7 @@
 import { and, eq } from 'drizzle-orm';
 import { db } from '@/index';
 import { persons } from '@/db/schema/tables';
+import { ConflictError } from '@/lib/utils/errors';
 import { Executor } from '../executor';
 import { GUEST_SELF_NAME } from '../guests/guests.service';
 
@@ -21,6 +22,12 @@ export type Pronouns = (typeof PRONOUNS)[number];
  * does nothing, and its read again finds the winner's. Untargeted, as
  * `insertPersonIfAbsent` is: a self row carries no contact ref, so the
  * one-self index is the only one it can hit.
+ *
+ * `getOrCreateSelfPerson` (persons.service.ts) is the same find-or-insert
+ * outside a transaction, with the name an import found; keep the two in step.
+ *
+ * Made before any import, it's named "You" (`GUEST_SELF_NAME`), and a later
+ * Mac import finds it and keeps that name rather than renaming it.
  */
 export async function ensureSelfPerson(tx: Executor, userId: string): Promise<{ id: string }> {
   const find = async () =>
@@ -43,7 +50,7 @@ export async function ensureSelfPerson(tx: Executor, userId: string): Promise<{ 
   if (inserted) return inserted;
 
   const raced = await find();
-  if (!raced) throw new Error('ensureSelfPerson: the self person vanished after a conflict');
+  if (!raced) throw new ConflictError('Could not provision the account holder as a person');
   return raced;
 }
 

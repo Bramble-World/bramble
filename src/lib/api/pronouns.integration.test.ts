@@ -155,6 +155,23 @@ describe('PUT /api/v1/me/pronouns', () => {
     expect(captured).toEqual([]);
   });
 
+  it('saves them whatever the source says, reading an unknown or null one as settings', async () => {
+    const accountId = await makeAccount(CLERK_ACCOUNT);
+    actAs(accountId);
+
+    for (const source of ['widget', null, 7]) {
+      const res = await pronounsRoute.PUT(put({ pronouns: 'they', source }), undefined);
+      expect(res.status).toBe(200);
+      await expect(res.json()).resolves.toEqual({ pronouns: 'they' });
+    }
+    expect((await selvesOf(accountId))[0].pronouns).toBe('they');
+    expect(captured.map((c) => c.event.properties)).toEqual([
+      { source: 'settings' },
+      { source: 'settings' },
+      { source: 'settings' },
+    ]);
+  });
+
   it('sends no event when usage data is off', async () => {
     const accountId = await makeAccount(CLERK_ACCOUNT);
     await db.update(users).set({ shareUsage: false }).where(eq(users.id, accountId));
