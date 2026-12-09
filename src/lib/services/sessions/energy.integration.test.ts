@@ -15,14 +15,16 @@ import * as storylines from '../storylines/storylines.service';
 import * as sessions from './sessions.service';
 import * as timeline from '../timeline/timeline.service';
 import { advanceSession, commitChoice, generateTurn } from '../generation/turns.service';
-import { ENERGY_WINDOW_MS, TURN_ENERGY_PER_DAY, energyFor } from './energy.service';
+import { ENERGY_LIMIT, POINT_MS, energyFor } from './energy.service';
 
 /**
- * The daily allowance on the one endpoint that spends money.
+ * The battery on the one endpoint that spends money: 20 points, one back an
+ * hour.
  *
  * Energy is derived from `story_turns` rather than stored, so these tests move
  * rows' `created_at` backwards instead of waiting — which is also the only
- * honest way to test a 24-hour window.
+ * honest way to test an hourly refill. The bucket's arithmetic itself is
+ * `energy.test.ts`'s.
  */
 const CLERK = 'user_energy_owner';
 let userId: string;
@@ -68,11 +70,11 @@ beforeEach(async () => {
   });
   storylineId = storyline.id;
   await storylines.markStatus(userId, storylineId, 'ready');
-  // Long enough that spending a whole day's energy never reaches an ending:
+  // Long enough that spending a whole battery never reaches an ending:
   // this suite is about the allowance, not about stories finishing.
   await db
     .update(storylinesTable)
-    .set({ targetBeats: TURN_ENERGY_PER_DAY * 2 })
+    .set({ targetBeats: ENERGY_LIMIT * 2 })
     .where(eq(storylinesTable.id, storylineId));
 
   const self = await persons.getOrCreateSelfPerson(userId, 'Blossom');
@@ -95,8 +97,8 @@ beforeEach(async () => {
 describe('the balance', () => {
   it('starts full, with nothing regenerating', async () => {
     expect(await energyFor(userId)).toStrictEqual({
-      remaining: TURN_ENERGY_PER_DAY,
-      limit: TURN_ENERGY_PER_DAY,
+      remaining: ENERGY_LIMIT,
+      limit: ENERGY_LIMIT,
       resetsAt: null,
       fullAt: null,
     });
@@ -107,25 +109,25 @@ describe('the balance', () => {
     await playOneTurn(session.id);
     await playOneTurn(session.id);
 
-    expect((await energyFor(userId)).remaining).toBe(TURN_ENERGY_PER_DAY - 2);
+    expect((await energyFor(userId)).remaining).toBe(ENERGY_LIMIT - 2);
   });
 
   /**
-   * The sliding window, which is the whole design: a point returns 24 hours
-   * after it was spent rather than at a reset. A turn one second past the window
-   * is gone; one a minute inside it still counts.
+   * The steady refill, which is the whole design: a point comes back every hour
+   * rather than at a reset. A minute short of the hour it hasn't; a minute past,
+   * it has.
    */
-  it('returns a point once its turn ages out of the window', async () => {
+  it('gives a point back an hour after it was spent', async () => {
     const session = await sessions.startSession(userId, storylineId);
     await playOneTurn(session.id);
-    expect((await energyFor(userId)).remaining).toBe(TURN_ENERGY_PER_DAY - 1);
+    expect((await energyFor(userId)).remaining).toBe(ENERGY_LIMIT - 1);
 
-    await ageAllTurnsBy(ENERGY_WINDOW_MS - 60_000);
-    expect((await energyFor(userId)).remaining).toBe(TURN_ENERGY_PER_DAY - 1);
+    await ageAllTurnsBy(POINT_MS - 60_000);
+    expect((await energyFor(userId)).remaining).toBe(ENERGY_LIMIT - 1);
 
     await ageAllTurnsBy(120_000);
     expect(await energyFor(userId)).toMatchObject({
-      remaining: TURN_ENERGY_PER_DAY,
+      remaining: ENERGY_LIMIT,
       resetsAt: null,
       fullAt: null,
     });
@@ -142,17 +144,19 @@ describe('the balance', () => {
       .innerJoin(storylineSessions, eq(storylineSessions.id, storyTurns.sessionId))
       .where(eq(storylineSessions.userId, userId));
 
-    expect(resetsAt!.getTime()).toBe(row.createdAt.getTime() + ENERGY_WINDOW_MS);
+    expect(resetsAt!.getTime()).toBe(row.createdAt.getTime() + POINT_MS);
   });
 
   /**
-   * "full again": the last point spent is the last to come back, so it is the
-   * newest turn plus the window, while the next point back is the oldest.
+   * "full again": an hour for every point missing. From full, three spent in
+   * the last half hour are all back three hours after the first, and the next
+   * one an hour after it.
    */
   it('reports when the balance is full again', async () => {
     const session = await sessions.startSession(userId, storylineId);
     await playOneTurn(session.id);
-    await ageAllTurnsBy(60 * 60 * 1000);
+    await playOneTurn(session.id);
+    await ageAllTurnsBy(30 * 60 * 1000);
     await playOneTurn(session.id);
 
     const { resetsAt, fullAt } = await energyFor(userId);
@@ -163,8 +167,9 @@ describe('the balance', () => {
       .where(eq(storylineSessions.userId, userId));
     const times = rows.map((r) => r.createdAt.getTime());
 
-    expect(resetsAt!.getTime()).toBe(Math.min(...times) + ENERGY_WINDOW_MS);
-    expect(fullAt!.getTime()).toBe(Math.max(...times) + ENERGY_WINDOW_MS);
+    expect((await energyFor(userId)).remaining).toBe(ENERGY_LIMIT - 3);
+    expect(resetsAt!.getTime()).toBe(Math.min(...times) + POINT_MS);
+    expect(fullAt!.getTime()).toBe(Math.min(...times) + 3 * POINT_MS);
     expect(fullAt!.getTime()).toBeGreaterThan(resetsAt!.getTime());
   });
 
@@ -178,7 +183,7 @@ describe('the balance', () => {
     const session = await sessions.startSession(userId, storylineId);
     await playOneTurn(session.id);
 
-    expect((await energyFor(other.id)).remaining).toBe(TURN_ENERGY_PER_DAY);
+    expect((await energyFor(other.id)).remaining).toBe(ENERGY_LIMIT);
 
     await db.delete(users).where(eq(users.id, other.id));
   });
@@ -191,11 +196,11 @@ describe('an admin', () => {
   it('is always full, and plays past the allowance', async () => {
     await makeAdmin();
     const session = await sessions.startSession(userId, storylineId);
-    for (let i = 0; i < TURN_ENERGY_PER_DAY + 2; i++) await playOneTurn(session.id);
+    for (let i = 0; i < ENERGY_LIMIT + 2; i++) await playOneTurn(session.id);
 
     const full = {
-      remaining: TURN_ENERGY_PER_DAY,
-      limit: TURN_ENERGY_PER_DAY,
+      remaining: ENERGY_LIMIT,
+      limit: ENERGY_LIMIT,
       resetsAt: null,
       fullAt: null,
     };
@@ -206,7 +211,7 @@ describe('an admin', () => {
   it('counts as anyone again once the role is removed', async () => {
     await makeAdmin();
     const session = await sessions.startSession(userId, storylineId);
-    for (let i = 0; i < TURN_ENERGY_PER_DAY; i++) await playOneTurn(session.id);
+    for (let i = 0; i < ENERGY_LIMIT; i++) await playOneTurn(session.id);
     await makeAdmin('player');
 
     expect((await energyFor(userId)).remaining).toBe(0);
@@ -219,7 +224,7 @@ describe('running out', () => {
   /** Burns the whole allowance by backdating nothing — each turn is a real row. */
   async function spendEverything() {
     const session = await sessions.startSession(userId, storylineId);
-    for (let i = 0; i < TURN_ENERGY_PER_DAY; i++) await playOneTurn(session.id);
+    for (let i = 0; i < ENERGY_LIMIT; i++) await playOneTurn(session.id);
     return session;
   }
 
@@ -253,7 +258,7 @@ describe('running out', () => {
    */
   it('still returns an open turn the reader has not answered', async () => {
     const session = await sessions.startSession(userId, storylineId);
-    for (let i = 0; i < TURN_ENERGY_PER_DAY - 1; i++) await playOneTurn(session.id);
+    for (let i = 0; i < ENERGY_LIMIT - 1; i++) await playOneTurn(session.id);
 
     // The last point buys a turn, and this one is left unanswered.
     const open = await advanceSession(userId, session.id, { generator: fake });
@@ -270,7 +275,7 @@ describe('running out', () => {
    */
   it('does not settle an owed consequence it is about to refuse', async () => {
     const session = await sessions.startSession(userId, storylineId);
-    for (let i = 0; i < TURN_ENERGY_PER_DAY; i++) await playOneTurn(session.id);
+    for (let i = 0; i < ENERGY_LIMIT; i++) await playOneTurn(session.id);
 
     // The last turn is answered with consequences outstanding.
     const owed = await db
@@ -278,7 +283,7 @@ describe('running out', () => {
       .from(storyTurns)
       .innerJoin(storylineSessions, eq(storylineSessions.id, storyTurns.sessionId))
       .where(eq(storylineSessions.userId, userId));
-    expect(owed.length).toBe(TURN_ENERGY_PER_DAY);
+    expect(owed.length).toBe(ENERGY_LIMIT);
 
     const before = fake.calls.length;
     await advanceSession(userId, session.id, { generator: fake }).catch(() => undefined);
@@ -307,7 +312,7 @@ describe('running out', () => {
       RateLimitError
     );
 
-    await ageAllTurnsBy(ENERGY_WINDOW_MS + 1000);
+    await ageAllTurnsBy(POINT_MS + 1000);
 
     await expect(advanceSession(userId, session.id, { generator: fake })).resolves.toBeTruthy();
   });

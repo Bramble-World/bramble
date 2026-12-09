@@ -64,7 +64,7 @@ const startNextStory = (
 ) => startNext(userId, sessionId, { clientShowsEpisodes: true, ...opts });
 const { advanceSession, commitChoice } = await import('./turns.service');
 type BeatDraftType = import('./beat-draft').BeatDraft;
-const { TURN_ENERGY_PER_DAY } = await import('../sessions/energy.service');
+const { ENERGY_LIMIT } = await import('../sessions/energy.service');
 
 const CLERK = 'user_episodes_';
 const SEED_SLUG = 'episodes-test-seed';
@@ -537,9 +537,9 @@ describe('a break and the rest of the loop', () => {
     const otherSession = await sessions.getSession(player, other);
     await db
       .update(storylines)
-      .set({ targetBeats: TURN_ENERGY_PER_DAY * 2 })
+      .set({ targetBeats: ENERGY_LIMIT * 2 })
       .where(eq(storylines.id, otherSession.storylineId));
-    for (let i = 4; i < TURN_ENERGY_PER_DAY; i += 1) await play(player, other);
+    for (let i = 4; i < ENERGY_LIMIT; i += 1) await play(player, other);
 
     await expect(advanceSession(player, sessionId, { generator: fake })).rejects.toBeInstanceOf(
       RateLimitError

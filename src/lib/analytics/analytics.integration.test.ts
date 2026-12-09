@@ -43,7 +43,7 @@ const timeline = await import('@/lib/services/timeline/timeline.service');
 const imports = await import('@/lib/services/imports/imports.service');
 const { runImport } = await import('@/lib/services/imports/import-runner');
 const { advanceSession, commitChoice } = await import('@/lib/services/generation/turns.service');
-const { TURN_ENERGY_PER_DAY } = await import('@/lib/services/sessions/energy.service');
+const { ENERGY_LIMIT } = await import('@/lib/services/sessions/energy.service');
 const { createFakeGenerator } = await import('@/lib/ai');
 const { registerFixtures } = await import('@/lib/ai/fixtures');
 const { env } = await import('@/env');
@@ -113,10 +113,10 @@ beforeEach(async () => {
   });
   storylineId = storyline.id;
   await storylines.markStatus(userId, storylineId, 'ready');
-  // Long enough that a day's energy never reaches an ending.
+  // Long enough that a full battery never reaches an ending.
   await db
     .update(storylinesTable)
-    .set({ targetBeats: TURN_ENERGY_PER_DAY * 2 })
+    .set({ targetBeats: ENERGY_LIMIT * 2 })
     .where(eq(storylinesTable.id, storylineId));
 
   const self = await persons.getOrCreateSelfPerson(userId, 'Blossom');
@@ -389,7 +389,7 @@ describe('beat_played', () => {
 describe('energy_depleted', () => {
   async function spendEverything() {
     const session = await sessions.startSession(userId, storylineId);
-    for (let i = 0; i < TURN_ENERGY_PER_DAY; i++) {
+    for (let i = 0; i < ENERGY_LIMIT; i++) {
       const turn = await advanceSession(userId, session.id, { generator: fake });
       await commitChoice(userId, turn.id, turn.choices[0].id);
     }
@@ -404,7 +404,7 @@ describe('energy_depleted', () => {
 
     expect(only('energy_depleted')).toHaveLength(1);
     expect(only('energy_depleted')[0].event.properties).toMatchObject({
-      limit: TURN_ENERGY_PER_DAY,
+      limit: ENERGY_LIMIT,
       retry_after_s: expect.any(Number),
     });
   });
@@ -485,8 +485,8 @@ describe('nothing but ids, counts, durations and enums', () => {
      * run of the same commit, which is the worst way to learn about it.
      *
      * Bounded, so a fake that stopped rendering surfaces entirely fails the
-     * assertion below rather than looping — and well inside the daily energy
-     * allowance, which these turns spend.
+     * assertion below rather than looping — and well inside the battery,
+     * which these turns spend.
      */
     const rendered = () =>
       only('beat_played').some((c) => (c.event.properties.surfaces as string[]).length > 0);
