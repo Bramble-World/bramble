@@ -54,8 +54,8 @@ describe('crossingVerdict', () => {
 describe('"your story for two just moved"', () => {
   const facts = (change: Partial<PushFacts> = {}): PushFacts => ({
     lastTurnAt: ago(2 * HOUR),
-    turnsInWindow: 3,
-    oldestInWindow: ago(3 * HOUR),
+    ranOut: false,
+    backAt: null,
     lastSeenAt: ago(2 * HOUR),
     timeZone: 'America/New_York',
     sends: [],

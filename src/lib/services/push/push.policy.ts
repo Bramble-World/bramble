@@ -1,5 +1,5 @@
 import { atLocal, localParts } from '@/lib/utils/local-time';
-import { ENERGY_WINDOW_MS, TURN_ENERGY_PER_DAY } from '../sessions/energy.service';
+import { ENERGY_LIMIT } from '../sessions/energy.service';
 import type { PushKind, PushMessage } from './push.types';
 
 /**
@@ -7,8 +7,10 @@ import type { PushKind, PushMessage } from './push.types';
  *
  * The sweep's kinds, and the rules are the ones the iPhone's battery reminder kept:
  *
- * - **battery_back:** the player ran out, the first point has returned, and they
- *   haven't played since. Once. Never for an admin, who can't run out.
+ * - **battery_back:** the player ran out (their last turn left the battery
+ *   below a whole point), it's at least half full again
+ *   (`BATTERY_BACK_POINTS`), and they haven't played since. Once. Never for an
+ *   admin, who can't run out.
  * - **story_waiting:** a story in progress and a day away, then three days away.
  *   Two at most, and never while they're charging, when they couldn't play.
  * - **duet_moved:** in a story for two, the other player did something.
@@ -116,12 +118,29 @@ export function newTextsMessage(texts: number): PushMessage {
   return MESSAGES.reply_arrived;
 }
 
+/**
+ * How full the battery is again before "your phone has charged." goes: half.
+ *
+ * With a point back every hour, the first one is back within the hour of
+ * running out, and 5% isn't "charged": a player who opened the app for it
+ * would play one beat and be empty again. Half is ten beats, about ten hours
+ * after running out, which a play window the next day usually passes anyway.
+ */
+export const BATTERY_BACK_POINTS = ENERGY_LIMIT / 2;
+
 export type PushFacts = {
   /** The player's latest turn. */
   lastTurnAt: Date;
-  /** Turns in the 24 hours up to and including it, and the oldest of them. */
-  turnsInWindow: number;
-  oldestInWindow: Date;
+  /**
+   * The battery was below a whole point just after the latest turn: they ran
+   * out (`pointsBackAt`).
+   */
+  ranOut: boolean;
+  /**
+   * When it's back to `BATTERY_BACK_POINTS` after the latest turn; null unless
+   * `ranOut`.
+   */
+  backAt: Date | null;
   /** The last time the app opened, which also says they're around. */
   lastSeenAt: Date;
   timeZone: string;
@@ -336,9 +355,8 @@ export function decidePush(facts: PushFacts, now: Date): PushDecision | null {
   const prompt = promptMomentOk(now, facts.timeZone, window);
   if (!goodMoment && !prompt) return null;
 
-  if (!facts.unlimitedEnergy && facts.turnsInWindow >= TURN_ENERGY_PER_DAY) {
-    const back = facts.oldestInWindow.getTime() + ENERGY_WINDOW_MS;
-    if (at < back) return null;
+  if (!facts.unlimitedEnergy && facts.ranOut && facts.backAt) {
+    if (at < facts.backAt.getTime()) return null;
     // At their window. Outside it, a due `duet_moved` may still go (below);
     // "story waiting" waits for the window anyway.
     if (goodMoment && !facts.sends.some((send) => send.kind === 'battery_back')) {

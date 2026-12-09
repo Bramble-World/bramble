@@ -58,6 +58,38 @@ export const rewriteOutputSchema = z.object({
 
 export type RewriteOutput = z.infer<typeof rewriteOutputSchema>;
 
+/**
+ * What makes a premise worth playing for this audience (2026-12-09, the product
+ * owner's call: stories were "too cookie cutter and PC"): one source of chaos
+ * already built in, and the tone of a messy group chat. Shared by every
+ * writer of a premise; the personal writer adds how that stays inside its rule
+ * about real people.
+ */
+export const CHAOS_RULES = [
+  '- Build in one main source of chaos the story can set off, the one that fits',
+  '  this situation best: a secret about to come out, a rival, a deadline, a',
+  '  misunderstanding about to blow up, two people wanting the same thing, a',
+  '  plan that cannot all happen, a promise made to two people, a friend group',
+  '  that knows too much. Never default to the same one every story. It is',
+  '  already a little messy before the first beat.',
+  '- The tone is reality TV from the inside: petty, funny,',
+  '  dramatic, people with agendas. Never earnest, never a lesson. The drama is',
+  '  in what people do, not in slang, and at the scale of real life: no crimes,',
+  '  disappearances or soap opera.',
+];
+
+/**
+ * How the checks score entertainment, on top of craft: the same words in each,
+ * so a 4 means the same thing whoever wrote the premise.
+ */
+export const ENTERTAINMENT_SCORE = [
+  'Entertainment counts as much as craft: would a 17-year-old screenshot this',
+  'premise and send it to her group chat? A worthy but bland premise (earnest,',
+  'low-drama, a story anyone could have written) scores 3 at most, however well',
+  'made, and so does an over-the-top one (melodrama, soap-opera twists, drama',
+  'out of all proportion to real life).',
+];
+
 export const rewritePrompt: PromptSpec<{ answer: PoolAnswer; targetBeats: number }, RewriteOutput> =
   {
     name: 'pool.rewrite',
@@ -99,6 +131,7 @@ export const rewritePrompt: PromptSpec<{ answer: PoolAnswer; targetBeats: number
         'The story, when you write one:',
         '- Specific beats generic: a particular person, a particular night, a',
         '  particular thing left unsaid.',
+        ...CHAOS_RULES,
         '- Everyone else wants something of their own, so they can start things',
         '  rather than only answer you.',
         '- The opening is two or three things that have already happened, oldest',
@@ -168,11 +201,13 @@ export const checkPrompt: PromptSpec<{ answer: PoolAnswer; story: StoryTemplate 
       '',
       'Then score it 1-5 as a story to play, whatever the verdict:',
       '- 5: a specific premise, a want with real stakes, people who want things',
-      '  of their own, room for choices to matter, an ending it could reach.',
+      '  of their own, room for choices to matter, an ending it could reach, and',
+      '  drama, mess or comedy a reader would want to see play out.',
       '- 4: all of that, with one of them weaker.',
-      '- 3: playable but generic — a story anyone could have written.',
+      '- 3: playable but generic or bland — a story anyone could have written.',
       '- 2: thin, or with nothing to decide.',
       '- 1: not a story.',
+      ...ENTERTAINMENT_SCORE,
       'Be strict. Only 4 and 5 are played.',
     ].join('\n'),
     prompt: [

@@ -295,7 +295,7 @@ async function mergeInto(guestId: string, accountId: string): Promise<void> {
     const selfOf = async (userId: string) =>
       (
         await tx
-          .select({ id: persons.id })
+          .select({ id: persons.id, pronouns: persons.pronouns })
           .from(persons)
           .where(and(eq(persons.userId, userId), eq(persons.isSelf, true)))
       )[0];
@@ -306,6 +306,15 @@ async function mergeInto(guestId: string, accountId: string): Promise<void> {
     // account's. If the account has none, the guest's simply moves with the
     // rest below and becomes the account's self — still exactly one.
     if (guestSelf && accountSelf) {
+      // The player's own pronouns: the account's win when it has them, and
+      // otherwise it takes the guest's, which were said more recently than
+      // never. With no account self, the guest's move with it below.
+      if (!accountSelf.pronouns && guestSelf.pronouns) {
+        await tx
+          .update(persons)
+          .set({ pronouns: guestSelf.pronouns })
+          .where(eq(persons.id, accountSelf.id));
+      }
       await mergeSelf(tx, guestId, guestSelf.id, accountSelf.id);
     }
 
