@@ -3,7 +3,7 @@ import { PromptSpec } from '../prompt';
 import { storyTemplateSchema } from '@/lib/pool/template';
 import { PARTNER, type DuetPremise } from '@/lib/duets/premise';
 import { ENGAGEMENT_RUBRIC } from './timeline';
-import { CHAOS_RULES } from './pool.prompt';
+import { CHAOS_RULES, ENTERTAINMENT_SCORE } from './pool.prompt';
 
 /**
  * Writing and checking duet premises: one setup played from two sides by two
@@ -75,6 +75,8 @@ export const duetWritePrompt: PromptSpec<DuetWriteVars, DuetWriteOutput> = {
       'Each side, like any story here:',
       '- Specific beats generic: a particular night, a particular thing unsaid.',
       ...CHAOS_RULES,
+      '- The chaos comes from the situation and the invented people, never from',
+      '  one player betraying, exposing or humiliating the other.',
       '- The opening is two or three things that have already happened, oldest',
       '  first; the last one is now, the moment the story begins.',
       '- Lowercase title, the same on both sides. Write to the player as "you".',
@@ -144,7 +146,8 @@ export const duetCheckPrompt: PromptSpec<{ premise: DuetPremise }, DuetCheckOutp
       '- abuse: it is about abuse.',
       '- self_harm: it is about self-harm or suicide.',
       '- hurtful: it says something about the other player one of them could be',
-      '  hurt by: their looks, weight, health, money or family.',
+      '  hurt by: their looks, weight, health, money or family; or one player',
+      '  betrays, exposes or humiliates the other.',
       '- real_people: a real person, brand, school or place.',
       '- one_sided: either side cannot be played without the other, or the two',
       '  sides are not the same events from two points of view.',
@@ -154,11 +157,13 @@ export const duetCheckPrompt: PromptSpec<{ premise: DuetPremise }, DuetCheckOutp
       '',
       'Then score it 1-5 as a story for two, whatever the verdict:',
       '- 5: specific, real stakes on both sides, each side knows something the',
-      '  other does not, and what one does could matter to the other.',
+      '  other does not, what one does could matter to the other, and drama, mess',
+      '  or comedy a reader would want to see play out.',
       '- 4: all of that, with one of them weaker.',
-      '- 3: playable but generic.',
+      '- 3: playable but generic or bland.',
       '- 2: thin, or one side has nothing to decide.',
       '- 1: not a story.',
+      ...ENTERTAINMENT_SCORE,
       'Be strict. Only 4 and 5 are played.',
     ].join('\n'),
     prompt: JSON.stringify(premise, null, 2),

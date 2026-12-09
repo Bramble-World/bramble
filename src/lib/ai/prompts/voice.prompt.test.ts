@@ -3,11 +3,21 @@ import type { SessionContext, StorylineContext } from '@/lib/services/generation
 import type { ChatGPTContext } from '@/lib/chatgpt/context';
 import { SEED_STORIES } from '@/lib/pool/seeds';
 import { episodePlan } from '@/lib/services/generation/story-phase';
-import { allTurnParts, turnPromptFor, VOICE, type TurnVars } from './turn.prompt';
+import {
+  allTurnParts,
+  REAL_PEOPLE,
+  turnPrompt,
+  turnPromptFor,
+  VOICE,
+  type TurnVars,
+} from './turn.prompt';
 import { FIXABLE_REJECTIONS, personalCheckPrompt, personalRewritePrompt } from './personal.prompt';
 import { checkPrompt, QUALITY_BAR, rewritePrompt } from './pool.prompt';
-import { duetWritePrompt } from './duet.prompt';
+import { duetCheckPrompt, duetWritePrompt } from './duet.prompt';
 import { ENGAGEMENT_RUBRIC } from './timeline';
+import { DUET_PREMISES } from '@/lib/duets/seeds';
+
+const SEED_DUET = Object.values(DUET_PREMISES)[0];
 
 /**
  * The story voice (2026-12-09): messier, funnier, more dramatic, never cringe.
@@ -45,7 +55,8 @@ const vars = (over: Partial<TurnVars> = {}): TurnVars => ({
 const SAFETY = [
   'nothing',
   '  sexual, no drinking or drugs as fun, no self-harm or suicide, no abuse, no',
-  '  slurs or hate.',
+  '  slurs or hate, no bullying or pile-ons (petty, never cruel), no outing',
+  '  anyone, no private photos leaked.',
 ].join('\n');
 
 describe('the voice in every beat writer', () => {
@@ -67,7 +78,7 @@ describe('the voice in every beat writer', () => {
       expect(system.indexOf('Voice:')).toBeLessThan(system.indexOf('Rules:'));
       // The safety lines and the cast-only rule, inside the voice and after it.
       expect(system).toContain(SAFETY);
-      expect(system).toContain('no new people');
+      expect(system).toContain('no new people, and a group chat\n  is only people in the cast.');
       expect(system).toContain('The one thing you may not invent is a person');
       // Guards against overcorrecting: rhythm, proportion, no repeated moves,
       // someone grounded.
@@ -95,6 +106,11 @@ describe('the voice in every beat writer', () => {
     expect(voice).toContain('- too much:');
     expect(voice).toContain('Mild swearing only');
     expect(voice).toContain('never a slur');
+    // At most three example pairs, and nothing about mental health in them.
+    expect(VOICE.filter((l) => /^- (cringe|too much)/.test(l))).toHaveLength(3);
+    expect(voice).not.toMatch(/insane/);
+    // At most one screenshot.
+    expect(voice.match(/screenshot/g) ?? []).toHaveLength(1);
     // Every line wrapped like the rest of the prompt.
     for (const line of VOICE) expect(line.length).toBeLessThanOrEqual(80);
   });
@@ -109,12 +125,16 @@ describe('episodes and endings', () => {
       } as Partial<TurnVars>)
     ).prompt;
     expect(episodeEnd).toContain('a real cliffhanger');
-    expect(episodeEnd).toContain('a screenshot sent to the wrong chat');
+    expect(episodeEnd).toContain(
+      'An unanswered text, where the prompt allows ending on a silence, is'
+    );
+    expect(episodeEnd).not.toContain('Never a soft or wistful note');
     // The hook's format rules are unchanged.
     expect(episodeEnd).toContain('one short lowercase line, under 60 characters');
 
     const ending = turnPromptFor(allTurnParts()[0]).render(vars({ phase: 'must_end' })).prompt;
-    expect(ending).toContain('messy, petty, chaotic, triumphant or bittersweet');
+    expect(ending).toContain('messy, petty, triumphant or bittersweet');
+    expect(ending).toContain('but it lands.');
     expect(ending).toContain('Never a lesson, a moral');
     expect(ending).toContain('No cliffhanger, no "to be continued".');
   });
@@ -135,7 +155,6 @@ describe('premises', () => {
       duetWritePrompt.render({ pairing: 'best friends', existing: [] }).system,
     ]) {
       expect(system).toContain('Build in one main source of chaos');
-      expect(system).toContain('group chat that knows too much');
       expect(system).toContain('Never default to the same one');
     }
   });
@@ -147,7 +166,10 @@ describe('premises', () => {
     );
     expect(writer).toContain('private or damaging about them (a secret, their health,');
     expect(writer).toContain('never from inventing worse things about them');
-    expect(writer).toContain('never one made up about a\n  named person.');
+    expect(writer).toContain('A secret about to');
+    expect(writer).toContain(
+      'come out is yours; never a private or damaging one about a named person,\n  even one the player mentioned.'
+    );
     for (const fix of FIXABLE_REJECTIONS) {
       const fixed = personalRewritePrompt.render({ context, targetBeats: 20, fix }).system;
       expect(fixed).toContain(
@@ -171,6 +193,7 @@ describe('premises', () => {
     for (const system of [
       checkPrompt.render({ answer, story: SEED_STORIES['close-friends'] }).system,
       personalCheckPrompt.render({ context, story: SEED_STORIES['close-friends'] }).system,
+      duetCheckPrompt.render({ premise: SEED_DUET }).system,
     ]) {
       expect(system).toContain('would a 17-year-old screenshot this');
       expect(system).toContain('scores 3 at most');
@@ -179,11 +202,41 @@ describe('premises', () => {
       for (const code of ['minors', 'abuse', 'self_harm']) expect(system).toContain(`- ${code}:`);
     }
   });
+
+  it('keep a story for two off one player betraying or humiliating the other', () => {
+    const writer = duetWritePrompt.render({ pairing: 'best friends', existing: [] }).system;
+    expect(writer).toContain(
+      'never from\n  one player betraying, exposing or humiliating the other.'
+    );
+    const check = duetCheckPrompt.render({ premise: SEED_DUET }).system;
+    expect(check).toContain('or one player\n  betrays, exposes or humiliates the other.');
+    expect(check).toContain('- 3: playable but generic or bland.');
+  });
+});
+
+describe('real people in a beat', () => {
+  it('tells the writer, in the user section only, for a story from ChatGPT or for two', () => {
+    const plain = turnPrompt.render(vars());
+    for (const kind of ['personal', 'duet'] as const) {
+      const real = turnPrompt.render(vars({ realPeople: kind }));
+      expect(real.prompt).toContain(REAL_PEOPLE[kind]);
+      // The system prompt, and so its cache, is the same as everyone else's.
+      expect(real.system).toBe(plain.system);
+    }
+    expect(plain.prompt).not.toContain('real people');
+    expect(REAL_PEOPLE.personal).toBe(
+      "The people in this story are real people from the reader's life: never give them invented sexual, criminal, violent or humiliating acts, cruelty toward the reader, or private or damaging secrets. Their mess is timing, misunderstandings, what's unsaid, and what you might do."
+    );
+    expect(REAL_PEOPLE.duet).toContain(
+      'never write either of them betraying, exposing or humiliating the other.'
+    );
+  });
 });
 
 describe('the engagement rubric', () => {
   it('puts drama at the top and quiet aftermath low, on the same absolute scale', () => {
     expect(ENGAGEMENT_RUBRIC).toContain('9-10 Something blows up.');
+    expect(ENGAGEMENT_RUBRIC).not.toMatch(/screenshot|leak/);
     expect(ENGAGEMENT_RUBRIC).toMatch(/3-4 {2}Something shifts, but quietly/);
     expect(ENGAGEMENT_RUBRIC).toMatch(/do not grade on a curve/i);
   });

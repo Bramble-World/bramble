@@ -96,10 +96,10 @@ function fingerprint(episode: boolean, kinds: readonly string[]): string {
  * shapes), and are from after it.
  */
 const BEFORE_TAB: Record<string, string> = {
-  'turn.generate': 'a105fbe3eb9a4a889d45adf2624c8d9a321ebdc54350249dfafd664127e5f3cc',
-  'turn.generate.more_surfaces': 'a7116d2305c1f7aed00b0b7c11d156801d03bfb0274563d050b693eb3d284b8b',
-  'turn.episode': 'f73934065ad9ae7b1fd3df42e2d14d72449c59bb3753e6c3ae5d0375f3fd4c9a',
-  'turn.episode.more_surfaces': '1b10c658fab417aa13d5dab463705bd6e49af608762cd40398a3429821725a43',
+  'turn.generate': '1b8c50d2186a30d16eac9d66d0a62ad208f5bed80364c0f18432cdde280918cd',
+  'turn.generate.more_surfaces': 'dabae25bf9f2b26a9e54ac19d5bf1d7a7a5988698665d7abd33e4c2e4939765f',
+  'turn.episode': 'e2eb0d09cdd711931523e3d4dce0ccce538b42df5066dcfbb95afae513d6d043',
+  'turn.episode.more_surfaces': 'f7d8302d15aadb182436da8ef0b30bb717cb44024253ff9b43b646703e821a88',
 };
 
 describe('every writer without phone apps', () => {

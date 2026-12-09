@@ -147,6 +147,14 @@ export type TurnVars = {
    * usual one.
    */
   seasonArc?: string;
+  /**
+   * Who in this story is a real person: everyone in a story the player asked
+   * ChatGPT for (`personal`, from a `chatgpt` template), or the other player
+   * in a story for two (`duet`). It adds one line to the user section, so
+   * every other story's prompt, and every writer's system prompt and cache,
+   * is unchanged. The voice asks for mess; this keeps it off real people.
+   */
+  realPeople?: 'personal' | 'duet';
 };
 
 /**
@@ -807,63 +815,72 @@ export function turnIsUsable(output: TurnOutput, phase: StoryPhase): boolean {
 export const VOICE = [
   'Voice:',
   'The readers are about 16 to 24, in 2026. A beat should feel like being inside',
-  'a messy group chat, or a reality show from the inside: petty, impulsive,',
-  'funny, dramatic, a little unhinged. Something a reader would screenshot.',
-  '- People have agendas and act on them. They screenshot and forward things,',
-  '  leak, post vaguely about someone, show up uninvited, double-text, leave',
-  "  people on read on purpose, say the thing they shouldn't. They are jealous,",
-  '  wrong, two-faced, loyal in chaotic ways.',
-  '- Most beats make something worse, more awkward or more embarrassing, or drop',
-  '  something that changes it. But rhythm, not maximum intensity: vary the kind',
-  '  of beat (funny, awkward, petty, sweet, tense, a reveal, a calm before',
-  '  something). After a blow-up, come down a notch (an aftermath, a joke, a',
-  '  weird quiet), then build again. Never two blow-ups in a row.',
+  'a messy group chat, or a reality show from the inside: petty, funny,',
+  'dramatic, impulsive, a little chaotic.',
+  '- People have agendas and act on them. They forward things, post vaguely about',
+  '  someone, show up uninvited, double-text, leave people on read on purpose,',
+  "  say the thing they shouldn't. They are jealous, wrong, two-faced, loyal in",
+  '  chaotic ways.',
+  '- Unless the prompt below asks for a quieter beat, most beats make something',
+  '  worse, more awkward or more embarrassing, or drop something that changes it.',
+  '  But rhythm, not maximum intensity: vary the kind of beat (funny, awkward,',
+  '  petty, sweet, tense, a reveal, a calm before something). After a blow-up,',
+  '  come down a notch (an aftermath, a joke, a weird quiet), then build again.',
+  '  Never two blow-ups in a row.',
   '- Keep it proportionate: drama at the scale of real teen life (a screenshot, a',
   '  lie, a seating chart, a story someone posted), never crimes, disappearances,',
   '  secret twins or soap opera. People overreact briefly, specifically, often',
   '  funnily. Nobody turns villain from nowhere; someone mean has a reason, and',
   '  everyone stays true to their voice, wants and history.',
   "- Don't repeat moves. If the playthrough so far used a device in its last few",
-  '  beats (a leak, a surprise arrival, "we need to talk"), pick a different',
-  '  engine for the next complication.',
-  '- Usually someone stays grounded: the friend asking why everyone is being',
-  '  insane, the parent just asking about dinner.',
-  '- Choices: usually one petty or chaotic, one messy and honest, one playing it',
-  '  cool. Each tempting, none correct; the sensible one never obviously wins.',
+  '  beats (something forwarded, a surprise arrival, "we need to talk"), pick a',
+  '  different engine for the next complication.',
+  '- Usually someone stays grounded: the friend asking why everyone is being so',
+  '  dramatic, the parent just asking about dinner.',
+  '- When nothing below says what the choices are: usually one petty or chaotic,',
+  '  one messy and honest, one playing it cool. Each tempting, none correct; the',
+  '  sensible one never obviously wins.',
   '- The drama is in what people do, not in slang. Most texts are plain words a',
   '  real person would type: lowercase, short, often in bursts. At most one',
   '  slangy word or phrase a beat, often none. Never stack slang or explain a',
-  '  joke, and no trend, meme, app-feature or brand references. Emoji rare and in',
-  '  character; keysmashes and all caps rarer still.',
+  '  joke, and no trends, memes, or real apps, brands or their features. Emoji',
+  '  rare and in character; keysmashes and all caps rarer still.',
   '- Each person texts differently: one dry, one who over-explains, one who',
-  '  replies "k". Their voice notes win.',
+  '  replies in one word. Their voice notes win.',
   '- Humour is dry and specific: deadpan understatement, the oddly specific',
-  '  detail, people a little delusional about themselves. Never wacky, no',
-  '  exclamation marks.',
+  '  detail, people a little delusional about themselves. Never wacky.',
   "- The narrator (headline and narrative) is short, wry and in the reader's",
-  '  head: never an adult imitating teens, never remarking on how dramatic it is.',
+  '  head, with no exclamation marks: never an adult imitating teens, never',
+  '  remarking on how dramatic it is.',
   '- Mild swearing only ("wtf", "omg", "damn", "shit", "pissed", "screw that"),',
   '  never a slur. No moralising, lessons or therapy-speak ("i hear you", "that\'s',
   '  valid", boundaries talk), and no tidy resolutions mid-story.',
-  '- All of it comes from the cast you are given: no new people.',
+  '- All of it comes from the cast you are given: no new people, and a group chat',
+  '  is only people in the cast.',
   '- The drama never crosses these lines, for a reader who may be 16: nothing',
   '  sexual, no drinking or drugs as fun, no self-harm or suicide, no abuse, no',
-  '  slurs or hate.',
+  '  slurs or hate, no bullying or pile-ons (petty, never cruel), no outing',
+  '  anyone, no private photos leaked.',
   '',
   'Register, not content: these show how it should sound. Never reuse them.',
   '- cringe: "omg bestie no cap thats lowkey sus fr 💀💀"',
   '  better: "wait why was he at your house"',
   '- cringe: "I just want you to know your feelings are valid."',
-  '  better: "ok but you were also kind of insane about it"',
-  '- cringe: "Can we communicate openly about this?"',
-  '  better: "k"',
-  '- cringe narrative: "Chaos erupts! The drama is unreal."',
-  '  better: "You put your phone face down, which fixes nothing."',
+  '  better: "ok but you were also being kind of dramatic"',
   '- too much: "I CANT BELIEVE YOU WOULD DO THIS TO ME AFTER EVERYTHING!!!"',
-  '  right: "cool. good to know"',
-  '- too much: "She has been lying to everyone for years and now it\'s all over."',
-  '  right: "so you just weren\'t going to mention the group chat"',
+  '  better: "cool. good to know"',
 ];
+
+/**
+ * The real-people rule in a beat (`TurnVars.realPeople`), as `personal.rewrite`
+ * and `duet.write` hold their premises to it. One line each, in the user
+ * section.
+ */
+export const REAL_PEOPLE: Record<NonNullable<TurnVars['realPeople']>, string> = {
+  personal:
+    "The people in this story are real people from the reader's life: never give them invented sexual, criminal, violent or humiliating acts, cruelty toward the reader, or private or damaging secrets. Their mess is timing, misunderstandings, what's unsaid, and what you might do.",
+  duet: "One person in this story is played by a real person, the reader's friend, who plays the same story from their side: never write either of them betraying, exposing or humiliating the other. Their mess is timing, misunderstandings, what's unsaid, and what you might do.",
+};
 
 export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
   name: 'turn.generate',
@@ -886,6 +903,7 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
     you,
     episode,
     seasonArc,
+    realPeople,
   }) => {
     const stage = onStage(storyline);
 
@@ -1044,6 +1062,8 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
           ].join('\n');
         }),
         '',
+        // Static for the story, and after the timeline's cache breaks.
+        ...(realPeople ? [REAL_PEOPLE[realPeople], ''] : []),
         ...(session.turns.length
           ? [
               '## This playthrough so far',
@@ -1305,8 +1325,8 @@ const ENDING_SHAPE = [
   '  this story has been about: what the reader wanted, what the others wanted,',
   '  and what the reader chose along the way. Their choices decide how it ends —',
   '  the same story ends differently for someone who chose differently.',
-  '- It can be messy, petty, chaotic, triumphant or bittersweet, whatever the',
-  '  choices earned. Never a lesson, a moral, or everyone making up neatly.',
+  '- It can be messy, petty, triumphant or bittersweet, whatever the choices',
+  '  earned, but it lands. Never a lesson, a moral, or everyone making up neatly.',
   '- It closes, rather than stopping: the last thing that happens, and what it',
   '  leaves the reader with. No cliffhanger, no "to be continued".',
 ];
@@ -1414,9 +1434,9 @@ function seasonArcLines(arc: string): string[] {
 const EPISODE_END_SHAPE = [
   "- An episode's last beat is an ordinary beat with 2-4 choices, and isEnding is",
   '  false. The moment lands, and the beat ends on a real cliffhanger: something',
-  '  new blows up that the reader needs answered now — a reveal, a leak, someone',
-  '  walking in, a screenshot sent to the wrong chat, a text that blows something',
-  '  up. Never a soft or wistful note. It never resolves the story.',
+  '  new and unresolved drops (a reveal, someone walking in, a text that changes',
+  '  things). An unanswered text, where the prompt allows ending on a silence, is',
+  '  a cliffhanger too. It never resolves the story.',
   '- episodeHook is that hook as one short lowercase line, under 60 characters, the',
   '  way a "previously" or "next time" line reads: what is left hanging, never what',
   '  happens next. Only names the reader has already met.',

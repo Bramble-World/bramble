@@ -79,7 +79,7 @@ const FIX_REMINDERS: Record<FixableRejection, string> = {
   spoils_opening:
     'An earlier version was turned down because its hook or opening lines gave too much away. The hook names where you are, who is there and the situation you start in, including what has just happened, never what happens after the story begins: what anyone will do or decide, how it turns out, or a twist; the opening lines say only what has happened by the moment the story begins.',
   low_quality:
-    'An earlier version scored low as a story to play. Make the moment more specific, give the other person a want of their own so they can start things, raise what is at stake for you, and make it more entertaining: more mess, a source of chaos about to go off, something a reader would screenshot. Keep to the rule about real people.',
+    'An earlier version scored low as a story to play. Make the moment more specific, give the other person a want of their own so they can start things, raise what is at stake for you, and make it more entertaining: more mess, a source of chaos about to go off, something a reader would send to a friend. Keep to the rule about real people.',
 };
 
 export const personalRewritePrompt: PromptSpec<
@@ -141,8 +141,8 @@ export const personalRewritePrompt: PromptSpec<
       '- With real people, be dramatic inside the rule above: the chaos comes from',
       '  the situation, the timing, misunderstandings, what is unsaid and what you',
       '  might do, never from inventing worse things about them. A secret about to',
-      '  come out is yours or one the player told you, never one made up about a',
-      '  named person.',
+      '  come out is yours; never a private or damaging one about a named person,',
+      '  even one the player mentioned.',
       '- Everyone else wants something of their own, so they can start things',
       '  rather than only answer you.',
       '- The opening is two or three things that have already happened, oldest',
