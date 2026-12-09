@@ -309,7 +309,7 @@ describe('surfaces', () => {
   it('gives every cast member an id the model can name a sender by', () => {
     const { prompt } = render({ storyline: storyline({ characters: [maya] }) });
 
-    expect(prompt).toContain('- Maya [c1] — supporting');
+    expect(prompt).toContain('- Maya [c1], supporting');
   });
 
   it('keeps phones for beats that really are texts, and the narrative off the screen', () => {
@@ -329,7 +329,7 @@ describe('surfaces', () => {
             turnOrder: 1,
             headline: 'Maya just texted you.',
             narrativeContent: 'You put the phone face down.',
-            surfaceLines: ['On your phone — Maya: "are you up"'],
+            surfaceLines: ['On your phone: Maya: "are you up"'],
             choices: [],
             selectedChoiceLabel: 'Leave it',
             selectedChoiceReply: null,
@@ -339,7 +339,7 @@ describe('surfaces', () => {
     });
 
     expect(prompt).toContain(
-      '- Maya just texted you. You put the phone face down.\n  On your phone — Maya: "are you up"\n  You chose: Leave it'
+      '- Maya just texted you. You put the phone face down.\n  On your phone: Maya: "are you up"\n  You chose: Leave it'
     );
   });
 });

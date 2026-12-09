@@ -10,6 +10,7 @@ import { PRONOUN_LABELS, readerPronouns, renderAboutReader, renderReader, render
 import { CANON_RELATIONSHIPS } from '@/lib/life/canon';
 import type { LifeStats } from '@/lib/life/your-life';
 import { PLAN_DAYS, WEEKDAYS } from '@/lib/phone/soon/dates';
+import { NO_DASHES_RULE } from '../noDashes';
 
 export type { PromptStanding } from './standings';
 
@@ -44,7 +45,7 @@ export type ConsequenceVars = {
   decision: {
     headline: string | null;
     narrativeContent: string;
-    /** What was on screen with it — the texts or the email the decision answered. */
+    /** What was on screen with it: the texts or the email the decision answered. */
     surfaceLines: string[];
     chosenLabel: string;
     chosenDescription: string | null;
@@ -124,8 +125,8 @@ const aboutReaderUpdateSchema = z.object({
  * What a decision changed about the story.
  *
  * Everything is still allowed to be empty, because a model forced to produce an
- * event every time will invent one. But the earlier wording — that returning
- * nothing was "the common case and the correct one" — suppressed almost
+ * event every time will invent one. But the earlier wording (that returning
+ * nothing was "the common case and the correct one") suppressed almost
  * everything: across nineteen real decisions it produced two events, no
  * background and no relationship movement at all. Offers made, budgets proposed
  * and things said out loud all recorded nothing, so steering the story left no
@@ -140,7 +141,7 @@ export const consequenceOutputSchema = z.object({
     .array(consequenceEventSchema)
     .max(2)
     .describe(
-      'At most two new beats recording what happened, whoever caused it — the reader acting, or another character replying, refusing, or doing something of their own. Empty only when the choice changed nothing at all.'
+      'At most two new beats recording what happened, whoever caused it: the reader acting, or another character replying, refusing, or doing something of their own. Empty only when the choice changed nothing at all.'
     ),
 
   contextEntries: z
@@ -370,15 +371,17 @@ export const consequencePrompt: PromptSpec<ConsequenceVars, ConsequenceOutput> =
       '',
       'You are not writing prose for the reader. You are updating a canonical record.',
       '',
+      NO_DASHES_RULE,
+      '',
       'Rules:',
       '- The reader chose this deliberately. Ask what is true now that was not true',
       '  before, and record it. Something usually is.',
       '- Saying a thing out loud is itself a thing that happened. An offer made, a plan',
-      '  proposed, a feeling admitted — all of these change the story even when nobody',
+      '  proposed, a feeling admitted: all of these change the story even when nobody',
       '  has answered yet. Write what was done, by whoever did it.',
       '- What the narration below already shows is established, and recording it is not',
       '  inventing it. If someone replied, refused, went quiet, or brought up something',
-      '  of their own, that happened — write it down.',
+      '  of their own, that happened: write it down.',
       '- Do not invent what neither the choice nor the narration established. Nothing',
       '  was agreed or settled beyond what they say. Record the smaller true thing',
       '  rather than the larger invented one.',
@@ -389,7 +392,7 @@ export const consequencePrompt: PromptSpec<ConsequenceVars, ConsequenceOutput> =
       '- A relationship state must accompany a beat. It records what that beat changed,',
       '  so one returned without any event cannot be stored and will be dropped.',
       '- Asking for information is not itself a beat. A question changes the story',
-      '  only when the answer does, and the answer is not yours to invent — so record',
+      '  only when the answer does, and the answer is not yours to invent, so record',
       '  nothing unless the asking itself commits the reader to something.',
       '- Returning nothing at all is still right when the choice genuinely only',
       '  continued what was already happening.',
@@ -417,7 +420,7 @@ export const consequencePrompt: PromptSpec<ConsequenceVars, ConsequenceOutput> =
       '## Cast',
       ...storyline.characters.map(
         (c) =>
-          `- ${shortId(c.id)} — ${c.name}${c.isSelf ? ' (the reader)' : ''}, ${c.role}${c.pronouns ? ` (${PRONOUN_LABELS[c.pronouns]})` : ''}`
+          `- ${shortId(c.id)}: ${c.name}${c.isSelf ? ' (the reader)' : ''}, ${c.role}${c.pronouns ? ` (${PRONOUN_LABELS[c.pronouns]})` : ''}`
       ),
       '',
       '## Relationships',
@@ -426,7 +429,7 @@ export const consequencePrompt: PromptSpec<ConsequenceVars, ConsequenceOutput> =
       ...storyline.relationships.map((r) => {
         const meaning = relationshipToReader(storyline, r);
         return [
-          `- ${shortId(r.id)} — ${nameOf(storyline, r.characterAId)} and ${nameOf(storyline, r.characterBId)}${r.relationshipType ? ` (${r.relationshipType})` : ''}`,
+          `- ${shortId(r.id)}: ${nameOf(storyline, r.characterAId)} and ${nameOf(storyline, r.characterBId)}${r.relationshipType ? ` (${r.relationshipType})` : ''}`,
           ...(meaning ? [`  ${meaning}`] : []),
         ].join('\n');
       }),

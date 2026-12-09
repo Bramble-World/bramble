@@ -55,7 +55,7 @@ const session: SessionContext = {
       turnOrder: 1,
       headline: 'Maya just texted you.',
       narrativeContent: 'You read it twice.',
-      surfaceLines: ['On your phone — Maya: "are you up"'],
+      surfaceLines: ['On your phone: Maya: "are you up"'],
       choices: [],
       selectedChoiceLabel: 'Text back',
       selectedChoiceReply: 'yeah',
@@ -97,13 +97,16 @@ function fingerprint(episode: boolean, kinds: readonly string[]): string {
  * the reader's pronouns (2026-12-09: `renderReader`'s "## The reader" in the
  * user section, the system prompt untouched), and are from after that. And
  * all four by the reader's canon (2026-12-09: `renderAboutReader`'s "## About
- * the reader" beside it, the system prompt untouched), from after that.
+ * the reader" beside it, the system prompt untouched), from after that. And
+ * all four by no dashes (2026-12-09: `NO_DASHES_RULE` in `VOICE`, and no em
+ * dash left in the prompts' own text, the cast's lines and the history's "On
+ * your phone: ..." included, here in the fixture too), from after that.
  */
 const BEFORE_TAB: Record<string, string> = {
-  'turn.generate': '42f5fa78b8b7a87e0d6cb3e015ece06d2e349e354297b6b36047a1d573a4e2e5',
-  'turn.generate.more_surfaces': '38d0905524ade2f83605082e31142231169ceda83d1369230de2a655e9e71108',
-  'turn.episode': '0e6201e9791e63074ea08ffe5811a99508897af51803d47daad3ca2ce422c0f0',
-  'turn.episode.more_surfaces': 'd9a828c786cebdeb01dc2d780ee696717acfd536e8c88abea99dd359dc269208',
+  'turn.generate': '2e33ba1cb8c898aebf749f12a5cbc028712eb55b23f33d777d34b99800fe64d6',
+  'turn.generate.more_surfaces': 'c1947789f35d7e31d79ece0507b2dd3b8659f6c6e91ba6eda6ef4ca656b0ac93',
+  'turn.episode': 'ebccad79a5e6bfc01651cb7c1888dba237daf31f3a6c269f936f2b58f2e24d1c',
+  'turn.episode.more_surfaces': '4357f652f9bc4ca805473e83726a2624fe4bf2d959ac482ec1ef1cd9c6e3f7ec',
 };
 
 describe('every writer without phone apps', () => {

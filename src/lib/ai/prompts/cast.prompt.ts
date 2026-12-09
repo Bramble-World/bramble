@@ -72,7 +72,7 @@ export const castPrompt: PromptSpec<CastVars, CastOutput> = {
       '## Cast',
       ...cast.map((person) =>
         [
-          `- ${shortId(person.characterId)} — ${person.name}${person.toYou ? `: ${person.toYou}` : ''}`,
+          `- ${shortId(person.characterId)}: ${person.name}${person.toYou ? `: ${person.toYou}` : ''}`,
           ...(person.line ? [`  feels: ${person.line}`] : []),
           ...(person.memory ? [`  remembers: ${person.memory}`] : []),
         ].join('\n')

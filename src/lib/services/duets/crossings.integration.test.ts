@@ -267,7 +267,7 @@ describe('a crossing', () => {
     // player did wins over how their character feels.
     expect(asked.prompt).toContain('## What Maya just did');
     expect(asked.prompt).toContain('## How they see the reader');
-    expect(asked.prompt).toContain(`- ${shortId(mayaOnSams)} — `);
+    expect(asked.prompt).toContain(`- ${shortId(mayaOnSams)}: `);
     expect(asked.prompt).toContain('now: not sure where you stand');
     expect(asked.prompt).toContain('what that player\n  actually did wins over the standing.');
   });

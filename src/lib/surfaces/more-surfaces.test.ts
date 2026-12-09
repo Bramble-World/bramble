@@ -127,7 +127,7 @@ describe('an email', () => {
   it('is remembered by later beats', () => {
     const [surface] = resolveSurfaces(surfacesFromModel(email(), cast), people);
     expect(surfaceHistoryLine(surface)).toBe(
-      'In your inbox — from study abroad office: "your housing in lisbon" — we still need your answer by friday.'
+      'In your inbox, from study abroad office: "your housing in lisbon": we still need your answer by friday.'
     );
   });
 });
@@ -178,7 +178,7 @@ describe('a boarding pass', () => {
   it('is remembered by later beats', () => {
     const [surface] = resolveSurfaces(surfacesFromModel(trip(), cast), people);
     expect(surfaceHistoryLine(surface)).toBe(
-      'Your boarding pass — new york (JFK) to lisbon (LIS), FRI 10/03, boards 9:40 PM, six days from now'
+      'Your boarding pass: new york (JFK) to lisbon (LIS), FRI 10/03, boards 9:40 PM, six days from now'
     );
   });
 });

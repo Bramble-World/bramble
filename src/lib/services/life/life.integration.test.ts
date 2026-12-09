@@ -168,7 +168,7 @@ describe('recording a decision', () => {
 
     const call = fake.calls.at(-1)!;
     expect(call.promptName).toBe('consequence.life');
-    expect(call.prompt).toContain(`${shortId(admin.mayaCharacterId)} — Maya:`);
+    expect(call.prompt).toContain(`${shortId(admin.mayaCharacterId)}: Maya,`);
     // Nothing moved, so nothing is stored: the baseline is only shown.
     expect(await standingOf(admin.mayaPersonId)).toBeUndefined();
   });

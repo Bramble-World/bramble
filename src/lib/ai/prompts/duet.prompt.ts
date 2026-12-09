@@ -5,6 +5,7 @@ import { PARTNER, type DuetPremise } from '@/lib/duets/premise';
 import { ENGAGEMENT_RUBRIC } from './timeline';
 import { CHAOS_RULES, ENTERTAINMENT_SCORE } from './pool.prompt';
 import { renderReader } from './you';
+import { NO_DASHES_RULE } from '../noDashes';
 
 /**
  * Writing and checking duet premises: one setup played from two sides by two
@@ -51,6 +52,8 @@ export const duetWritePrompt: PromptSpec<DuetWriteVars, DuetWriteOutput> = {
       'once, each from their own side. Each is "you" in their own story, and the',
       'other is a character in it. They play at their own pace; what one does can',
       'reach the other later.',
+      '',
+      NO_DASHES_RULE,
       '',
       'Write one shared setup and two sides:',
       '- Side A is the person who sent the invite, side B who accepted. Each side',

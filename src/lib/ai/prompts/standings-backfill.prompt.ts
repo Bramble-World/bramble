@@ -3,6 +3,7 @@ import { PromptSpec } from '../prompt';
 import type { SessionContext } from '@/lib/services/generation/generation.types';
 import { describeStanding, type Standing } from '@/lib/life/standing';
 import { shortId } from './short-ids';
+import { NO_DASHES_RULE } from '../noDashes';
 
 /**
  * The standings backfill: where the people in one of a player's ChatGPT
@@ -140,6 +141,7 @@ export const standingsBackfillPrompt: PromptSpec<StandingsBackfillVars, Standing
       '  the playthrough below shows, and name only people under "## Cast". Never',
       '  invent what the story has not established.',
       '- Only reference character ids that appear under "## Record", each once.',
+      `- ${NO_DASHES_RULE}`,
     ].join('\n'),
     prompt: [
       `# ${title}`,
@@ -148,7 +150,7 @@ export const standingsBackfillPrompt: PromptSpec<StandingsBackfillVars, Standing
       '## Cast',
       ...cast.map(
         (person) =>
-          `- ${shortId(person.characterId)} — ${person.name}${person.toYou ? `: ${person.toYou}` : ''}`
+          `- ${shortId(person.characterId)}: ${person.name}${person.toYou ? `: ${person.toYou}` : ''}`
       ),
       '',
       '## The playthrough',
@@ -165,7 +167,7 @@ export const standingsBackfillPrompt: PromptSpec<StandingsBackfillVars, Standing
       '## Record',
       ...people.map((person) =>
         [
-          `- ${shortId(person.characterId)} — ${person.name}: starts at ${describeStanding(person.standing)}`,
+          `- ${shortId(person.characterId)}: ${person.name}, starts at ${describeStanding(person.standing)}`,
           ...(person.line ? [`  now: ${person.line}`] : []),
           ...(person.memory ? [`  remembers: ${person.memory}`] : []),
           ...(person.facts.length ? [`  knows: ${person.facts.join('; ')}`] : []),

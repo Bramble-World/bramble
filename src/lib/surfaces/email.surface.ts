@@ -127,9 +127,9 @@ export function resolveEmail(
   };
 }
 
-/** `In your inbox — from Maya: "subject" — body`, so later beats remember it. */
+/** `In your inbox, from Maya: "subject": body`, so later beats remember it. */
 export function emailHistoryLine(surface: ResolvedEmail): string {
-  return `In your inbox — from ${surface.from}: "${surface.subject}" — ${surface.body.replace(/\s+/g, ' ')}`;
+  return `In your inbox, from ${surface.from}: "${surface.subject}": ${surface.body.replace(/\s+/g, ' ')}`;
 }
 
 function shortOrNull(value: string | null | undefined, max: number): string | null {

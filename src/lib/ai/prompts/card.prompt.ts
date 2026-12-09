@@ -3,6 +3,7 @@ import { PromptSpec } from '../prompt';
 import { STORY_WEIGHTS, TEASER_MAX_CHARS } from '@/lib/life/storyteller';
 import type { StoryTemplate } from '@/lib/pool/template';
 import { renderReader } from './you';
+import { NO_DASHES_RULE } from '../noDashes';
 
 /**
  * A story's card for the storyteller (unit 6 of the life build): how heavy it
@@ -38,6 +39,8 @@ export const cardPrompt: PromptSpec<CardVars, CardOutput> = {
     system: [
       "Judge a story in a choose-your-path game, for the game's storyteller, which",
       'follows a heavy story with a lighter one and a light one with a twist.',
+      '',
+      NO_DASHES_RULE,
       '',
       'weight: how the story will feel to play.',
       '- light: warm, funny, low stakes. A crush, a party, a small mess.',

@@ -5,6 +5,7 @@ import { shortId } from './short-ids';
 import { TEASER_MAX_CHARS } from '@/lib/life/storyteller';
 import { renderAboutReader, renderReader, type ReaderPronouns } from './you';
 import type { ReaderCanon } from '@/lib/life/canon';
+import { NO_DASHES_RULE } from '../noDashes';
 
 /**
  * Recasts a next story with the reader's own people (unit 2 of the life build).
@@ -92,7 +93,7 @@ function renderStory(story: StoryTemplate, fixed: number[]): string[] {
     "## The story's cast",
     ...story.cast.map((member, i) =>
       [
-        `${i + 1}. ${member.name} (${member.pronouns}), ${member.relationshipType}, ${member.role}${fixed.includes(i) ? ' — FIXED: never recast, keep exactly' : ''}`,
+        `${i + 1}. ${member.name} (${member.pronouns}), ${member.relationshipType}, ${member.role}${fixed.includes(i) ? ' (FIXED: never recast, keep exactly)' : ''}`,
         `   ${member.description} Wants: ${member.want} Avoids: ${member.avoids}`,
         ...(member.voiceTone ? [`   voice: ${member.voiceTone}`] : []),
         ...(member.closeness ? [`   closeness: ${member.closeness}`] : []),
@@ -117,6 +118,8 @@ export const recastPrompt: PromptSpec<RecastVars, RecastOutput> = {
     system: [
       "The reader's stories are episodes of one ongoing life, cast like a TV show:",
       'the people they care about come back. Recast this next story with them.',
+      '',
+      NO_DASHES_RULE,
       '',
       'Casting:',
       '- Give a role to someone from "## Your people" only where it makes sense: the',
@@ -180,7 +183,7 @@ export const recastPrompt: PromptSpec<RecastVars, RecastOutput> = {
       '## Your people',
       ...people.map((person) =>
         [
-          `- ${shortId(person.personId)} — ${person.name}${person.pronouns ? ` (${person.pronouns})` : ''}${person.toYou ? `, ${person.toYou}` : ''}, ${person.tier} cast${person.personId === focus ? ' — THIS STORY IS FOR THEM' : ''}`,
+          `- ${shortId(person.personId)}: ${person.name}${person.pronouns ? ` (${person.pronouns})` : ''}${person.toYou ? `, ${person.toYou}` : ''}, ${person.tier} cast${person.personId === focus ? ' (THIS STORY IS FOR THEM)' : ''}`,
           ...(person.standing ? [`  where you stand: ${person.standing}`] : []),
           ...(person.line ? [`  now: ${person.line}`] : []),
           ...(person.memory ? [`  remembers: ${person.memory}`] : []),

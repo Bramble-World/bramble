@@ -7,7 +7,7 @@ import { UserContext } from '@/lib/services/generation/generation.types';
 export type TranscriptMessage = {
   isFromMe: boolean;
   /**
-   * The conversation this belongs to. Used for grouping only — in a group chat
+   * The conversation this belongs to. Used for grouping only: in a group chat
    * every message shares one, which is exactly why it cannot also serve as the
    * speaker.
    */
@@ -27,7 +27,7 @@ export type TranscriptMessage = {
  * Hard ceiling on the beats a single extraction may return.
  *
  * Bounded by wall-clock, not by quality. This is a non-streaming call, so no
- * response headers arrive until the whole object is generated — and Node's fetch
+ * response headers arrive until the whole object is generated, and Node's fetch
  * abandons a request after 300 seconds of waiting for them, which surfaces as
  * `UND_ERR_HEADERS_TIMEOUT` with no status code and three identical retries. A
  * 40-beat ceiling on a dense real conversation crossed that line; the extraction
@@ -36,7 +36,7 @@ export type TranscriptMessage = {
  * 20 is a deliberate middle: still two and a half times the flat 8 that left
  * four months of a founder conversation unplayable, and comfortably inside the
  * window at `medium` reasoning effort. Raising it again means fixing the
- * transport first — a dispatcher with a longer header timeout, or streaming so
+ * transport first: a dispatcher with a longer header timeout, or streaming so
  * the headers arrive immediately.
  */
 export const MAX_BEATS = 20;
@@ -47,14 +47,14 @@ export const MAX_BEATS = 20;
  * A flat cap was wrong in both directions. Eight beats is generous for a
  * forty-message thread and losing for a four-month one: a real founder
  * conversation spanning May to September came back with eight, its timeline
- * stopped two months before the story did, and the arc summary — which reads
- * the whole transcript — described funding and paperwork that existed nowhere
+ * stopped two months before the story did, and the arc summary (which reads
+ * the whole transcript) described funding and paperwork that existed nowhere
  * in the timeline. Half the story was not playable.
  *
  * Two inputs, because either alone misleads. Volume is the better guide to how
  * much happened, but a sparse conversation carried over months still has shape,
  * so elapsed time sets a floor: roughly a beat a fortnight. The result is
- * clamped at both ends — below the floor there is not enough story to play, and
+ * clamped at both ends: below the floor there is not enough story to play, and
  * above the ceiling structured output starts dropping array entries.
  */
 export function beatTarget(messages: TranscriptMessage[]): number {
@@ -80,7 +80,7 @@ export const extractionOutputSchema = z.object({
     .string()
     .nullable()
     .describe(
-      'Where and when this takes place: place, period, circumstances. Not what happens in it and not how it turns out — this is shown on every turn, including the first.'
+      'Where and when this takes place: place, period, circumstances. Not what happens in it and not how it turns out: this is shown on every turn, including the first.'
     ),
   arcSummary: z
     .string()
@@ -108,14 +108,14 @@ export const extractionOutputSchema = z.object({
           .string()
           .nullable()
           .describe(
-            'Who they are as this story opens — their place in it, not what becomes of them. Written as if the rest has not happened yet: no "eventually", no "later", no outcomes.'
+            'Who they are as this story opens: their place in it, not what becomes of them. Written as if the rest has not happened yet: no "eventually", no "later", no outcomes.'
           ),
-        voiceTone: z.string().nullable().describe('How they write — rhythm, register, habits.'),
+        voiceTone: z.string().nullable().describe('How they write: rhythm, register, habits.'),
         want: z
           .string()
           .min(1)
           .describe(
-            'What this person is trying to get out of this, in their terms — something another person could give them or refuse them. Not a feeling.'
+            'What this person is trying to get out of this, in their terms: something another person could give them or refuse them. Not a feeling.'
           ),
         avoids: z
           .string()
@@ -139,7 +139,7 @@ export const extractionOutputSchema = z.object({
         relationshipType: z
           .string()
           .nullable()
-          .describe('What they are to each other in life — "siblings", "coworkers". Not a mood.'),
+          .describe('What they are to each other in life: "siblings", "coworkers". Not a mood.'),
         closeness: z.string().nullable(),
         tension: z.string().nullable(),
         powerBalance: z.string().nullable(),
@@ -210,7 +210,7 @@ export type ExtractionOutput = z.infer<typeof extractionOutputSchema>;
  * The model is shown people the user already has so it can recognise someone it
  * has seen before. Matching by id is what makes a person the same `persons` row
  * across two storylines, which is the entire basis for cross-storyline
- * continuity — and it is also why the service checks the id it gets back rather
+ * continuity, and it is also why the service checks the id it gets back rather
  * than trusting it.
  */
 export const extractionPrompt: PromptSpec<ExtractionVars, ExtractionOutput> = {
@@ -233,12 +233,12 @@ export const extractionPrompt: PromptSpec<ExtractionVars, ExtractionOutput> = {
       '- Beats are what changed, not every exchange. A long conversation that went',
       '  nowhere is one beat.',
       '- Cover the whole conversation, end to end. Stopping early because the story',
-      '  feels complete leaves the rest of it unplayable — the later months of a long',
+      '  feels complete leaves the rest of it unplayable: the later months of a long',
       '  thread are usually where the most has changed.',
       '- Date each beat from the messages it covers. The gap between two beats is',
-      '  part of the story — three weeks of silence reads nothing like ten minutes.',
+      '  part of the story: three weeks of silence reads nothing like ten minutes.',
       '- Background is what the exchange implies but never says outright.',
-      '- Motifs are running references between these people — not themes of the story.',
+      '- Motifs are running references between these people, not themes of the story.',
       '- If someone here is already in "People you already know", give their id.',
       '- relationshipType is the persistent fact (siblings, coworkers). The closeness,',
       '  tension and power fields are how they stand at the start of this story.',
@@ -254,7 +254,7 @@ export const extractionPrompt: PromptSpec<ExtractionVars, ExtractionOutput> = {
       '  person can grant or withhold: "wants the three of them to eat together',
       '  before the move is finished" is a want; "wants to feel respected" is not,',
       '  because nobody can hand it over. At least one pair of these wants must be',
-      '  incompatible — if everyone can have what they want at once, there is no',
+      '  incompatible: if everyone can have what they want at once, there is no',
       '  story here and you have read it wrong.',
     ].join('\n'),
 
@@ -263,7 +263,7 @@ export const extractionPrompt: PromptSpec<ExtractionVars, ExtractionOutput> = {
       `Surface: ${surface}`,
       '',
       ...(user.persons.length
-        ? ['## People you already know', ...user.persons.map((p) => `- ${p.id} — ${p.name}`), '']
+        ? ['## People you already know', ...user.persons.map((p) => `- ${p.id}: ${p.name}`), '']
         : []),
       ...(user.motifs.length
         ? [

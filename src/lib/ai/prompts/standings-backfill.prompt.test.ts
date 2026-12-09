@@ -54,14 +54,14 @@ describe('the standings backfill prompt', () => {
   const { system, prompt } = standingsBackfillPrompt.render(vars);
 
   it('shows the cast met, the playthrough and who to record, by short handles', () => {
-    expect(prompt).toContain(`- ${shortId('maya-character')} — Maya: your ex: you dated`);
-    expect(prompt).toContain(`- ${shortId('jordan-character')} — Jordan`);
+    expect(prompt).toContain(`- ${shortId('maya-character')}: Maya: your ex: you dated`);
+    expect(prompt).toContain(`- ${shortId('jordan-character')}: Jordan`);
     expect(prompt).toContain('### Beat 1\n1:47 am. Maya texts you out of nowhere.');
     expect(prompt).toContain('You chose: Answer her');
     expect(prompt).toContain('You sent: "yeah. what is it"');
     expect(prompt.indexOf('## Record')).toBeGreaterThan(prompt.indexOf('## The playthrough'));
     const record = prompt.slice(prompt.indexOf('## Record'));
-    expect(record).toContain(`${shortId('maya-character')} — Maya: starts at`);
+    expect(record).toContain(`${shortId('maya-character')}: Maya, starts at`);
     expect(record).not.toContain('Jordan');
   });
 

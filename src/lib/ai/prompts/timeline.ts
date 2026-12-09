@@ -4,20 +4,20 @@ import type { BeatContext } from '@/lib/services/generation/generation.types';
  * Renders a timeline with the time between beats made explicit.
  *
  * Three prompts show a timeline, and all three showed only the order beats are
- * told in. That is deliberately not when they happened — `narrativeOrder` and
+ * told in. That is deliberately not when they happened: `narrativeOrder` and
  * `occurredAt` are separate columns precisely because a story can compress or
- * reorder — so a flat list left the model unable to tell whether one beat
+ * reorder, so a flat list left the model unable to tell whether one beat
  * followed another by an afternoon or by six weeks.
  *
  * The gap is written out rather than left as two timestamps to subtract.
  * "three weeks later" is the fact that matters; the dates are how it is derived,
  * and a model asked to do arithmetic on ISO strings will sometimes get it wrong.
  *
- * Silence carries meaning in these stories — a reply that took a month is a
- * different reply — so the elapsed time is part of the beat, not metadata.
+ * Silence carries meaning in these stories (a reply that took a month is a
+ * different reply), so the elapsed time is part of the beat, not metadata.
  *
  * What is at risk rides along on the recent beats. `stakes` is extracted for
- * most beats, reads well, and until now was shown to nothing at all — so the
+ * most beats, reads well, and until now was shown to nothing at all, so the
  * model was told what happened and never why it mattered, which is most of why
  * the beats it wrote back were flat. It is windowed rather than rendered
  * throughout because stakes run ~90 characters and a timeline may now hold 40
@@ -48,7 +48,7 @@ export function renderTimeline(beats: BeatContext[]): string[] {
     }
 
     const prefix = marks.length ? `[${marks.join(', ')}] ` : '';
-    const line = `${beat.narrativeOrder}. ${prefix}${beat.title} — ${beat.description}`;
+    const line = `${beat.narrativeOrder}. ${prefix}${beat.title}: ${beat.description}`;
 
     // Guarded on trim rather than null: the consequence schema permits an empty
     // string, and a bare "At stake:" with nothing behind it is worse than
@@ -82,7 +82,7 @@ function elapsed(from: Date, to: Date): string | null {
  * **One constant, two prompts, for one reason.** The reader's list spans every
  * storyline they own, so a 7 from one extraction has to mean what a 7 from
  * another means. Two copies of this text would drift, and drift looks exactly
- * like a model being inconsistent — the rubric would appear to be failing when
+ * like a model being inconsistent: the rubric would appear to be failing when
  * really the prompts had stopped agreeing.
  *
  * The anchors are **absolute on purpose**. A model asked to rate beats "relative

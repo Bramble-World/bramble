@@ -68,17 +68,17 @@ const TODAYS_SURFACES = [
   'Surfaces:',
   '- When this beat is someone texting the reader right now, show it on their',
   '  phone: set surfaceKind to imessage_notifications and write the texts as',
-  '  notifications — 1 to 3, newest first. Each comes from a cast member other',
+  '  notifications: 1 to 3, newest first. Each comes from a cast member other',
   '  than you, named by the id in brackets, and is written in their own voice and',
   '  texting register. The texts are the beat; the narrative is your reaction.',
   '- One notification is ONE message: no line breaks, and under 90',
-  '  characters — the way a single text reads on a lock screen. Someone sending',
+  '  characters, the way a single text reads on a lock screen. Someone sending',
   '  three thoughts sends three messages, so write three notifications, not one',
   '  with three lines in it.',
   '- Usually 1 or 2. Use 3 only when they are arriving in a burst, one',
   '  after another, because that is what a burst looks like and what it means.',
   '- Otherwise set surfaceKind to none, clockTime and dateLabel to null, and leave',
-  '  notifications empty. Most beats are not texts — do not reach for a phone to',
+  '  notifications empty. Most beats are not texts: do not reach for a phone to',
   '  make a scene feel modern.',
 ].join('\n');
 
@@ -133,7 +133,7 @@ describe('the beat writer with an email and a boarding pass', () => {
 
   it('keeps the texts to the cast, one message each, newest first', () => {
     expect(more.system).toContain(
-      '  notifications — 1 to 3, newest first. Each comes from a cast member other'
+      '  notifications: 1 to 3, newest first. Each comes from a cast member other'
     );
     expect(more.system).toContain(
       '  than you, named by the id in brackets, and is written in their own voice and'
@@ -289,7 +289,7 @@ describe('answering an email (post)', () => {
       turnOrder: 1,
       headline: 'Maya wrote you an email.',
       narrativeContent: 'You read it twice.',
-      surfaceLines: ['In your inbox — from Maya: "about the key" — i kept it.'],
+      surfaceLines: ['In your inbox, from Maya: "about the key": i kept it.'],
       choices: [],
       selectedChoiceLabel: 'Write back',
       selectedChoiceReply: 'keep it. i mean that.',

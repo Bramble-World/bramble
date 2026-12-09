@@ -101,7 +101,7 @@ const turnVars: TurnVars = {
         turnOrder: 1,
         headline: 'Maya just texted you.',
         narrativeContent: 'You read it twice.',
-        surfaceLines: ['On your phone — Maya: "are you up"'],
+        surfaceLines: ['On your phone: Maya: "are you up"'],
         choices: [],
         selectedChoiceLabel: 'Text back',
         selectedChoiceReply: 'yeah',
@@ -138,7 +138,7 @@ const consequenceVars: ConsequenceVars = {
   decision: {
     headline: 'Maya texts.',
     narrativeContent: 'You read it twice.',
-    surfaceLines: ['On your phone — Maya: "saturday?"'],
+    surfaceLines: ['On your phone: Maya: "saturday?"'],
     chosenLabel: 'Say yes to saturday',
     chosenDescription: null,
     rejectedLabels: ['Say nothing'],

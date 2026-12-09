@@ -11,7 +11,7 @@ export const arcOutputSchema = z.object({
     .string()
     .min(1)
     .describe(
-      'One or two sentences on how things changed across the whole story — where it started and where it stands now.'
+      'One or two sentences on how things changed across the whole story: where it started and where it stands now.'
     ),
 });
 

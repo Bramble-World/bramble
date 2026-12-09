@@ -113,7 +113,7 @@ describe('the beat writer with life state', () => {
     expect(section).toBeGreaterThan(prompt.indexOf('## This playthrough so far'));
     expect(section).toBeLessThan(prompt.indexOf('## Where the story is'));
     expect(prompt).toContain(
-      `- ${shortId(MAYA.id)} — Maya: closeness high, trust low, tension middling`
+      `- ${shortId(MAYA.id)}: Maya, closeness high, trust low, tension middling`
     );
     expect(prompt).toContain('now: still a bit hurt about the party');
     expect(prompt).toContain('remembers: you covered for her with her mom');
