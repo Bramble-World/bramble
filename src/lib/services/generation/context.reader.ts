@@ -4,6 +4,7 @@ import { personRelationships } from '@/db/schema/tables';
 import { NotFoundError } from '@/lib/utils/errors';
 import { EMAIL_TYPE, surfaceHistoryLine } from '@/lib/surfaces';
 import { resolveTurnSurfaces } from '../sessions/sessions.reader';
+import { readerCanon } from '../life/canon.service';
 import {
   BeatContext,
   RelationshipContext,
@@ -35,6 +36,10 @@ export async function assembleStorylineContext(
   userId: string,
   storylineId: string
 ): Promise<StorylineContext> {
+  // The player's canon, read alongside (never throws; null when life state
+  // doesn't cover them): every prompt that writes "you" shows it.
+  const aboutReader = readerCanon(userId);
+
   // One nested read. This is what PR #22's relational graph was for; the
   // alternative is six hand-written joins that drift apart.
   const storyline = await db.query.storylines.findFirst({
@@ -162,6 +167,7 @@ export async function assembleStorylineContext(
     timeline,
     background: { storylineLevel, byCharacterId },
     motifs,
+    ...(await aboutReader.then((canon) => (canon ? { aboutReader: canon } : {}))),
   };
 }
 

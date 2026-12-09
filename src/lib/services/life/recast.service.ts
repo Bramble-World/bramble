@@ -46,6 +46,13 @@ import { failureKind, onceMoreIfTransient } from '../endings/ending.service';
 import { recordsLifeState, type LifeStateRollout } from './life.service';
 import { judgeCast } from './cast.service';
 import { ownPronouns } from '../persons/self';
+import { readerCanon } from './canon.service';
+import {
+  canonPersonIds,
+  canonProblems,
+  storedFromReader,
+  type StoredCanon,
+} from '@/lib/life/canon';
 
 /**
  * Recasting the next story with the player's own people (unit 2 of the life
@@ -307,6 +314,36 @@ export async function castPeople(tx: Executor, userId: string): Promise<CastPers
     .orderBy(sql`${persons.castTier} = 'main' desc`, desc(persons.castTierAt), asc(persons.id));
   if (!rows.length) return [];
   return withRelationships(tx, userId, rows);
+}
+
+/**
+ * The people recasting may cast, with the ones the reader's canon names (their
+ * partner, who they live with) after the main cast if they aren't in it
+ * already: they are the reader's whatever tier a story left them in, and a
+ * role that is theirs goes to them (`canonProblems`). Never the player.
+ */
+export async function withCanonPeople(
+  tx: Executor,
+  userId: string,
+  people: CastPerson[],
+  canon: StoredCanon | null
+): Promise<CastPerson[]> {
+  const missing = canonPersonIds(canon).filter((id) => !people.some((p) => p.personId === id));
+  if (!missing.length) return people;
+  const rows = await tx
+    .select({
+      personId: persons.id,
+      name: persons.name,
+      pronouns: persons.pronouns,
+      tier: persons.castTier,
+    })
+    .from(persons)
+    .where(and(eq(persons.userId, userId), eq(persons.isSelf, false), inArray(persons.id, missing)))
+    .orderBy(asc(persons.id));
+  if (!rows.length) return people;
+  const added = await withRelationships(tx, userId, rows);
+  const main = people.filter((p) => p.tier === 'main');
+  return [...main, ...added, ...people.filter((p) => p.tier !== 'main')];
 }
 
 /**
@@ -615,7 +652,14 @@ export async function runRecast(
     // The storyteller's steer, when this is the story it picked: who it's for
     // (cast them first, so they're never cut), and who to leave out.
     const steer = await steerFor(claim);
-    const people = (await castPeople(db, claim.userId))
+    // What earlier stories established about the reader: their partner and
+    // household are offered a role (the mom role goes to their mom), and the
+    // recast is checked against it (`canonProblems`).
+    const aboutReader = await readerCanon(claim.userId);
+    const canon = storedFromReader(aboutReader);
+    const people = (
+      await withCanonPeople(db, claim.userId, await castPeople(db, claim.userId), canon)
+    )
       .filter((p) => !steer.avoid.includes(p.personId))
       .sort((a, b) => Number(b.personId === steer.focus) - Number(a.personId === steer.focus))
       .slice(0, MAX_PEOPLE);
@@ -627,6 +671,7 @@ export async function runRecast(
     const vars: RecastVars = {
       story,
       reader: await ownPronouns(claim.userId),
+      aboutReader,
       people: await asPromptPeople(claim.userId, people),
       fixed,
       focus: focus?.personId ?? null,
@@ -667,7 +712,10 @@ export async function runRecast(
         value,
         assignments,
         recast: recast.data,
-        problems: problemsWith(story, recast.data, assignments, people, fixed),
+        problems: [
+          ...problemsWith(story, recast.data, assignments, people, fixed),
+          ...canonProblems(story, assignments, people, canon, fixed),
+        ],
         missed,
       };
     };

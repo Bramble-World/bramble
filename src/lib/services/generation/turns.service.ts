@@ -37,6 +37,8 @@ import {
 } from '@/lib/ai/prompts/consequence.prompt';
 import * as life from '../life/life.service';
 import * as yourLife from '../life/your-life.service';
+import * as canon from '../life/canon.service';
+import type { ProposedCanon } from '@/lib/life/canon';
 import * as crossings from '../duets/crossings.service';
 import * as sessions from '../sessions/sessions.service';
 import * as sessionReader from '../sessions/sessions.reader';
@@ -1173,6 +1175,20 @@ async function workOutConsequences(
     }
   }
 
+  // The reader's canon (what this story established about "you"), the same
+  // way: after the story's consequences, by the claim's winner, in its own
+  // transaction; a failure is logged and dropped, never the story's.
+  if (standings && claimed && 'aboutReader' in value) {
+    try {
+      await canon.recordCanon({
+        userId,
+        proposed: proposedCanon(value.aboutReader, storyline, character),
+      });
+    } catch (error) {
+      canon.logCanonFailure('consequence', error, { turnId });
+    }
+  }
+
   // soon's plans, the same way: after the story's consequences, by the
   // claim's winner, in a transaction of their own; never throws.
   if (planGate && claimed && 'plans' in value && Array.isArray(value.plans)) {
@@ -1209,6 +1225,33 @@ async function workOutConsequences(
   }
 
   return settled;
+}
+
+/**
+ * What the consequence step said about the reader, its people resolved from
+ * the handles it used to the persons behind them: anyone not in the cast, or
+ * the reader themselves, is dropped.
+ */
+function proposedCanon(
+  about: LifeConsequenceOutput['aboutReader'],
+  storyline: StorylineContext,
+  character: (id: string | null | undefined) => string | undefined
+): ProposedCanon {
+  const person = (id: string | null | undefined) => {
+    const found = storyline.characters.find((c) => c.id === character(id));
+    return found && !found.isSelf ? found.personId : null;
+  };
+  return {
+    source: about.source,
+    relationship: about.relationship,
+    partnerPersonId: person(about.partnerCharacterId),
+    home: about.home,
+    schoolOrWork: about.schoolOrWork,
+    household: about.household.flatMap((member) => {
+      const personId = person(member.characterId);
+      return personId ? [{ personId, role: member.role }] : [];
+    }),
+  };
 }
 
 /**
