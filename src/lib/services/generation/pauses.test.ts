@@ -146,12 +146,34 @@ describe('when a reply is due', () => {
   });
 
   it('tomorrow: a window in the night lands at its nearest edge, never 00:00–08:00', () => {
-    // Starting 02:00: 23:30 the evening before.
+    // Starting 02:00: 23:00 the evening before, within half an hour.
     const night = replyDueAt('tomorrow', afternoon, NY, windowAt(2), () => 0.999);
-    expect(night.toISOString()).toBe('2026-11-27T04:59:00.000Z');
+    expect(night.toISOString()).toBe('2026-11-27T04:29:00.000Z');
+    // Never past 23:50, a sweep before the floor.
+    const latest = replyDueAt('tomorrow', afternoon, NY, windowAt(23), () => 0.999);
+    expect(latest.toISOString()).toBe('2026-11-27T04:29:00.000Z');
     // Starting 06:00: 08:00.
     const early = replyDueAt('tomorrow', afternoon, NY, windowAt(6), () => 0);
     expect(localHour(early, NY)).toBe(8);
+  });
+
+  it('tomorrow for a night owl answering after midnight is that evening, not the next', () => {
+    // 00:30 in New York on the 26th: still the 25th's play.
+    const justAfterMidnight = new Date('2026-11-26T05:30:00Z');
+    const due = replyDueAt('tomorrow', justAfterMidnight, NY, windowAt(1), () => 0);
+    // 23:00 on the 26th, 22.5 hours on (not the 27th, 46.5 hours on).
+    expect(due.toISOString()).toBe('2026-11-27T04:00:00.000Z');
+    const late = replyDueAt('tomorrow', justAfterMidnight, NY, windowAt(22), () => 0);
+    expect(late.toISOString()).toBe('2026-11-27T03:00:00.000Z');
+    // From 04:00 on, tomorrow is the next day again.
+    const early = replyDueAt(
+      'tomorrow',
+      new Date('2026-11-26T09:30:00Z'),
+      NY,
+      windowAt(1),
+      () => 0
+    );
+    expect(early.toISOString()).toBe('2026-11-28T04:00:00.000Z');
   });
 
   it('tomorrow is the next day where the reader is, not in UTC', () => {

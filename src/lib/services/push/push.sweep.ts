@@ -9,6 +9,7 @@ import { apnsConfigured } from './apns';
 import {
   decidePush,
   MESSAGES,
+  ruledOutEarly,
   storyWaitingMessage,
   windowProperties,
   type PushFacts,
@@ -18,7 +19,7 @@ import { sendToUser } from './push.service';
 import { crossingWaitingFor } from '../duets/crossings.service';
 import type { PushKind } from './push.types';
 
-/** The facts `decidePush` needs for one player, or null with no story. */
+/** The facts `decidePush` needs for one player, or null with no story or when the cheap rules already rule it out. */
 async function factsFor(
   userId: string,
   unlimitedEnergy: boolean,
@@ -40,6 +41,16 @@ async function factsFor(
     .orderBy(desc(storyTurns.createdAt))
     .limit(1);
   if (!last) return null;
+
+  const sends = await db
+    .select({ kind: pushSends.kind, sentAt: pushSends.sentAt, anchor: pushSends.anchorTurnId })
+    .from(pushSends)
+    .where(eq(pushSends.userId, userId))
+    .orderBy(desc(pushSends.sentAt));
+  // A week gone, or one sent in the last 20 hours: nothing more to read.
+  if (ruledOutEarly({ lastTurnAt: last.createdAt, lastSentAt: sends[0]?.sentAt ?? null }, now)) {
+    return null;
+  }
 
   const [window] = await db
     .select({
@@ -65,12 +76,6 @@ async function factsFor(
     .orderBy(desc(pushDevices.lastSeenAt))
     .limit(1);
   if (!device) return null;
-
-  const sends = await db
-    .select({ kind: pushSends.kind, sentAt: pushSends.sentAt, anchor: pushSends.anchorTurnId })
-    .from(pushSends)
-    .where(eq(pushSends.userId, userId))
-    .orderBy(desc(pushSends.sentAt));
 
   const [owed] = await db
     .select({ id: storylineSessions.id })

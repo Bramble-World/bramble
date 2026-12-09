@@ -22,7 +22,7 @@ import { contextText, type ChatGPTContext } from '@/lib/chatgpt/context';
 import { getSafetyCheck, type SafetyCheck } from '@/lib/onboarding/safety';
 import { enqueueForContext } from '../pool/pool.writer';
 import { apnsConfigured } from '../push/apns';
-import { storyReadyMessage, windowProperties } from '../push/push.policy';
+import { inFloor, storyReadyMessage, windowProperties } from '../push/push.policy';
 import { pushTimingFor } from '../push/play-window';
 import { currentPlaythrough } from '../sessions/sessions.reader';
 import { midSeasonForSwap } from '../pool/next.service';
@@ -338,9 +338,11 @@ async function storiesFromLink(
  * (one link), once for the batch, when the first is written: a later one is
  * quiet. Two finishing in the same instant can each send it; none is missed. The text names no one. Called by
  * the pool job; it never throws, because the story is written either way.
- * Sent at once, whatever the hour: it answers what the player asked for in
- * ChatGPT minutes ago, so they're up (the play window and the 00:00–08:00
- * floor are for notifications nobody asked for; push.policy.ts).
+ * Sent at once, not held for the play window: it answers what the player
+ * asked for in ChatGPT, so they're up. Inside the 00:00–08:00 floor only
+ * when asked for in the last `STORY_READY_FRESH_MS` (30 minutes); one that
+ * took longer isn't sent then, as the story is on the desk anyway
+ * (push.policy.ts).
  */
 export async function announceStoryReady(templateId: string): Promise<void> {
   if (env.PUSH_ENABLED !== 'true' || !apnsConfigured()) return;
@@ -350,10 +352,15 @@ export async function announceStoryReady(templateId: string): Promise<void> {
     // Mid-episode in a season it would cut into: it starts at the next break.
     const current = await currentPlaythrough(userId);
     const midSeason = current ? await midSeasonForSwap(userId, current.sessionId) : false;
+    const now = new Date();
+    const { timeZone, window } = await pushTimingFor(userId, now);
+    const [asked] = await db
+      .select({ at: storyTemplates.createdAt })
+      .from(storyTemplates)
+      .where(eq(storyTemplates.id, templateId));
+    if (storyReadyWaits(asked?.at ?? null, now, timeZone)) return;
     const sent = await sendToUser(userId, storyReadyMessage({ midSeason }), 'story_ready');
     if (sent.delivered > 0) {
-      const now = new Date();
-      const { timeZone, window } = await pushTimingFor(userId, now);
       await withIosClient(() =>
         track(userId, {
           name: 'push_sent',
@@ -364,6 +371,18 @@ export async function announceStoryReady(templateId: string): Promise<void> {
   } catch {
     // A notification that didn't go is not worth failing a written story over.
   }
+}
+
+/** How recent a ChatGPT request must be for its `story_ready` to go inside the floor. */
+export const STORY_READY_FRESH_MS = 30 * 60 * 1000;
+
+/**
+ * Whether `story_ready` is not sent now: inside the floor, for a request
+ * older than `STORY_READY_FRESH_MS` (or of unknown age).
+ */
+export function storyReadyWaits(askedAt: Date | null, now: Date, timeZone: string): boolean {
+  if (!inFloor(now, timeZone)) return false;
+  return askedAt === null || now.getTime() - askedAt.getTime() > STORY_READY_FRESH_MS;
 }
 
 /**

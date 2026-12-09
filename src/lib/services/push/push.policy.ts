@@ -204,12 +204,26 @@ export function hourCounts(hours: ReadonlyArray<number>): number[] {
 const MINUTES_IN_DAY = 24 * 60;
 
 /**
+ * The longest a sweep that sends notifications waits between runs (the push
+ * sweep, every 10 minutes; the reply sweep every 5), in minutes.
+ */
+export const SWEEP_EVERY_MINUTES = 10;
+
+/**
+ * The latest a notification is ever aimed at, in minutes after local
+ * midnight: a sweep interval before the floor, so the run that finds it due
+ * still comes before 00:00.
+ */
+export const LATEST_MOMENT = MINUTES_IN_DAY - SWEEP_EVERY_MINUTES;
+
+/**
  * Where a window really opens, in minutes after local midnight. One starting
- * in the floor moves to its nearest edge: 00:00–03:59 to 23:30 the evening
- * before, 04:00–07:59 to 08:00.
+ * in the floor moves to its nearest edge: 00:00–03:59 to 23:00 the evening
+ * before (an hour before the floor, so a moment in it is always caught by a
+ * sweep), 04:00–07:59 to 08:00.
  */
 export function windowOpensAt(window: PlayWindow): number {
-  if (window.start < 4) return 23 * 60 + 30;
+  if (window.start < 4) return 23 * 60;
   if (window.start < FLOOR_UNTIL) return FLOOR_UNTIL * 60;
   return window.start * 60;
 }
@@ -241,8 +255,9 @@ export function inGoodMoment(now: Date, timeZone: string, window: PlayWindow | n
 /**
  * The next good moment to tell this player something, from `now`: now, when
  * it's one (`inGoodMoment`); otherwise the next time their window opens, 20
- * to 30 minutes in, so they're likely back by then (never past 23:59: a
- * window moved to 23:30 lands 23:50–23:59). Without a window, as before: the
+ * to 30 minutes in, so they're likely back by then (never past
+ * `LATEST_MOMENT`, 23:50, so a sweep still finds it before the floor).
+ * Without a window, as before: the
  * next 09:00–09:30. One function for every notification that waits.
  */
 export function nextGoodMoment(
@@ -254,7 +269,7 @@ export function nextGoodMoment(
   if (inGoodMoment(now, timeZone, window)) return now;
   const today = localParts(now, timeZone);
   const minute = window
-    ? Math.min(MINUTES_IN_DAY - 1, windowOpensAt(window) + 20 + Math.floor(random() * 10))
+    ? Math.min(LATEST_MOMENT, windowOpensAt(window) + 20 + Math.floor(random() * 10))
     : QUIET_UNTIL * 60 + Math.floor(random() * 30);
   for (let ahead = 0; ahead <= 2; ahead += 1) {
     const at = atLocal(timeZone, today.year, today.month, today.day + ahead, 0, minute);
@@ -265,11 +280,14 @@ export function nextGoodMoment(
 }
 
 /**
- * The hours between now and the window's start where the player is, the
- * short way round the clock (0–12): `push_sent`'s `hours_from_window`.
+ * The hours between now and where the window opens (`windowOpensAt`, after
+ * the floor's mapping: 23:00 for a window starting 00:00–03:59, 08:00 for
+ * 04:00–07:59) where the player is, the short way round the clock (0–12):
+ * `push_sent`'s `hours_from_window`.
  */
 export function hoursFromWindow(now: Date, timeZone: string, window: PlayWindow): number {
-  const apart = Math.abs(localParts(now, timeZone).hour - window.start) % 24;
+  const opens = Math.floor(windowOpensAt(window) / 60);
+  const apart = Math.abs(localParts(now, timeZone).hour - opens) % 24;
   return Math.min(apart, 24 - apart);
 }
 
@@ -293,13 +311,26 @@ export function promptMomentOk(now: Date, timeZone: string, window: PlayWindow |
   return window ? !inFloor(now, timeZone) : !inQuietHours(now, timeZone);
 }
 
+/**
+ * The rules that need nothing but the latest turn and the last send: a week
+ * gone, or another sent in the last 20 hours. The sweep checks them before
+ * reading anything else (the play window).
+ */
+export function ruledOutEarly(
+  facts: Pick<PushFacts, 'lastTurnAt' | 'lastSentAt'>,
+  now: Date
+): boolean {
+  const at = now.getTime();
+  if (at - facts.lastTurnAt.getTime() > GIVE_UP_AFTER_MS) return true;
+  return facts.lastSentAt !== null && at - facts.lastSentAt.getTime() < MINIMUM_GAP_MS;
+}
+
 export function decidePush(facts: PushFacts, now: Date): PushDecision | null {
   const at = now.getTime();
   const away = Math.max(facts.lastTurnAt.getTime(), facts.lastSeenAt.getTime());
   const window = facts.window ?? null;
 
-  if (at - facts.lastTurnAt.getTime() > GIVE_UP_AFTER_MS) return null;
-  if (facts.lastSentAt && at - facts.lastSentAt.getTime() < MINIMUM_GAP_MS) return null;
+  if (ruledOutEarly(facts, now)) return null;
 
   const goodMoment = inGoodMoment(now, facts.timeZone, window);
   const prompt = promptMomentOk(now, facts.timeZone, window);
@@ -308,9 +339,10 @@ export function decidePush(facts: PushFacts, now: Date): PushDecision | null {
   if (!facts.unlimitedEnergy && facts.turnsInWindow >= TURN_ENERGY_PER_DAY) {
     const back = facts.oldestInWindow.getTime() + ENERGY_WINDOW_MS;
     if (at < back) return null;
-    if (!facts.sends.some((send) => send.kind === 'battery_back')) {
-      // At their window: until then, nothing else either.
-      return goodMoment ? { kind: 'battery_back', ordinal: 0 } : null;
+    // At their window. Outside it, a due `duet_moved` may still go (below);
+    // "story waiting" waits for the window anyway.
+    if (goodMoment && !facts.sends.some((send) => send.kind === 'battery_back')) {
+      return { kind: 'battery_back', ordinal: 0 };
     }
   }
 

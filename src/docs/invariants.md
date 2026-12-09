@@ -279,8 +279,10 @@ any beat the sweep wrote). The message is one of the fixed wordings, never a nam
 of story.
 
 **When a notification goes** (push.policy.ts): no notification the server sends
-goes between 00:00 and 08:00 where the player is, except `story_ready`, which
-answers what they asked for in ChatGPT minutes before. `reply_arrived`,
+goes between 00:00 and 08:00 where the player is, except a `story_ready` for a
+request made in the last 30 minutes (they're up). No moment is ever aimed
+later than 23:50 (`LATEST_MOMENT`), so a sweep always finds it before the
+floor. `reply_arrived`,
 `story_waiting` and `battery_back` go at a good moment, the player's play
 window (`nextGoodMoment`), or without one 09:00–22:00 as before; a failure
 reading the window is no window. The play window is read from

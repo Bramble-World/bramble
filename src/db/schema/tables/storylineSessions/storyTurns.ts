@@ -168,7 +168,12 @@ export const storyTurns = pgTable(
      */
     writtenBySweep: boolean('written_by_sweep').notNull().default(false),
     pushHeldUntil: timestamp('push_held_until', { withTimezone: true }),
-    pushHeldMessage: jsonb('push_held_message').$type<{ title: string; body: string }>(),
+    pushHeldMessage: jsonb('push_held_message').$type<{
+      title: string;
+      body: string;
+      /** Already sent once and nothing arrived: not tried again after this. */
+      retried?: boolean;
+    }>(),
 
     ...timestamps,
   },

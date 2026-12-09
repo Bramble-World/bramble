@@ -417,11 +417,11 @@ describe('the reply sweep', () => {
    * York over the days before `before`, in a story set aside (never the one
    * told, nor open). Their play window starts at 20:00.
    */
-  async function playsInTheEvening(before: Date) {
+  async function playsInTheEvening(before: Date, hours = [20, 21, 22]) {
     const old = await sessions.startSession(adminId, storylineId);
     let order = 1;
     for (let day = 1; day <= 4; day += 1) {
-      for (const hour of [20, 21, 22]) {
+      for (const hour of hours) {
         // `before` is 04:00 EST (09:00 UTC): back `day` days, at `hour` local.
         const answered = new Date(
           before.getTime() - day * 24 * 60 * MINUTE + (hour - 4) * 60 * MINUTE
@@ -512,6 +512,82 @@ describe('the reply sweep', () => {
     });
     expect(apns.sendPush).not.toHaveBeenCalled();
     expect(await held(session.id)).toEqual([]);
+  });
+
+  it('catches a night owl’s held notification on a 5-minute sweep, before midnight', async () => {
+    const session = await sessions.startSession(adminId, storylineId);
+    await playToPause(session.id);
+    // Plays 01:00–04:00: the window opens at 23:00 the evening before.
+    await playsInTheEvening(new Date('2026-11-26T09:00:00Z'), [1, 2, 3]);
+    await due(session.id);
+    expect(await sweepReplies({ generator: fake, now: AFTERNOON })).toMatchObject({ held: 1 });
+    const [waiting] = await held(session.id);
+    // 23:20–23:30 in New York on the 25th.
+    expect(waiting.until!.getTime()).toBeGreaterThanOrEqual(Date.parse('2026-11-26T04:20:00Z'));
+    expect(waiting.until!.getTime()).toBeLessThan(Date.parse('2026-11-26T04:30:00Z'));
+
+    // Every five minutes from 22:00 to 01:00: sent once, before midnight.
+    const sentAt: Date[] = [];
+    for (
+      let at = Date.parse('2026-11-26T03:00:00Z');
+      at <= Date.parse('2026-11-26T06:00:00Z');
+      at += 5 * MINUTE
+    ) {
+      const { heldSent } = await sweepReplies({ generator: fake, now: new Date(at) });
+      if (heldSent) sentAt.push(new Date(at));
+    }
+    expect(sentAt).toHaveLength(1);
+    expect(sentAt[0].getTime()).toBeLessThan(Date.parse('2026-11-26T05:00:00Z'));
+    expect(apns.sendPush).toHaveBeenCalledOnce();
+  });
+
+  it('tries a held notification that didn’t arrive once more on the next run, then not again', async () => {
+    const session = await sessions.startSession(adminId, storylineId);
+    await playToPause(session.id);
+    const night = new Date('2026-11-26T09:00:00Z');
+    await playsInTheEvening(night);
+    await due(session.id, new Date(night.getTime() - MINUTE));
+    await sweepReplies({ generator: fake, now: night });
+
+    const evening = new Date('2026-11-27T01:35:00Z');
+    apns.sendPush.mockResolvedValue({ kind: 'failed', reason: 'InternalServerError' });
+    expect(await sweepReplies({ generator: fake, now: evening })).toMatchObject({
+      heldFailed: 1,
+      heldSkipped: 0,
+    });
+    expect(await held(session.id)).toHaveLength(1);
+    const later = new Date(evening.getTime() + 5 * MINUTE);
+    expect(await sweepReplies({ generator: fake, now: later })).toMatchObject({ heldFailed: 1 });
+    // Twice, and no more.
+    expect(await held(session.id)).toEqual([]);
+    expect(await sweepReplies({ generator: fake, now: later })).toMatchObject({ heldFailed: 0 });
+    expect(apns.sendPush).toHaveBeenCalledTimes(2);
+
+    // A retry that arrives is sent as usual.
+    apns.sendPush.mockReset();
+    apns.sendPush.mockResolvedValue({ kind: 'delivered' });
+  });
+
+  it('counts a read just before the reply landed as being back (markSeen writes once a minute)', async () => {
+    const session = await sessions.startSession(adminId, storylineId);
+    await playToPause(session.id);
+    const night = new Date('2026-11-26T09:00:00Z');
+    await playsInTheEvening(night);
+    await due(session.id, new Date(night.getTime() - MINUTE));
+    await sweepReplies({ generator: fake, now: night });
+    const [{ id }] = await held(session.id);
+    const [reply] = await db.select().from(storyTurns).where(eq(storyTurns.id, id));
+    // Their last stamp, 30 seconds before it was written: a later read within
+    // the minute wouldn't have moved it.
+    await db
+      .update(storylineSessions)
+      .set({ lastSeenAt: new Date(reply.createdAt.getTime() - 30_000) })
+      .where(eq(storylineSessions.id, session.id));
+
+    expect(
+      await sweepReplies({ generator: fake, now: new Date('2026-11-27T01:35:00Z') })
+    ).toMatchObject({ heldSkipped: 1, heldSent: 0 });
+    expect(apns.sendPush).not.toHaveBeenCalled();
   });
 
   it('sends a reply’s notification at once inside the reader’s window', async () => {

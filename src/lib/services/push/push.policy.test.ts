@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { localParts } from '@/lib/utils/local-time';
 import {
   decidePush,
   hourCounts,
@@ -192,6 +193,7 @@ describe('story_ready and the season swap', () => {
 });
 
 const NY = 'America/New_York';
+const MINUTE = 60 * 1000;
 /** An instant from a New York wall-clock time in November (EST, UTC-5). */
 const ny = (day: number, hour: number, minute = 0) =>
   new Date(Date.UTC(2026, 10, day, hour + 5, minute));
@@ -226,8 +228,8 @@ describe('the play window', () => {
   });
 
   it('opens at the floor’s nearest edge when it starts inside it', () => {
-    expect(windowOpensAt({ start: 0 })).toBe(23 * 60 + 30);
-    expect(windowOpensAt({ start: 3 })).toBe(23 * 60 + 30);
+    expect(windowOpensAt({ start: 0 })).toBe(23 * 60);
+    expect(windowOpensAt({ start: 3 })).toBe(23 * 60);
     expect(windowOpensAt({ start: 4 })).toBe(8 * 60);
     expect(windowOpensAt({ start: 7 })).toBe(8 * 60);
     expect(windowOpensAt({ start: 8 })).toBe(8 * 60);
@@ -265,12 +267,13 @@ describe('the next good moment', () => {
     expect(nextGoodMoment(ny(5, 0, 30), NY, late, () => 0)).toEqual(ny(5, 22, 20));
   });
 
-  it('a window inside the floor: 23:30 the evening before, or 08:00', () => {
+  it('a window inside the floor: 23:00 the evening before, or 08:00', () => {
     const night = { start: 1 };
-    expect(inGoodMoment(ny(4, 23, 40), NY, night)).toBe(true);
+    expect(inGoodMoment(ny(4, 23, 5), NY, night)).toBe(true);
+    expect(inGoodMoment(ny(4, 22, 55), NY, night)).toBe(false);
     expect(inGoodMoment(ny(5, 1), NY, night)).toBe(false);
-    expect(nextGoodMoment(ny(5, 1), NY, night, () => 0)).toEqual(ny(5, 23, 50));
-    expect(nextGoodMoment(ny(5, 1), NY, night, () => 0.999)).toEqual(ny(5, 23, 59));
+    expect(nextGoodMoment(ny(5, 1), NY, night, () => 0)).toEqual(ny(5, 23, 20));
+    expect(nextGoodMoment(ny(5, 1), NY, night, () => 0.999)).toEqual(ny(5, 23, 29));
 
     const early = { start: 5 };
     expect(inGoodMoment(ny(5, 6), NY, early)).toBe(false);
@@ -298,6 +301,28 @@ describe('the next good moment', () => {
     expect(inFloor(ny(5, 7, 59), NY)).toBe(true);
     expect(inFloor(ny(5, 8), NY)).toBe(false);
     expect(inFloor(ny(4, 23, 59), NY)).toBe(false);
+  });
+});
+
+describe('every moment is caught by a sweep before the floor', () => {
+  // Every window, every jitter, from every 7 minutes of a day: the first run of
+  // a 5-minute sweep (the reply sweep) and of a 10-minute one (the push sweep)
+  // at or after the moment still finds it a good moment.
+  const tick = (at: Date, every: number) =>
+    new Date(Math.ceil(at.getTime() / (every * MINUTE)) * every * MINUTE);
+
+  it.each(Array.from({ length: 24 }, (_, start) => start))('window starting %i:00', (start) => {
+    for (let step = 0; step < (24 * 60) / 7; step += 1) {
+      const now = new Date(ny(4, 0).getTime() + step * 7 * MINUTE);
+      for (const r of [0, 0.25, 0.5, 0.75, 0.999]) {
+        const moment = nextGoodMoment(now, NY, { start }, () => r);
+        if (moment === now) continue;
+        expect(localParts(moment, NY).hour).toBeGreaterThanOrEqual(8);
+        for (const every of [5, 10]) {
+          expect(inGoodMoment(tick(moment, every), NY, { start })).toBe(true);
+        }
+      }
+    }
   });
 });
 
@@ -352,6 +377,21 @@ describe('per kind', () => {
     expect(decidePush(facts({ lastTurnAt: ago(28), lastSeenAt: ago(28) }), late)).toBeNull();
   });
 
+  it('a battery_back waiting for the window never holds back a due duet_moved', () => {
+    const moved = {
+      ...ranOut,
+      crossingWaiting: true,
+      lastTurnAt: ago(25),
+      lastSeenAt: ago(25),
+    };
+    expect(decidePush(facts({ ...moved, window: morning }), NOW)).toEqual({
+      kind: 'duet_moved',
+      ordinal: 0,
+    });
+    // In the window, the battery goes first, as before.
+    expect(decidePush(facts({ ...moved, window: afternoon }), NOW)?.kind).toBe('battery_back');
+  });
+
   it('a held reply notification holds back "story waiting"', () => {
     expect(decidePush(facts({ replyOwed: true, window: afternoon }), NOW)).toBeNull();
   });
@@ -361,8 +401,11 @@ describe('push_sent’s timing', () => {
   it('says how far off the window it went, the short way round', () => {
     expect(hoursFromWindow(ny(4, 20), NY, { start: 19 })).toBe(1);
     expect(hoursFromWindow(ny(4, 9), NY, { start: 19 })).toBe(10);
-    expect(hoursFromWindow(ny(4, 23), NY, { start: 1 })).toBe(2);
-    expect(hoursFromWindow(ny(4, 13), NY, { start: 1 })).toBe(12);
+    // Measured from where it opens: a window starting 01:00 opens at 23:00.
+    expect(hoursFromWindow(ny(4, 23), NY, { start: 1 })).toBe(0);
+    expect(hoursFromWindow(ny(4, 11), NY, { start: 1 })).toBe(12);
+    // And one starting 05:00 at 08:00.
+    expect(hoursFromWindow(ny(4, 9), NY, { start: 5 })).toBe(1);
   });
 
   it('is null without a window', () => {

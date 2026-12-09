@@ -10,7 +10,7 @@ import * as sessionReader from '../sessions/sessions.reader';
 import * as userReader from '../users/users.reader';
 import { atLocal, localHour, localParts } from '@/lib/utils/local-time';
 import { playWindowFor } from '../push/play-window';
-import { windowOpensAt, type PlayWindow } from '../push/push.policy';
+import { LATEST_MOMENT, windowOpensAt, type PlayWindow } from '../push/push.policy';
 import type { StoryPhase } from './story-phase';
 
 /**
@@ -246,9 +246,12 @@ export type UsualTime = { window: PlayWindow | null; usualHour: number };
  *
  * - `soon`: 30–90 minutes;
  * - `tonight`: 2–4 hours;
- * - `tomorrow`: the next local day, where the reader's play window opens,
- *   within half an hour (never past 23:59); without a window, at their usual
- *   hour, within half an hour.
+ * - `tomorrow`: where the reader's play window opens on the day after their
+ *   play day, within half an hour and never past `LATEST_MOMENT` (23:50). A
+ *   play day ends at 04:00 (`PLAY_DAY_ENDS`), not midnight, so a night owl
+ *   answering at 00:30 is still on yesterday, and hears that evening rather
+ *   than two days on. Without a window, the next local day at their usual
+ *   hour, within half an hour, as before.
  *
  * The story keeps its own time (2026-12-08, the user's call): a reply due in
  * the night is written then, so it's there if the reader looks, and only its
@@ -270,9 +273,13 @@ export function replyDueAt(
   }
   const today = localParts(now, timeZone);
   const opens = usual.window ? windowOpensAt(usual.window) : usual.usualHour * 60;
-  const minute = Math.min(24 * 60 - 1, opens + Math.floor(random() * 30));
-  return atLocal(timeZone, today.year, today.month, today.day + 1, 0, minute);
+  const minute = Math.min(LATEST_MOMENT, opens + Math.floor(random() * 30));
+  const ahead = usual.window && today.hour < PLAY_DAY_ENDS ? 0 : 1;
+  return atLocal(timeZone, today.year, today.month, today.day + ahead, 0, minute);
 }
+
+/** The local hour a player's day ends for a `tomorrow` reply with a play window. */
+export const PLAY_DAY_ENDS = 4;
 
 /** The median of these local hours, kept within the hours a `tomorrow` reply may land. */
 export function usualHourOf(hours: number[]): number {

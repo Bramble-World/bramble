@@ -546,7 +546,7 @@ the next run while they're out of battery. Its notification goes when the
 reader usually plays (push.policy.ts, `nextGoodMoment`): at once inside their
 play window, otherwise held on the beat (`story_turns.push_held_until`) and
 sent by a later run, first thing each run (`sendHeldPushes`), unless they've
-been back since. A session that
+been back since; one that doesn't arrive is tried once more on the next run. A session that
 already has an open turn (the reader asked for the reply themselves) only has
 its due time cleared. It logs one `reply-sweep` line of counts per run (`due`,
 `written`, `notified`, `held`, `noBattery`, `failed`, `waiting`, `setAside`, and

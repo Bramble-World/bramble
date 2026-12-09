@@ -295,7 +295,7 @@ written outside it is in the story at once (it's the open turn) and only its
 notification waits, and it isn't sent at all if the app or the story was
 opened since. `duet_moved` and `invite_accepted` go when due, and
 `story_ready` at once. Nothing goes between 00:00 and 08:00 where the player
-is, except `story_ready`. A player without enough play yet gets them between
+is, except a `story_ready` asked for in the last half hour. A player without enough play yet gets them between
 09:00 and 22:00, as before. Nothing for the app to change.
 
 ### `DELETE /api/v1/me`

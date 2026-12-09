@@ -450,8 +450,10 @@ went 6 or more hours off. Since then each player's notifications wait for their
 play window (the three hours in a row with the most of their answers over two
 weeks, once there are 10), never 00:00–08:00 local. Every `push_sent` carries
 `window_known` (whether a window was known when it went) and
-`hours_from_window` (the hours between the local hour it went and the window's
-start, the short way round, 0–12; null without one). Read it as the share of
+`hours_from_window` (the hours between the local hour it went and where the
+window opens, after the floor's mapping: 23:00 for a window starting
+00:00–03:59, 08:00 for 04:00–07:59; the short way round, 0–12; null without
+one). Read it as the share of
 `push_sent` opened (`notification_opened` with the same `kind`, within a day)
 by `hours_from_window` bucket and by `kind`, before and after 2026-12-08, and
 the share sent 6+ hours off (it should fall to about none for `story_waiting`,

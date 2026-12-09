@@ -22,18 +22,22 @@ export async function playWindowFor(
   now = new Date()
 ): Promise<PlayWindow | null> {
   try {
-    const rows = await tx
-      .select({ at: storyTurns.respondedAt })
-      .from(storyTurns)
-      .innerJoin(storylineSessions, eq(storylineSessions.id, storyTurns.sessionId))
-      .where(
-        and(
-          eq(storylineSessions.userId, userId),
-          isNotNull(storyTurns.respondedAt),
-          gte(storyTurns.respondedAt, new Date(now.getTime() - WINDOW_DAYS * DAY_MS)),
-          lte(storyTurns.respondedAt, now)
+    // In a savepoint: called inside the answer's transaction (`dueFor`), a
+    // failed read must not abort it.
+    const rows = await tx.transaction((read) =>
+      read
+        .select({ at: storyTurns.respondedAt })
+        .from(storyTurns)
+        .innerJoin(storylineSessions, eq(storylineSessions.id, storyTurns.sessionId))
+        .where(
+          and(
+            eq(storylineSessions.userId, userId),
+            isNotNull(storyTurns.respondedAt),
+            gte(storyTurns.respondedAt, new Date(now.getTime() - WINDOW_DAYS * DAY_MS)),
+            lte(storyTurns.respondedAt, now)
+          )
         )
-      );
+    );
     const instants = rows.flatMap((row) => (row.at ? [row.at] : []));
     return playWindowOf(hourCounts(localHoursOf(instants, timeZone)));
   } catch (error) {
