@@ -267,7 +267,10 @@ describe('every prompt that writes "you"', () => {
       beatsToEnding: null,
     });
     const at = rendered.prompt.indexOf('## The reader');
-    expect(rendered.prompt.slice(at)).toMatch(/^## The reader\n.*\n\n## Cast\n/);
+    // Then what earlier stories settled about the reader, then the cast.
+    expect(rendered.prompt.slice(at)).toMatch(
+      /^## The reader\n.*\n\n## About the reader\n(.*\n)+?\n## Cast\n/
+    );
     for (const cut of rendered.cacheBreaks ?? []) expect(cut).toBeLessThan(at);
     // The same cuts for every reader, so the stretches before them are shared.
     const others = VALUES.map(

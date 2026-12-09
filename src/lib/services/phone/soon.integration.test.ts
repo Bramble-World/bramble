@@ -55,6 +55,7 @@ const timeline = await import('@/lib/services/timeline/timeline.service');
 const { generateConsequences, generateTurn } =
   await import('@/lib/services/generation/turns.service');
 const { getGenerator } = await import('@/lib/ai');
+const { NOTHING_ABOUT_THE_READER } = await import('@/lib/ai/fixtures');
 const { turnPhoneAppsPrompt } = await import('@/lib/ai/prompts/turn.prompt');
 const { lifePlansConsequencePrompt } = await import('@/lib/ai/prompts/consequence.prompt');
 const { shortId } = await import('@/lib/ai/prompts/short-ids');
@@ -604,6 +605,7 @@ describe('plans from the consequence step', () => {
       contextEntries: [],
       relationshipStates: [],
       standing: [],
+      aboutReader: NOTHING_ABOUT_THE_READER,
       plans: planned.map((plan) => ({
         ...plan,
         peopleCharacterIds: (plan.people as string[]).map((name) => shortId(id(name))),

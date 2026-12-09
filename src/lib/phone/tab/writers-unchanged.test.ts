@@ -95,16 +95,18 @@ function fingerprint(episode: boolean, kinds: readonly string[]): string {
  * (2026-12-09: `VOICE` in the system prompt, messier episode and ending
  * shapes), and are from after it. All four were changed on purpose again by
  * the reader's pronouns (2026-12-09: `renderReader`'s "## The reader" in the
- * user section, the system prompt untouched), and are from after that. All
+ * user section, the system prompt untouched), and are from after that. And
+ * all four by the reader's canon (2026-12-09: `renderAboutReader`'s "## About
+ * the reader" beside it, the system prompt untouched), from after that. All
  * four were changed on purpose again by texting profiles (2026-12-09:
  * `VOICE`'s lines on slang, abbreviations and profiles, and the reply rule, in
  * the system prompt; this cast has no profile), and are from after that.
  */
 const BEFORE_TAB: Record<string, string> = {
-  'turn.generate': '769a636c543be4276fb4864c1a691b357b4603712e5aa7b2a53764de812dcfb7',
-  'turn.generate.more_surfaces': '14a0c084a3509ff87fd59212cbcb4780d45d118e3edbeb81f5cc6ef5a8a7caef',
-  'turn.episode': '9220975a293ca1918576a0daa8078b4a8c16e836374a87114deb460d1379e536',
-  'turn.episode.more_surfaces': 'e474aa28f5e6ab3a09139198366f2126d20d0d67846fc5baf7ca9ca310862e8d',
+  'turn.generate': 'a2277a8dcf339130ee5a9985f2da871971d750bd1b28e103fc3f2a639a1fc2f8',
+  'turn.generate.more_surfaces': 'd3941adc3b2a96162a72344b2e96888ad49d3b7d38167dbee1237595d7e878b2',
+  'turn.episode': '2d8a23054e6889f0a833ef53afcd96f9963bcdedce2b9e9fd3b649655d5a5008',
+  'turn.episode.more_surfaces': 'c508ccf9ac2add6cdf9c5f881bb12c852afa4970cfc720bafe0d22a42cf4617d',
 };
 
 describe('every writer without phone apps', () => {

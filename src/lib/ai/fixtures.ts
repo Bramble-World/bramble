@@ -440,10 +440,12 @@ export function registerFixtures(fake: FakeGenerator): void {
         events: [],
         contextEntries: [],
         relationshipStates: [],
+        aboutReader: NOTHING_ABOUT_THE_READER,
       };
     }
 
     return {
+      aboutReader: NOTHING_ABOUT_THE_READER,
       events: [
         {
           title: 'A different answer',
@@ -792,6 +794,17 @@ export const FIXTURE_TEXTING: TextingProfile[] = [
 ];
 
 /** The fixture's recast; see `registerFixtures`. Exported for tests that build on it. */
+// The reader's canon: the fixture establishes nothing about them, so a test
+// that wants a fact registers its own answer.
+export const NOTHING_ABOUT_THE_READER = {
+  source: 'story' as const,
+  relationship: null,
+  partnerCharacterId: null,
+  home: null,
+  schoolOrWork: null,
+  household: [],
+};
+
 export function fakeRecast(vars: RecastVars) {
   const used = new Set<string>();
   const assignments = vars.story.cast.map((member, i) => {

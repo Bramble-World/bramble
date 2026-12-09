@@ -20,6 +20,8 @@ import {
   storylineSessions,
   plans,
   planPeople,
+  playerCanon,
+  playerCanonHousehold,
   storyTurns,
 } from '@/db/schema/tables';
 import { SEED_STORIES } from '@/lib/pool/seeds';
@@ -231,6 +233,15 @@ async function makeAccount(clerkId: string, email: string) {
     })
     .returning({ id: plans.id });
   await db.insert(planPeople).values({ planId: plan.id, personId: maya.id });
+  // Their canon: together with Maya, living with her, both cascade.
+  await db.insert(playerCanon).values({
+    userId,
+    relationship: 'together',
+    partnerPersonId: maya.id,
+    home: 'lives with maya',
+    schoolOrWork: 'senior at westfield high',
+  });
+  await db.insert(playerCanonHousehold).values({ userId, personId: maya.id, role: 'girlfriend' });
   // A story they reported.
   await db.insert(storyReports).values({ userId, storylineId: storyline.id, reason: 'harmful' });
 

@@ -459,6 +459,44 @@ one before it existed and no response carries it. The 0–100 numbers never
 reach a response or a prompt: the screen gets 10 cells and a fixed word, the
 models get the word. Only ever the player's own rows (§3).
 
+**The reader's canon never costs a story anything, and a set-up never
+overwrites it.** `player_canon` and `player_canon_household` (what stories have
+settled about "you": love life and partner, home and who they live with, school
+or work) are for every player (the product owner's call, 2026-12-09: facts for
+everyone, without the rest of the life layer). Written by every consequence
+call, plain or life (`aboutReader`, in each schema; `CANON_RULES` in each system
+prompt, the same for every reader), after the story's own consequences have
+committed, in a transaction of their own under the player's canon lock
+(`lockPlayerCanon`), only by the caller that won `claimConsequences`; a failure
+is logged as `player_canon_failed` (stage, ids and codes only) and dropped.
+The rules are in `canonAfter` (pure and tested):
+
+- A fact a story's set-up (`source: story`) proposes is written only while it
+  is unknown (or, for a partner the canon knew of but never named, the same
+  relationship naming them); only a decision's change (`source: choice`)
+  overwrites one.
+- A decision that swaps the partner for someone else is believed only when the
+  old partner is in that story's cast; otherwise its love-life part is dropped.
+- The exception: a story made from what ChatGPT sent (`origin: chatgpt`, the
+  player's real life) overwrites the love life the first time it settles it
+  (`love_life_storyline_id` remembers which story did), whatever its source.
+- A decision restating the same home leaves the household; a full household
+  keeps its newest; nobody lives with the reader in a romantic role but the
+  partner.
+  Partner and household are only ever the player's own non-self persons (§3),
+  checked under the lock. The backfill (`backfill-player-canon`) writes as a
+  set-up does, once per player (`backfilled_at`, set in the same transaction),
+  one run per player at a time (a session advisory lock as a lease). Read
+  (`readerCanon`, never throwing) for every live account, never a deleted one.
+  Model-written facts only, never player text; never logged, never in
+  analytics, never in a response, never read into another player's story: on a
+  story for two, a beat that crosses never restates it (the duet rule in the
+  consequence prompt). One row per player: a guest's canon moves into an
+  account without one and gives way to an account's own
+  (`makeRoomForGuestCanon`, under the same lock); a merge of duplicate people
+  re-points it (`PERSON_REFERENCES`), taking the canon lock before it locks the
+  people, the same order as a canon write.
+
 **A plan never costs a story anything, and the calendar never disagrees with
 it.** soon's plans (`plans`, `plan_people`) are the player's alone, like every
 story row (§3): written only on their own playthroughs, read only for them,
@@ -602,6 +640,15 @@ WHERE consequences_generated_at IS NULL` inside the write transaction, so two
   a writer, and a stretch before a break is reused only while it repeats word
   for word, so pronouns in either would split the cache by reader, silently,
   as a cost rather than an error. `you.prompt.test.ts` holds both.
+- **The reader's canon ("## About the reader", `renderAboutReader`) is never
+  in a system prompt, and never before a cache break.** It sits in the user
+  section of every prompt that writes "you": in the beat writer just after
+  `## The reader`; in the consequence step after the timeline (unlike the
+  pronouns, a decision can change it, so it can't sit in the first stretch);
+  in the ending, the recast and `personal.rewrite` beside the reader's
+  pronouns. With nothing known it still renders (saying so, and the romance
+  rule), so every reader gets the same section shape. `canon.prompt.test.ts`
+  holds that system prompts and cache breaks are the same whatever it says.
 - **`arcSummary` recompute dedup** is by comparing `arcSummaryGeneratedAt`
   against the newest event's `createdAt`. Nothing marks a session as already
   summarised, so a sweep that ignores this will recompute forever.

@@ -26,6 +26,8 @@ import { linkDuetSide, partnerNameFor } from '../duets/duets.service';
 import * as userReader from '../users/users.reader';
 import { startsEpisodic } from '../generation/episodes';
 import { fitScore, matchByName, RECAST_WAIT_MS } from '@/lib/life/recast';
+import { isWithSomeone, partnerRoleIn, partnerRolesLast } from '@/lib/life/canon';
+import { readerCanon } from '../life/canon.service';
 import { findReusable, relationshipKey } from '@/lib/life/duplicates';
 import {
   chooseTeaser,
@@ -248,6 +250,12 @@ async function choose(
   const mainCast = (await recastsFor(userId))
     ? (await castPeople(tx, userId)).filter((p) => p.tier === 'main')
     : [];
+  // A reader with a partner (their canon): stories with a partner role of
+  // their own go after the rest, never out of the deck. Enough candidates to
+  // reorder, as for fit.
+  const aboutReader = await readerCanon(userId);
+  const hasPartner =
+    aboutReader !== null && isWithSomeone(aboutReader.relationship) && aboutReader.partner !== null;
   const deck = (fitsYou: boolean) =>
     tx
       .select({
@@ -271,7 +279,9 @@ async function choose(
              or "story_templates"."you_pronouns" = ${gendered}::text)`
       )
       .orderBy(sql`("story_templates"."origin" = 'reborn') desc, random()`)
-      .limit(storyteller ? STORYTELLER_CANDIDATES : mainCast.length ? FIT_CANDIDATES : 1);
+      .limit(
+        storyteller ? STORYTELLER_CANDIDATES : mainCast.length || hasPartner ? FIT_CANDIDATES : 1
+      );
 
   // Only stories that write "you" the way this player is, or never gender
   // them (`you_pronouns`). Should that leave nothing, the whole deck rather
@@ -292,13 +302,18 @@ async function choose(
     }
   }
 
+  if (hasPartner) rows = partnerRolesLast(rows);
+
   // The storyteller weighs the same deck in the same order: see
   // `src/lib/life/storyteller.ts`.
   if (storyteller) {
-    const pick = await storytellerPick(tx, userId, ended, rows, {
-      recasts: mainCast.length > 0,
-      mainCast,
-    });
+    const weigh = (deck: typeof rows) =>
+      storytellerPick(tx, userId, ended, deck, { recasts: mainCast.length > 0, mainCast });
+    // With a partner, the storyteller weighs the stories without a partner
+    // role first, and the whole deck only when those give it nothing.
+    const preferred = hasPartner ? rows.filter((row) => !partnerRoleIn(row)) : rows;
+    let pick = preferred.length ? await weigh(preferred) : null;
+    if (!pick && preferred.length < rows.length) pick = await weigh(rows);
     return pick ? { templateId: pick.templateId, pick, fallback } : null;
   }
 
@@ -311,11 +326,15 @@ async function choose(
   // so a fitting seed never jumps a player's story, and seeds and reddit
   // stories are weighed together, as the usual order treats them.
   const leadIsReborn = rows[0]?.origin === 'reborn';
-  let best: { id: string; score: number } | null = null;
+  // With a partner, a story without a partner role beats any with one.
+  let best: { id: string; score: number; partner: boolean } | null = null;
   for (const row of rows.filter((r) => (r.origin === 'reborn') === leadIsReborn)) {
     const parsed = storyTemplateSchema.safeParse(row.content);
     const score = parsed.success ? fitScore(parsed.data, mainCast) : -1;
-    if (!best || score > best.score) best = { id: row.id, score };
+    const partner = hasPartner && partnerRoleIn(row);
+    if (!best || (best.partner && !partner) || (best.partner === partner && score > best.score)) {
+      best = { id: row.id, score, partner };
+    }
   }
   return plain(best?.id);
 }

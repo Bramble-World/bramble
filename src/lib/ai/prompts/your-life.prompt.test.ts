@@ -144,7 +144,20 @@ describe('the consequence step with "your life"', () => {
   });
 
   it('accepts a step past the cap and null steps: code clamps them', () => {
-    const base = { events: [], contextEntries: [], relationshipStates: [], standing: [] };
+    const base = {
+      events: [],
+      contextEntries: [],
+      relationshipStates: [],
+      standing: [],
+      aboutReader: {
+        source: 'story' as const,
+        relationship: null,
+        partnerCharacterId: null,
+        home: null,
+        schoolOrWork: null,
+        household: [],
+      },
+    };
     expect(
       lifeYouConsequenceOutputSchema.parse({ ...base, moodStep: 40, socialStep: null }).moodStep
     ).toBe(40);

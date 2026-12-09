@@ -1,5 +1,6 @@
 import { mergedVoiceProfile } from '@/lib/voices/texting';
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { lockPlayerCanon } from './canon.service';
 import { db } from '@/index';
 import { env } from '@/env';
 import {
@@ -7,6 +8,8 @@ import {
   motifParticipants,
   planPeople,
   plans,
+  playerCanon,
+  playerCanonHousehold,
   personFacts,
   personRelationships,
   personStandingChanges,
@@ -275,6 +278,11 @@ async function mergeGroup(
   group: DuplicateGroup
 ): Promise<{ counts: MergeCounts; merged: DuplicateGroup }> {
   return db.transaction(async (tx) => {
+    // The reader's canon lock first, before the people: a canon write takes
+    // it and then touches people (its household's keys), so taking them in
+    // the same order means the two queue instead of deadlocking, and the
+    // canon is never written from a person this merge is folding away.
+    await lockPlayerCanon(tx, userId);
     await tx
       .select({ id: persons.id })
       .from(persons)
@@ -528,6 +536,37 @@ async function mergeGroup(
       counts.plans += planRows.length;
     }
 
+    // The reader's canon: their partner, and who they live with
+    // (insert-then-delete, so a household with two of them keeps one).
+    await tx
+      .update(playerCanon)
+      .set({ partnerPersonId: survivor.personId, updatedAt: sql`now()` })
+      .where(and(eq(playerCanon.userId, userId), inArray(playerCanon.partnerPersonId, dupeIds)));
+    const householdRows = await tx
+      .select({ role: playerCanonHousehold.role })
+      .from(playerCanonHousehold)
+      .where(
+        and(
+          eq(playerCanonHousehold.userId, userId),
+          inArray(playerCanonHousehold.personId, dupeIds)
+        )
+      )
+      .orderBy(asc(playerCanonHousehold.createdAt));
+    if (householdRows.length) {
+      await tx
+        .insert(playerCanonHousehold)
+        .values({ userId, personId: survivor.personId, role: householdRows[0].role })
+        .onConflictDoNothing();
+      await tx
+        .delete(playerCanonHousehold)
+        .where(
+          and(
+            eq(playerCanonHousehold.userId, userId),
+            inArray(playerCanonHousehold.personId, dupeIds)
+          )
+        );
+    }
+
     // The storyteller's picks: who the next story is for, and who it avoids.
     counts.sessions += (
       await tx
@@ -671,6 +710,8 @@ export const PERSON_REFERENCES = [
   'person_standings.person_id',
   'plan_people.person_id',
   'plans.from_person_id',
+  'player_canon.partner_person_id',
+  'player_canon_household.person_id',
   'storyline_sessions.next_focus_person_id',
 ] as const;
 
@@ -688,6 +729,8 @@ export async function referencesTo(tx: Executor, userId: string, ids: string[]):
       + (select count(*) from motif_participants where person_id in (${list}))
       + (select count(*) from plans where from_person_id in (${list}))
       + (select count(*) from plan_people where person_id in (${list}))
+      + (select count(*) from player_canon where partner_person_id in (${list}))
+      + (select count(*) from player_canon_household where person_id in (${list}))
       + (select count(*) from person_relationships where person_a_id in (${list}) or person_b_id in (${list}))
       + (select count(*) from person_standings where person_id in (${list}))
       + (select count(*) from person_standing_changes where person_id in (${list}))

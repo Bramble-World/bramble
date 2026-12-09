@@ -1,4 +1,5 @@
 import type { TextingProfile } from '@/lib/voices/texting';
+import type { ReaderCanon } from '@/lib/life/canon';
 import { Dynamic } from '../storylines/storylines.types';
 import { VoiceProfile } from '../persons/persons.types';
 
@@ -39,6 +40,12 @@ export type StorylineContext = {
     byCharacterId: Record<string, string[]>;
   };
   motifs: MotifContext[];
+  /**
+   * The player's canon (`src/lib/life/canon.ts`): what earlier stories
+   * established about "you", read for every player. Absent or null, every
+   * prompt says nothing is established yet.
+   */
+  aboutReader?: ReaderCanon | null;
 };
 
 export type CharacterContext = {

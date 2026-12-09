@@ -20,7 +20,7 @@ import {
 } from '@/lib/utils/errors';
 import * as sessionReader from '../sessions/sessions.reader';
 import { createFakeGenerator, FakeGenerator } from '@/lib/ai';
-import { FIXTURE_TEXTING, registerFixtures } from '@/lib/ai/fixtures';
+import { FIXTURE_TEXTING, NOTHING_ABOUT_THE_READER, registerFixtures } from '@/lib/ai/fixtures';
 import { consequencePrompt } from '@/lib/ai/prompts/consequence.prompt';
 import { turnMoreSurfacesPrompt, turnPrompt, type TurnOutput } from '@/lib/ai/prompts/turn.prompt';
 import { shortId } from '@/lib/ai/prompts/short-ids';
@@ -196,8 +196,14 @@ describe('commitChoice then generateConsequences', () => {
       // Empty the first time, and emphatically not empty afterwards — so a
       // second generation would be visible in the timeline rather than silent.
       return calls === 1
-        ? { events: [], contextEntries: [], relationshipStates: [] }
+        ? {
+            events: [],
+            contextEntries: [],
+            relationshipStates: [],
+            aboutReader: NOTHING_ABOUT_THE_READER,
+          }
         : {
+            aboutReader: NOTHING_ABOUT_THE_READER,
             events: [
               {
                 title: 'Should never exist',
@@ -233,6 +239,7 @@ describe('commitChoice then generateConsequences', () => {
 
     // Force the branch that changes canon, rather than depending on the seed.
     fake.register(consequencePrompt, ({ vars }) => ({
+      aboutReader: NOTHING_ABOUT_THE_READER,
       events: [
         {
           title: 'A different answer',
@@ -283,6 +290,7 @@ describe('commitChoice then generateConsequences', () => {
     await commitChoice(userId, turn.id, turn.choices[0].id);
 
     fake.register(consequencePrompt, () => ({
+      aboutReader: NOTHING_ABOUT_THE_READER,
       events: [
         {
           title: 'Once only',
@@ -315,6 +323,7 @@ describe('commitChoice then generateConsequences', () => {
     await commitChoice(userId, turn.id, turn.choices[0].id);
 
     fake.register(consequencePrompt, () => ({
+      aboutReader: NOTHING_ABOUT_THE_READER,
       events: [],
       contextEntries: [],
       relationshipStates: [],
@@ -352,6 +361,7 @@ describe('commitChoice then generateConsequences', () => {
     await commitChoice(userId, turn.id, turn.choices[0].id);
 
     fake.register(consequencePrompt, ({ vars }) => ({
+      aboutReader: NOTHING_ABOUT_THE_READER,
       events: [
         {
           title: 'Hallucinated cast',
@@ -396,6 +406,7 @@ describe('commitChoice then generateConsequences', () => {
     const before = await sessions.getSession(userId, session.id);
 
     fake.register(consequencePrompt, () => ({
+      aboutReader: NOTHING_ABOUT_THE_READER,
       events: [
         {
           title: 'Placed',
@@ -459,6 +470,7 @@ describe('the actor behind a beat', () => {
     const other = cast.find((c) => c.role !== 'protagonist')!;
 
     fake.register(consequencePrompt, () => ({
+      aboutReader: NOTHING_ABOUT_THE_READER,
       events: [
         {
           title: 'She moved first',
@@ -488,6 +500,7 @@ describe('the actor behind a beat', () => {
     await commitChoice(userId, turn.id, turn.choices[0].id);
 
     fake.register(consequencePrompt, () => ({
+      aboutReader: NOTHING_ABOUT_THE_READER,
       events: [
         {
           title: 'Nobody in particular',

@@ -27,7 +27,7 @@ const {
   turnSurfaces,
 } = await import('@/db/schema/tables');
 const { createFakeGenerator } = await import('@/lib/ai');
-const { registerFixtures } = await import('@/lib/ai/fixtures');
+const { registerFixtures, NOTHING_ABOUT_THE_READER } = await import('@/lib/ai/fixtures');
 const { duetConsequencePrompt } = await import('@/lib/ai/prompts/consequence.prompt');
 const { SEED_STORIES } = await import('@/lib/pool/seeds');
 const { shortId } = await import('@/lib/ai/prompts/short-ids');
@@ -41,6 +41,7 @@ const { instantiateTemplate, startNextStory } = await import('../pool/next.servi
 const { acceptInvite, createInvite } = await import('../invites/invites.service');
 const { purgeUsersByEmail } = await import('../users/users.writer');
 const { MAX_QUEUED_CROSSINGS, QUIET_AFTER_MS } = await import('./crossings.service');
+const { recordCanon } = await import('../life/canon.service');
 
 const CLERK = 'user_crossings_';
 const SEED_SLUG = 'crossings-test-seed';
@@ -50,6 +51,7 @@ registerFixtures(fake);
 // `crossing` false the beat stays on its side.
 let crossing = true;
 fake.register(duetConsequencePrompt, () => ({
+  aboutReader: NOTHING_ABOUT_THE_READER,
   events: [
     {
       title: 'Told them',
@@ -200,6 +202,39 @@ describe('a crossing', () => {
 
     const [delivered] = await crossingsTo(sam);
     expect(delivered).toMatchObject({ status: 'delivered', deliveredTurnId: next.id });
+  });
+
+  it("never carries the player's canon to the other side", async () => {
+    const { maya, sam, mayaSession, samSession } = await pair();
+    await recordCanon({
+      userId: maya,
+      proposed: {
+        source: 'choice',
+        relationship: 'single',
+        partnerPersonId: null,
+        home: 'lives above the laundromat',
+        schoolOrWork: 'night shifts at a bakery',
+        household: [],
+      },
+    });
+    const samFirst = await advanceSession(sam, samSession!, { generator: fake });
+    await commitChoice(sam, samFirst.id, samFirst.choices[0].id);
+    await choose(maya, mayaSession!, crosses);
+
+    // Maya's own consequence step is told her canon, and that a crossing beat never restates it.
+    const mayaStep = fake.calls.findLast((c) => c.promptName.startsWith('consequence.duet'))!;
+    expect(mayaStep.prompt).toContain('- Home: lives above the laundromat.');
+    expect(mayaStep.system).toContain('never restates "## About the reader"');
+
+    // What crosses, and Sam's next beat, carry none of it.
+    await advanceSession(sam, samSession!, { generator: fake });
+    const crossed = await crossingsTo(sam);
+    expect(crossed.length).toBeGreaterThan(0);
+    const asked = fake.calls.filter((c) => c.promptName.startsWith('turn.')).at(-1)!;
+    expect(asked.prompt).toContain('## What Maya just did');
+    for (const text of [JSON.stringify(crossed), asked.prompt, asked.system]) {
+      expect(text).not.toMatch(/laundromat|bakery/);
+    }
   });
 
   it('comes with how the partner stands with the reader, when life state covers them', async () => {
@@ -372,6 +407,7 @@ describe('settled alongside the beat', () => {
     env.SETTLE_ALONGSIDE = 'on';
     let told = 0;
     fake.register(duetConsequencePrompt, () => ({
+      aboutReader: NOTHING_ABOUT_THE_READER,
       events: [
         {
           title: `Told them ${++told}`,
@@ -419,6 +455,7 @@ describe('settled alongside the beat', () => {
       expect(delivered).toStrictEqual(byTitle.slice(0, delivered.length));
     } finally {
       fake.register(duetConsequencePrompt, (args) => ({
+        aboutReader: NOTHING_ABOUT_THE_READER,
         events: [
           {
             title: 'Told them',

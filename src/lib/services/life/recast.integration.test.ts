@@ -43,6 +43,7 @@ import { duetSideOf, queueCrossings } from '../duets/crossings.service';
 import { createGuest } from '../guests/guests.service';
 import { claimGuest } from '../guests/guests.claim';
 import { nextStoryAndStatus, nextStoryFor, startNextStory } from '../pool/next.service';
+import { recordCanon } from './canon.service';
 import {
   breakerOpen,
   claimNextRecast,
@@ -248,6 +249,64 @@ describe('recasting the next story', () => {
     const call = fake.calls.find((c) => c.promptName === 'story.recast')!;
     expect(call.vars).toMatchObject({ reader: 'she' });
     expect(call.prompt).toContain('## The reader\nThe reader is she/her.');
+  });
+
+  it("casts within the reader's canon: never their partner as an ex, and asks again with why", async () => {
+    const me = await player('canon');
+    // The reader is with Ivo now (the story that just ended got them back together).
+    await recordCanon({
+      userId: me.userId,
+      proposed: {
+        source: 'choice',
+        relationship: 'together',
+        partnerPersonId: me.ivo,
+        home: null,
+        schoolOrWork: null,
+        household: [],
+      },
+    });
+    await nextStoryFor(me.userId, me.sessionId);
+
+    // The fake casts by relationship kind, so Ivo (stored as "your ex") takes
+    // the story's ex, Jayden: the canon rules that out.
+    expect(await runNext()).toBe('retrying');
+    expect((await recastFor(me.sessionId, templateId))!.reason).toBe('invalid');
+    const calls = fake.calls.filter((c) => c.promptName === 'story.recast');
+    expect(calls).toHaveLength(2);
+    expect(calls[0].prompt).toContain('## About the reader');
+    expect(calls[0].prompt).toContain('- Love life: together with Ivo.');
+    expect(calls[1].vars).toMatchObject({
+      problems: expect.arrayContaining([
+        "Ivo is the reader's partner now, not their ex: don't cast them in role 1.",
+      ]),
+    });
+  });
+
+  it("offers the reader's household a role, whatever their tier", async () => {
+    const me = await player('household');
+    const dad = await addPerson(
+      me,
+      { name: 'Marcus', pronouns: 'he', relationshipType: 'your dad' },
+      null
+    );
+    await recordCanon({
+      userId: me.userId,
+      proposed: {
+        source: 'choice',
+        relationship: null,
+        partnerPersonId: null,
+        home: 'lives with dad',
+        schoolOrWork: null,
+        household: [{ personId: dad, role: 'dad' }],
+      },
+    });
+    await nextStoryFor(me.userId, me.sessionId);
+    expect(await runNext()).toBe('ready');
+    const call = fake.calls.find((c) => c.promptName === 'story.recast')!;
+    expect(call.prompt).toContain('- Lives with: Marcus (dad).');
+    expect(
+      (call.vars as { people: { personId: string }[] }).people.map((p) => p.personId)
+    ).toContain(dad);
   });
 
   it('asks once more, with the problems listed, when the first version has any', async () => {
