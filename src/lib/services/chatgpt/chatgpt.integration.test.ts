@@ -153,6 +153,7 @@ describe('writing a story from what ChatGPT sent', () => {
     expect(fake.calls.map((c) => c.promptName)).toEqual([
       'personal.rewrite',
       'personal.check',
+      'story.audience',
       'story.card',
     ]);
     expect(story).toMatchObject({
@@ -470,14 +471,16 @@ describe('a second writing after the check', () => {
     expect(fake.calls.map((c) => c.promptName)).toEqual([
       'personal.rewrite',
       'personal.check',
+      'story.audience',
       'personal.rewrite',
       'personal.check',
+      'story.audience',
       'story.card',
     ]);
     // The second writing is reminded of the rule, by code; the first story never reaches it.
     expect(fake.calls[0].system).not.toContain('An earlier version');
-    expect(fake.calls[2].system).toContain('An earlier version was turned down');
-    expect((fake.calls[2].vars as { fix?: string }).fix).toBe('harms_real_person');
+    expect(fake.calls[3].system).toContain('An earlier version was turned down');
+    expect((fake.calls[3].vars as { fix?: string }).fix).toBe('harms_real_person');
     const [story] = await db.select().from(storyTemplates).where(eq(storyTemplates.userId, player));
     expect(story).toMatchObject({ status: 'ready', reason: null });
   });
