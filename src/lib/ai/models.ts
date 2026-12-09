@@ -37,7 +37,8 @@ export type StageName =
   | 'personalCheck'
   | 'situations'
   | 'card'
-  | 'audience';
+  | 'audience'
+  | 'audienceFlex';
 
 export type StageModel = {
   model: string;
@@ -97,4 +98,7 @@ export const STAGE_MODELS: Record<StageName, StageModel> = {
   // labels, judged beside the story's check, so a player's own story from
   // ChatGPT waits on it. Never flex, for that reason.
   audience: { model: DEFAULT_MODEL, reasoningEffort: 'low' },
+  // The same, for stories nobody waits on (the pool's from answers, the
+  // backfill): flex, half the price, beside the pool check's own flex wait.
+  audienceFlex: { model: DEFAULT_MODEL, reasoningEffort: 'low', flex: { withinMs: 60_000 } },
 };

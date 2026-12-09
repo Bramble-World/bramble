@@ -5,16 +5,19 @@ import { TEMPLATE_PRONOUNS, type StoryTemplate } from '@/lib/pool/template';
 /**
  * Whether a story fits Bramble's audience, and who "you" is written as in it.
  *
- * The audience is 16 to 24, some of them minors, so a story whose premise
+ * The audience is 16 to 24, some of them minors, so a pool story whose premise
  * hands the player adult-only life (their own wedding, a pregnancy, a
- * mortgage, a lease, a business) is one they can't relate to and the audience
- * rule bans: it's retired (`reason: adult_life`). And a story that writes
- * "you" as a girl or a boy breaks for a player who isn't one, so it's recorded
- * (`story_templates.you_pronouns`) and offered only to players it fits.
+ * mortgage, a household's lease, a business) is one they can't relate to and
+ * the audience rule bans: it's retired (`reason: adult_life`). A player's own
+ * story from ChatGPT is never retired for it (it's about their life, and only
+ * ever theirs). And a story that writes "you" as a girl or a boy breaks for a
+ * player who isn't one, so that's recorded (`story_templates.you_pronouns`)
+ * and the story is offered only to players it fits.
  *
- * Judged once, when a story is ready (`src/lib/services/pool/audience.service.ts`),
- * and for older stories by `judge-pool-audience`. Returns codes only: nothing
- * the model writes about the story is kept.
+ * The model is shown every word of the story (`render`), so nothing it judges
+ * on is hidden from it. Judged once, when a story is ready, and for older
+ * stories by `judge-pool-audience` (`src/lib/services/pool/audience.service.ts`).
+ * Returns codes only: nothing the model writes about the story is kept.
  */
 
 export type AudienceVars = { story: StoryTemplate };
@@ -56,8 +59,9 @@ export const audiencePrompt: PromptSpec<AudienceVars, AudienceOutput> = {
       "- any pregnancy or parenthood, theirs or their partner's: a pregnancy scare,",
       '  a baby on the way, a child of their own, a custody question.',
       '- buying a house or flat, a mortgage, a deposit on a property.',
-      '- signing, holding or breaking a lease as a point of the story: a landlord',
-      '  wanting them out, their name on the lease, the rent they owe as the tenant.',
+      '- a home they hold as a household, alone or with a partner, as a point of the',
+      '  story: signing or breaking the lease on it, a landlord evicting them, the',
+      '  rent they owe on it. Friends or students sharing a flat is not this.',
       '- owning or running a business: their shop, their startup, their employees.',
       '- breadwinner stakes: supporting a family on their pay, a career on the line',
       "  that a household depends on, a promotion that decides their kids' school.",
@@ -66,7 +70,7 @@ export const audiencePrompt: PromptSpec<AudienceVars, AudienceOutput> = {
       "fits for everything a 16 to 24 year old lives, even when it's hard:",
       '- a part-time or summer job, a shift, a manager or a boss, a first paycheck.',
       '- school, college, exams, applications, a dorm, student roommates, a flat-share',
-      '  with friends where the lease is only background.',
+      '  with friends, even when the landlord, the deposit or the rent is the drama.',
       "- moving away for university, living with family, a parent's new partner.",
       '- crushes, dating, a breakup, friendships, group chats, parties.',
       "- going to someone else's wedding (a sister's, a cousin's, a parent's), or",
@@ -81,11 +85,12 @@ export const audiencePrompt: PromptSpec<AudienceVars, AudienceOutput> = {
       'Examples:',
       '- "you and your fiancé are three weeks from the wedding" → adult_life.',
       '- "two lines on the test. you haven\'t told him." → adult_life.',
-      '- "the landlord wants you and your boyfriend out of your apartment by friday" → adult_life.',
+      '- "you and your husband are behind on the rent and the landlord wants you out" → adult_life.',
       '- "your café is failing and your best barista just quit" → adult_life.',
       '- "your sister\'s wedding, and you\'re the maid of honour" → fits.',
       '- "your manager at the boba shop keeps scheduling you on the same shift as your ex" → fits.',
       '- "your new dorm roommate doesn\'t remember bullying you" → fits.',
+      '- "the landlord is keeping the deposit on the flat you share with two friends" → fits.',
       '- "your mom is selling the house you grew up in" → fits.',
       '',
       '## youPronouns: who is "you" written as?',
@@ -113,19 +118,36 @@ export const audiencePrompt: PromptSpec<AudienceVars, AudienceOutput> = {
     prompt: [
       `title: ${story.title}`,
       `hook: ${story.hook}`,
+      'opening lines:',
+      ...story.openingLines.map((line) => `- ${line}`),
       `setting: ${story.setting}`,
       `tone: ${story.tone}`,
       `you: ${story.self.description}`,
       `you want: ${story.self.want}`,
       `you avoid: ${story.self.avoids}`,
       'cast:',
-      ...story.cast.map(
-        (m) => `- ${m.name} (${m.pronouns}), ${m.relationshipType}: ${m.description}`
-      ),
+      ...story.cast.flatMap((m) => [
+        `- ${m.name} (${m.pronouns}), ${m.relationshipType}, ${m.role}: ${m.description}`,
+        `  wants: ${m.want}`,
+        `  avoids: ${m.avoids}`,
+        ...(m.voiceTone ? [`  voice: ${m.voiceTone}`] : []),
+        ...(m.closeness ? [`  closeness: ${m.closeness}`] : []),
+        ...(m.tension ? [`  tension: ${m.tension}`] : []),
+      ]),
       'what has happened when it starts:',
       ...story.opening.map((beat) => `- ${beat.title}: ${beat.description}`),
       'background:',
       ...story.background.map((line) => `- ${line}`),
     ].join('\n'),
   }),
+};
+
+/**
+ * The same judgment at the flex tier, for stories nobody is waiting on: the
+ * pool's stories from answers and the backfill. Same name, so it's the same
+ * prompt to the fakes and in the logs; only the stage differs.
+ */
+export const pooledAudiencePrompt: PromptSpec<AudienceVars, AudienceOutput> = {
+  ...audiencePrompt,
+  stage: 'audienceFlex',
 };

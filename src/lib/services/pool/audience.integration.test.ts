@@ -1,8 +1,24 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { and, eq, inArray, isNull, like, ne, notInArray } from 'drizzle-orm';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { and, eq, inArray, isNull, like, notInArray } from 'drizzle-orm';
+
+// The storyteller's switches, per test: off unless a test turns them on.
+const flags = vi.hoisted(() => ({
+  STORYTELLER: 'off' as 'admins' | 'on' | 'off',
+  LIFE_STATE: 'off' as 'admins' | 'on' | 'off',
+}));
+vi.mock('@/env', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/env')>();
+  return {
+    env: new Proxy(actual.env, {
+      get: (target, key) =>
+        key === 'STORYTELLER' || key === 'LIFE_STATE' ? flags[key] : Reflect.get(target, key),
+    }),
+  };
+});
+
 import { db } from '@/index';
 import { persons, storylines, storylineSessions, storyTemplates, users } from '@/db/schema/tables';
-import { createFakeGenerator, FakeGenerator } from '@/lib/ai';
+import { createFakeGenerator, FakeGenerator, type Generator } from '@/lib/ai';
 import { registerFixtures } from '@/lib/ai/fixtures';
 import { audiencePrompt } from '@/lib/ai/prompts/audience.prompt';
 import { SEED_STORIES } from '@/lib/pool/seeds';
@@ -13,8 +29,21 @@ import { advanceSession, commitChoice } from '../generation/turns.service';
 import * as sessions from '../sessions/sessions.service';
 import { claimNextTemplate } from './pool.writer';
 import { runTemplate } from './pool.job';
-import { instantiateTemplate, nextStoryFor, youGenderFor } from './next.service';
-import { judgePoolAudience } from './audience.service';
+import {
+  instantiateTemplate,
+  nextStoryFor,
+  startNextStory,
+  writtenForYou,
+  youGenderFor,
+} from './next.service';
+import {
+  judgeAudience,
+  judgePoolAudience,
+  parseAudienceArgs,
+  URGENT_DEADLINE_MS,
+} from './audience.service';
+import { requestStory } from '../chatgpt/chatgpt.service';
+import type { ChatGPTContext } from '@/lib/chatgpt/context';
 
 /**
  * The audience check (`story.audience`) against a real database and the fake
@@ -25,6 +54,12 @@ import { judgePoolAudience } from './audience.service';
 const CLERK = 'user_audience_';
 const pass = async () => ({ flagged: false });
 const ANSWER = 'my piano teacher Mrs Adeyemi told me to apply to the conservatory in Leeds';
+const CONTEXT: ChatGPTContext = {
+  about:
+    'my best friend Priya and I applied to the same summer program and only she got in. she keeps asking if we are ok and I keep saying yes.',
+  people: [{ name: 'Priya', relationship: 'best friend', details: 'we met in seventh grade' }],
+  you: 'a junior in high school',
+};
 
 let fake: FakeGenerator;
 
@@ -115,11 +150,46 @@ async function finishAStory(userId: string) {
   return sessionId;
 }
 
+/**
+ * Marks every ready pool story but these as played by this player: rows of
+ * their own, so the deck is narrowed without changing anything shared.
+ */
+async function playEverythingBut(player: string, keep: string[]) {
+  const others = await db
+    .select({ id: storyTemplates.id })
+    .from(storyTemplates)
+    .where(
+      and(
+        eq(storyTemplates.status, 'ready'),
+        notInArray(storyTemplates.id, keep),
+        notInArray(storyTemplates.origin, ['chatgpt', 'duet'])
+      )
+    );
+  const played = await db
+    .select({ templateId: storylines.templateId })
+    .from(storylines)
+    .where(eq(storylines.userId, player));
+  const already = new Set(played.map((p) => p.templateId));
+  const owed = others.filter((o) => !already.has(o.id));
+  if (owed.length) {
+    await db.insert(storylines).values(
+      owed.map((o) => ({
+        userId: player,
+        title: 'played',
+        sourceSurface: 'pool',
+        templateId: o.id,
+      }))
+    );
+  }
+}
+
 afterAll(async () => {
   await db.delete(users).where(like(users.clerkId, `${CLERK}%`));
 });
 
 beforeEach(async () => {
+  flags.STORYTELLER = 'off';
+  flags.LIFE_STATE = 'off';
   await db.delete(users).where(like(users.clerkId, `${CLERK}%`));
   fake = createFakeGenerator();
   registerFixtures(fake);
@@ -190,19 +260,98 @@ describe('the audit (judge-pool-audience)', () => {
     });
   });
 
-  it("retires a player's own ChatGPT story for adult life, and only records who they are", async () => {
+  it("never retires a player's own ChatGPT story, and only records who they are", async () => {
     const player = await newUser('player');
-    const adult = await readyTemplate('chatgpt', player, 'adult business');
+    const adult = await readyTemplate('chatgpt', player, 'adult business she');
     const he = await readyTemplate('chatgpt', player, 'my summer he');
     await onlyThese([adult, he]);
 
     expect(await judgePoolAudience({ generator: fake })).toMatchObject({
-      adult_life: 1,
-      adult_life_chatgpt: 1,
+      adult_life: 0,
+      adult_life_kept: 1,
       you_he: 1,
+      you_she: 1,
     });
-    expect(await templateRow(adult)).toMatchObject({ status: 'rejected', reason: 'adult_life' });
+    expect(await templateRow(adult)).toMatchObject({
+      status: 'ready',
+      reason: null,
+      youPronouns: 'she',
+    });
+    expect((await templateRow(adult)).audienceCheckedAt).not.toBeNull();
     expect(await templateRow(he)).toMatchObject({ status: 'ready', youPronouns: 'he' });
+  });
+
+  it('counts a story it cannot read as unreadable, and never sends it to the model', async () => {
+    const author = await newUser('author');
+    const [row] = await db
+      .insert(storyTemplates)
+      .values({
+        origin: 'reborn',
+        userId: author,
+        status: 'ready',
+        content: { title: 'half a story' } as unknown as StoryTemplate,
+      })
+      .returning({ id: storyTemplates.id });
+    await onlyThese([row.id]);
+
+    expect(await judgePoolAudience({ generator: fake })).toMatchObject({ unreadable: 1 });
+    expect(fake.calls).toHaveLength(0);
+  });
+
+  it("waits and tries again on the provider's 429s", async () => {
+    const author = await newUser('author');
+    const id = await readyTemplate('reborn', author, 'the party she');
+    await onlyThese([id]);
+    let refusals = 2;
+    const busy = {
+      ...fake,
+      run: (spec, vars, opts) => {
+        if (refusals-- > 0) throw Object.assign(new Error('busy'), { statusCode: 429 });
+        return fake.run(spec, vars, opts);
+      },
+    } as Generator;
+    const waits: number[] = [];
+
+    expect(
+      await judgePoolAudience({ generator: busy, sleep: async (ms) => void waits.push(ms) })
+    ).toMatchObject({ fits: 1, failed: 0 });
+    expect(waits).toEqual([30_000, 60_000]);
+    expect(await templateRow(id)).toMatchObject({ youPronouns: 'she' });
+  });
+
+  it('samples at random on a dry run with a limit, and writes nothing', async () => {
+    const author = await newUser('author');
+    const ids = [
+      await readyTemplate('reborn', author, 'one'),
+      await readyTemplate('reborn', author, 'two'),
+      await readyTemplate('reborn', author, 'three'),
+    ];
+    await onlyThese(ids);
+    const firsts = new Set<string>();
+    for (let i = 0; i < 12; i++) {
+      fake.calls.length = 0;
+      await judgePoolAudience({ generator: fake, dryRun: true, limit: 1 });
+      firsts.add((fake.calls[0].vars as { story: StoryTemplate }).story.title);
+    }
+    expect(firsts.size).toBeGreaterThan(1);
+    const rows = await db.select().from(storyTemplates).where(inArray(storyTemplates.id, ids));
+    expect(rows.every((r) => r.audienceCheckedAt === null)).toBe(true);
+  });
+
+  it('reads --limit N and --limit=N, and refuses anything else', () => {
+    expect(parseAudienceArgs([])).toEqual({ dryRun: false });
+    expect(parseAudienceArgs(['--dry-run', '--limit', '50'])).toEqual({ dryRun: true, limit: 50 });
+    expect(parseAudienceArgs(['--limit=50'])).toEqual({ dryRun: false, limit: 50 });
+    for (const bad of [
+      ['--limit'],
+      ['--limit=0'],
+      ['--limit=ten'],
+      ['--limit', '-3'],
+      ['--dryrun'],
+      ['--limit=5', '--limit=6'],
+    ]) {
+      expect(parseAudienceArgs(bad), bad.join(' ')).toBeNull();
+    }
   });
 
   it('counts a failed judgment and leaves the story ready and unjudged, for the next run', async () => {
@@ -289,6 +438,77 @@ describe('new stories in the pool job', () => {
     expect(story).toMatchObject({ status: 'rejected', reason: 'adult_life', content: null });
   });
 
+  it("judges a player's ChatGPT story at the normal tier, and never keeps it out for adult life", async () => {
+    fake.register(audiencePrompt, () => ({
+      verdict: 'adult_life' as const,
+      youPronouns: 'she' as const,
+    }));
+    const player = await newUser('player');
+    await requestStory(player, CONTEXT, { safety: pass });
+    const stages: string[] = [];
+    const watching = {
+      ...fake,
+      run: (spec, vars, opts) => {
+        if (spec.name === 'story.audience') stages.push(spec.stage);
+        return fake.run(spec, vars, opts);
+      },
+    } as Generator;
+
+    await db
+      .update(storyTemplates)
+      .set({ nextAttemptAt: null })
+      .where(eq(storyTemplates.status, 'pending'));
+    const claim = (await claimNextTemplate(db))!;
+    expect(await runTemplate(claim, { generator: watching, safety: pass })).toBe('ready');
+    const [story] = await db.select().from(storyTemplates).where(eq(storyTemplates.userId, player));
+    expect(story).toMatchObject({ status: 'ready', reason: null, youPronouns: 'she' });
+    expect(story.audienceCheckedAt).not.toBeNull();
+    expect(stages).toEqual(['audience']);
+  });
+
+  it('judges a pool story at flex', async () => {
+    await authorsStory();
+    const stages: string[] = [];
+    const watching = {
+      ...fake,
+      run: (spec, vars, opts) => {
+        if (spec.name === 'story.audience') stages.push(spec.stage);
+        return fake.run(spec, vars, opts);
+      },
+    } as Generator;
+    await db
+      .update(storyTemplates)
+      .set({ nextAttemptAt: null })
+      .where(eq(storyTemplates.status, 'pending'));
+    const claim = (await claimNextTemplate(db))!;
+    expect(await runTemplate(claim, { generator: watching, safety: pass })).toBe('ready');
+    expect(stages).toEqual(['audienceFlex']);
+  });
+
+  it('gives up on the judge for a waiting player after 15 s, and goes on unjudged', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const hanging = {
+        ...fake,
+        run: (_spec, _vars, opts) =>
+          new Promise((_, reject) =>
+            opts?.signal?.addEventListener('abort', () => reject(new Error('aborted')))
+          ),
+      } as Generator;
+      let settled = false;
+      const judged = judgeAudience(storyTitled('the party'), {
+        generator: hanging,
+        urgent: true,
+      }).finally(() => (settled = true));
+      await vi.advanceTimersByTimeAsync(URGENT_DEADLINE_MS - 1);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await judged).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('never holds a story back for a judgment that fails: ready, unjudged', async () => {
     fake.register(audiencePrompt, () => {
       throw new Error('upstream down');
@@ -303,6 +523,9 @@ describe('new stories in the pool job', () => {
 
 describe('who the next story is for', () => {
   it("offers a gendered story only to the player it's written for", () => {
+    expect(writtenForYou({ origin: 'reborn', youPronouns: 'she' }, 'he')).toBe(false);
+    expect(writtenForYou({ origin: 'reborn', youPronouns: null }, 'he')).toBe(true);
+    expect(writtenForYou({ origin: 'chatgpt', youPronouns: 'she' }, null)).toBe(true);
     expect(youGenderFor('she')).toBe('she');
     expect(youGenderFor('he')).toBe('he');
     expect(youGenderFor('they')).toBeNull();
@@ -346,31 +569,67 @@ describe('who the next story is for', () => {
     const she = await readyTemplate('reborn', author, 'the party she', { youPronouns: 'she' });
     const player = await newUser('player', 'he');
     const ended = await finishAStory(player);
-    // Every other ready pool story is written for a girl too, for this test only.
-    const others = await db
-      .select({ id: storyTemplates.id })
-      .from(storyTemplates)
-      .where(
-        and(
-          eq(storyTemplates.status, 'ready'),
-          ne(storyTemplates.id, she),
-          notInArray(storyTemplates.origin, ['chatgpt', 'duet']),
-          isNull(storyTemplates.youPronouns)
-        )
-      );
-    const otherIds = others.map((o) => o.id);
-    await db
-      .update(storyTemplates)
-      .set({ youPronouns: 'she' })
-      .where(inArray(storyTemplates.id, otherIds));
+    // Every other ready pool story counts as played by this player (theirs
+    // alone: nothing shared is changed), so only the girl's story is left.
+    await playEverythingBut(player, [she]);
+    const log = vi.spyOn(console, 'log');
     try {
       const next = await nextStoryFor(player, ended);
-      expect(next).not.toBeNull();
+      expect(next?.templateId).toBe(she);
+      const fallbacks = log.mock.calls
+        .map(([line]) => String(line))
+        .filter((line) => line.includes('"next_story_you_fallback"'));
+      expect(fallbacks).toHaveLength(1);
+      expect(JSON.parse(fallbacks[0])).toEqual({
+        event: 'next_story_you_fallback',
+        sessionId: ended,
+        candidates: 1,
+      });
+      // Read again, the card stays: nothing written for him has appeared.
+      expect((await nextStoryFor(player, ended))?.templateId).toBe(she);
     } finally {
-      await db
-        .update(storyTemplates)
-        .set({ youPronouns: null })
-        .where(inArray(storyTemplates.id, otherIds));
+      log.mockRestore();
+    }
+  });
+
+  it('chooses again when the story already offered turns out not to be written for them', async () => {
+    const author = await newUser('author');
+    const unjudged = await readyTemplate('reborn', author, 'the party she');
+    const player = await newUser('player', 'he');
+    const ended = await finishAStory(player);
+    expect((await nextStoryFor(player, ended))?.templateId).toBe(unjudged);
+
+    // Judged since: it writes "you" as a girl.
+    await onlyThese([unjudged]);
+    await judgePoolAudience({ generator: fake });
+    expect(await templateRow(unjudged)).toMatchObject({ status: 'ready', youPronouns: 'she' });
+
+    const next = await nextStoryFor(player, ended);
+    expect(next).not.toBeNull();
+    expect(next?.templateId).not.toBe(unjudged);
+    const started = await startNextStory(player, ended, { how: 'countdown' });
+    const session = await sessions.getSession(player, started.sessionId);
+    const [copy] = await db
+      .select({ templateId: storylines.templateId })
+      .from(storylines)
+      .where(eq(storylines.id, session.storylineId));
+    expect(copy.templateId).toBe(next?.templateId);
+  });
+
+  it("the storyteller's deck is the same filtered deck", async () => {
+    flags.STORYTELLER = 'on';
+    flags.LIFE_STATE = 'on';
+    const author = await newUser('author');
+    const she = await readyTemplate('reborn', author, 'the party she', { youPronouns: 'she' });
+    const anyone = await readyTemplate('reborn', author, 'the party', { youPronouns: null });
+    // Three players, each with only these two stories left: the storyteller
+    // weighs both, so without the filter it would hand him hers about half
+    // the time.
+    for (const name of ['he_1', 'he_2', 'he_3']) {
+      const player = await newUser(name, 'he');
+      const ended = await finishAStory(player);
+      await playEverythingBut(player, [she, anyone]);
+      expect((await nextStoryFor(player, ended))?.templateId, name).toBe(anyone);
     }
   });
 

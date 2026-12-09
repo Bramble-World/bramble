@@ -14,24 +14,23 @@
  *   porter app run bramble -- node dist/scripts/judge-pool-audience.js --limit 50
  *   porter app run bramble -- node dist/scripts/judge-pool-audience.js
  *
- * `--dry-run` judges the same stories and writes nothing, so it says what a
- * real run would retire (it does call the model; add `--limit` to sample).
- * Safe to run again: a judged story is never judged twice.
+ * `--dry-run` judges and writes nothing, so it says what a real run would
+ * retire (it does call the model); with `--limit` it judges a random sample.
+ * Anything it doesn't understand stops it before it starts. Safe to run again:
+ * a judged story is never judged twice. It waits and tries again on the
+ * provider's 429s.
  */
-import { judgePoolAudience } from '@/lib/services/pool/audience.service';
+import { judgePoolAudience, parseAudienceArgs } from '@/lib/services/pool/audience.service';
 
 async function main() {
-  const args = process.argv.slice(2);
-  const dryRun = args.includes('--dry-run');
-  const at = args.indexOf('--limit');
-  const limit = at >= 0 ? Number(args[at + 1]) : undefined;
-  if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) {
-    console.error('usage: judge-pool-audience [--dry-run] [--limit N]');
+  const args = parseAudienceArgs(process.argv.slice(2));
+  if (!args) {
+    console.error('usage: judge-pool-audience [--dry-run] [--limit N | --limit=N]');
     process.exit(2);
   }
 
-  const result = await judgePoolAudience({ dryRun, limit });
-  console.log(JSON.stringify({ event: 'judge_pool_audience', dryRun, ...result }));
+  const result = await judgePoolAudience(args);
+  console.log(JSON.stringify({ event: 'judge_pool_audience', dryRun: args.dryRun, ...result }));
   process.exit(0);
 }
 

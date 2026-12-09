@@ -86,6 +86,12 @@ type Writing = {
     signal?: AbortSignal
   ) => Promise<{ verdict: 'pass' | 'reject'; rejectCode: Reason | null; qualityScore: number }>;
   fixable: readonly Reason[];
+  /**
+   * Whether the audience check's `adult_life` keeps it out: a pool story's
+   * does, a player's own story from ChatGPT's never does (it's about their
+   * own life); there only who "you" is is recorded.
+   */
+  retiresAdultLife: boolean;
 };
 
 type Verdict =
@@ -149,7 +155,7 @@ async function write(
     }
     if (flagged)
       return { kind: 'rejected', reason: 'moderation', qualityScore: checked.qualityScore };
-    if (fit?.verdict === 'adult_life')
+    if (fit?.verdict === 'adult_life' && writing.retiresAdultLife)
       return { kind: 'rejected', reason: 'adult_life', qualityScore: checked.qualityScore };
     return { kind: 'ready', story, qualityScore: checked.qualityScore, audience: fit };
   };
@@ -206,8 +212,12 @@ export async function runTemplate(
 ): Promise<TemplateOutcome> {
   const generator = deps.generator ?? getGenerator();
   const safety = deps.safety ?? getSafetyCheck();
-  const audience: AudienceJudge = (story, signal) =>
-    judgeAudience(story, { generator, signal, templateId: claim.id });
+  // A player waits on their story from ChatGPT: there the judge runs at the
+  // normal tier for at most 15 s, and the story goes on unjudged past it.
+  const audience =
+    (urgent: boolean): AudienceJudge =>
+    (story, signal) =>
+      judgeAudience(story, { generator, signal, templateId: claim.id, urgent });
 
   if (claim.sourceContextId) {
     const contextId = claim.sourceContextId;
@@ -241,9 +251,10 @@ export async function runTemplate(
         check: async (story, signal) =>
           (await generator.run(personalCheckPrompt, { context, story }, { signal })).value,
         fixable: FIXABLE_REJECTIONS,
+        retiresAdultLife: false,
       },
       safety,
-      audience,
+      audience(true),
       deps.signal,
       deps.report
     );
@@ -291,9 +302,10 @@ export async function runTemplate(
       check: async (story, signal) =>
         (await generator.run(checkPrompt, { answer, story }, { signal })).value,
       fixable: [],
+      retiresAdultLife: true,
     },
     safety,
-    audience,
+    audience(false),
     deps.signal,
     deps.report
   );

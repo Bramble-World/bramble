@@ -40,6 +40,7 @@ import {
 } from '@/lib/life/storyteller';
 import { episodeBreakView } from '@/lib/api/views';
 import { storytellerFor, storytellerPick } from '../life/storyteller.service';
+import { ownPronouns } from '../persons/self';
 import { mergesPeopleFor, reusablePeople } from '../life/merge-people.service';
 import {
   anotherReadyRecast,
@@ -195,7 +196,14 @@ async function steerOf(userId: string, sessionId: string): Promise<RecastSteer> 
  * What `choose` chose: the story, and the storyteller's pick when it picked it;
  * or a shelved season to take up again.
  */
-type Chosen = { templateId: string; pick: StoryPick | null } | { resumeSessionId: string };
+type Chosen =
+  | {
+      templateId: string;
+      pick: StoryPick | null;
+      /** Picked from the whole deck: nothing written for this player was left. */
+      fallback?: boolean;
+    }
+  | { resumeSessionId: string };
 
 /**
  * Picks the next story for this reader. Their own stories from ChatGPT first.
@@ -267,9 +275,10 @@ async function choose(
   // Only stories that write "you" the way this player is, or never gender
   // them (`you_pronouns`). Should that leave nothing, the whole deck rather
   // than no next story, counted in the log (ids only).
-  const gendered = youGenderFor(await selfPronouns(tx, userId));
+  const gendered = youGenderFor(await ownPronouns(userId));
   let rows = await deck(true);
-  if (!rows.length) {
+  const fallback = !rows.length;
+  if (fallback) {
     rows = await deck(false);
     if (rows.length) {
       console.log(
@@ -289,10 +298,11 @@ async function choose(
       recasts: mainCast.length > 0,
       mainCast,
     });
-    return pick ? { templateId: pick.templateId, pick } : null;
+    return pick ? { templateId: pick.templateId, pick, fallback } : null;
   }
 
-  const plain = (id: string | null | undefined) => (id ? { templateId: id, pick: null } : null);
+  const plain = (id: string | null | undefined) =>
+    id ? { templateId: id, pick: null, fallback } : null;
   if (!mainCast.length) return plain(rows[0]?.id);
 
   // Fit only reorders within the group the usual order puts first: players'
@@ -309,16 +319,6 @@ async function choose(
   return plain(best?.id);
 }
 
-/** The player's own pronouns: their `isSelf` person's, null when they haven't said. */
-async function selfPronouns(tx: Executor, userId: string): Promise<string | null> {
-  const [row] = await tx
-    .select({ pronouns: persons.pronouns })
-    .from(persons)
-    .where(and(eq(persons.userId, userId), eq(persons.isSelf, true)))
-    .limit(1);
-  return row?.pronouns ?? null;
-}
-
 /**
  * Which gendered stories a player may be offered besides the ones written
  * for anyone: `he` or `she` for a player who said so, none (null) for
@@ -326,6 +326,18 @@ async function selfPronouns(tx: Executor, userId: string): Promise<string | null
  */
 export function youGenderFor(pronouns: string | null): 'he' | 'she' | null {
   return pronouns === 'he' || pronouns === 'she' ? pronouns : null;
+}
+
+/**
+ * Whether a pool story writes "you" the way this player is (`you_pronouns`
+ * null, or theirs). A player's own stories (ChatGPT, a story for two) always do.
+ */
+export function writtenForYou(
+  template: { origin: string; youPronouns: string | null },
+  gendered: 'he' | 'she' | null
+): boolean {
+  if (template.origin === 'chatgpt' || template.origin === 'duet') return true;
+  return template.youPronouns === null || template.youPronouns === gendered;
 }
 
 /** Pool stories weighed for fit with a main cast, per pick. */
@@ -393,6 +405,7 @@ async function templateIfReady(tx: Executor, templateId: string) {
       origin: storyTemplates.origin,
       content: storyTemplates.content,
       teaser: storyTemplates.teaser,
+      youPronouns: storyTemplates.youPronouns,
     })
     .from(storyTemplates)
     .where(and(eq(storyTemplates.id, templateId), eq(storyTemplates.status, 'ready')))
@@ -403,6 +416,7 @@ async function templateIfReady(tx: Executor, templateId: string) {
     origin: row.origin,
     content: storyTemplateSchema.parse(row.content),
     teaser: row.teaser,
+    youPronouns: row.youPronouns,
   };
 }
 
@@ -510,13 +524,24 @@ async function offer(
     if (waitForOwn && !ownReady && (await ownFromChatGPTWorthWaitingFor(userId))) return holding;
   }
   const storyteller = await storytellerFor(userId);
-  if (!template) {
-    const chosen = await choose(
+  // A pool story chosen before it was known not to write "you" the way this
+  // player is (judged since, or their pronouns changed) is chosen again,
+  // unless nothing written for them is left, when it stays (the same story
+  // the whole-deck fallback would give, and the card doesn't change).
+  let chosenAgain: Chosen | null = null;
+  if (template && !writtenForYou(template, youGenderFor(await ownPronouns(userId)))) {
+    chosenAgain = await choose(
       db,
       userId,
       { sessionId, storylineId: session.storylineId },
       { storyteller }
     );
+    if (chosenAgain && !('templateId' in chosenAgain && chosenAgain.fallback)) template = null;
+  }
+  if (!template) {
+    const chosen =
+      chosenAgain ??
+      (await choose(db, userId, { sessionId, storylineId: session.storylineId }, { storyteller }));
     if (!chosen) return nothing;
     if ('resumeSessionId' in chosen) {
       // Remembered as the reason alone: the shelf says which season.
