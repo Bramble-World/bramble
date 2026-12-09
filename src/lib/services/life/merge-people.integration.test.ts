@@ -37,6 +37,8 @@ const {
   personStandingChanges,
   personStandings,
   persons,
+  playerCanon,
+  playerCanonHousehold,
   storyRecasts,
   storylineSessions,
   storylines,
@@ -366,6 +368,63 @@ describe('merging a player’s duplicate people', () => {
       expect(line).not.toMatch(/Jayden|Priya|hoodie|bus stop/);
       expect(JSON.parse(line)).toMatchObject({ event: 'people_merged', userId: p.userId });
     }
+  });
+
+  it("repoints the reader's canon: their partner and who they live with", async () => {
+    const p = await twoOfEach('main');
+    // Jayden's duplicate is the partner, both Priyas live with them.
+    await db.insert(playerCanon).values({
+      userId: p.userId,
+      relationship: 'together',
+      partnerPersonId: p.jayden2,
+      home: 'lives with priya',
+    });
+    await db.insert(playerCanonHousehold).values([
+      { userId: p.userId, personId: p.priya1, role: 'roommate' },
+      { userId: p.userId, personId: p.priya2, role: 'roommate' },
+    ]);
+
+    await mergePlayerPeople(p.userId);
+
+    const [canon] = await db.select().from(playerCanon).where(eq(playerCanon.userId, p.userId));
+    expect(canon).toMatchObject({ relationship: 'together', partnerPersonId: p.jayden1 });
+    const household = await db
+      .select({ personId: playerCanonHousehold.personId, role: playerCanonHousehold.role })
+      .from(playerCanonHousehold)
+      .where(eq(playerCanonHousehold.userId, p.userId));
+    expect(household).toEqual([{ personId: p.priya2, role: 'roommate' }]);
+    expect(await referencesTo(db, p.userId, [p.jayden2, p.priya1])).toBe(0);
+  });
+
+  it("waits for a canon write in progress: it takes the player's canon lock first", async () => {
+    const p = await twoOfEach('main');
+    await db.insert(playerCanon).values({
+      userId: p.userId,
+      relationship: 'together',
+      partnerPersonId: p.jayden2,
+    });
+    // A canon write holding the lock (as `recordCanon` does) on another connection.
+    const writer = await db.$client.connect();
+    let merged = false;
+    let merging: Promise<unknown>;
+    try {
+      await writer.query('begin');
+      await writer.query('select pg_advisory_xact_lock(hashtext($1))', [
+        `player_canon:${p.userId}`,
+      ]);
+      merging = mergePlayerPeople(p.userId).then((r) => {
+        merged = true;
+        return r;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(merged).toBe(false);
+    } finally {
+      await writer.query('commit');
+      writer.release();
+    }
+    expect(await merging!).toMatchObject({ merged: 2, failed: 0 });
+    const [canon] = await db.select().from(playerCanon).where(eq(playerCanon.userId, p.userId));
+    expect(canon.partnerPersonId).toBe(p.jayden1);
   });
 
   it('keeps the survivor as new as the newest of them, so its ChatGPT story still counts them', async () => {

@@ -27,7 +27,7 @@ import { MODEL_ACTS, type ModelAct } from '@/lib/phone/acts';
 import { PLAN_DAYS, WEEKDAYS } from '@/lib/phone/soon/dates';
 import type { EpisodePlan, StoryPhase } from '@/lib/services/generation/story-phase';
 import { renderStandings, type PromptStanding } from './standings';
-import { PRONOUN_LABELS, readerPronouns, renderReader, renderYou } from './you';
+import { PRONOUN_LABELS, readerPronouns, renderAboutReader, renderReader, renderYou } from './you';
 import { moodIsLow, type LifeStats } from '@/lib/life/your-life';
 
 /** What a group's user-section rules may depend on. */
@@ -1028,6 +1028,11 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
         // repeats word for word whatever they are. They are the player's for the
         // whole story, so nothing here moves from beat to beat either.
         ...renderReader(readerPronouns(storyline)),
+        // What earlier stories established about the reader (their canon) and
+        // the romance rule, beside their pronouns and for the same reasons:
+        // the user section, after every cache break. It changes only when a
+        // decision changes a fact, which is rare.
+        ...renderAboutReader(storyline.aboutReader),
         '## Cast',
         ...storyline.characters.map((character) =>
           [

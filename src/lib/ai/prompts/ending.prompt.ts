@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { PromptSpec } from '../prompt';
 import type { SessionContext } from '@/lib/services/generation/generation.types';
-import { renderReader, type ReaderPronouns } from './you';
+import { renderAboutReader, renderReader, type ReaderPronouns } from './you';
+import type { ReaderCanon } from '@/lib/life/canon';
 
 /**
  * The ending page: how a finished story went, written once after its last beat.
@@ -25,6 +26,8 @@ export type EndingVars = {
   toYou: string[];
   /** The reader's pronouns (`readerPronouns`), null when they gave none: the page is written to them. */
   reader: ReaderPronouns;
+  /** What earlier stories established about the reader (`StorylineContext.aboutReader`); null when nothing. */
+  aboutReader?: ReaderCanon | null;
   session: SessionContext;
   /**
    * "Your life": also ask for the line the life screen's timeline shows
@@ -95,7 +98,7 @@ export const endingPrompt: PromptSpec<EndingVars, EndingOutput> = {
   stage: 'consequence',
   schema: endingOutputSchema,
 
-  render: ({ title, tone, people, toYou, reader, session, lifeLine }) => ({
+  render: ({ title, tone, people, toYou, reader, aboutReader, session, lifeLine }) => ({
     system: [
       'A story has just ended. Write its ending page.',
       '',
@@ -121,6 +124,7 @@ export const endingPrompt: PromptSpec<EndingVars, EndingOutput> = {
       '',
       // In the user section, so the system prompt is the same for every reader.
       ...renderReader(reader),
+      ...renderAboutReader(aboutReader),
       '## The playthrough',
       // Numbered by position in the playthrough, which is what the server maps
       // a key choice back through. The last beat (the ending, never answered)

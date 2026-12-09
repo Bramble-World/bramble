@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm';
 import { db } from '@/index';
 import { events, users } from '@/db/schema/tables';
 import { createFakeGenerator } from '@/lib/ai';
-import { registerFixtures } from '@/lib/ai/fixtures';
+import { registerFixtures, NOTHING_ABOUT_THE_READER } from '@/lib/ai/fixtures';
 import { lifeConsequencePrompt } from '@/lib/ai/prompts/consequence.prompt';
 import * as persons from '../persons/persons.service';
 import * as storylines from '../storylines/storylines.service';
@@ -62,6 +62,7 @@ describe('when recording life state fails', () => {
     const fake = createFakeGenerator();
     registerFixtures(fake);
     fake.register(lifeConsequencePrompt, () => ({
+      aboutReader: NOTHING_ABOUT_THE_READER,
       events: [
         {
           title: 'She heard it',

@@ -455,6 +455,28 @@ porter app run bramble -- node dist/scripts/backfill-life.js --dry-run
 A failure is logged as `your_life_failed` with `stage: backfill` and the
 error's code; nothing is written for that player and a later run tries again.
 
+## Backfilling the reader's canon
+
+Players whose stories ended before the reader's canon existed (who they're
+with, where and with whom they live, their school or work) get it from one
+model call each (`src/scripts/backfill-player-canon.ts`,
+`src/lib/services/life/canon.backfill.ts`), for every live player. It reads only their finished stories' ending pages (the 12 newest) and
+who they met in each, writes only facts still unknown (never over what a
+decision has set), and marks the player done (`player_canon.backfilled_at`) in
+the same transaction, so it's safe to run again; two runs at once never
+backfill the same player (a lease per player). Counts only in its output.
+Run it locally first; running it against production is the user's decision:
+
+```bash
+pnpm exec tsx src/scripts/backfill-player-canon.ts --dry-run
+pnpm exec tsx src/scripts/backfill-player-canon.ts --limit 20
+# production, only when the user decides to:
+porter app run bramble -- node dist/scripts/backfill-player-canon.js --dry-run
+```
+
+A failure is logged as `player_canon_failed` with `stage: backfill` and the
+error's code; nothing is written for that player and a later run tries again.
+
 ## The storyteller
 
 For the players `STORYTELLER` and `LIFE_STATE` cover, the next story is picked
