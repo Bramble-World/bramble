@@ -236,7 +236,7 @@ export function dollars(cents: number): string {
   return `$${whole.toLocaleString('en-US')}.${part}`;
 }
 
-/** `On tab — Nessa requested $18.00 · 🍕 pizza night`, so later beats remember it. */
+/** `On tab: Nessa requested $18.00 · 🍕 pizza night`, so later beats remember it. */
 export function bankHistoryLine(surface: ResolvedBankTransaction): string {
   const amount = dollars(surface.amountCents);
   const who = surface.person?.name ?? surface.merchant ?? 'someone';
@@ -247,7 +247,7 @@ export function bankHistoryLine(surface: ResolvedBankTransaction): string {
     purchase: `you paid ${who} ${amount}`,
   }[surface.kind];
   const extra = [surface.what, surface.eventLabel].filter(Boolean).join(', ');
-  return `On tab — ${what} · ${surface.note}${extra ? ` (${extra})` : ''}`;
+  return `On tab: ${what} · ${surface.note}${extra ? ` (${extra})` : ''}`;
 }
 
 function shortOrNull(value: string | null | undefined, max: number): string | null {

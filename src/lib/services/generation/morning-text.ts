@@ -1,3 +1,4 @@
+import { noDashes } from '@/lib/ai/noDashes';
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import { persons, storyTurns, turnChoices, turnSurfaces } from '@/db/schema/tables';
 import { DM_TYPE } from '@/lib/surfaces/dm.surface';
@@ -292,9 +293,12 @@ export function withUnanswered<N extends { senderCharacterId: string; text: stri
   if (!repeats.length || !notifications[0] || !from.isSender(notifications[0].senderCharacterId)) {
     return [...notifications];
   }
-  const echoes = new Set(repeats.map((text) => text.trim()));
+  // Compared without dashes: what the model writes is cleaned of them
+  // (noDashes.ts), and a text saved before that may still have one.
+  const same = (text: string) => noDashes(text.trim());
+  const echoes = new Set(repeats.map(same));
   const fresh = notifications
-    .filter((n) => !(from.isSender(n.senderCharacterId) && echoes.has(n.text.trim())))
+    .filter((n) => !(from.isSender(n.senderCharacterId) && echoes.has(same(n.text))))
     .slice(0, MAX_NOTIFICATIONS - repeats.length);
   // Everything the model wrote was an echo: nothing new to follow up with.
   if (!fresh.length) return [...notifications];

@@ -106,7 +106,7 @@ describe('the consequence prompt with life state', () => {
     expect(section).toBeGreaterThan(prompt.indexOf('## Timeline'));
     expect(section).toBeLessThan(prompt.indexOf('## The decision'));
     expect(prompt).toContain(
-      `- ${shortId(MAYA.id)} — Maya: closeness high, trust low, tension middling`
+      `- ${shortId(MAYA.id)} (Maya): closeness high, trust low, tension middling`
     );
     expect(prompt).toContain('now: still a bit hurt about the party');
     expect(prompt).toContain('remembers: you covered for her with her mom');

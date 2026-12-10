@@ -150,6 +150,10 @@ describe('newFacts', () => {
     ]);
   });
 
+  it('drops a fact known with a dash, written again without one', () => {
+    expect(newFacts(['you read her texts, twice'], ['you read her texts — twice'])).toEqual([]);
+  });
+
   it('keeps at most a few per decision', () => {
     expect(newFacts(['a', 'b', 'c', 'd'], [])).toHaveLength(MAX_NEW_FACTS);
   });

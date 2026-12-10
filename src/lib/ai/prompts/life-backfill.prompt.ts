@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { PromptSpec } from '../prompt';
 import { MOOD_WORDS, SOCIAL_WORDS } from '@/lib/life/your-life';
+import { NO_DASHES_RULE } from '../noDashes';
 
 /**
  * "Your life" for a player whose stories ended before it existed: one call per
@@ -61,6 +62,8 @@ export const lifeBackfillPrompt: PromptSpec<LifeBackfillVars, LifeBackfillOutput
   render: ({ stories }) => ({
     system: [
       "You read how a reader's finished stories went, and note how their life is going.",
+      '',
+      NO_DASHES_RULE,
       '',
       'Rules:',
       '- Mood: how the reader seems lately, from how their most recent stories went',
