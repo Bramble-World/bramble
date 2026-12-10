@@ -759,6 +759,78 @@ describe('a reply in the app the conversation was in', () => {
     expect(senderName(reply)).toBe('Maya');
   });
 
+  /**
+   * The reply's beat, streamed, with the model's attempts written by `attempt`
+   * (1, 2, …) whenever a reply is owed: every event in order, and the turn.
+   */
+  async function streamedReply(attempt: (n: number, beat: Beat & { headline: string }) => void) {
+    const { sessionId } = await pauseOn('texts');
+    await db
+      .update(storylineSessions)
+      .set({ replyDueAt: new Date(Date.now() - MINUTE) })
+      .where(eq(storylineSessions.id, sessionId));
+    let calls = 0;
+    const run: Generator['run'] = async (spec, vars, opts) => {
+      const result = await fake.run(spec, vars, opts);
+      if (!(vars as { reply?: unknown }).reply) return result;
+      calls += 1;
+      attempt(calls, result.value as unknown as Beat & { headline: string });
+      return result;
+    };
+    const events: Array<{ event: 'draft'; headline: string | null } | { event: 'restart' }> = [];
+    const turn = await advanceSession(adminId, sessionId, {
+      generator: { ...fake, run } as Generator,
+      phoneApps: true,
+      onDraft: (draft) => events.push({ event: 'draft', headline: draft.headline }),
+      onRestart: () => events.push({ event: 'restart' }),
+    });
+    return { turn, events, calls };
+  }
+
+  /** What the reader is left with: the drafts since the last `restart`. */
+  const sinceRestart = <T extends { event: string }>(events: T[]) =>
+    events.slice(events.findLastIndex((e) => e.event === 'restart') + 1);
+
+  const plain = (beat: Beat & { headline: string }, headline: string) => {
+    beat.headline = headline;
+    beat.surfaceKind = 'none';
+    beat.notifications = [];
+    beat.clockTime = null;
+  };
+
+  it('streamed, keeps the first try when the second isn’t theirs either, and says so before done', async () => {
+    // Neither is Maya's: asked again, the second is rejected and the first kept.
+    const { turn, events, calls } = await streamedReply((n, beat) =>
+      plain(beat, n === 1 ? 'The first try.' : 'The second try.')
+    );
+
+    expect(calls).toBe(2);
+    expect(turn.headline).toBe('The first try.');
+    // Two restarts: the second try starting, then the first try coming back.
+    expect(events.filter((e) => e.event === 'restart')).toHaveLength(2);
+    const left = sinceRestart(events);
+    expect(left.length).toBeGreaterThan(0);
+    expect(left.every((e) => e.event === 'draft' && e.headline === 'The first try.')).toBe(true);
+  });
+
+  it('streamed, keeps the second try when it is theirs, with one restart', async () => {
+    const handle = shortId(await maya());
+    const { turn, events, calls } = await streamedReply((n, beat) => {
+      if (n === 1) return plain(beat, 'The first try.');
+      beat.headline = 'Maya, back.';
+      beat.surfaceKind = 'imessage_notifications';
+      beat.notifications = [{ senderCharacterId: handle, text: 'ok i’m back' }];
+      beat.clockTime = '9:12';
+    });
+
+    expect(calls).toBe(2);
+    expect(turn.headline).toBe('Maya, back.');
+    expect(events.filter((e) => e.event === 'restart')).toHaveLength(1);
+    const left = sinceRestart(events);
+    expect(left.length).toBeGreaterThan(0);
+    expect(left.every((e) => e.event === 'draft' && e.headline === 'Maya, back.')).toBe(true);
+  });
+
   it('answers a beat of texts with texts', async () => {
     const { sessionId, type } = await pauseOn('texts');
     expect(type).toBe('imessage_notifications');
