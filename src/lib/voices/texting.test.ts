@@ -13,7 +13,10 @@ import {
   mergedVoiceProfile,
   readTexting,
   renderTexting,
+  TEXTING_VERSION,
+  textingIsCurrent,
   textingSchema,
+  writtenTextingSchema,
   type TextingProfile,
 } from './texting';
 
@@ -73,9 +76,16 @@ describe('a texting profile', () => {
     expect(textingSchema.safeParse({ ...HYPE, abbreviations: 'tons' }).success).toBe(false);
   });
 
-  it('is required of every field for structured output', () => {
+  it('is required of every field for structured output, but its version', () => {
     const schema = z.toJSONSchema(textingSchema) as { required: string[]; properties: object };
-    expect([...schema.required].sort()).toEqual(Object.keys(schema.properties).sort());
+    expect([...schema.required, 'version'].sort()).toEqual(Object.keys(schema.properties).sort());
+    // The version is stamped, never asked of a model.
+    const written = z.toJSONSchema(writtenTextingSchema, { io: 'input' }) as {
+      required: string[];
+      properties: object;
+    };
+    expect(Object.keys(written.properties)).not.toContain('version');
+    expect([...written.required].sort()).toEqual(Object.keys(written.properties).sort());
   });
 
   it('reads old voice profiles as having none, and an unreadable one as none', () => {
@@ -217,5 +227,47 @@ describe('merging two of the same person', () => {
   it('has fixtures that differ from each other', () => {
     const looks = FIXTURE_TEXTING.map((t) => JSON.stringify(t));
     expect(new Set(looks).size).toBe(FIXTURE_TEXTING.length);
+  });
+});
+
+describe('which rules a profile was written to', () => {
+  const raw = {
+    ...DRY,
+    emoji: [] as string[],
+    words: ['lol'],
+    slang: [] as string[],
+    samples: ['lol ok', 'wait no'],
+  };
+
+  it('stamps every profile a writer answers as current', () => {
+    const written = writtenTextingSchema.parse(raw);
+    expect(written?.version).toBe(TEXTING_VERSION);
+    expect(textingIsCurrent(written)).toBe(true);
+    // As stored, it reads back the same, version and all.
+    expect(readTexting(written)).toEqual(written);
+  });
+
+  it('reads a profile from before versions, and knows it is not current', () => {
+    expect(readTexting(DRY)).toEqual(DRY);
+    expect(textingIsCurrent(DRY)).toBe(false);
+    expect(textingIsCurrent({ ...DRY, version: 1 })).toBe(false);
+    expect(textingIsCurrent(null)).toBe(false);
+    expect(TEXTING_VERSION).toBe(2);
+  });
+
+  it('never shows the version to a model', () => {
+    const current = { ...DRY, version: TEXTING_VERSION };
+    expect(renderTexting(current)).toEqual(renderTexting(DRY));
+  });
+
+  it('gives a merged person a current profile over their own old one, never an old over theirs', () => {
+    const current = { ...HYPE, version: TEXTING_VERSION };
+    expect(mergedVoiceProfile([{ tone: 'dry', texting: DRY }, { texting: current }])).toEqual({
+      tone: 'dry',
+      texting: current,
+    });
+    expect(mergedVoiceProfile([{ texting: current }, { texting: DRY }])).toEqual({
+      texting: current,
+    });
   });
 });

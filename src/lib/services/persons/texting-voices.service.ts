@@ -18,7 +18,12 @@ import {
   type TextingVars,
 } from '@/lib/ai/prompts/texting.prompt';
 import { storyTemplateSchema } from '@/lib/pool/template';
-import { readTexting, textingText, type TextingProfile } from '@/lib/voices/texting';
+import {
+  readTexting,
+  textingIsCurrent,
+  textingText,
+  type TextingProfile,
+} from '@/lib/voices/texting';
 import { getSafetyCheck, type SafetyCheck } from '@/lib/onboarding/safety';
 import { fillTexting } from './texting';
 
@@ -35,9 +40,16 @@ import { fillTexting } from './texting';
  *   not again for a while after a failure.
  * - **In bulk** (`backfillTextingVoices`, `src/scripts/backfill-texting-voices.ts`).
  *
+ * A profile from before the current rules (`textingIsCurrent`) is owed too, on
+ * the lazy path only: the next beat its person is in rewrites it from the old
+ * one (`TextingPersonVars.before`), with the same claim, backoff and
+ * moderation, and the beat uses the old one until then. Nothing rewrites them
+ * all at once; the backfill still looks only for people with none.
+ *
  * Every profile goes through moderation (`getSafetyCheck`, the pool's own)
  * before it's kept; a flagged one is dropped. Only ever fills a missing or
- * unreadable profile (`fillTexting`). Logs counts and ids only,
+ * unreadable profile, or replaces one from before the current rules
+ * (`fillTexting`). Logs counts and ids only,
  * never a name or a word of a profile.
  */
 
@@ -77,7 +89,7 @@ export function textingVoicesOwed(
   return cast.some(
     (c) =>
       !c.isSelf &&
-      !c.texting &&
+      !textingIsCurrent(c.texting) &&
       !writing.has(c.personId) &&
       (failedUntil.get(c.personId) ?? 0) <= now
   );
@@ -180,7 +192,7 @@ export async function ensureTextingVoices(
     const owed = read.cast.filter(
       (c) =>
         !c.isSelf &&
-        !c.personTexting &&
+        !textingIsCurrent(c.personTexting) &&
         !writing.has(c.personId) &&
         (failedUntil.get(c.personId) ?? 0) <= now
     );
@@ -200,6 +212,7 @@ export async function ensureTextingVoices(
           toYou: read.toYou.get(c.personId) ?? null,
           description: c.description,
           voiceTone: c.voiceTone,
+          before: c.personTexting,
         })
       ),
       others: read.cast
@@ -229,7 +242,10 @@ export async function ensureTextingVoices(
         flagged += 1;
         continue;
       }
-      if (await db.transaction((tx) => fillTexting(tx, personId, entry.texting!))) {
+      const filled = await db.transaction((tx) =>
+        fillTexting(tx, personId, entry.texting!, { replaceOutdated: true })
+      );
+      if (filled) {
         written.add(personId);
       }
     }

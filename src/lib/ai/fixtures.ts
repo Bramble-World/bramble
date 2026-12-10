@@ -31,7 +31,7 @@ import { relationshipKind } from '@/lib/life/standing';
 import { MAX_LINK_SITUATIONS, situationsPrompt } from './prompts/situations.prompt';
 import { SEED_STORIES } from '@/lib/pool/seeds';
 import { textingPrompt } from './prompts/texting.prompt';
-import type { TextingProfile } from '@/lib/voices/texting';
+import { TEXTING_VERSION, type TextingProfile } from '@/lib/voices/texting';
 import type { ModelAct } from '@/lib/phone/acts';
 import { SURFACE_GROUPS, type SurfaceGroupName, type SurfaceKind } from '@/lib/surfaces';
 
@@ -750,7 +750,7 @@ export function registerFixtures(fake: FakeGenerator): void {
   }));
 }
 
-/** A few profiles that differ from each other, for the fixtures. */
+/** A few profiles that differ from each other, for the fixtures: current ones (`TEXTING_VERSION`). */
 export const FIXTURE_TEXTING: TextingProfile[] = [
   {
     case: 'all lowercase',
@@ -764,6 +764,7 @@ export const FIXTURE_TEXTING: TextingProfile[] = [
     slang: ['gang'],
     feelings: 'jokes it off',
     samples: ['nah gang, wbu?', 'wait WHAT'],
+    version: TEXTING_VERSION,
   },
   {
     case: 'normal capitals',
@@ -777,6 +778,7 @@ export const FIXTURE_TEXTING: TextingProfile[] = [
     slang: [],
     feelings: 'over-explains',
     samples: ['Ok. Call me when you get there.', 'Love, Mom'],
+    version: TEXTING_VERSION,
   },
   {
     case: 'all lowercase',
@@ -790,6 +792,7 @@ export const FIXTURE_TEXTING: TextingProfile[] = [
     slang: [],
     feelings: 'goes quiet',
     samples: ['lol ok', 'idk'],
+    version: TEXTING_VERSION,
   },
 ];
 

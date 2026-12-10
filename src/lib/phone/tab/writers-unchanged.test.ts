@@ -103,13 +103,16 @@ function fingerprint(episode: boolean, kinds: readonly string[]): string {
  * your phone, ..." included, here in the fixture too), from after that. And
  * all four by texting profiles (2026-12-09: `VOICE`'s lines on slang,
  * abbreviations and profiles, and the reply rule, in the system prompt; this
- * cast has no profile), from after that.
+ * cast has no profile), from after that. And all four by younger texting
+ * (2026-12-10: `VOICE`'s lines on age, gender, mess and subtext and four real
+ * exchanges, in the system prompt only; prompt, cache breaks and schema
+ * checked identical to dev's), from after that.
  */
 const BEFORE_TAB: Record<string, string> = {
-  'turn.generate': '3eab159a4062b06f84ec3fac8b5504966ecc5c26bd24f56fffb2258ba70614ef',
-  'turn.generate.more_surfaces': 'e7ecd5d19811133165ecb5d54aab741650f3aa2640094c6d6a973fc4e1cf5b56',
-  'turn.episode': 'a5c74cfbfe2753a471e9b6dd8599375956839a16907ebdd74c23ce16db1b6a3d',
-  'turn.episode.more_surfaces': '9ad0037ba38f8b1fe515f3fa030c5fdc7fb6565f86d98f01d4a151fd934428ec',
+  'turn.generate': '7378b92e2e0504e46eb3eb2710b4c1e0d724cbc75e73399612cca72e32e2efbb',
+  'turn.generate.more_surfaces': 'dd55b76abdf4d6761aa1a5317e5b6b01e23bc70ff9797486de1abd951738e543',
+  'turn.episode': '033a976aba05f9fdb0d57c51f2da17f8bb4ef2439bfa6981f9da4f485c2cf221',
+  'turn.episode.more_surfaces': 'e5bbe29883d434a1f036069410d1dae9903a38d73e21c89909947db585ed9cc7',
 };
 
 describe('every writer without phone apps', () => {
