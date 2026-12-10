@@ -2057,6 +2057,10 @@ Tools (`tools/list`):
 - **`my_stories`** — `{ stories: [{ storyId, status: "writing" | "ready" | "playing" | "not_written", title, requestedAt, reason }] }`.
   `reason`, only for `not_written`: `too_thin | not_a_story | unclear | weak | unsafe | failed`,
   so ChatGPT can ask for what was missing. Every safety code is `unsafe`.
+  A written story is kept whatever it scores (since 2026-12-10): only the
+  writer declining it (`too_thin`, `not_a_story`, `unclear`), a safety rule
+  (`unsafe`: minors, abuse, self-harm, the notes quoted, or moderation) or a
+  failure stops it. `weak` is only on stories turned down before then.
 - **`delete_my_story`** `{ storyId }` — deletes the story, its copy in the
   reader's world and the people it added; `{ deleted }`.
 
@@ -2084,7 +2088,10 @@ mental-health crises or self-harm, money, legal trouble, identifying details,
 work or school logistics, anything sexual, and anything too thin to play. Each
 situation kept is then exactly a `write_my_story` request: moderated (a flagged
 one is dropped), kept in `chatgpt_contexts` until its story is written, written
-by the pool job, and the player's next story. Only the situations are stored,
+by the pool job (kept whatever it scores, see `my_stories`), and the player's
+next story. Its premise and beats are told only what earlier stories from
+ChatGPT settled about the player (love life, home, school or work), never what
+the first story or a pool story did. Only the situations are stored,
 never the note. Stories from one link share a batch, so `story_ready` is sent
 once, when the first is written.
 

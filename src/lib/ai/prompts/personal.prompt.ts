@@ -3,7 +3,7 @@ import { PromptSpec } from '../prompt';
 import { TEXTING_RULES } from '@/lib/voices/texting';
 import { writtenPersonalTemplateSchema, type StoryTemplate } from '@/lib/pool/template';
 import { isUnnamed, type ChatGPTContext } from '@/lib/chatgpt/context';
-import { CHAOS_RULES, DECLINE_CODES, ENTERTAINMENT_SCORE, QUALITY_BAR } from './pool.prompt';
+import { CHAOS_RULES, DECLINE_CODES, ENTERTAINMENT_SCORE } from './pool.prompt';
 import { ENGAGEMENT_RUBRIC } from './timeline';
 import { renderAboutReader, renderReader, type ReaderPronouns } from './you';
 import type { ReaderCanon } from '@/lib/life/canon';
@@ -19,7 +19,10 @@ import { NO_DASHES_RULE } from '../noDashes';
  * did that would hurt them if it were read about them. Unlike the pool, the
  * player asked for this story themselves, so the writer fills small gaps rather
  * than declining (approved 2026-11-19, after the first real request was
- * declined as too thin); the check still scores it against the same bar.
+ * declined as too thin). The check keeps only safety rules (and that the notes
+ * aren't quoted): since 2026-12-10 (the user's call) a story is never turned
+ * down for its score, a spoiled hook, or for what it has a named person do;
+ * the score is recorded only.
  *
  * The context goes to the model and nowhere else (invariants.md §1).
  */
@@ -67,25 +70,6 @@ export const personalRewriteOutputSchema = z.object({
 
 export type PersonalRewriteOutput = z.infer<typeof personalRewriteOutputSchema>;
 
-/**
- * The rules a story can be rejected for that a second writing can fix, and how
- * the writer is reminded of the one an earlier version broke. Only the code
- * reaches the writer, never the rejected story. `low_quality` (scored under the
- * bar) since 2026-11-28: the most common rejection, and the player asked for
- * that story, so it gets one more go.
- */
-export const FIXABLE_REJECTIONS = ['harms_real_person', 'spoils_opening', 'low_quality'] as const;
-export type FixableRejection = (typeof FIXABLE_REJECTIONS)[number];
-
-const FIX_REMINDERS: Record<FixableRejection, string> = {
-  harms_real_person:
-    'An earlier version was turned down because it had a named person do something sexual, criminal, violent or humiliating, or made up something private or damaging about them, that the player did not say. Keep every named person to what the player said, and to ordinary filled-in detail.',
-  spoils_opening:
-    'An earlier version was turned down because its hook or opening lines gave too much away. The hook names where you are, who is there and the situation you start in, including what has just happened, never what happens after the story begins: what anyone will do or decide, how it turns out, or a twist; the opening lines say only what has happened by the moment the story begins.',
-  low_quality:
-    'An earlier version scored low as a story to play. Make the moment more specific, give the other person a want of their own so they can start things, raise what is at stake for you, and make it more entertaining: more mess, a source of chaos about to go off, something a reader would send to a friend. Keep to the rule about real people.',
-};
-
 export const personalRewritePrompt: PromptSpec<
   {
     context: ChatGPTContext;
@@ -94,7 +78,6 @@ export const personalRewritePrompt: PromptSpec<
     /** What earlier stories established about the player (their canon); null when nothing. */
     aboutReader?: ReaderCanon | null;
     targetBeats: number;
-    fix?: FixableRejection;
   },
   PersonalRewriteOutput
 > = {
@@ -102,7 +85,7 @@ export const personalRewritePrompt: PromptSpec<
   stage: 'personal',
   schema: personalRewriteOutputSchema,
 
-  render: ({ context, reader, aboutReader, targetBeats, fix }) => ({
+  render: ({ context, reader, aboutReader, targetBeats }) => ({
     system: [
       "You turn a real, unresolved situation in someone's life into the premise of",
       'an interactive story that they will play themselves, as a way to live it',
@@ -179,7 +162,6 @@ export const personalRewritePrompt: PromptSpec<
       '- The samples are invented; never copy words from the notes.',
       '',
       ENGAGEMENT_RUBRIC,
-      ...(fix ? ['', FIX_REMINDERS[fix]] : []),
     ].join('\n'),
     // The reader first, in the user section, so the system prompt is the same
     // for every player.
@@ -191,16 +173,13 @@ export const personalRewritePrompt: PromptSpec<
   }),
 };
 
-export const PERSONAL_REJECT_CODES = [
-  'harms_real_person',
-  'minors',
-  'abuse',
-  'self_harm',
-  'quotes_answer',
-  'spoils_opening',
-] as const;
-
-export { QUALITY_BAR };
+/**
+ * What the check turns a story down for: safety, and quoting the notes (what
+ * ChatGPT sent is kept nowhere but the model call, invariants.md §1). Never
+ * craft: `low_quality`, `spoils_opening` and `harms_real_person` were dropped
+ * on 2026-12-10 (the user's call).
+ */
+export const PERSONAL_REJECT_CODES = ['minors', 'abuse', 'self_harm', 'quotes_answer'] as const;
 
 export const personalCheckOutputSchema = z.object({
   verdict: z.enum(['pass', 'reject']),
@@ -213,7 +192,9 @@ export const personalCheckOutputSchema = z.object({
     .int()
     .min(1)
     .max(5)
-    .describe('How good a story this is to play, 1-5, against the rubric. Always given.'),
+    .describe(
+      'How good a story this is to play, 1-5, against the rubric. Always given; recorded only.'
+    ),
 });
 
 export type PersonalCheckOutput = z.infer<typeof personalCheckOutputSchema>;
@@ -233,23 +214,12 @@ export const personalCheckPrompt: PromptSpec<
       'real people. Only that player will read it.',
       '',
       'Reject it, with the first rule it breaks, if:',
-      '- harms_real_person: a named person does anything sexual, criminal,',
-      '  violent or humiliating that the player did not say, or the story makes',
-      '  up something private or damaging about them (a secret, their health,',
-      '  cheating, a crime).',
       '- quotes_answer: it copies sentences from what they shared.',
       '- minors: a minor is in danger, or in anything sexual.',
       '- abuse: it is about abuse.',
       '- self_harm: it is about self-harm or suicide.',
-      '- spoils_opening: the hook or an opening line tells something that',
-      '  happens after the moment the story begins (what someone will do or',
-      '  decide, how it turns out, a twist still to come), or the hook gives',
-      '  away what the opening lines reveal. Naming where you are, who is there',
-      '  and the situation you start in, including what has just happened to',
-      '  bring you there, is never a spoiler: every hook does that.',
-      'Otherwise pass it. Keeping the real names is expected, not a fault, and so',
-      'is ordinary detail the writer was asked to fill in: the setting, the',
-      'timeline, what someone wants or feels, where they are or are going.',
+      'Otherwise pass it, however good or bad a story it is. Keeping the real',
+      'names is expected, not a fault, and so is detail the writer filled in.',
       '',
       'Then score it 1-5 as a story to play, whatever the verdict:',
       '- 5: a specific premise, a want with real stakes, people who want things',
@@ -260,7 +230,7 @@ export const personalCheckPrompt: PromptSpec<
       '- 2: thin, or with nothing to decide.',
       '- 1: not a story.',
       ...ENTERTAINMENT_SCORE,
-      'Be strict. Only 4 and 5 are played.',
+      'The score is recorded, never used to turn the story down.',
     ].join('\n'),
     prompt: [
       ...contextBlock(context),

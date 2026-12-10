@@ -8,12 +8,7 @@ import {
   rewritePrompt,
   type PoolAnswer,
 } from '@/lib/ai/prompts/pool.prompt';
-import {
-  FIXABLE_REJECTIONS,
-  personalCheckPrompt,
-  personalRewritePrompt,
-  type FixableRejection,
-} from '@/lib/ai/prompts/personal.prompt';
+import { personalCheckPrompt, personalRewritePrompt } from '@/lib/ai/prompts/personal.prompt';
 import { chatgptContextSchema } from '@/lib/chatgpt/context';
 import { getSafetyCheck, type SafetyCheck } from '@/lib/onboarding/safety';
 import { announceStoryReady } from '@/lib/services/chatgpt/chatgpt.service';
@@ -50,8 +45,6 @@ export type TemplateReport = {
   qualityScore?: number;
   writeMs: number;
   checkMs: number;
-  /** Written a second time after the check turned down the first. */
-  rewritten: boolean;
 };
 
 export type PoolDeps = {
@@ -69,15 +62,9 @@ type Reason = Parameters<typeof markRefused>[3];
  * One story's way through the models, whatever it is written from: the writer
  * (which may decline), then the check (which may reject, and scores it) beside
  * the same moderation an answer gets, on everything that would be played.
- *
- * `fixable` lists the rejections worth one more writing, and `rewrite` is told
- * which one it is fixing; a pool story from an answer has none.
  */
 type Writing = {
-  rewrite: (
-    signal?: AbortSignal,
-    fix?: FixableRejection
-  ) => Promise<{
+  rewrite: (signal?: AbortSignal) => Promise<{
     verdict: 'story' | 'declined';
     declineCode: Reason | null;
     story: unknown;
@@ -87,7 +74,14 @@ type Writing = {
     story: StoryTemplate,
     signal?: AbortSignal
   ) => Promise<{ verdict: 'pass' | 'reject'; rejectCode: Reason | null; qualityScore: number }>;
-  fixable: readonly Reason[];
+  /**
+   * The score a story needs to be kept (`low_quality` under it), or null when
+   * the score is only recorded: a player's own story from ChatGPT is kept
+   * whatever it scores (the user's call, 2026-12-10: they asked for it, and
+   * five of five were turned down for one player that day), so only its
+   * check's safety rules and moderation can stop it.
+   */
+  qualityBar: number | null;
   /**
    * Whether the audience check's `adult_life` keeps it out: a pool story's
    * does, a player's own story from ChatGPT's never does (it's about their
@@ -128,8 +122,8 @@ async function write(
     }
   };
 
-  const once = async (fix?: FixableRejection): Promise<Verdict> => {
-    const written = await timed('writeMs', () => writing.rewrite(signal, fix));
+  const once = async (): Promise<Verdict> => {
+    const written = await timed('writeMs', () => writing.rewrite(signal));
     if (written.verdict === 'declined' || !written.story) {
       return { kind: 'declined', reason: written.declineCode ?? 'not_a_story' };
     }
@@ -152,7 +146,7 @@ async function write(
         qualityScore: checked.qualityScore,
       };
     }
-    if (checked.qualityScore < QUALITY_BAR) {
+    if (writing.qualityBar !== null && checked.qualityScore < writing.qualityBar) {
       return { kind: 'rejected', reason: 'low_quality', qualityScore: checked.qualityScore };
     }
     if (flagged)
@@ -163,17 +157,10 @@ async function write(
   };
 
   try {
-    let verdict = await once();
-    let rewritten = false;
-    // A good story turned down for a rule a second writing can keep is worth
-    // that writing: the player asked for it. Once only, and checked again.
-    if (verdict.kind === 'rejected' && writing.fixable.includes(verdict.reason)) {
-      rewritten = true;
-      verdict = await once(verdict.reason as FixableRejection);
-    }
+    const verdict = await once();
 
     const done = (outcome: TemplateOutcome, reason?: Reason, qualityScore?: number) => {
-      report?.({ ...timing, rewritten, reason, qualityScore });
+      report?.({ ...timing, reason, qualityScore });
       return outcome;
     };
     switch (verdict.kind) {
@@ -188,7 +175,7 @@ async function write(
         return done('ready', undefined, verdict.qualityScore);
     }
   } catch {
-    report?.({ ...timing, rewritten: false });
+    report?.({ ...timing });
     await markFailedAttempt(db, claim);
     return claim.attempts >= MAX_TEMPLATE_ATTEMPTS ? 'failed' : 'retrying';
   }
@@ -203,10 +190,10 @@ async function write(
  * either, because its cause chain can carry the prompt.
  *
  * Refusals are final: a declined source, a rejected story and a low score are
- * never queued again. One exception inside the run: a player's own story turned
- * down for a rule a second writing can keep (`FIXABLE_REJECTIONS`) is written
- * once more, told which rule, and checked again. Only a failure — the model or
- * moderation unreachable, output that would not parse — goes back in the queue.
+ * never queued again. A player's own story from ChatGPT is never turned down
+ * for its score, only for its check's safety rules or by moderation. Only a
+ * failure — the model or moderation unreachable, output that would not parse —
+ * goes back in the queue.
  */
 export async function runTemplate(
   claim: ClaimedTemplate,
@@ -240,31 +227,26 @@ export async function runTemplate(
     // The story is played only by its player, so it is written to their pronouns.
     const [reader, aboutReader] = await Promise.all([
       ownPronouns(row.userId),
-      // What their earlier stories established about them (never throws).
-      readerCanon(row.userId),
+      // What their earlier stories from real life established about them,
+      // never what fiction did: the first story, pool stories (never throws).
+      readerCanon(row.userId, { forRealLife: true }),
     ]);
 
     const outcome = await write(
       claim,
       {
-        rewrite: async (signal, fix) =>
+        rewrite: async (signal) =>
           (
             await generator.run(
               personalRewritePrompt,
-              {
-                context,
-                reader,
-                aboutReader,
-                targetBeats: POOL_TARGET_BEATS,
-                ...(fix ? { fix } : {}),
-              },
+              { context, reader, aboutReader, targetBeats: POOL_TARGET_BEATS },
               { signal }
             )
           ).value,
         parse: (story) => personalTemplateSchema.parse(story),
         check: async (story, signal) =>
           (await generator.run(personalCheckPrompt, { context, story }, { signal })).value,
-        fixable: FIXABLE_REJECTIONS,
+        qualityBar: null,
         retiresAdultLife: false,
       },
       safety,
@@ -315,7 +297,7 @@ export async function runTemplate(
       parse: (story) => storyTemplateSchema.parse(story),
       check: async (story, signal) =>
         (await generator.run(checkPrompt, { answer, story }, { signal })).value,
-      fixable: [],
+      qualityBar: QUALITY_BAR,
       retiresAdultLife: true,
     },
     safety,
