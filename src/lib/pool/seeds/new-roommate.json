@@ -24,20 +24,20 @@
       "avoids": "Remembering who she used to be.",
       "voiceTone": "exclamation points, real ones",
       "texting": {
-        "case": "normal capitals",
-        "punctuation": "real exclamation points, lots of them",
+        "case": "all lowercase",
+        "punctuation": "lots of \"!!\", trails off with \"..\"",
         "shape": "bursts of 2 to 4 short texts",
         "length": "a sentence or two",
         "abbreviations": "some",
         "emoji": ["😊", "🥹"],
         "emojiHowOften": "a lot",
-        "words": ["sorry", "wait", "omg"],
+        "words": ["sorry", "omg", "ok so"],
         "slang": [],
         "feelings": "over-explains and apologises",
         "samples": [
-          "Sorry if that was weird!! I just meant",
-          "Wait are you mad at me? 🥹",
-          "Omg ok sorry lol"
+          "sorry if that was weird!! i just meant",
+          "are u mad at me 🥹",
+          "omg ok sorry lol"
         ]
       },
       "closeness": "you share a 12-by-15 room",
@@ -63,7 +63,7 @@
         "words": ["Honey"],
         "slang": [],
         "feelings": "asks three questions in a row",
-        "samples": ["Ok. Call me when you get there.", "Did you eat? Love, Mom"]
+        "samples": ["Ok. Call me when you get there.", "Did you eat?? Dad says hi 👍"]
       },
       "closeness": null,
       "tension": null

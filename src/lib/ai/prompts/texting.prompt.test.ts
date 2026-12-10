@@ -281,3 +281,180 @@ describe('voice.texting, for people with no profile yet', () => {
     expect(STAGE_MODELS.voice.flex).toBeDefined();
   });
 });
+
+/**
+ * Younger, gendered, less sterile texting (2026-12-10, the product owner's
+ * call: texts were "still a little too sterile"): people text their age (14 to
+ * 22 unless they're adults), their gender and their personality, with real
+ * mess, and adults stay adults. All of it static, in the system prompts.
+ */
+describe('texting that sounds young and real', () => {
+  const voice = VOICE.join('\n');
+  const rules = TEXTING_RULES.join('\n');
+
+  it('tells the beat writer to text 14 to 22, by age read from the cast, adults as adults', () => {
+    expect(voice).toContain('Texts sound like real Americans aged 14 to 22 in 2026');
+    expect(voice).toContain('a 15 year old, a senior and a junior in college each text');
+    expect(voice).toContain('Read their age from what they are to you');
+    expect(voice).toContain(
+      '- Adults (parents, teachers, bosses) text like adults: capitals, full\n  sentences, the wrong emoji, signing their name. Keep the contrast, but\n  adults are people, not a running joke.'
+    );
+    expect(voice).not.toContain('Love, Mom');
+    expect(voice).toContain('like an adult if they are one.');
+  });
+
+  it('tells the beat writer to use gender from pronouns, never as a costume, personality first', () => {
+    expect(voice).toContain('Read their gender from their pronouns, else their name and');
+    expect(voice).toContain('never as\n  a costume');
+    expect(voice).toContain('a nonbinary person');
+    expect(voice).toContain('Personality wins, and plenty of people break the pattern');
+    expect(voice).toContain('Never give everyone of one gender\n  the same habits.');
+    // Slang comes only from a profile, so the gender line names none.
+    const gender = voice.slice(
+      voice.indexOf('- Gender shapes'),
+      voice.indexOf('- Texts are messy')
+    );
+    expect(gender).not.toMatch(/"bro"|"girl"|"dude"/);
+  });
+
+  it('keeps anyone romantic 16 to 22, never 14 or 15 and never an adult', () => {
+    expect(voice).toContain(
+      "- Anyone romantic (a crush, an ex, someone you're seeing or talking to) is\n  about your age, never younger than 16 and never an adult. The 14 and 15\n  year olds are siblings, cousins and younger friends."
+    );
+    expect(rules).toContain(
+      "- Anyone romantic (a crush, an ex, someone you're seeing or talking to) is\n  about your age, 16 to 22: never younger than 16 and never an adult. 14 and\n  15 are for siblings, cousins and younger friends."
+    );
+    // Said before the age bands, so the bands are read with it.
+    expect(rules.indexOf('Anyone romantic')).toBeLessThan(rules.indexOf('Around 14 or 15:'));
+  });
+
+  it('asks for mess, specifics and subtext, with a few real exchanges as register', () => {
+    expect(voice).toContain('- Texts are messy, not tidy: a typo left in');
+    expect(voice).toContain('"k."');
+    expect(voice).toContain(
+      'At\n  most one of these per person per beat; most texts are just texts.'
+    );
+    expect(voice).toContain('- Specifics over feelings');
+    expect(voice).toContain('nobody texts "I feel hurt"');
+    expect(voice).toContain('People talk past each other');
+    const from = VOICE.indexOf(
+      'Exchanges that sound real, each a burst of texts, oldest first. Register only;'
+    );
+    expect(from).toBeGreaterThan(
+      VOICE.indexOf('Register, not content: these show how it should sound. Never reuse them.')
+    );
+    const examples = VOICE.slice(from).filter((l) => l.startsWith('- '));
+    expect(examples).toHaveLength(4);
+    const text = VOICE.slice(from).join('\n');
+    expect(text).toContain('- a mom:');
+    expect(text).toContain('"this is so embarrassing lol"');
+    // No real app's feature ("story"), and nothing about mental health.
+    expect(text).not.toMatch(/story|not ok/);
+  });
+
+  it('keeps every new line safe for a 16 year old, and free of dashes', () => {
+    // Every line this change added to VOICE, and all of TEXTING_RULES.
+    const added = VOICE.slice(
+      VOICE.findIndex((l) => l.startsWith('- Texts sound like real Americans')),
+      VOICE.findIndex((l) => l.startsWith('- Each person texts the way'))
+    );
+    const examples = VOICE.slice(VOICE.findIndex((l) => l.startsWith('Exchanges that sound real')));
+    expect(added.length).toBeGreaterThan(10);
+    for (const text of [added.join('\n'), examples.join('\n'), rules]) {
+      expect(text).not.toMatch(/[–—]/);
+      expect(text).not.toMatch(/drunk|\bhigh\b|vape|weed|\bsex\b|sexy|hook ?up|fuck|\bkill/i);
+    }
+    // "wait" is no habit any more, and "Love, Mom" is said once at most.
+    expect(added.join('\n')).not.toContain('"wait"');
+    expect(rules.match(/Love, Mom/g) ?? []).toHaveLength(1);
+    expect(rules).not.toMatch(/"wait"|wait no/);
+  });
+
+  it('keeps the safety lines, the swearing limit, no dashes and the profile winning', () => {
+    expect(voice).toContain('Mild swearing only');
+    expect(voice).toContain('nothing\n  sexual, no drinking or drugs as fun');
+    expect(voice).toContain('Never use em dashes or en dashes');
+    expect(voice).toContain('The profile wins over these general notes on style;');
+  });
+
+  it('keeps every writer’s system prompt and cache the same whoever is cast, pronouns and all', () => {
+    for (const parts of allTurnParts()) {
+      const writer = turnPromptFor(parts);
+      const plain = writer.render(vars({}));
+      const withPronouns = {
+        ...vars({}),
+        storyline: {
+          ...storyline({}),
+          characters: storyline({}).characters.map((c) =>
+            c.name === 'Maya'
+              ? { ...c, pronouns: 'she' as const }
+              : c.name === 'Theo'
+                ? { ...c, pronouns: 'he' as const }
+                : c
+          ),
+        },
+      };
+      const rendered = writer.render(withPronouns);
+      expect(rendered.system).toBe(plain.system);
+      expect(rendered.cacheBreaks).toEqual(plain.cacheBreaks);
+      expect(castOf(rendered.prompt)).toContain('  Pronouns: she/her');
+    }
+  });
+
+  it('tells every story writer the age bands, the adults’ contrast and gender', () => {
+    expect(rules).toContain('their age, their gender, their personality and what they are to you');
+    expect(rules).toContain('Work out their age first. Nothing stores it');
+    expect(rules).toContain('Anyone near your age is 14 to 22');
+    expect(rules).toContain('Around 14 or 15:');
+    expect(rules).toContain('Around 16 to 18:');
+    expect(rules).toContain('Around 19 to 22,');
+    expect(rules).toContain('text like American\n  adults, never like teens');
+    expect(rules).toContain('adults are people, not a running joke');
+    expect(rules).not.toContain('comedy');
+    expect(rules).toContain('Their gender comes from their pronouns');
+    expect(rules).toContain('"they" can mean nonbinary or only that nobody said');
+    expect(rules).toContain('never as a costume');
+    expect(rules).toContain('Never give everyone of one gender the same\n  habits.');
+    expect(rules).toContain('typos they never fix, double texting');
+    expect(rules).toContain('no drinking or drugs as fun');
+    expect(rules).not.toMatch(/[–—]/);
+  });
+
+  it('has the profile writer work out age and gender first, from the person’s lines', () => {
+    const vars = {
+      title: 'the spare key',
+      tone: 'tender',
+      setting: null,
+      people: [
+        {
+          id: '0f9e8d7c-0000-0000-0000-000000000000',
+          name: 'Jaden',
+          pronouns: 'he' as const,
+          toYou: 'your lab partner',
+          description: 'A junior on the swim team.',
+          voiceTone: null,
+        },
+      ],
+      others: [],
+    };
+    const fresh = textingPrompt.render(vars);
+    expect(fresh.system).toContain(
+      'For each person, first work out roughly how old they are and their gender,'
+    );
+    expect(fresh.prompt).toContain(
+      '- [0f9e8d] Jaden (he), your lab partner\n  A junior on the swim team.'
+    );
+    expect(fresh.prompt).not.toContain('How they texted before');
+
+    // A rewrite: the old profile, in the user prompt only.
+    const rewrite = textingPrompt.render({
+      ...vars,
+      people: [{ ...vars.people[0], before: DRY }],
+    });
+    expect(rewrite.system).toBe(fresh.system);
+    expect(rewrite.prompt).toContain(
+      '  A junior on the swim team.\n  How they texted before:\n    Texts: all lowercase; none; one text at a time'
+    );
+    expect(fresh.system).toContain('keep what is\ntheirs');
+  });
+});

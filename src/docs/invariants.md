@@ -589,14 +589,20 @@ them (`withUnanswered`, `newFacts`, the canon's `sameHome`). The prompts carry `
 
 ---
 
-**A person's texting profile is only ever filled, never replaced.**
+**A person's texting profile is only ever filled, or rewritten from itself.**
 `persons.voiceProfile.texting` is how that person texts in every story, so a
 later story's writer, a recast or the backfill may write one only where there
 is none it can read (`fillTexting`, under a row lock: `readTexting` is null),
 keeping the rest of the profile. One this build can't read counts as none here
-as everywhere that reads it. The only other change is the story-for-two
-rename when a player deletes their account (`renameInStoryline`). Merging two of the same person keeps one
-(`mergedVoiceProfile`). **Fails:** silently: Maya starts texting like someone
+as everywhere that reads it. The one replacement: a profile written to older
+rules (`textingIsCurrent` false: no `version`, or one below `TEXTING_VERSION`)
+is rewritten once by `voice.texting`, shown the old one so the person still
+sounds like themselves, through the same moderation and backoff
+(`ensureTextingVoices`, `fillTexting`'s `replaceOutdated`), and only by a
+current one, never by another story's profile. The only other change is the
+story-for-two rename when a player deletes their account
+(`renameInStoryline`). Merging two of the same person keeps one, a current one
+over an old one (`mergedVoiceProfile`). **Fails:** silently: Maya starts texting like someone
 else halfway through her life, and nothing errors.
 
 ## 6. Conventions with no enforcement

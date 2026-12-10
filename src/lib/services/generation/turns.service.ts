@@ -305,8 +305,9 @@ export async function generateTurn(
     sessionReader.isNextStorySession(db, sessionId),
   ]);
   // Someone in the cast has no texting profile yet (a story from before
-  // profiles): one is written after the response, never before this beat,
-  // which goes without. The next beat has it.
+  // profiles), or one from before the current rules: one is written after the
+  // response, never before this beat, which goes without (or with the old
+  // one). The next beat has it.
   const later = deps.later;
   if (later && textingVoices.textingVoicesOwed(storyline.characters)) {
     later(async () => {
