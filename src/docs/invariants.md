@@ -79,8 +79,21 @@ product's central claim, not an implementation detail.
   player's id and nothing else. The log line for a flag is
   `{"event":"reply_held","kind":…}` with no id. The consequence step is told
   never to write a fact about the player (`player_canon`, `person_facts`)
-  that rests only on them (a prompt rule: **fails silently**), and nothing of
-  them crosses to the other side of a story for two (§3). Guests can't type.
+  that rests only on them (a prompt rule: **fails silently**), and they are
+  never passed word for word to the other side of a story for two (§3): what
+  happened may still shape it, in the model's words. A failed save is caught
+  and thrown on as a fixed `InternalServerError` with no cause, logged as
+  `typed_reply_write_failed` with the database code only, because a failed
+  query's error quotes its parameters; for anything else that slips through,
+  `handleError` logs a failed query scrubbed (`describeQueryError`) and
+  Sentry's `beforeSend` drops its `params` (`scrubQueryErrorEvent`,
+  `query-error-scrub.ts`). A reported story shows the team the reporter's
+  typed replies, marked as typed (`review-reports show`), as `/privacy` says.
+  Moderation fails closed: in production with no key or in fake mode every
+  reply is `unchecked`. The words may hide nothing: tag characters only as the
+  England, Scotland and Wales flags (escaped in prompts otherwise), at most
+  one variation selector and four combining marks a grapheme, and at least one
+  visible character. Guests can't type.
   `typed-replies.routes.integration.test.ts` scans every column of every table
   and every log line for a sentinel after a care, a blocked and an unchecked
   reply.

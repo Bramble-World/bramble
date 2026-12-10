@@ -688,7 +688,8 @@ One server event, never the words.
   run; nothing was kept) or `not_typable` (the beat doesn't take one: an app
   bug if it's more than a trickle). `length_bucket` (`1_20`, `21_80`,
   `81_160`, `161_280` graphemes), `surface` (the beat's first surface type:
-  `imessage_notifications` or `dm_messages`) and `turn_order`. Not recorded
+  `imessage_notifications` or `dm_messages`; `other` or `none` would mean a
+  typable beat that doesn't open on either, a bug) and `turn_order`. Not recorded
   for a malformed reply (400) or one refused by the throttle (`REPLY_LIMITED`).
   Like every server event, not sent for a player who turned usage data off, or
   an admin.
@@ -696,6 +697,9 @@ One server event, never the words.
   one per flagged reply, with no player id: how many of each, across everyone.
   `reply_flags_unavailable` (`stage`: `read`, `count`) says Redis couldn't be
   reached for the throttle, which then lets replies through to moderation.
+  `typed_reply_write_failed` (`as`: the database error's code) says a passed
+  reply couldn't be saved (a 500); the words are never in it, nor in the
+  error sent on.
 
 Questions it answers:
 

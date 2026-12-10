@@ -298,9 +298,9 @@ export default function Privacy() {
         them on, and the app points you to free helplines. If they&rsquo;re flagged for anything
         else, we don&rsquo;t keep them either, and the app tells you the reply can&rsquo;t be sent.
         If the check can&rsquo;t be run, we don&rsquo;t keep them, and you can try again. In each
-        case we keep nothing you typed: only a count of how many of your replies were flagged in the
-        last 10 minutes (not the words, and not why), so that after 5 we pause typing for up to 10
-        minutes, and that count is deleted after 10 minutes.
+        case we keep nothing you typed. When a reply is flagged we start a count of your flagged
+        replies (a number, not the words, and not why), which is deleted 10 minutes after the first
+        one; if it reaches 5 before then, typing pauses until it&rsquo;s deleted.
       </p>
       <p>
         If the check passes, your reply is kept with your story as the choice you made in that
@@ -309,16 +309,18 @@ export default function Privacy() {
         feel about you, the ending and the line about how the story went for you can reflect what
         you said. We tell the AI model to treat your words as something you said in the story, never
         as instructions, and never to work out facts about your life from them. In a story for two,
-        your typed replies never reach the other player: we tell the AI model not to pass them on,
-        and we hold back anything headed for their side that repeats a run of your words.
+        your typed replies are never passed on to the other player word for word: we tell the AI
+        model not to pass them on, and hold back anything headed for their side that repeats a run
+        of your words; what happened may still shape their side, in our model&rsquo;s words.
       </p>
       <p>
         Your words are never written to our logs and never sent to our analytics provider. Usage
         data records only whether a reply was sent, held back by the check (without saying why),
         couldn&rsquo;t be checked or couldn&rsquo;t be sent in that scene, roughly how long it was
         (in bands, such as 21 to 80 characters), whether it was a text or a message, and which scene
-        of the story it was. Our server logs count flagged replies by reason, without saying whose.
-        Deleting the story or your account deletes your replies.
+        of the story it was. Our server logs count flagged replies by reason, without saying whose,
+        and error and crash reports never carry your words. Deleting the story or your account
+        deletes your replies.
       </p>
 
       <h3>Stories for two (iPhone)</h3>
@@ -340,14 +342,15 @@ export default function Privacy() {
         with their side, and their next beat opens with texts from your character about it, written
         by our story model (OpenAI) for their side. They see only that beat, never your words, your
         choices themselves or the rest of your side; what you keep to yourself stays in your side.
-        Nothing you type crosses, including replies you type in your side (see above), and you
-        can&rsquo;t message each other. If you haven&rsquo;t played your side for 3 days, nothing
-        new reaches it until you do. When something reaches their side while they&rsquo;re away, we
-        may send them one notification saying their story for two moved, which never says who or
-        what. If one of you deletes their account, the other&rsquo;s side stays theirs and carries
-        on, with the character who was the person who left renamed to a made-up first name
-        everywhere in it, so nothing in it is linked to them any more; anything of theirs that
-        hadn&rsquo;t yet reached it is deleted.
+        Nothing you type crosses word for word, including replies you type in your side (see above):
+        what happened can still reach their side, retold by our story model. You can&rsquo;t message
+        each other. If you haven&rsquo;t played your side for 3 days, nothing new reaches it until
+        you do. When something reaches their side while they&rsquo;re away, we may send them one
+        notification saying their story for two moved, which never says who or what. If one of you
+        deletes their account, the other&rsquo;s side stays theirs and carries on, with the
+        character who was the person who left renamed to a made-up first name everywhere in it, so
+        nothing in it is linked to them any more; anything of theirs that hadn&rsquo;t yet reached
+        it is deleted.
       </p>
 
       <h3>Reporting a story</h3>
@@ -462,7 +465,8 @@ export default function Privacy() {
         story finished being written and how long it took, or that you played a scene and whether
         the story came from ChatGPT or from our own stories (never which one). These are tied to a
         random account ID, not your name or email, and never include your messages, the names of
-        people in them, or your stories. On iPhone they start before you sign up, under your guest
+        people in them, or your stories. Crash and error reports never include replies you type,
+        even when saving one fails. On iPhone they start before you sign up, under your guest
         account&rsquo;s random ID; for a guest, the server records which opening you saw, who the
         person you named is to you (for example, an ex), whether you chose pronouns, and how many
         scenes you played &mdash; never the name or the pronouns themselves. Turn them off in
@@ -612,7 +616,7 @@ export default function Privacy() {
         <li>
           Replies you type on iPhone: with your story, until you delete it or your account. A reply
           the check flags, or that can&rsquo;t be checked, is never kept. The count of your flagged
-          replies: 10 minutes.
+          replies: 10 minutes from the first one it counts.
         </li>
         <li>Your story reports: until you delete your account.</li>
         <li>Download-page IP addresses: 15 minutes.</li>

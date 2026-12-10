@@ -1678,13 +1678,18 @@ The words are trimmed and NFC-normalised, then must be 1–280 graphemes (what a
 person counts as characters, `Intl.Segmenter`) and at most about 1,200 UTF-16
 code units, on one line: no control characters (`\p{Cc}`, which has `\n`,
 `\r`, `\t` and U+0085), no U+2028 or U+2029, and no invisible format
-characters (`\p{Cf}`) except the zero-width joiner U+200D and the tag
-characters of a flag (🏴 + tags + U+E007F). Otherwise it's `400
+characters (`\p{Cf}`) except the zero-width non-joiner U+200C, the zero-width
+joiner U+200D and the tag characters of the England, Scotland and Wales flags
+(no other tag characters, which could hide words). At most one variation
+selector and four combining marks per grapheme, and at least one visible
+character: a reply of only joiners, blank Hangul fillers (U+115F, U+1160,
+U+3164, U+FFA0) or blank Braille (U+2800) is empty. Otherwise it's `400
 VALIDATION_ERROR` with `fields.text` saying which rule (`write something to
-send`, `must be at most 280 characters`, `must be one line, without control or
-invisible characters`); **no error ever quotes the words.** Count graphemes the
-same way in the field (Swift's `String.count`) and keep the same rules there,
-so the server's 400 is only ever a backstop.
+send`, `must be at most 280 characters`, `too long to send` for the code-unit
+cap, `must be one line, without control or invisible characters`); **no error
+ever quotes the words.** Count graphemes the same way in the field (Swift's
+`String.count`) and keep the same rules there, so the server's 400 is only
+ever a backstop.
 
 The words are checked by OpenAI's moderation before anything is written, so
 this answer waits on one call: typically well under a second, at most about
@@ -1694,7 +1699,7 @@ this answer waits on one call: typically well under a second, at most about
 | ------ | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 200    | —                   | `{ "turn": TurnView }`: answered. Its choices end with the reader's reply (`typed: true`, `reply` their words as stored, `label` "Your own reply", `act` null). Fire `POST .../turn` as after a choice.                                                                           |
 | 422    | `REPLY_FLAGGED`     | Moderation flagged it; `flag` says how: **`care`** (it talks about self-harm: show the care check, with helplines) or **`blocked`** (something a story can't carry: say it can't be sent, keep the words in the field to edit). Nothing written or spent; the beat is still open. |
-| 429    | `UPSTREAM_BUSY`     | Moderation couldn't run. `retryAfter` (and `Retry-After`) seconds; nothing written or spent. Retry the same words after it, or pick a choice.                                                                                                                                     |
+| 429    | `UPSTREAM_BUSY`     | Moderation couldn't run (or, on a server without moderation, can't: `retryAfter` 60). `retryAfter` (and `Retry-After`) seconds; nothing written or spent. Retry the same words after it, or pick a choice.                                                                        |
 | 429    | `REPLY_LIMITED`     | 5 typed replies flagged in 10 minutes: no more are checked until `retryAfter` seconds have passed. Hide the field for this beat (the reader picks a choice). Nothing written or spent. Not the same as `RATE_LIMITED` (battery).                                                  |
 | 409    | `REPLY_NOT_TYPABLE` | This beat doesn't take a typed reply (`typable` would be null: a guest, an older build, an ending, not a texts or DM beat, a choice that acts in an app, no choice that sends words). Nothing written. Pick a choice.                                                             |
 | 409    | `CONFLICT`          | Already answered, with a choice or with other words; or set aside for a reply while it was checked (re-read the session).                                                                                                                                                         |
@@ -1709,9 +1714,13 @@ nothing was written, so the reader can edit and send again, or pick a choice.
 
 **What's kept.** Passed, the words are stored as the turn's answer and quoted
 to the story model as the reader's text in what it writes next; they are never
-logged, never in analytics (`reply_typed` has an outcome and a length bucket)
-and never cross to the other player in a story for two. Flagged or unchecked,
-nothing is kept. See `/privacy`, "Replies you type (iPhone)".
+logged (a failed save is a fixed 500, logged by its database code only), never
+in error or crash reports, never in analytics (`reply_typed` has an outcome
+and a length bucket) and never passed word for word to the other player in a
+story for two (what happened may still shape their side, in the model's
+words). A reported story shows them to the team, marked as typed. Flagged or
+unchecked, nothing is kept: a flag only adds to a count, which is deleted 10
+minutes after its first. See `/privacy`, "Replies you type (iPhone)".
 
 ### The next story
 
