@@ -27,7 +27,7 @@ export const CHALLENGES_PER_IP_PER_HOUR = 30;
 const HOUR_SECONDS = 60 * 60;
 
 /** The two commands the limiter needs, so a test can hand it a fake. */
-export type CounterStore = Pick<Redis, 'set' | 'incr' | 'ttl'>;
+export type CounterStore = Pick<Redis, 'incr' | 'expire' | 'ttl'>;
 
 /**
  * The address a request came from, as the ingress saw it.
@@ -54,11 +54,14 @@ export function clientIp(request: Request): string {
  * Counts one more request from this address in this bucket, and refuses once
  * the count passes `limit` within the window.
  *
- * A fixed window: the first request creates the key with its expiry, and every
- * later one increments it until the key expires. `SET NX EX` then `INCR`, rather
- * than `INCR` then `EXPIRE`, so a process that dies between the two commands
- * leaves a key that still expires — the other order can leave a counter with no
- * expiry, which would lock an address out forever.
+ * A fixed window: the first request creates the key and gives it its expiry,
+ * and every later one increments it until the key expires. `INCR`, then
+ * `EXPIRE … NX` on every request: the expiry is set only on a key that has
+ * none, so the window never moves, and a key that somehow has none (a process
+ * that died between the two, or the key expiring between a `SET` and an
+ * `INCR`, which the old order allowed) gets one on the next request. A counter
+ * can therefore never outlive its window by more than one request, and never
+ * locks an address out for good.
  *
  * Refuses with `RATE_LIMITED` and the seconds left in the window as
  * `Retry-After`. Nothing about the address is logged or stored past the window.
@@ -72,8 +75,8 @@ export async function assertUnderIpLimit(
 ): Promise<void> {
   const key = `ratelimit:${bucket}:${ip}`;
 
-  await store.set(key, 0, 'EX', windowSeconds, 'NX');
   const count = await store.incr(key);
+  await store.expire(key, windowSeconds, 'NX');
   if (count <= limit) return;
 
   const ttl = await store.ttl(key);
