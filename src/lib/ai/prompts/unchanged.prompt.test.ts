@@ -48,32 +48,48 @@ import { unchangedFingerprints } from './__golden__/fingerprints';
  * style) moved every `turn.*` pin, recomputed with the same file. The fixture's
  * cast has no profile, so the user sections are as they were; the consequence
  * prompts are untouched by it, and their pins are as they were.
+ *
+ * Then younger texting (2026-12-10, the product owner's call: texts were
+ * "still a little too sterile"): `VOICE`'s lines on age (14 to 22, read from
+ * the cast; adults as adults), gender (from pronouns, never a costume), mess,
+ * specifics and subtext, the line for someone with no profile, and four real
+ * exchanges, all in the system prompt, moved every `turn.*` pin, recomputed
+ * with the same file. The user prompts, cache breaks (the same count, each in
+ * the same place) and schemas of every writer, phone apps included, were
+ * checked identical to dev's; the consequence prompts are untouched, and their
+ * pins are as they were. Then the review of it (2026-12-10: anyone romantic is
+ * 16 to 22, never 14 or 15 nor an adult; adults sign their name and are people,
+ * not a running joke; no "bro" or "wait" in the general lines; at most one mess
+ * habit per person per beat; examples without "saw ur story", "im not ok" or
+ * copyable specifics) moved every `turn.*` pin again, in the system prompt only,
+ * recomputed with the same file; user prompts, cache breaks and schemas checked
+ * identical to dev's once more.
  */
 const BEFORE_SOON: Record<string, string> = {
-  'turn.generate:plain': 'b6bea1e412ff6522',
-  'turn.generate:life': '25e8909d89cd990d',
-  'turn.generate:paused': '306b523ffefbe853',
-  'turn.generate:closing': 'f5163a95e7f4d7ea',
-  'turn.generate:crossing': '187640143d4953d3',
-  'turn.generate:episode': 'dc4028b7ead80760',
-  'turn.generate.more_surfaces:plain': 'fc3af3a93c63d330',
-  'turn.generate.more_surfaces:life': '9e9f09fb8d7412a4',
-  'turn.generate.more_surfaces:paused': '63b85179aae8ccd8',
-  'turn.generate.more_surfaces:closing': '00a5c1319ac01e7f',
-  'turn.generate.more_surfaces:crossing': '42c5d03ccd01d90f',
-  'turn.generate.more_surfaces:episode': '55214848dbcd56a9',
-  'turn.episode:plain': '896c0fcfc86622ab',
-  'turn.episode:life': '6c5b7833d7d425e8',
-  'turn.episode:paused': 'f8ca77d2dab3268c',
-  'turn.episode:closing': 'c0ca1c861b891f19',
-  'turn.episode:crossing': '2dc0b4ee395aeee8',
-  'turn.episode:episode': 'aa0440408dbafb07',
-  'turn.episode.more_surfaces:plain': '23f23dd2185c9b85',
-  'turn.episode.more_surfaces:life': '5b576cb2e92530a1',
-  'turn.episode.more_surfaces:paused': 'f4688dc4523cfb1c',
-  'turn.episode.more_surfaces:closing': 'acfabd3f5b880cea',
-  'turn.episode.more_surfaces:crossing': '66b41d0bddb6c2af',
-  'turn.episode.more_surfaces:episode': '29ada972069b4021',
+  'turn.generate:plain': '06b4f2a6a7f3200e',
+  'turn.generate:life': '7ccc2cc8efa4db45',
+  'turn.generate:paused': '6d53931437acc1e2',
+  'turn.generate:closing': '1f3183d4c95f4f64',
+  'turn.generate:crossing': '722e537211cdaa42',
+  'turn.generate:episode': 'ada022ea5e310163',
+  'turn.generate.more_surfaces:plain': 'bdfd1876c2c65472',
+  'turn.generate.more_surfaces:life': 'dcb62eb0e09c4065',
+  'turn.generate.more_surfaces:paused': '8c6d705c2a5da521',
+  'turn.generate.more_surfaces:closing': '4191ad1e966479d6',
+  'turn.generate.more_surfaces:crossing': 'ff657c37858c1cf9',
+  'turn.generate.more_surfaces:episode': '6c465c7e09cdc49a',
+  'turn.episode:plain': '3f1ab6b6ecdaea4a',
+  'turn.episode:life': 'a1642b4620f8a0f7',
+  'turn.episode:paused': '9c21557141a1abbf',
+  'turn.episode:closing': '28cf80744d86d58d',
+  'turn.episode:crossing': '0a959a6da8ff8677',
+  'turn.episode:episode': 'e00767f1b47fe7ea',
+  'turn.episode.more_surfaces:plain': '1b77c17537717785',
+  'turn.episode.more_surfaces:life': 'c7e40b77391cce19',
+  'turn.episode.more_surfaces:paused': '8072b01e88cc40f2',
+  'turn.episode.more_surfaces:closing': '54fcad74379bc752',
+  'turn.episode.more_surfaces:crossing': 'fec42cddfa75e35e',
+  'turn.episode.more_surfaces:episode': '8c7bba65b5f3236a',
   'consequence.commit:plain': '0b9fb64d6bc2dc1a',
   'consequence.commit:life': '0698425ea66defd6',
   'consequence.commit:lifeYou': '8e1693ecc43b8b2e',

@@ -7,7 +7,7 @@ import { FIXTURE_TEXTING, registerFixtures } from '@/lib/ai/fixtures';
 import { textingPrompt } from '@/lib/ai/prompts/texting.prompt';
 import { SEED_STORIES } from '@/lib/pool/seeds';
 import { storyTemplateSchema, type StoryTemplate } from '@/lib/pool/template';
-import { readTexting } from '@/lib/voices/texting';
+import { readTexting, textingIsCurrent, type TextingProfile } from '@/lib/voices/texting';
 import { instantiateTemplate } from '../pool/next.service';
 import { assembleStorylineContext } from '../generation/context.reader';
 import { advanceSession, commitChoice } from '../generation/turns.service';
@@ -44,6 +44,19 @@ function withoutTexting(story: StoryTemplate): StoryTemplate {
   return storyTemplateSchema.parse({
     ...story,
     cast: story.cast.map((member) => ({ ...member, texting: undefined })),
+  });
+}
+
+/** A seed as a template stored before versions: every profile without its `version`. */
+function withOldTexting(story: StoryTemplate): StoryTemplate {
+  return storyTemplateSchema.parse({
+    ...story,
+    cast: story.cast.map((member) => {
+      if (!member.texting) return member;
+      const texting = { ...member.texting };
+      delete texting.version;
+      return { ...member, texting };
+    }),
   });
 }
 
@@ -253,6 +266,124 @@ describe('people without a profile, after a beat', () => {
   });
 });
 
+describe('people whose profile is from before the current rules', () => {
+  /** A profile as written before versions: everything but the version. */
+  const old = (profile: TextingProfile): TextingProfile => {
+    const rest = { ...profile };
+    delete rest.version;
+    return rest;
+  };
+
+  /** Takes the version off every cast member's profile, as stored before it. */
+  async function outdate(storylineId: string) {
+    for (const c of (await castOf(storylineId)).filter((c) => c.name !== 'You')) {
+      const texting = readTexting(c.voiceProfile?.texting);
+      if (!texting) continue;
+      await db
+        .update(persons)
+        .set({ voiceProfile: { ...c.voiceProfile, texting: old(texting) } })
+        .where(eq(persons.id, c.personId));
+    }
+  }
+
+  it('is rewritten once, after their next beat, from the old one, and the beat after has it', async () => {
+    const userId = await newUser('outdated');
+    const { sessionId, storylineId } = await copy(userId, SEED_STORIES['decision-day']);
+    await outdate(storylineId);
+    const olds = (await castOf(storylineId)).filter((c) => c.name !== 'You');
+    expect(olds.every((c) => !textingIsCurrent(readTexting(c.voiceProfile?.texting)))).toBe(true);
+
+    const queued: Array<() => Promise<void>> = [];
+    const later = (work: () => Promise<void>) => queued.push(work);
+    const first = await advanceSession(userId, sessionId, { generator: fake, later });
+    // The beat used the old profiles, and nothing was asked for before it.
+    expect(textingCalls()).toHaveLength(0);
+    expect(fake.foregroundCalls.at(-1)?.prompt).toContain('Sounds like');
+    for (const work of queued.splice(0)) await work();
+
+    expect(textingCalls()).toHaveLength(1);
+    const [call] = textingCalls();
+    // Each was shown how they texted before, in the user prompt only.
+    const people = (call.vars as { people: Array<{ before?: TextingProfile | null }> }).people;
+    expect(people).toHaveLength(olds.length);
+    expect(people.every((p) => p.before && !textingIsCurrent(p.before))).toBe(true);
+    expect(call.prompt).toContain('  How they texted before:\n    Texts: ');
+    expect(call.system).not.toContain('How they texted before:');
+    const now = (await castOf(storylineId)).filter((c) => c.name !== 'You');
+    expect(now.every((c) => textingIsCurrent(readTexting(c.voiceProfile?.texting)))).toBe(true);
+
+    // Never again: the next beat finds them current.
+    await commitChoice(userId, first.id, first.choices[0].id);
+    await advanceSession(userId, sessionId, { generator: fake, later });
+    for (const work of queued.splice(0)) await work();
+    expect(textingCalls()).toHaveLength(1);
+  });
+
+  it('comes from an old stored template onto each new copy, and is rewritten after its first beat', async () => {
+    const userId = await newUser('old-template');
+    const { sessionId, storylineId } = await copy(
+      userId,
+      withOldTexting(SEED_STORIES['two-tickets'])
+    );
+    const copied = (await castOf(storylineId)).filter((c) => c.name !== 'You');
+    expect(copied.every((c) => readTexting(c.voiceProfile?.texting))).toBe(true);
+    expect(copied.some((c) => textingIsCurrent(readTexting(c.voiceProfile?.texting)))).toBe(false);
+
+    const queued: Array<() => Promise<void>> = [];
+    await advanceSession(userId, sessionId, {
+      generator: fake,
+      later: (work) => queued.push(work),
+    });
+    for (const work of queued.splice(0)) await work();
+    expect(textingCalls()).toHaveLength(1);
+    const people = (textingCalls()[0].vars as { people: Array<{ before?: TextingProfile | null }> })
+      .people;
+    expect(people.every((p) => p.before)).toBe(true);
+    const now = (await castOf(storylineId)).filter((c) => c.name !== 'You');
+    expect(now.every((c) => textingIsCurrent(readTexting(c.voiceProfile?.texting)))).toBe(true);
+  });
+
+  it('keeps the old one when moderation flags the rewrite', async () => {
+    const userId = await newUser('outdated-flagged');
+    const { storylineId } = await copy(userId, SEED_STORIES['the-leak']);
+    await outdate(storylineId);
+    const before = (await castOf(storylineId)).map((c) => c.voiceProfile);
+    expect(
+      await ensureTextingVoices(userId, storylineId, {
+        generator: fake,
+        safety: async () => ({ flagged: true }),
+      })
+    ).toBe(0);
+    expect((await castOf(storylineId)).map((c) => c.voiceProfile)).toEqual(before);
+  });
+
+  it('is replaced by fillTexting only for a rewrite, and only with a current one', async () => {
+    const userId = await newUser('replace');
+    const [p] = await db
+      .insert(persons)
+      .values({ userId, name: 'Theo', voiceProfile: { tone: 'dry', texting: old(DRY) } })
+      .returning({ id: persons.id });
+    // A new story's profile never replaces what someone known already has.
+    expect(await db.transaction((tx) => fillTexting(tx, p.id, HYPE))).toBe(false);
+    // An old profile never replaces another.
+    expect(
+      await db.transaction((tx) => fillTexting(tx, p.id, old(HYPE), { replaceOutdated: true }))
+    ).toBe(false);
+    expect(
+      await db.transaction((tx) => fillTexting(tx, p.id, HYPE, { replaceOutdated: true }))
+    ).toBe(true);
+    // A current one is never replaced.
+    expect(
+      await db.transaction((tx) => fillTexting(tx, p.id, MOM, { replaceOutdated: true }))
+    ).toBe(false);
+    const [row] = await db
+      .select({ voiceProfile: persons.voiceProfile })
+      .from(persons)
+      .where(eq(persons.id, p.id));
+    expect(row.voiceProfile).toEqual({ tone: 'dry', texting: HYPE });
+  });
+});
+
 describe('what the profile writer answers', () => {
   it('leaves out anyone its answer skips, and waits before asking for them again', async () => {
     const userId = await newUser('skipped');
@@ -339,6 +470,42 @@ describe('the backfill', () => {
     expect(second.templates.owed).toBe(0);
     expect(second.stories.owed).toBe(0);
     expect(textingCalls()).toHaveLength(calls);
+  });
+
+  it('rewrites old templates and people from themselves, counted apart from fills', async () => {
+    // Start from nothing owed, whatever ran before.
+    await backfillTextingVoices({ generator: fake });
+    fake.calls.length = 0;
+    const userId = await newUser('backfill-old');
+    const { storylineId } = await copy(userId, withOldTexting(SEED_STORIES['soft-launch']));
+    const templateId = await template(withOldTexting(SEED_STORIES['decision-day']), 'reddit');
+    await template(withoutTexting(SEED_STORIES['summer-shift']), 'reddit');
+
+    const dry = await backfillTextingVoices({ dryRun: true, generator: fake });
+    expect(dry.templates).toMatchObject({ owed: 2, fills: 2, rewrites: 2, called: 0 });
+    expect(dry.stories).toMatchObject({ owed: 1, fills: 0, rewrites: 2, called: 0 });
+    expect(textingCalls()).toHaveLength(0);
+
+    const run = await backfillTextingVoices({ generator: fake });
+    expect(run.templates).toMatchObject({ called: 2, filled: 2, rewritten: 2 });
+    expect(run.stories).toMatchObject({ called: 1, filled: 0, rewritten: 2 });
+    // Each rewrite was shown the old profile.
+    const befores = textingCalls().flatMap(
+      (c) => (c.vars as { people: Array<{ before?: TextingProfile | null }> }).people
+    );
+    expect(befores.filter((p) => p.before)).toHaveLength(4);
+
+    const [stored] = await db
+      .select({ content: storyTemplates.content })
+      .from(storyTemplates)
+      .where(eq(storyTemplates.id, templateId));
+    const story = storyTemplateSchema.parse(stored.content);
+    expect(story.cast.every((m) => textingIsCurrent(m.texting))).toBe(true);
+    const cast = (await castOf(storylineId)).filter((c) => c.name !== 'You');
+    expect(cast.every((c) => textingIsCurrent(readTexting(c.voiceProfile?.texting)))).toBe(true);
+
+    const again = await backfillTextingVoices({ dryRun: true, generator: fake });
+    expect(again.templates.owed + again.stories.owed).toBe(0);
   });
 
   it('stops at its limit', async () => {
