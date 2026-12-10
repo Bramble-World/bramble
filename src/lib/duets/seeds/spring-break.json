@@ -32,10 +32,10 @@
           "abbreviations": "some",
           "emoji": ["😂"],
           "emojiHowOften": "rarely",
-          "words": ["lol", "wait"],
+          "words": ["lol", "ok so"],
           "slang": [],
           "feelings": "says it straight, then a joke",
-          "samples": ["wait did you see this", "ok im on my way lol"]
+          "samples": ["ok did u see this", "ok im on my way lol"]
         },
         "closeness": "you've been each other's person since seventh grade",
         "tension": "they've covered for your family before and they're tired of it"
@@ -60,7 +60,7 @@
           "words": ["Honey", "Please"],
           "slang": [],
           "feelings": "short texts, then a long one",
-          "samples": ["Please text me when you stop.", "Honey I just worry. Love, Mom 🙏"]
+          "samples": ["Please text me when you stop.", "Honey I just worry. Dad says drive safe 🙏"]
         },
         "closeness": "close, until you push",
         "tension": "she said no without listening"
@@ -121,10 +121,10 @@
           "abbreviations": "some",
           "emoji": ["😂"],
           "emojiHowOften": "rarely",
-          "words": ["lol", "wait"],
+          "words": ["lol", "ok so"],
           "slang": [],
           "feelings": "says it straight, then a joke",
-          "samples": ["wait did you see this", "ok im on my way lol"]
+          "samples": ["ok did u see this", "ok im on my way lol"]
         },
         "closeness": "you've been each other's person since seventh grade",
         "tension": "you've covered for their family before"
@@ -146,10 +146,10 @@
           "abbreviations": "a lot",
           "emoji": ["🏖️"],
           "emojiHowOften": "rarely",
-          "words": ["dude", "wait"],
+          "words": ["dude", "ngl"],
           "slang": ["bro"],
           "feelings": "lazy until he is excited",
-          "samples": ["bro", "wait we're ACTUALLY going??", "lmk if someone drops"]
+          "samples": ["bro", "we're ACTUALLY going??", "lmk if someone drops"]
         },
         "closeness": "easy",
         "tension": "he's already packed, just in case"

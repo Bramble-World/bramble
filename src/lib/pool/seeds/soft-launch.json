@@ -49,7 +49,7 @@
       "avoids": "Telling you before you find out.",
       "voiceTone": "over-apologises, double texts",
       "texting": {
-        "case": "normal capitals",
+        "case": "all lowercase",
         "punctuation": "\"…\" when she is nervous",
         "shape": "bursts of 2 to 4 short texts",
         "length": "a sentence or two",
@@ -59,7 +59,7 @@
         "words": ["sorry", "ok so", "honestly"],
         "slang": [],
         "feelings": "over-apologises and double texts",
-        "samples": ["Ok so don't be mad", "Sorry sorry, I just saw it…", "Are you up?"]
+        "samples": ["ok so dont be mad", "sorry sorry i just saw it…", "are u up"]
       },
       "closeness": "she held your hand through the breakup",
       "tension": "she's been weird since september"

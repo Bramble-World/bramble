@@ -24,17 +24,17 @@
       "avoids": "Crying in front of anyone.",
       "voiceTone": "perfect punctuation when upset",
       "texting": {
-        "case": "normal capitals",
-        "punctuation": "perfect punctuation, periods when upset",
+        "case": "all lowercase",
+        "punctuation": "none, until she's upset: then full stops",
         "shape": "one text at a time",
         "length": "a sentence or two",
-        "abbreviations": "never",
+        "abbreviations": "some",
         "emoji": [],
         "emojiHowOften": "never",
-        "words": ["Fine.", "Honestly"],
+        "words": ["fine.", "honestly"],
         "slang": [],
-        "feelings": "gets formal and short",
-        "samples": ["Congrats. I mean it.", "Can we talk later? Not tonight."]
+        "feelings": "gets short and puts a period on everything",
+        "samples": ["congrats. i mean it.", "can we talk later. not tonight", "lmk when ur home"]
       },
       "closeness": "you made a pact in ninth grade",
       "tension": "she was always the \"smart one\""
