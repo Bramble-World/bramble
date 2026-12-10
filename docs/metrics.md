@@ -224,7 +224,11 @@ their first story (next.service.ts). Ids and codes only.
 
 How answers become pool stories. Every row is one answer's story; the outcome
 says what happened to it. A high share of `declined` or `low_quality` is the
-writer doing its job (quality over quantity), not a fault.
+writer doing its job (quality over quantity), not a fault. A player's own
+`chatgpt` story is never `low_quality`, `spoils_opening` or `harms_real_person`
+after 2026-12-10 (its check gives only safety reasons and `quotes_answer`; its
+score is still recorded), and the worker's `template_finished` line no longer
+carries `rewritten`: nothing is written a second time.
 
 ```sql
 select origin, status, reason, count(*), round(avg(quality_score), 1) as avg_score

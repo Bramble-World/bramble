@@ -27,7 +27,7 @@ import * as userReader from '../users/users.reader';
 import { startsEpisodic } from '../generation/episodes';
 import { fitScore, matchByName, RECAST_WAIT_MS } from '@/lib/life/recast';
 import { isWithSomeone, partnerRoleIn, partnerRolesLast } from '@/lib/life/canon';
-import { readerCanon } from '../life/canon.service';
+import { forgetCanonFrom, readerCanon } from '../life/canon.service';
 import { findReusable, relationshipKey } from '@/lib/life/duplicates';
 import {
   chooseTeaser,
@@ -1197,7 +1197,10 @@ async function startAtBreak(
 
   const started = await db.transaction(async (tx) => {
     const [locked] = await tx
-      .select({ nextSessionId: storylineSessions.nextSessionId })
+      .select({
+        nextSessionId: storylineSessions.nextSessionId,
+        storylineId: storylineSessions.storylineId,
+      })
       .from(storylineSessions)
       .where(eq(storylineSessions.id, sessionId))
       .for('update');
@@ -1233,6 +1236,12 @@ async function startAtBreak(
     // A morning text set on it is dropped: they came back, and went on to
     // their own story (morning-text.ts). A real pause's reply stays on the shelf.
     await sessionWriter.dropMorningText(tx, sessionId);
+    // A first story replaced for good takes what it said about the reader
+    // with it (and, from before facts said which story set them, everything
+    // unknown: a player still in their first story has no other).
+    if (position.season.kind === 'first' && locked) {
+      await forgetCanonFrom(tx, userId, locked.storylineId, { orUnknown: true });
+    }
     // At most `MAX_SHELVED` on the shelf: shelving another drops the oldest.
     if (position.season.kind === 'pool') {
       const drop = shelfOverflow(await shelfOf(tx, userId));

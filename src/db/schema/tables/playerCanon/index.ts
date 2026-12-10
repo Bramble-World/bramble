@@ -57,18 +57,28 @@ export const playerCanon = pgTable(
       onDelete: 'set null',
     }),
     /**
-     * The story made from what ChatGPT sent (`personal.rewrite`) whose love
-     * life overwrote the canon's: the player's real life wins once, the first
-     * time such a story settles it, and later stories follow it. Null when no
-     * such story has; a later one of these overwrites again, once.
+     * The story that last set the love life (`relationship` and partner), and
+     * likewise `home_storyline_id` (home and who moved in with it) and
+     * `school_or_work_storyline_id`: where each fact came from. Null when
+     * nothing recorded it (the backfill; and, before 2026-12-10, every fact
+     * but a love life from real life) or that story is gone. A story made from
+     * what ChatGPT sent (the player's real life) is told only the facts whose
+     * story is one of those, and overwrites each other fact once, the first
+     * time it settles it (`canonAfter`'s `realLife`).
      */
     loveLifeStorylineId: uuid('love_life_storyline_id').references(() => storylines.id, {
       onDelete: 'set null',
     }),
     /** Where and with whom the reader lives, a short phrase: "lives with mom and her little brother". */
     home: text(),
+    homeStorylineId: uuid('home_storyline_id').references(() => storylines.id, {
+      onDelete: 'set null',
+    }),
     /** School or work, a short phrase: "high school senior, shifts at a boba place" (never an institution's name). */
     schoolOrWork: text('school_or_work'),
+    schoolOrWorkStorylineId: uuid('school_or_work_storyline_id').references(() => storylines.id, {
+      onDelete: 'set null',
+    }),
     /** When `backfill-player-canon` read this player's finished stories: it never reads them twice. */
     backfilledAt: timestamp('backfilled_at', { withTimezone: true }),
 
@@ -100,6 +110,8 @@ export const playerCanonHousehold = pgTable(
       .notNull()
       .references(() => persons.id, { onDelete: 'cascade' }),
     role: text().notNull(),
+    /** The story that put them there, as `player_canon`'s per-fact origins; null when nothing recorded it. */
+    storylineId: uuid('storyline_id').references(() => storylines.id, { onDelete: 'set null' }),
 
     ...timestamps,
   },

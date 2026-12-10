@@ -82,12 +82,106 @@ export type ProposalContext = {
    */
   castPersonIds?: readonly string[];
   /**
-   * The story was made from what ChatGPT sent (the player's real life) and
-   * hasn't yet settled the reader's love life: what it says about it
-   * overwrites the canon's relationship and partner, once.
+   * The story was made from what ChatGPT sent (the player's real life): the
+   * facts it hasn't settled yet (`realLifeOverwrites`), which what it says
+   * about them overwrites, once each, whatever its source.
    */
-  realLife?: boolean;
+  realLife?: readonly CanonFact[];
 };
+
+/**
+ * The facts a canon holds, as one story settles them: the love life
+ * (relationship and partner), home (with who they live with) and school or
+ * work. Each remembers the story that last set it (`CanonOrigins`).
+ */
+export const CANON_FACTS = ['loveLife', 'home', 'schoolOrWork'] as const;
+export type CanonFact = (typeof CANON_FACTS)[number];
+
+/**
+ * Which story last set each fact, by storyline id: null when nothing recorded
+ * it (the backfill, or a fact from before 2026-12-10, when nothing did). Each
+ * person at home has their own, as they can move in from different stories.
+ * A story for the player's own real life (`origin: chatgpt`) is told only the
+ * facts whose story is one of those (`readerCanon`'s `forRealLife`).
+ */
+export type CanonOrigins = {
+  loveLife: string | null;
+  home: string | null;
+  schoolOrWork: string | null;
+  /** By person id. */
+  household: Readonly<Record<string, string | null>>;
+};
+
+export const NO_ORIGINS: CanonOrigins = {
+  loveLife: null,
+  home: null,
+  schoolOrWork: null,
+  household: {},
+};
+
+/**
+ * The facts a story from the player's real life may overwrite: those it
+ * hasn't set itself yet. Once it has set one, what it says later about that
+ * fact follows the usual rules, as any story's does.
+ */
+export function realLifeOverwrites(origins: CanonOrigins, storylineId: string): CanonFact[] {
+  return CANON_FACTS.filter((fact) => origins[fact] !== storylineId);
+}
+
+/**
+ * The facts a real-life proposal speaks to among those it may overwrite: what
+ * it settles now, even where the canon already said the same.
+ */
+export function settledByRealLife(
+  proposed: ProposedCanon,
+  overwrites: readonly CanonFact[]
+): CanonFact[] {
+  const speaks: Record<CanonFact, boolean> = {
+    loveLife: proposed.relationship !== null,
+    home: cleanCanonPhrase(proposed.home) !== null || proposed.household.length > 0,
+    schoolOrWork: cleanCanonPhrase(proposed.schoolOrWork) !== null,
+  };
+  return overwrites.filter((fact) => speaks[fact]);
+}
+
+/**
+ * Which story each fact comes from after a write: a fact that changed (or a
+ * real-life story settled, `settled`) is this story's (`storylineId`, null for
+ * the backfill); the rest keep theirs. A new home makes everyone at home this
+ * story's; otherwise only who moved in or changed role is.
+ */
+export function originsAfter(
+  current: StoredCanon,
+  next: StoredCanon,
+  origins: CanonOrigins,
+  storylineId: string | null,
+  settled: readonly CanonFact[] = []
+): CanonOrigins {
+  const changed: Record<CanonFact, boolean> = {
+    loveLife:
+      current.relationship !== next.relationship ||
+      current.partnerPersonId !== next.partnerPersonId,
+    home: current.home !== next.home,
+    schoolOrWork: current.schoolOrWork !== next.schoolOrWork,
+  };
+  const ofFact = (fact: CanonFact) =>
+    changed[fact] || settled.includes(fact) ? storylineId : origins[fact];
+  const before = new Map(current.household.map((m) => [m.personId, m.role]));
+  const newHome = changed.home || settled.includes('home');
+  return {
+    loveLife: ofFact('loveLife'),
+    home: ofFact('home'),
+    schoolOrWork: ofFact('schoolOrWork'),
+    household: Object.fromEntries(
+      next.household.map((m) => [
+        m.personId,
+        newHome || before.get(m.personId) !== m.role
+          ? storylineId
+          : (origins.household[m.personId] ?? null),
+      ])
+    ),
+  };
+}
 
 export function cleanCanonPhrase(text: unknown, max = MAX_CANON_PHRASE): string | null {
   if (typeof text !== 'string') return null;
@@ -167,8 +261,11 @@ function sameHome(a: string | null, b: string | null): boolean {
  *   home with the household given (none given: nobody, they moved out); the
  *   same home again, or no home, and anyone given joins the household, the
  *   newest kept when it's full.
- * - `realLife` (a story from what ChatGPT sent, the first time it settles the
- *   love life): its relationship and partner overwrite, whatever `source`.
+ * - `realLife` (a story from what ChatGPT sent): every fact it hasn't set
+ *   yet that it speaks to is overwritten, whatever `source`: the love life
+ *   (relationship and partner); home, with the household given (a household
+ *   without a home replaces who they live with and leaves home unknown, as the
+ *   old phrase may name someone else); school or work.
  * - A partner is only kept with `seeing_someone` or `together`, and never the
  *   reader's own person. Someone at home in a romantic role ("girlfriend",
  *   "crush") only when they are the partner.
@@ -178,7 +275,7 @@ export function canonAfter(
   proposed: ProposedCanon,
   context: ProposalContext = {}
 ): StoredCanon | null {
-  const { selfPersonId, castPersonIds, realLife = false } = context;
+  const { selfPersonId, castPersonIds, realLife = [] } = context;
   const now = current ?? EMPTY_CANON;
   const next: StoredCanon = { ...now, household: [...now.household] };
   const home = cleanCanonPhrase(proposed.home);
@@ -192,7 +289,7 @@ export function canonAfter(
 
   if (proposed.relationship) {
     const withSomeone = isWithSomeone(proposed.relationship);
-    if (realLife) {
+    if (realLife.includes('loveLife')) {
       next.relationship = proposed.relationship;
       next.partnerPersonId = withSomeone ? partner : null;
     } else if (fills) {
@@ -222,7 +319,11 @@ export function canonAfter(
   }
 
   const movesHome = home !== null && !sameHome(home, now.home);
-  if (home && movesHome && (!fills || now.home === null)) {
+  if (realLife.includes('home') && (home !== null || household.length > 0)) {
+    // The player's real life: where and with whom they live is what it says.
+    next.home = home !== null && !movesHome ? now.home : home;
+    next.household = household;
+  } else if (home && movesHome && (!fills || now.home === null)) {
     next.home = home;
     next.household = household;
   } else if (household.length && (!fills || now.household.length === 0)) {
@@ -238,7 +339,9 @@ export function canonAfter(
     (m) => !isRomanticRole(m.role) || m.personId === partnerNow
   );
 
-  if (schoolOrWork && (!fills || now.schoolOrWork === null)) next.schoolOrWork = schoolOrWork;
+  if (schoolOrWork && (!fills || now.schoolOrWork === null || realLife.includes('schoolOrWork'))) {
+    next.schoolOrWork = schoolOrWork;
+  }
 
   return sameCanon(now, next) ? null : next;
 }

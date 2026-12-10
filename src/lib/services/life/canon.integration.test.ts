@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { db } from '@/index';
 import {
+  characters as charactersTable,
+  persons as personsTable,
   playerCanon,
   playerCanonHousehold,
   storylineSessions,
@@ -24,7 +26,14 @@ import { commitChoice, generateConsequences, generateTurn } from '../generation/
 import { assembleStorylineContext } from '../generation/context.reader';
 import { createGuest } from '../guests/guests.service';
 import { claimGuest } from '../guests/guests.claim';
-import { readerCanon, recordCanon, storedCanon } from './canon.service';
+import { forgetCanonFrom, readerCanon, recordCanon, storedCanon } from './canon.service';
+import type { ChatGPTContext } from '@/lib/chatgpt/context';
+import { storyTemplateSchema } from '@/lib/pool/template';
+import { createGuestStory } from '../onboarding/onboarding.service';
+import { requestStory } from '../chatgpt/chatgpt.service';
+import { claimNextTemplate } from '../pool/pool.writer';
+import { runTemplate } from '../pool/pool.job';
+import { instantiateTemplate } from '../pool/next.service';
 import { backfillCanon, backfillPlayerCanon, canonBackfilled } from './canon.backfill';
 
 /**
@@ -590,5 +599,220 @@ describe("a guest's canon", () => {
       await db.delete(users).where(eq(users.clerkId, clerkId));
       await db.delete(users).where(eq(users.id, guestId));
     }
+  });
+});
+
+describe("stories from the player's real life (ChatGPT)", () => {
+  const CLERK_ID = 'user_canon_real_life';
+  const FIRST_STORY_FACTS = ['Jordan', 'her aunt', 'the mall'];
+  const PRIYA: ChatGPTContext = {
+    about:
+      'my best friend Priya and I applied to the same summer program and only she got in. she keeps asking if we are ok.',
+    people: [{ name: 'Priya', relationship: 'best friend', details: 'we met in seventh grade' }],
+    you: null,
+  };
+  const SAM: ChatGPTContext = {
+    about: 'my lab partner Sam keeps taking credit for our project and the fair is on friday.',
+    people: [{ name: 'Sam', relationship: 'lab partner', details: '' }],
+    you: null,
+  };
+  const pass = async () => ({ flagged: false });
+
+  /** The plain consequence prompt (a player without life state) says this about the reader. */
+  function consequenceSays(aboutReader: Record<string, unknown>) {
+    fake.register(consequencePrompt, () => ({
+      events: [],
+      contextEntries: [],
+      relationshipStates: [],
+      aboutReader: { ...NOTHING_ABOUT_THE_READER, ...aboutReader } as never,
+    }));
+  }
+
+  /** Writes the next queued ChatGPT story, and returns what its writer was sent. */
+  async function writeOwnStory(accountId: string) {
+    const claim = await claimNextTemplate(db);
+    expect(claim).not.toBeNull();
+    expect(await runTemplate(claim!, { generator: fake, safety: pass })).toBe('ready');
+    const [template] = await db
+      .select()
+      .from(storyTemplates)
+      .where(eq(storyTemplates.id, claim!.id));
+    expect(template).toMatchObject({ userId: accountId, origin: 'chatgpt', status: 'ready' });
+    const writer = fake.foregroundCalls.filter((c) => c.promptName === 'personal.rewrite').at(-1)!;
+    return { template, writer };
+  }
+
+  async function playOwnStory(accountId: string, templateId: string, content: unknown) {
+    const sessionId = await db.transaction((tx) =>
+      instantiateTemplate(tx, accountId, templateId, storyTemplateSchema.parse(content))
+    );
+    const turn = await generateTurn(accountId, sessionId, { generator: fake });
+    const beat = fake.foregroundCalls.filter((c) => c.promptName.startsWith('turn.')).at(-1)!;
+    const session = await sessions.getSession(accountId, sessionId);
+    return { turn, beat, storylineId: session.storylineId };
+  }
+
+  afterAll(async () => {
+    await db.delete(users).where(eq(users.clerkId, CLERK_ID));
+  });
+
+  it('never carries the first story’s facts into them, and carries their own', async () => {
+    await db.delete(users).where(eq(users.clerkId, CLERK_ID));
+    // A guest plays the first story and flirts back: it settles a partner,
+    // a home and work, as it does for pool stories after it.
+    const guest = await createGuest(null);
+    const guestId = guest.user.id;
+    const { story } = await createGuestStory(
+      guestId,
+      'are_you_up',
+      { name: 'Jordan', relationship: 'crush', pronouns: 'he' },
+      { pronounsGiven: true }
+    );
+    const [jordan] = await db
+      .select({ id: charactersTable.id })
+      .from(charactersTable)
+      .innerJoin(personsTable, eq(personsTable.id, charactersTable.personId))
+      .where(
+        and(eq(charactersTable.storylineId, story.storylineId), eq(personsTable.name, 'Jordan'))
+      );
+    await commitChoice(guestId, story.turn!.id, story.turn!.choices[0].id);
+    consequenceSays({
+      source: 'choice',
+      relationship: 'seeing_someone',
+      partnerCharacterId: shortId(jordan.id),
+      home: 'lives with her aunt',
+      schoolOrWork: 'works weekends at the mall',
+    });
+    await generateConsequences(guestId, story.turn!.id, { generator: fake });
+    expect(await canonRow(guestId)).toMatchObject({
+      relationship: 'seeing_someone',
+      home: 'lives with her aunt',
+      loveLifeStorylineId: story.storylineId,
+      homeStorylineId: story.storylineId,
+      schoolOrWorkStorylineId: story.storylineId,
+    });
+
+    // They sign up: the first story and its facts move into the account.
+    const [account] = await db
+      .insert(users)
+      .values({ clerkId: CLERK_ID, email: `${CLERK_ID}@canon.local` })
+      .returning({ id: users.id });
+    const accountId = account.id;
+    await claimGuest({
+      guestId,
+      clerkId: CLERK_ID,
+      fetchIdentity: async () => ({ email: `${CLERK_ID}@canon.local` }) as never,
+    });
+    // Still told to pool stories, which may cast Jordan again.
+    expect(await readerCanon(accountId)).toMatchObject({
+      relationship: 'seeing_someone',
+      partner: { name: 'Jordan' },
+      home: 'lives with her aunt',
+    });
+    // Never to a story from their real life.
+    expect(await readerCanon(accountId, { forRealLife: true })).toBeNull();
+
+    // They ask ChatGPT for a story: its premise is written knowing none of it.
+    expect(await requestStory(accountId, PRIYA, { safety: pass })).toMatchObject({
+      outcome: 'queued',
+    });
+    const first = await writeOwnStory(accountId);
+    for (const fact of [...FIRST_STORY_FACTS, 'seeing']) {
+      expect(first.writer.prompt).not.toContain(fact);
+    }
+    expect(first.writer.prompt).toContain(
+      "Nothing about the reader's love life, home, or school or work is known yet."
+    );
+
+    // Nor is any beat of it.
+    const own = await playOwnStory(accountId, first.template.id, first.template.content);
+    for (const fact of FIRST_STORY_FACTS) expect(own.beat.prompt).not.toContain(fact);
+    expect(own.beat.prompt).toContain(
+      "Nothing about the reader's love life, home, or school or work is known yet."
+    );
+    expect(
+      (await assembleStorylineContext(accountId, own.storylineId)).aboutReader
+    ).toBeUndefined();
+
+    // What this story settles about them is their real life: it overwrites
+    // the first story's love life and work, and a story from ChatGPT is told it.
+    await commitChoice(accountId, own.turn.id, own.turn.choices[0].id);
+    consequenceSays({
+      source: 'story',
+      relationship: 'single',
+      schoolOrWork: 'shifts at a boba place',
+    });
+    await generateConsequences(accountId, own.turn.id, { generator: fake });
+    expect(await canonRow(accountId)).toMatchObject({
+      relationship: 'single',
+      partnerPersonId: null,
+      loveLifeStorylineId: own.storylineId,
+      // Untouched by it: still the first story's, still only for pool stories.
+      home: 'lives with her aunt',
+      homeStorylineId: story.storylineId,
+      schoolOrWork: 'shifts at a boba place',
+      schoolOrWorkStorylineId: own.storylineId,
+    });
+    expect(await readerCanon(accountId, { forRealLife: true })).toEqual({
+      relationship: 'single',
+      partner: null,
+      home: null,
+      schoolOrWork: 'shifts at a boba place',
+      household: [],
+    });
+
+    // Its next beat, and the next story from ChatGPT, are told it, and only it.
+    expect((await assembleStorylineContext(accountId, own.storylineId)).aboutReader).toMatchObject({
+      relationship: 'single',
+      schoolOrWork: 'shifts at a boba place',
+      home: null,
+    });
+    expect(await requestStory(accountId, SAM, { safety: pass })).toMatchObject({
+      outcome: 'queued',
+    });
+    const second = await writeOwnStory(accountId);
+    expect(second.writer.prompt).toContain('- Love life: single.');
+    expect(second.writer.prompt).toContain('- School or work: shifts at a boba place.');
+    for (const fact of FIRST_STORY_FACTS) expect(second.writer.prompt).not.toContain(fact);
+  });
+
+  it('forgets what a replaced first story said, and nothing from real life', async () => {
+    const riley = await persons.createPerson(admin.userId, { name: 'Riley' });
+    // Before facts said which story set them: no story.
+    await recordCanon({
+      userId: admin.userId,
+      proposed: { ...NOTHING, source: 'choice', home: 'lives with dad' },
+    });
+    await recordCanon({
+      userId: admin.userId,
+      storylineId: admin.storylineId,
+      proposed: {
+        ...NOTHING,
+        source: 'choice',
+        relationship: 'together',
+        partnerPersonId: riley.id,
+        household: [{ personId: admin.danaPersonId, role: 'mom' }],
+      },
+    });
+    expect(await canonRow(admin.userId)).toMatchObject({
+      relationship: 'together',
+      loveLifeStorylineId: admin.storylineId,
+      home: 'lives with dad',
+      homeStorylineId: null,
+    });
+
+    await db.transaction((tx) => forgetCanonFrom(tx, admin.userId, admin.storylineId));
+    expect(await canonRow(admin.userId)).toMatchObject({
+      relationship: null,
+      partnerPersonId: null,
+      loveLifeStorylineId: null,
+      home: 'lives with dad',
+    });
+    expect((await storedCanon(admin.userId)).canon.household).toEqual([]);
+
+    await db.transaction((tx) =>
+      forgetCanonFrom(tx, admin.userId, admin.storylineId, { orUnknown: true })
+    );
+    expect(await canonRow(admin.userId)).toMatchObject({ home: null });
   });
 });

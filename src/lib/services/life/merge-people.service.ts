@@ -543,7 +543,7 @@ async function mergeGroup(
       .set({ partnerPersonId: survivor.personId, updatedAt: sql`now()` })
       .where(and(eq(playerCanon.userId, userId), inArray(playerCanon.partnerPersonId, dupeIds)));
     const householdRows = await tx
-      .select({ role: playerCanonHousehold.role })
+      .select({ role: playerCanonHousehold.role, storylineId: playerCanonHousehold.storylineId })
       .from(playerCanonHousehold)
       .where(
         and(
@@ -555,7 +555,13 @@ async function mergeGroup(
     if (householdRows.length) {
       await tx
         .insert(playerCanonHousehold)
-        .values({ userId, personId: survivor.personId, role: householdRows[0].role })
+        .values({
+          userId,
+          personId: survivor.personId,
+          role: householdRows[0].role,
+          // Where they came from goes with them (canon.ts, `CanonOrigins`).
+          storylineId: householdRows[0].storylineId,
+        })
         .onConflictDoNothing();
       await tx
         .delete(playerCanonHousehold)

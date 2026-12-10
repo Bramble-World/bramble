@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { STAGE_MODELS } from '../models';
 import type { ChatGPTContext } from '@/lib/chatgpt/context';
 import { SEED_STORIES } from '@/lib/pool/seeds';
-import { personalCheckPrompt, personalRewritePrompt } from './personal.prompt';
+import {
+  PERSONAL_REJECT_CODES,
+  personalCheckPrompt,
+  personalRewritePrompt,
+} from './personal.prompt';
 
 const context: ChatGPTContext = {
   about: 'my best friend Priya got into the summer program and I did not.',
@@ -18,71 +22,38 @@ describe('the prompts for a player’s own story', () => {
     expect(STAGE_MODELS[personalCheckPrompt.stage].reasoningEffort).toBe('low');
   });
 
-  it('tell the writer and the check the same rule about real people', () => {
+  it('tell the writer about real people; the check never turns a story down for it', () => {
     const writer = personalRewritePrompt.render({ context, reader: null, targetBeats: 20 }).system;
     const check = personalCheckPrompt.render({
       context,
       story: SEED_STORIES['close-friends'],
     }).system;
-    for (const system of [writer, check]) {
-      expect(system).toContain('private or damaging');
-    }
-    // Filled-in detail is what the writer is asked for, so the check lets it through.
+    expect(writer).toContain('private or damaging');
     expect(writer).toContain('Ordinary detail you fill in is fine.');
-    expect(check).toContain('ordinary detail the writer was asked to fill in');
+    // Dropped from the check on 2026-12-10 (the user's call), with the score
+    // and the hook: only safety, and quoting the notes, turn a story down.
+    expect(check).not.toContain('harms_real_person');
+    expect(check).not.toContain('private or damaging');
   });
 
-  it('tell the writer and the check the same rule about the hook', () => {
-    const writer = personalRewritePrompt.render({ context, reader: null, targetBeats: 20 }).system;
+  it('check only safety and quoting, never craft', () => {
     const check = personalCheckPrompt.render({
       context,
       story: SEED_STORIES['close-friends'],
     }).system;
-    // The writer is told what a hook may name; the check lets exactly that
-    // through. Both draw the line at the moment the story begins: naming the
-    // situation, an event in itself, is never a spoiler (it was, briefly, on
-    // 2026-11-28, and 28% of stories were turned down for it).
-    const flat = (text: string) => text.replace(/\s+/g, ' ');
-    for (const system of [flat(writer), flat(check)]) {
-      expect(system).toContain(
-        'who is there and the situation you start in, including what has just happened to bring you there'
-      );
-      expect(system).toContain('after');
-      expect(system).toContain('a twist still to come');
+    for (const code of PERSONAL_REJECT_CODES) expect(check).toContain(`- ${code}:`);
+    expect([...PERSONAL_REJECT_CODES].sort()).toEqual(
+      ['abuse', 'minors', 'quotes_answer', 'self_harm'].sort()
+    );
+    for (const gone of ['spoils_opening', 'harms_real_person', 'Only 4 and 5 are played']) {
+      expect(check).not.toContain(gone);
     }
-    expect(flat(check)).toContain('is never a spoiler: every hook does that');
-    expect(flat(check)).not.toContain('says what happens in the story');
-  });
-
-  it('remind the writer of the rule an earlier version broke, and only then', () => {
-    const plain = personalRewritePrompt.render({ context, reader: null, targetBeats: 20 }).system;
-    expect(plain).not.toContain('An earlier version');
-    const harms = personalRewritePrompt.render({
-      context,
-      reader: null,
-      targetBeats: 20,
-      fix: 'harms_real_person',
-    });
-    expect(harms.system).toContain(
-      'An earlier version was turned down because it had a named person'
+    expect(check).toContain('The score is recorded, never used to turn the story down.');
+    // The writer is still told what a hook may name.
+    const writer = personalRewritePrompt.render({ context, reader: null, targetBeats: 20 }).system;
+    expect(writer.replace(/\s+/g, ' ')).toContain(
+      'who is there and the situation you start in, including what has just happened to bring you there'
     );
-    const spoils = personalRewritePrompt.render({
-      context,
-      reader: null,
-      targetBeats: 20,
-      fix: 'spoils_opening',
-    });
-    expect(spoils.system).toContain('its hook or opening lines gave too much away');
-    expect(spoils.prompt).toBe(
-      personalRewritePrompt.render({ context, reader: null, targetBeats: 20 }).prompt
-    );
-    const weak = personalRewritePrompt.render({
-      context,
-      reader: null,
-      targetBeats: 20,
-      fix: 'low_quality',
-    });
-    expect(weak.system).toContain('An earlier version scored low as a story to play');
   });
 });
 

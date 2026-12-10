@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, or, sql, type AnyColumn } from 'drizzle-orm';
 import { db } from '@/index';
 import {
   persons,
@@ -11,6 +11,12 @@ import {
 import {
   canonAfter,
   EMPTY_CANON,
+  isEmptyCanon,
+  NO_ORIGINS,
+  originsAfter,
+  realLifeOverwrites,
+  settledByRealLife,
+  type CanonOrigins,
   type ProposedCanon,
   type ReaderCanon,
   type StoredCanon,
@@ -31,11 +37,34 @@ import type { Executor } from '../executor';
  */
 
 /**
+ * Whether a storyline of this player's was made from what ChatGPT sent (the
+ * player's real life), as SQL over a storyline id column: false for null.
+ */
+function fromRealLifeSql(userId: string, storylineId: AnyColumn) {
+  return sql<boolean>`exists (
+    select 1 from ${storylines}
+    inner join ${storyTemplates} on ${storyTemplates.id} = ${storylines.templateId}
+    where ${storylines.id} = ${storylineId}
+      and ${storylines.userId} = ${userId}
+      and ${storyTemplates.origin} = 'chatgpt'
+  )`;
+}
+
+/**
  * The player's canon with their people by name, for a prompt; null when
  * nothing is recorded, the account is deleted, or the read failed (logged).
  * Never throws: a prompt without it says nothing is established.
+ *
+ * `forRealLife`: for a story made from what ChatGPT sent (the player's own
+ * life), only the facts a story of that kind set (`CanonOrigins`), never
+ * one from the first story, a pool story or the backfill, which are fiction
+ * about them: the user's call, 2026-12-10, after a first story's partner was
+ * written into every story from someone's real life.
  */
-export async function readerCanon(userId: string): Promise<ReaderCanon | null> {
+export async function readerCanon(
+  userId: string,
+  { forRealLife = false }: { forRealLife?: boolean } = {}
+): Promise<ReaderCanon | null> {
   try {
     const [row] = await db
       .select({
@@ -44,6 +73,9 @@ export async function readerCanon(userId: string): Promise<ReaderCanon | null> {
         partnerName: persons.name,
         home: playerCanon.home,
         schoolOrWork: playerCanon.schoolOrWork,
+        loveLifeReal: fromRealLifeSql(userId, playerCanon.loveLifeStorylineId),
+        homeReal: fromRealLifeSql(userId, playerCanon.homeStorylineId),
+        schoolOrWorkReal: fromRealLifeSql(userId, playerCanon.schoolOrWorkStorylineId),
       })
       .from(playerCanon)
       .innerJoin(users, eq(users.id, playerCanon.userId))
@@ -62,18 +94,27 @@ export async function readerCanon(userId: string): Promise<ReaderCanon | null> {
       })
       .from(playerCanonHousehold)
       .innerJoin(persons, eq(persons.id, playerCanonHousehold.personId))
-      .where(and(eq(playerCanonHousehold.userId, userId), eq(persons.userId, userId)))
+      .where(
+        and(
+          eq(playerCanonHousehold.userId, userId),
+          eq(persons.userId, userId),
+          forRealLife ? fromRealLifeSql(userId, playerCanonHousehold.storylineId) : undefined
+        )
+      )
       .orderBy(asc(playerCanonHousehold.createdAt), asc(playerCanonHousehold.id));
-    return {
-      relationship: row.relationship,
+    const loveLife = !forRealLife || row.loveLifeReal;
+    const canon: ReaderCanon = {
+      relationship: loveLife ? row.relationship : null,
       partner:
-        row.partnerPersonId && row.partnerName
+        loveLife && row.partnerPersonId && row.partnerName
           ? { personId: row.partnerPersonId, name: row.partnerName }
           : null,
-      home: row.home,
-      schoolOrWork: row.schoolOrWork,
+      home: !forRealLife || row.homeReal ? row.home : null,
+      schoolOrWork: !forRealLife || row.schoolOrWorkReal ? row.schoolOrWork : null,
       household,
     };
+    // Nothing from real life yet: as if nothing were recorded.
+    return forRealLife && isEmptyCanon(canon) ? null : canon;
   } catch (error) {
     logCanonFailure('read', error, { userId });
     return null;
@@ -86,9 +127,10 @@ export async function storedCanon(
   executor: Executor = db
 ): Promise<{
   canon: StoredCanon;
+  /** Which story set each fact (`CanonOrigins`). */
+  origins: CanonOrigins;
   exists: boolean;
   backfilledAt: Date | null;
-  loveLifeStorylineId: string | null;
 }> {
   const [row] = await executor
     .select()
@@ -96,10 +138,14 @@ export async function storedCanon(
     .where(eq(playerCanon.userId, userId))
     .limit(1);
   if (!row) {
-    return { canon: EMPTY_CANON, exists: false, backfilledAt: null, loveLifeStorylineId: null };
+    return { canon: EMPTY_CANON, origins: NO_ORIGINS, exists: false, backfilledAt: null };
   }
   const household = await executor
-    .select({ personId: playerCanonHousehold.personId, role: playerCanonHousehold.role })
+    .select({
+      personId: playerCanonHousehold.personId,
+      role: playerCanonHousehold.role,
+      storylineId: playerCanonHousehold.storylineId,
+    })
     .from(playerCanonHousehold)
     .where(eq(playerCanonHousehold.userId, userId))
     .orderBy(asc(playerCanonHousehold.createdAt), asc(playerCanonHousehold.id));
@@ -109,11 +155,16 @@ export async function storedCanon(
       partnerPersonId: row.partnerPersonId,
       home: row.home,
       schoolOrWork: row.schoolOrWork,
-      household,
+      household: household.map(({ personId, role }) => ({ personId, role })),
+    },
+    origins: {
+      loveLife: row.loveLifeStorylineId,
+      home: row.homeStorylineId,
+      schoolOrWork: row.schoolOrWorkStorylineId,
+      household: Object.fromEntries(household.map((m) => [m.personId, m.storylineId])),
     },
     exists: true,
     backfilledAt: row.backfilledAt,
-    loveLifeStorylineId: row.loveLifeStorylineId,
   };
 }
 
@@ -125,10 +176,11 @@ export async function storedCanon(
  * is dropped. Returns whether anything changed.
  *
  * - `storylineId` and `castPersonIds`: the story it came from and its people.
- *   A decision that swaps the partner is believed only when the old one is
- *   in that cast. A story made from what ChatGPT sent (the player's real
- *   life) overwrites the love life the first time it settles it, and is
- *   remembered as having done so (`love_life_storyline_id`).
+ *   Every fact it sets remembers that story (`CanonOrigins`). A decision
+ *   that swaps the partner is believed only when the old one is in that
+ *   cast. A story made from what ChatGPT sent (the player's real life)
+ *   overwrites each fact the first time it settles it, whatever it said
+ *   before (`canonAfter`'s `realLife`).
  * - `backfilled` marks the row read by the backfill, in the same write.
  */
 export async function recordCanon(
@@ -145,19 +197,28 @@ export async function recordCanon(
     // The player's canon lock, as a guest's claim into their account takes
     // it: two decisions settling at once queue, and neither races the move.
     await lockPlayerCanon(tx, input.userId);
-    const { canon: current, loveLifeStorylineId } = await storedCanon(input.userId, tx);
+    const { canon: current, origins } = await storedCanon(input.userId, tx);
     const proposed = await ownPeopleOnly(tx, input.userId, input.proposed);
+    const storylineId = input.storylineId ?? null;
     const realLife =
-      input.storylineId !== undefined &&
-      proposed.relationship !== null &&
-      loveLifeStorylineId !== input.storylineId &&
-      (await fromRealLife(tx, input.userId, input.storylineId));
+      storylineId !== null && (await fromRealLife(tx, input.userId, storylineId))
+        ? realLifeOverwrites(origins, storylineId)
+        : [];
     const next = canonAfter(current, proposed, {
       castPersonIds: input.castPersonIds,
       realLife,
     });
+    // What the player's real life settled, even where the canon already said
+    // the same: from now on it's that story's, so a story from real life is told it.
+    const settled = settledByRealLife(proposed, realLife);
+    const after = next ?? current;
+    const nextOrigins = originsAfter(current, after, origins, storylineId, settled);
+    const movesOrigin =
+      nextOrigins.loveLife !== origins.loveLife ||
+      nextOrigins.home !== origins.home ||
+      nextOrigins.schoolOrWork !== origins.schoolOrWork;
     // Nothing new: no row is made (most decisions establish nothing).
-    if (!next && !input.backfilled && !realLife) return false;
+    if (!next && !input.backfilled && !movesOrigin) return false;
     await tx
       .insert(playerCanon)
       .values({ userId: input.userId })
@@ -174,17 +235,18 @@ export async function recordCanon(
               schoolOrWork: next.schoolOrWork,
             }
           : {}),
+        loveLifeStorylineId: nextOrigins.loveLife,
+        homeStorylineId: nextOrigins.home,
+        schoolOrWorkStorylineId: nextOrigins.schoolOrWork,
         ...(input.backfilled ? { backfilledAt: sql`now()` } : {}),
-        // Once per story from real life: later facts from it only fill.
-        ...(realLife ? { loveLifeStorylineId: input.storylineId } : {}),
         updatedAt: sql`now()`,
       })
       .where(eq(playerCanon.userId, input.userId));
 
     if (next) {
       const before = new Map(current.household.map((m) => [m.personId, m.role]));
-      const after = new Map(next.household.map((m) => [m.personId, m.role]));
-      const gone = [...before.keys()].filter((id) => !after.has(id));
+      const kept = new Set(next.household.map((m) => m.personId));
+      const gone = [...before.keys()].filter((id) => !kept.has(id));
       if (gone.length) {
         await tx
           .delete(playerCanonHousehold)
@@ -196,19 +258,64 @@ export async function recordCanon(
           );
       }
       for (const member of next.household) {
-        const role = before.get(member.personId);
-        if (role === member.role) continue;
+        const origin = nextOrigins.household[member.personId] ?? null;
+        if (
+          before.get(member.personId) === member.role &&
+          (origins.household[member.personId] ?? null) === origin
+        ) {
+          continue;
+        }
         await tx
           .insert(playerCanonHousehold)
-          .values({ userId: input.userId, personId: member.personId, role: member.role })
+          .values({
+            userId: input.userId,
+            personId: member.personId,
+            role: member.role,
+            storylineId: origin,
+          })
           .onConflictDoUpdate({
             target: [playerCanonHousehold.userId, playerCanonHousehold.personId],
-            set: { role: member.role, updatedAt: sql`now()` },
+            set: { role: member.role, storylineId: origin, updatedAt: sql`now()` },
           });
       }
     }
     return next !== null;
   });
+}
+
+/**
+ * Forgets what one story set about the reader, under the canon lock: every
+ * fact it was the last to set, and anyone it put at home. For a first story
+ * replaced for good by the player's own story at its break (`startAtBreak`):
+ * its facts were about a story they'll never finish. `orUnknown` also forgets
+ * the facts nothing recorded the story of: a player still in their first
+ * story has no others, and facts from before 2026-12-10 recorded none.
+ */
+export async function forgetCanonFrom(
+  tx: Executor,
+  userId: string,
+  storylineId: string,
+  { orUnknown = false }: { orUnknown?: boolean } = {}
+): Promise<void> {
+  await lockPlayerCanon(tx, userId);
+  const from = (column: AnyColumn) =>
+    orUnknown ? or(eq(column, storylineId), isNull(column)) : eq(column, storylineId);
+  await tx
+    .update(playerCanon)
+    .set({
+      relationship: sql`case when ${from(playerCanon.loveLifeStorylineId)} then null else ${playerCanon.relationship} end`,
+      partnerPersonId: sql`case when ${from(playerCanon.loveLifeStorylineId)} then null else ${playerCanon.partnerPersonId} end`,
+      loveLifeStorylineId: sql`case when ${from(playerCanon.loveLifeStorylineId)} then null else ${playerCanon.loveLifeStorylineId} end`,
+      home: sql`case when ${from(playerCanon.homeStorylineId)} then null else ${playerCanon.home} end`,
+      homeStorylineId: sql`case when ${from(playerCanon.homeStorylineId)} then null else ${playerCanon.homeStorylineId} end`,
+      schoolOrWork: sql`case when ${from(playerCanon.schoolOrWorkStorylineId)} then null else ${playerCanon.schoolOrWork} end`,
+      schoolOrWorkStorylineId: sql`case when ${from(playerCanon.schoolOrWorkStorylineId)} then null else ${playerCanon.schoolOrWorkStorylineId} end`,
+      updatedAt: sql`now()`,
+    })
+    .where(eq(playerCanon.userId, userId));
+  await tx
+    .delete(playerCanonHousehold)
+    .where(and(eq(playerCanonHousehold.userId, userId), from(playerCanonHousehold.storylineId)));
 }
 
 /** Whether a story of the player's was made from what ChatGPT sent (`personal.rewrite`). */
