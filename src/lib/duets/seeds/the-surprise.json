@@ -24,6 +24,19 @@
         "want": "For Jada to have a good birthday, whatever that turns out to be.",
         "avoids": "Being the one who ruins the surprise, or the one who keeps it.",
         "voiceTone": null,
+        "texting": {
+          "case": "all lowercase",
+          "punctuation": "some periods",
+          "shape": "one text at a time",
+          "length": "a sentence or two",
+          "abbreviations": "some",
+          "emoji": ["😂"],
+          "emojiHowOften": "rarely",
+          "words": ["lol", "wait"],
+          "slang": [],
+          "feelings": "says it straight, then a joke",
+          "samples": ["wait did you see this", "ok im on my way lol"]
+        },
         "closeness": "you've done everything together since orientation",
         "tension": "they think you never ask what anyone else wants"
       },
@@ -36,6 +49,19 @@
         "want": "A quiet birthday with the people she loves.",
         "avoids": "Telling you no to your face.",
         "voiceTone": "dry, all lowercase, too many ellipses",
+        "texting": {
+          "case": "all lowercase",
+          "punctuation": "too many \"…\"",
+          "shape": "one text at a time",
+          "length": "a few words",
+          "abbreviations": "some",
+          "emoji": [],
+          "emojiHowOften": "never",
+          "words": ["ok…", "lol"],
+          "slang": [],
+          "feelings": "goes quiet, then \"…\"",
+          "samples": ["ok…", "what are you two planning…", "lol sure"]
+        },
         "closeness": "close, but she tells {partner} things first",
         "tension": "she's been weird since you mentioned 'saturday plans'"
       }
@@ -83,6 +109,19 @@
         "want": "To pull off one perfect night for Jada.",
         "avoids": "Hearing that the plan is wrong.",
         "voiceTone": null,
+        "texting": {
+          "case": "all lowercase",
+          "punctuation": "some periods",
+          "shape": "one text at a time",
+          "length": "a sentence or two",
+          "abbreviations": "some",
+          "emoji": ["😂"],
+          "emojiHowOften": "rarely",
+          "words": ["lol", "wait"],
+          "slang": [],
+          "feelings": "says it straight, then a joke",
+          "samples": ["wait did you see this", "ok im on my way lol"]
+        },
         "closeness": "you've done everything together since orientation",
         "tension": "they never ask what anyone else wants"
       },
@@ -95,6 +134,19 @@
         "want": "A quiet birthday with the people she loves.",
         "avoids": "Telling {partner} no to their face.",
         "voiceTone": "dry, all lowercase, too many ellipses",
+        "texting": {
+          "case": "all lowercase",
+          "punctuation": "too many \"…\"",
+          "shape": "one text at a time",
+          "length": "a few words",
+          "abbreviations": "some",
+          "emoji": [],
+          "emojiHowOften": "never",
+          "words": ["ok…", "lol"],
+          "slang": [],
+          "feelings": "goes quiet, then \"…\"",
+          "samples": ["ok…", "what are you two planning…", "lol sure"]
+        },
         "closeness": "she tells you things first",
         "tension": "she can tell you're hiding something"
       }

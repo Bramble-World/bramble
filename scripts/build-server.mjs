@@ -38,6 +38,7 @@ const ENTRIES = {
   'src/scripts/judge-pool-audience.ts': `${OUT}/scripts/judge-pool-audience.js`,
   'src/scripts/backfill-standings.ts': `${OUT}/scripts/backfill-standings.js`,
   'src/scripts/backfill-life.ts': `${OUT}/scripts/backfill-life.js`,
+  'src/scripts/backfill-texting-voices.ts': `${OUT}/scripts/backfill-texting-voices.js`,
   'src/scripts/backfill-player-canon.ts': `${OUT}/scripts/backfill-player-canon.js`,
   'src/scripts/merge-duplicate-people.ts': `${OUT}/scripts/merge-duplicate-people.js`,
   'src/scripts/play-through.ts': `${OUT}/scripts/play-through.js`,

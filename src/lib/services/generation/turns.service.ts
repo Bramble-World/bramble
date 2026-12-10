@@ -48,6 +48,7 @@ import * as timelineWriter from '../timeline/timeline.writer';
 import { TurnWithChoices } from '../sessions/sessions.types';
 import { NewEvent } from '../timeline/timeline.types';
 import { assembleSessionContext, assembleStorylineContext } from './context.reader';
+import * as textingVoices from '../persons/texting-voices.service';
 import type { StorylineContext } from './generation.types';
 import { contextAsOf, scriptExhausted } from './playhead';
 import { seenInBeat } from '@/lib/life/seen';
@@ -190,6 +191,14 @@ export type GenerationDeps = {
    * for `episode_started` only: the countdown ran out, or they tapped.
    */
   episodeStart?: 'countdown' | 'tap';
+  /**
+   * Keeps work alive past the response (the turn route passes Next's
+   * `after`). `advanceSession` settles consequences on it; `generateTurn` gives
+   * the cast texting profiles on it (`texting-voices.service.ts`). Without one
+   * (tests, scripts, the sweeps), the profiles are left for a request that has
+   * one, so nothing waits on them.
+   */
+  later?: (work: () => Promise<void>) => void;
 };
 
 /**
@@ -198,9 +207,7 @@ export type GenerationDeps = {
  * worked out after the response and the player never waits for them. Without
  * one (tests, scripts) they are settled right after the beat, before returning.
  */
-export type AdvanceDeps = GenerationDeps & {
-  later?: (work: () => Promise<void>) => void;
-};
+export type AdvanceDeps = GenerationDeps;
 
 export type SettleAlongsideRollout = 'admins' | 'on' | 'off';
 
@@ -296,6 +303,17 @@ export async function generateTurn(
     assembleSessionContext(userId, sessionId),
     sessionReader.isNextStorySession(db, sessionId),
   ]);
+  // Someone in the cast has no texting profile yet (a story from before
+  // profiles): one is written after the response, never before this beat,
+  // which goes without. The next beat has it.
+  const later = deps.later;
+  if (later && textingVoices.textingVoicesOwed(storyline.characters)) {
+    later(async () => {
+      await textingVoices.ensureTextingVoices(userId, session.storylineId, {
+        generator: deps.generator,
+      });
+    });
+  }
   // The beat being set aside for the reply is out of the story told from
   // here: not in the model's context, nor counted toward the beat or episode.
   const sessionContext = settingAside

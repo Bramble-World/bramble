@@ -205,7 +205,7 @@ describe('a story told in episodes', () => {
     expect(next).toMatchObject({ episode: 2, endsEpisode: false });
     expect((await sessionResponse(player, sessionId)).episodeBreak).toBeNull();
     // The model was told where it picks up from.
-    const told = fake.calls.findLast((c) => c.promptName.startsWith('turn.'))!;
+    const told = fake.foregroundCalls.findLast((c) => c.promptName.startsWith('turn.'))!;
     expect(told.promptName).toBe('turn.episode');
     expect(told.prompt).toContain('This beat opens episode 2, after a break.');
     expect(told.prompt).toContain('It ended on: nobody has said who was in the car.');
@@ -345,9 +345,9 @@ describe('a story in episodes, with more surfaces', () => {
     const sessionId = await poolSession(player, true);
 
     const first = await play(player, sessionId, { moreSurfaces: true });
-    expect(fake.calls.at(-1)!.promptName).toBe('turn.episode.more_surfaces');
-    expect(fake.calls.at(-1)!.system).toContain('set surfaceKind to email');
-    expect(fake.calls.at(-1)!.prompt).toContain('This is beat 1 of');
+    expect(fake.foregroundCalls.at(-1)!.promptName).toBe('turn.episode.more_surfaces');
+    expect(fake.foregroundCalls.at(-1)!.system).toContain('set surfaceKind to email');
+    expect(fake.foregroundCalls.at(-1)!.prompt).toContain('This is beat 1 of');
     expect(first).toMatchObject({ episode: 1, endsEpisode: false });
     expect(first.surfaces).toStrictEqual([
       {
@@ -405,8 +405,8 @@ describe('a story in episodes, with more surfaces', () => {
 
     await play(player, sessionId, { moreSurfaces });
 
-    expect(fake.calls.at(-1)!.promptName).toBe('turn.episode');
-    expect(fake.calls.at(-1)!.system).not.toContain('boarding_pass');
+    expect(fake.foregroundCalls.at(-1)!.promptName).toBe('turn.episode');
+    expect(fake.foregroundCalls.at(-1)!.system).not.toContain('boarding_pass');
     expect(events('beat_played').at(-1)!.event.properties.more_surfaces).toBe(false);
   });
 });
@@ -480,7 +480,7 @@ describe('who gets episodes', () => {
     env.EPISODES = 'on';
     const turn = await play(player, plain);
     expect(turn.episode).toBeNull();
-    const told = fake.calls.findLast((c) => c.promptName.startsWith('turn.'))!;
+    const told = fake.foregroundCalls.findLast((c) => c.promptName.startsWith('turn.'))!;
     expect(told.promptName).toBe('turn.generate');
     expect(told.prompt).not.toContain('episode');
   });

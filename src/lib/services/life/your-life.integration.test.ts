@@ -207,7 +207,7 @@ describe('the consequence step', () => {
     const { turn } = await answeredTurn(admin);
     await generateConsequences(admin.userId, turn.id, { generator: fake });
 
-    const call = fake.calls.at(-1)!;
+    const call = fake.foregroundCalls.at(-1)!;
     expect(call.promptName).toBe('consequence.life.you');
     expect(call.prompt).toContain('## How the reader is lately\nmood okay, socially in the mix');
 
@@ -265,7 +265,7 @@ describe('the consequence step', () => {
     env.LIFE_STATE = 'on';
     const { turn } = await answeredTurn(player);
     await generateConsequences(player.userId, turn.id, { generator: fake });
-    const call = fake.calls.at(-1)!;
+    const call = fake.foregroundCalls.at(-1)!;
     expect(call.promptName).toBe('consequence.life');
     expect(call.prompt).not.toContain('How the reader is lately');
     expect(await statsOf(player.userId)).toBeUndefined();
@@ -275,7 +275,7 @@ describe('the consequence step', () => {
     env.LIFE_SCREEN = 'off';
     const { turn } = await answeredTurn(admin);
     await generateConsequences(admin.userId, turn.id, { generator: fake });
-    expect(fake.calls.at(-1)!.promptName).toBe('consequence.life');
+    expect(fake.foregroundCalls.at(-1)!.promptName).toBe('consequence.life');
     expect(await statsOf(admin.userId)).toBeUndefined();
   });
 
@@ -295,7 +295,7 @@ describe('the consequence step', () => {
       youAnswers(4, -4);
       const { turn } = await answeredTurn(admin);
       await generateConsequences(admin.userId, turn.id, { generator: fake });
-      expect(fake.calls.at(-1)!.promptName).toBe('consequence.duet.life.you');
+      expect(fake.foregroundCalls.at(-1)!.promptName).toBe('consequence.duet.life.you');
       expect(await statsOf(admin.userId)).toMatchObject({ mood: 54, social: 46 });
       expect(await statsOf(otherAdmin.userId)).toBeUndefined();
     } finally {
@@ -314,7 +314,7 @@ describe('the beat writer', () => {
     });
     const session = await sessions.startSession(admin.userId, admin.storylineId);
     await generateTurn(admin.userId, session.id, { generator: fake });
-    const call = fake.calls.find((c) => c.promptName === 'turn.generate')!;
+    const call = fake.foregroundCalls.find((c) => c.promptName === 'turn.generate')!;
     expect(call.prompt).toContain(
       '## How the reader is lately\nmood kind of meh, socially a bit on the outside'
     );
@@ -325,7 +325,7 @@ describe('the beat writer', () => {
   it('gets the usual prompt with nothing recorded, or with LIFE_SCREEN off', async () => {
     const first = await sessions.startSession(admin.userId, admin.storylineId);
     await generateTurn(admin.userId, first.id, { generator: fake });
-    expect(fake.calls.at(-1)!.prompt).not.toContain('How the reader is lately');
+    expect(fake.foregroundCalls.at(-1)!.prompt).not.toContain('How the reader is lately');
 
     await db
       .insert(playerLife)
@@ -333,7 +333,7 @@ describe('the beat writer', () => {
     env.LIFE_SCREEN = 'off';
     const second = await sessions.startSession(admin.userId, admin.storylineId);
     await generateTurn(admin.userId, second.id, { generator: fake });
-    expect(fake.calls.at(-1)!.prompt).not.toContain('How the reader is lately');
+    expect(fake.foregroundCalls.at(-1)!.prompt).not.toContain('How the reader is lately');
   });
 });
 
@@ -342,8 +342,8 @@ describe('the ending step', () => {
     const session = await endedSession(admin);
     await writeEnding(admin.userId, session.id, { generator: fake });
 
-    expect(fake.calls.filter((c) => c.promptName.startsWith('ending.'))).toHaveLength(1);
-    expect(fake.calls.at(-1)!.promptName).toBe('ending.summarise.life');
+    expect(fake.foregroundCalls.filter((c) => c.promptName.startsWith('ending.'))).toHaveLength(1);
+    expect(fake.foregroundCalls.at(-1)!.promptName).toBe('ending.summarise.life');
     const [line] = await linesOf(admin.userId);
     expect(line).toMatchObject({
       sessionId: session.id,
@@ -372,7 +372,7 @@ describe('the ending step', () => {
   it('is the usual ending for a player it does not cover', async () => {
     const session = await endedSession(player);
     await writeEnding(player.userId, session.id, { generator: fake });
-    expect(fake.calls.at(-1)!.promptName).toBe('ending.summarise');
+    expect(fake.foregroundCalls.at(-1)!.promptName).toBe('ending.summarise');
     expect(await linesOf(player.userId)).toEqual([]);
   });
 });
@@ -552,7 +552,8 @@ describe('the backfill', () => {
     return session;
   }
 
-  const backfillCalls = () => fake.calls.filter((c) => c.promptName === 'life.backfill').length;
+  const backfillCalls = () =>
+    fake.foregroundCalls.filter((c) => c.promptName === 'life.backfill').length;
 
   it('says who is owed on a dry run, and makes no call', async () => {
     await finishedWithoutLine(admin);

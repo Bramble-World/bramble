@@ -382,7 +382,7 @@ describe('taking a shelved season up again', () => {
 
     const first = await advanceSession(player, sessionId, { generator: fake });
     expect(first).toMatchObject({ episode: 2 });
-    const told = fake.calls.findLast((c) => c.promptName.startsWith('turn.'))!;
+    const told = fake.foregroundCalls.findLast((c) => c.promptName.startsWith('turn.'))!;
     expect(told.prompt).toContain(`It ended on: ${breakBeat.episodeHook}`);
     const [row] = await db
       .select({ free: storyTurns.free })

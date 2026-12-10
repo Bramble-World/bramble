@@ -29,6 +29,7 @@ import type { EpisodePlan, StoryPhase } from '@/lib/services/generation/story-ph
 import { renderStandings, type PromptStanding } from './standings';
 import { PRONOUN_LABELS, readerPronouns, renderAboutReader, renderReader, renderYou } from './you';
 import { moodIsLow, type LifeStats } from '@/lib/life/your-life';
+import { renderTexting } from '@/lib/voices/texting';
 
 /** What a group's user-section rules may depend on. */
 type UserSectionVars = Pick<TurnVars, 'tabBalanceCents' | 'reply'> &
@@ -838,15 +839,27 @@ export const VOICE = [
   '  one messy and honest, one playing it cool. Each tempting, none correct; the',
   '  sensible one never obviously wins.',
   '- The drama is in what people do, not in slang. Most texts are plain words a',
-  '  real person would type: lowercase, short, often in bursts. At most one',
-  '  slangy word or phrase a beat, often none. Never stack slang or explain a',
-  '  joke, and no trends, memes, or real apps, brands or their features. Emoji',
-  '  rare and in character; keysmashes and all caps rarer still.',
+  '  real person would type, short, often in bursts. Abbreviations ("wbu", "hbu",',
+  '  "idk", "rn", "ngl", "tbh", "lmk", "omw", "wyd", "fr", "nvm", "ty", "bc") are',
+  '  ordinary texting, not slang, for whoever abbreviates.',
+  '- Slang comes only from people whose profile gives it to them, and stays',
+  '  theirs; never stack slang no one has, never explain it, never trends, memes',
+  '  or brands. Whoever has it uses it the way a real person repeats their own',
+  '  word, in some of their texts, never every one: at most one slang word per',
+  '  person per beat, never as garnish. No real apps or their features, and',
+  '  keysmashes rarer still.',
+  '- Each person texts the way their profile says, every time: their case,',
+  '  punctuation, emoji, message shape and words. Never let two people text',
+  '  alike. The profile wins over these general notes on style; never over the',
+  '  swearing limit or the safety lines.',
   // NO_DASHES_RULE, wrapped like the rest.
   '- Never use em dashes or en dashes in anything the reader sees; real people',
   "  texting don't. Use a comma, a full stop, '...', or a new text.",
-  '- Each person texts differently: one dry, one who over-explains, one who',
-  '  replies in one word. Their voice notes win.',
+  '- They stay themselves everywhere they write: their DMs like their texts, and',
+  "  their emails, invite notes and payment notes in that thing's own register,",
+  '  with their words and habits.',
+  '- Someone with no profile texts plainly, lowercase, in a way of their own that',
+  '  fits who they are, and unlike anyone else in the cast.',
   '- Humour is dry and specific: deadpan understatement, the oddly specific',
   '  detail, people a little delusional about themselves. Never wacky.',
   "- The narrator (headline and narrative) is short, wry and in the reader's",
@@ -863,6 +876,8 @@ export const VOICE = [
   '  anyone, no private photos leaked.',
   '',
   'Register, not content: these show how it should sound. Never reuse them.',
+  "The first is cringe for slang nobody's profile gives them, stacked; one word",
+  "that is someone's own, now and then, is how they talk.",
   '- cringe: "omg bestie no cap thats lowkey sus fr 💀💀"',
   '  better: "wait why was he at your house"',
   '- cringe: "I just want you to know your feelings are valid."',
@@ -943,7 +958,8 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
         '  is a question is a turn where nothing can happen.',
         '- A choice that is you texting someone in the scene carries reply: the exact',
         '  words you send, one message, the way you would type it: lowercase, casual,',
-        '  in the same register as the texts already in the story. The label still',
+        "  in your own plain style, never borrowing anyone's slang, emoji or",
+        '  signature words. The label still',
         '  says what the choice is. Any other choice (calling, going over, putting the',
         '  phone down, waiting, saying something in person) has reply null. Never',
         '  write a reply for a choice that is not literally sending a text.',
@@ -1045,6 +1061,11 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
             character.pronouns ? `  Pronouns: ${PRONOUN_LABELS[character.pronouns]}` : null,
             character.description ? `  ${character.description}` : null,
             character.voice?.tone ? `  Voice: ${character.voice.tone}` : null,
+            // How they text, for whoever is in play, like what they want: a
+            // cast of many doesn't carry everyone's samples every beat.
+            ...(character.texting && stage.has(character.id)
+              ? renderTexting(character.texting)
+              : []),
             character.voice?.quirks?.length
               ? `  Quirks: ${character.voice.quirks.join(', ')}`
               : null,

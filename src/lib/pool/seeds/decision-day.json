@@ -23,6 +23,19 @@
       "want": "For it to not be your fault.",
       "avoids": "Crying in front of anyone.",
       "voiceTone": "perfect punctuation when upset",
+      "texting": {
+        "case": "normal capitals",
+        "punctuation": "perfect punctuation, periods when upset",
+        "shape": "one text at a time",
+        "length": "a sentence or two",
+        "abbreviations": "never",
+        "emoji": [],
+        "emojiHowOften": "never",
+        "words": ["Fine.", "Honestly"],
+        "slang": [],
+        "feelings": "gets formal and short",
+        "samples": ["Congrats. I mean it.", "Can we talk later? Not tonight."]
+      },
       "closeness": "you made a pact in ninth grade",
       "tension": "she was always the \"smart one\""
     },
@@ -35,6 +48,19 @@
       "want": "Your future, loudly.",
       "avoids": "Hearing that you might not go.",
       "voiceTone": "voice notes, three minutes long",
+      "texting": {
+        "case": "normal capitals",
+        "punctuation": "periods, lots of \"!!\" when proud",
+        "shape": "one text at a time",
+        "length": "long",
+        "abbreviations": "never",
+        "emoji": ["🎉", "👍"],
+        "emojiHowOften": "a lot",
+        "words": ["Sweetheart"],
+        "slang": [],
+        "feelings": "sends a long paragraph",
+        "samples": ["I am SO proud of you sweetheart!! 🎉", "Call me when you can. Love, Mom"]
+      },
       "closeness": "close, a little smothering",
       "tension": null
     }

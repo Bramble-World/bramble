@@ -308,12 +308,12 @@ describe('judging a story', () => {
   it('judges a story once: a second call asks the model nothing', async () => {
     const s = await story(adminId, ['Maya']);
     await judgeCast(adminId, s.sessionId, { generator: fake, rollout: 'admins' });
-    const calls = fake.calls.length;
+    const calls = fake.foregroundCalls.length;
 
     expect(
       await judgeCast(adminId, s.sessionId, { generator: fake, rollout: 'admins' })
     ).toBeNull();
-    expect(fake.calls.length).toBe(calls);
+    expect(fake.foregroundCalls.length).toBe(calls);
   });
 
   it('judges nobody LIFE_STATE does not cover', async () => {
@@ -321,7 +321,7 @@ describe('judging a story', () => {
     expect(
       await judgeCast(playerId, s.sessionId, { generator: fake, rollout: 'admins' })
     ).toBeNull();
-    expect(fake.calls.length).toBe(0);
+    expect(fake.foregroundCalls.length).toBe(0);
     expect((await sessionRow(s.sessionId)).castAttempts).toBe(0);
   });
 });

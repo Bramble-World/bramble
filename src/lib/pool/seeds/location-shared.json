@@ -23,6 +23,19 @@
       "want": "To keep things easy.",
       "avoids": "Labels.",
       "voiceTone": "\"haha\" and voice memos",
+      "texting": {
+        "case": "all lowercase",
+        "punctuation": "none",
+        "shape": "one text at a time",
+        "length": "a few words",
+        "abbreviations": "some",
+        "emoji": ["😅"],
+        "emojiHowOften": "rarely",
+        "words": ["haha", "idk"],
+        "slang": [],
+        "feelings": "goes quiet for hours",
+        "samples": ["haha", "idk what u mean", "wyd"]
+      },
       "closeness": null,
       "tension": "three months, no label"
     },
@@ -35,6 +48,19 @@
       "want": "To help someone without telling anyone.",
       "avoids": "Lying, so she just won't answer.",
       "voiceTone": "all caps when excited, silent when nervous",
+      "texting": {
+        "case": "lowercase, caps for emphasis",
+        "punctuation": "\"!!!\" when excited, nothing when nervous",
+        "shape": "bursts of 2 to 4 short texts",
+        "length": "a few words",
+        "abbreviations": "a lot",
+        "emoji": ["😭", "🫶"],
+        "emojiHowOften": "a lot",
+        "words": ["omg", "wait", "literally"],
+        "slang": ["girl"],
+        "feelings": "all caps, or total silence",
+        "samples": ["GIRL WHERE ARE YOU", "omg wait", "ok nvm im fine 🫶"]
+      },
       "closeness": "you met on move-in day",
       "tension": "she went quiet tonight"
     }

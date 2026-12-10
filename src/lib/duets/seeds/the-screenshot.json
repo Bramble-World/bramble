@@ -24,6 +24,19 @@
         "want": "To not be the reason this blew up.",
         "avoids": "Saying who they showed it to.",
         "voiceTone": null,
+        "texting": {
+          "case": "all lowercase",
+          "punctuation": "some periods",
+          "shape": "one text at a time",
+          "length": "a sentence or two",
+          "abbreviations": "some",
+          "emoji": ["😂"],
+          "emojiHowOften": "rarely",
+          "words": ["lol", "wait"],
+          "slang": [],
+          "feelings": "says it straight, then a joke",
+          "samples": ["wait did you see this", "ok im on my way lol"]
+        },
         "closeness": "you send each other everything",
         "tension": "you're not sure they deleted it like they said"
       },
@@ -36,6 +49,19 @@
         "want": "To find out who leaked it and make them pay socially.",
         "avoids": "Anyone reading what he actually wrote too closely.",
         "voiceTone": "polished, a little too calm",
+        "texting": {
+          "case": "normal capitals",
+          "punctuation": "full punctuation",
+          "shape": "one text at a time",
+          "length": "a sentence or two",
+          "abbreviations": "never",
+          "emoji": ["🙂"],
+          "emojiHowOften": "rarely",
+          "words": ["Just wanted to"],
+          "slang": [],
+          "feelings": "a little too calm",
+          "samples": ["Hey! Just wanted to clear something up 🙂", "No hard feelings at all."]
+        },
         "closeness": null,
         "tension": "he's already asking around"
       }
@@ -87,6 +113,19 @@
         "want": "To find out who posted it before anyone blames them.",
         "avoids": "Admitting they sent it to anyone at all.",
         "voiceTone": null,
+        "texting": {
+          "case": "all lowercase",
+          "punctuation": "some periods",
+          "shape": "one text at a time",
+          "length": "a sentence or two",
+          "abbreviations": "some",
+          "emoji": ["😂"],
+          "emojiHowOften": "rarely",
+          "words": ["lol", "wait"],
+          "slang": [],
+          "feelings": "says it straight, then a joke",
+          "samples": ["wait did you see this", "ok im on my way lol"]
+        },
         "closeness": "you send each other everything",
         "tension": "they trusted you with this one"
       },
@@ -99,6 +138,22 @@
         "want": "For the girl Marcus wrote about to know the truth.",
         "avoids": "Taking the blame for posting it.",
         "voiceTone": "earnest, full sentences, never lowercase",
+        "texting": {
+          "case": "normal capitals",
+          "punctuation": "full sentences, full stops",
+          "shape": "one text at a time",
+          "length": "a sentence or two",
+          "abbreviations": "never",
+          "emoji": [],
+          "emojiHowOften": "never",
+          "words": ["I promise", "Honestly"],
+          "slang": [],
+          "feelings": "over-explains",
+          "samples": [
+            "I promise I didn't send it to anyone.",
+            "Honestly I would never do that to you."
+          ]
+        },
         "closeness": "friendly, not close",
         "tension": "she thinks posting it was the right thing to do"
       }

@@ -1,4 +1,4 @@
-import { storyTemplateSchema, type StoryTemplate } from '../template';
+import { writtenStoryTemplateSchema, type WrittenStoryTemplate } from '../template';
 import type { StoryWeight } from '@/lib/life/storyteller';
 import closeFriends from './close-friends.json';
 import decisionDay from './decision-day.json';
@@ -18,8 +18,11 @@ import twoTickets from './two-tickets.json';
  * every deploy, so editing a file changes the story for players who have not
  * started it yet (a copy already started is theirs). Removing a file does not
  * remove its story: set it aside in the database instead.
+ *
+ * Parsed as a writer's answer, so every person in a seed has a texting
+ * profile, as a written story's do.
  */
-export const SEED_STORIES: Record<string, StoryTemplate> = Object.fromEntries(
+export const SEED_STORIES: Record<string, WrittenStoryTemplate> = Object.fromEntries(
   Object.entries({
     'close-friends': closeFriends,
     'decision-day': decisionDay,
@@ -31,7 +34,7 @@ export const SEED_STORIES: Record<string, StoryTemplate> = Object.fromEntries(
     'the-account': theAccount,
     'the-leak': theLeak,
     'two-tickets': twoTickets,
-  }).map(([slug, story]) => [slug, storyTemplateSchema.parse(story)])
+  }).map(([slug, story]) => [slug, writtenStoryTemplateSchema.parse(story)])
 );
 
 /**

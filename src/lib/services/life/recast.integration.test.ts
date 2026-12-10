@@ -246,7 +246,7 @@ describe('recasting the next story', () => {
     await nextStoryFor(me.userId, me.sessionId);
 
     expect(await runNext()).toBe('ready');
-    const call = fake.calls.find((c) => c.promptName === 'story.recast')!;
+    const call = fake.foregroundCalls.find((c) => c.promptName === 'story.recast')!;
     expect(call.vars).toMatchObject({ reader: 'she' });
     expect(call.prompt).toContain('## The reader\nThe reader is she/her.');
   });
@@ -271,7 +271,7 @@ describe('recasting the next story', () => {
     // the story's ex, Jayden: the canon rules that out.
     expect(await runNext()).toBe('retrying');
     expect((await recastFor(me.sessionId, templateId))!.reason).toBe('invalid');
-    const calls = fake.calls.filter((c) => c.promptName === 'story.recast');
+    const calls = fake.foregroundCalls.filter((c) => c.promptName === 'story.recast');
     expect(calls).toHaveLength(2);
     expect(calls[0].prompt).toContain('## About the reader');
     expect(calls[0].prompt).toContain('- Love life: together with Ivo.');
@@ -302,7 +302,7 @@ describe('recasting the next story', () => {
     });
     await nextStoryFor(me.userId, me.sessionId);
     expect(await runNext()).toBe('ready');
-    const call = fake.calls.find((c) => c.promptName === 'story.recast')!;
+    const call = fake.foregroundCalls.find((c) => c.promptName === 'story.recast')!;
     expect(call.prompt).toContain('- Lives with: Marcus (dad).');
     expect(
       (call.vars as { people: { personId: string }[] }).people.map((p) => p.personId)

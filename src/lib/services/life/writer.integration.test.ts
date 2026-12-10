@@ -99,7 +99,7 @@ async function recordMaya(account: Account, memory = 'you covered for her with h
 async function firstBeat(account: Account, deps: Parameters<typeof generateTurn>[2] = {}) {
   const session = await sessions.startSession(account.userId, account.storylineId);
   const turn = await generateTurn(account.userId, session.id, { generator: fake, ...deps });
-  return { session, turn, call: fake.calls.at(-1)! };
+  return { session, turn, call: fake.foregroundCalls.at(-1)! };
 }
 
 beforeAll(async () => {

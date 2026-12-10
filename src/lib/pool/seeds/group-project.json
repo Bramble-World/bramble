@@ -23,6 +23,19 @@
       "want": "To impress you without trying too hard.",
       "avoids": "Admitting he likes you.",
       "voiceTone": "dry jokes, sends memes at bad times",
+      "texting": {
+        "case": "all lowercase",
+        "punctuation": "none",
+        "shape": "bursts of 2 to 4 short texts",
+        "length": "a few words",
+        "abbreviations": "some",
+        "emoji": [],
+        "emojiHowOften": "never",
+        "words": ["lol", "dude"],
+        "slang": [],
+        "feelings": "makes a joke and changes the subject",
+        "samples": ["dude the slides are cooked", "lol ok but i did my part", "did i do my part"]
+      },
       "closeness": null,
       "tension": "you've never talked outside class"
     },
@@ -35,6 +48,19 @@
       "want": "To get through tonight without talking to you.",
       "avoids": "The real reason she left.",
       "voiceTone": "one-word answers, then a paragraph",
+      "texting": {
+        "case": "normal capitals",
+        "punctuation": "periods, which read cold",
+        "shape": "one text at a time",
+        "length": "a few words",
+        "abbreviations": "never",
+        "emoji": [],
+        "emojiHowOften": "never",
+        "words": ["Sure.", "Ok."],
+        "slang": [],
+        "feelings": "one-word replies, then one long text",
+        "samples": ["Sure.", "Fine. I will do the conclusion."]
+      },
       "closeness": "you were best friends until eighth grade",
       "tension": "neither of you mentions it"
     }

@@ -47,6 +47,7 @@ import { recordsLifeState, type LifeStateRollout } from './life.service';
 import { judgeCast } from './cast.service';
 import { ownPronouns } from '../persons/self';
 import { readerCanon } from './canon.service';
+import { readTexting } from '@/lib/voices/texting';
 import {
   canonPersonIds,
   canonProblems,
@@ -430,7 +431,7 @@ async function withRelationships(
 /** The people as the model is shown them, with how each stands with the player in words. */
 async function asPromptPeople(userId: string, people: CastPerson[]): Promise<RecastPersonVars[]> {
   const ids = people.map((p) => p.personId);
-  const [standings, facts] = await Promise.all([
+  const [standings, facts, voices] = await Promise.all([
     db
       .select()
       .from(personStandings)
@@ -440,6 +441,10 @@ async function asPromptPeople(userId: string, people: CastPerson[]): Promise<Rec
       .from(personFacts)
       .where(and(eq(personFacts.userId, userId), inArray(personFacts.personId, ids)))
       .orderBy(desc(personFacts.createdAt)),
+    db
+      .select({ personId: persons.id, voiceProfile: persons.voiceProfile })
+      .from(persons)
+      .where(and(eq(persons.userId, userId), inArray(persons.id, ids))),
   ]);
   const now = new Date();
   return people.map((person) => {
@@ -465,6 +470,9 @@ async function asPromptPeople(userId: string, people: CastPerson[]): Promise<Rec
         .filter((f) => f.personId === person.personId)
         .slice(0, MAX_FACTS)
         .map((f) => f.content),
+      texting: readTexting(
+        voices.find((v) => v.personId === person.personId)?.voiceProfile?.texting
+      ),
     };
   });
 }

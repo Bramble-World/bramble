@@ -435,7 +435,7 @@ describe('a calendar invite in a beat', () => {
   it('is written for the new app, on the real coming date in the player’s zone, with acts', async () => {
     const story = await seedStory(admin);
     const turn = await writeBeat(story, NEW_APP);
-    const call = fake.calls.filter((c) => c.promptName.startsWith('turn.')).at(-1)!;
+    const call = fake.foregroundCalls.filter((c) => c.promptName.startsWith('turn.')).at(-1)!;
     expect(call.promptName).toBe('turn.generate.phone_apps');
     expect(call.prompt).toContain('## Calendar invites');
 
@@ -465,7 +465,7 @@ describe('a calendar invite in a beat', () => {
     const story = await seedStory(admin);
     for (const app of [OLD_APP, undefined]) {
       const turn = await writeBeat(story, app);
-      const call = fake.calls.filter((c) => c.promptName.startsWith('turn.')).at(-1)!;
+      const call = fake.foregroundCalls.filter((c) => c.promptName.startsWith('turn.')).at(-1)!;
       expect(call.promptName).toBe('turn.generate');
       expect(call.prompt).not.toContain('calendar');
       expect(JSON.stringify(turn)).not.toContain('calendar');
@@ -473,7 +473,7 @@ describe('a calendar invite in a beat', () => {
     }
     const theirs = await seedStory(player);
     await writeBeat(theirs, NEW_APP);
-    expect(fake.calls.at(-1)!.promptName).toBe('turn.generate');
+    expect(fake.foregroundCalls.at(-1)!.promptName).toBe('turn.generate');
   });
 
   it('is sent to an older app without the invite and without acts, on every route', async () => {
@@ -644,8 +644,8 @@ describe('plans from the consequence step', () => {
     planned = [plan(), plan({ title: 'the gig', day: 'weekday', weekday: 'saturday', time: null })];
     const story = await seedStory(admin);
     const { turnId, answeredAt } = await decide(story);
-    expect(fake.calls.at(-1)!.promptName).toBe('consequence.life.plans');
-    expect(fake.calls.at(-1)!.prompt).toContain('## Plans');
+    expect(fake.foregroundCalls.at(-1)!.promptName).toBe('consequence.life.plans');
+    expect(fake.foregroundCalls.at(-1)!.prompt).toContain('## Plans');
 
     const stored = await storedPlans(admin);
     const today = localDate(answeredAt, NY);
@@ -691,7 +691,7 @@ describe('plans from the consequence step', () => {
     env.PHONE_APPS = 'off';
     const story = await seedStory(admin);
     await decide(story);
-    expect(fake.calls.at(-1)!.promptName).toBe('consequence.life');
+    expect(fake.foregroundCalls.at(-1)!.promptName).toBe('consequence.life');
     expect(await storedPlans(admin)).toEqual([]);
   });
 
@@ -702,7 +702,7 @@ describe('plans from the consequence step', () => {
     const turn = await generateTurn(admin, story.sessionId, { generator: fake, phoneApps: true });
     await sessions.answerTurn(admin, turn.id, turn.choices[0].id);
     await generateConsequences(admin, turn.id, { generator: fake });
-    expect(fake.calls.at(-1)!.promptName).toBe('consequence.life');
+    expect(fake.foregroundCalls.at(-1)!.promptName).toBe('consequence.life');
     expect((await storedPlans(admin)).map((p) => [p.source, p.status])).toEqual([
       ['invite', 'accepted'],
     ]);
@@ -807,7 +807,7 @@ describe('GET /api/v1/me/phone/soon', () => {
     const guestStory = await seedStory(guest.id);
     // A guest is never written an invite, from any app.
     await writeBeat(guestStory, NEW_APP);
-    expect(fake.calls.at(-1)!.promptName).toBe('turn.generate');
+    expect(fake.foregroundCalls.at(-1)!.promptName).toBe('turn.generate');
     await insertPlan(guestStory);
     const { body } = await soon(guest.id);
     expect([...body.plans, ...body.comingUp, ...body.earlier]).toEqual([]);

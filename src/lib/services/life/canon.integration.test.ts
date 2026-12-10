@@ -172,7 +172,7 @@ describe('the consequence step writes the canon', () => {
     const turn = await answeredTurn(admin);
     await generateConsequences(admin.userId, turn.id, { generator: fake });
 
-    expect(fake.calls.at(-1)!.promptName).toBe('consequence.life');
+    expect(fake.foregroundCalls.at(-1)!.promptName).toBe('consequence.life');
     expect(await canonRow(admin.userId)).toMatchObject({
       relationship: 'together',
       partnerPersonId: admin.mayaPersonId,
@@ -186,7 +186,7 @@ describe('the consequence step writes the canon', () => {
 
     // Every later prompt is told it: here, the next beat's.
     const next = await answeredTurn(admin);
-    const writer = fake.calls.find(
+    const writer = fake.foregroundCalls.find(
       (c) => c.promptName.startsWith('turn.') && c.prompt.includes('together with Maya')
     );
     expect(writer).toBeDefined();
@@ -251,7 +251,7 @@ describe('the consequence step writes the canon', () => {
     }));
     const turn = await answeredTurn(player);
     await generateConsequences(player.userId, turn.id, { generator: fake });
-    const call = fake.calls.at(-1)!;
+    const call = fake.foregroundCalls.at(-1)!;
     expect(call.promptName).toBe('consequence.commit');
     expect(call.system).toContain('record what this story establishes about them (aboutReader)');
     expect(call.prompt).toContain(
@@ -406,7 +406,7 @@ describe('the backfill', () => {
       .where(eq(storylineSessions.id, session.id));
   }
 
-  const calls = () => fake.calls.filter((c) => c.promptName === 'canon.backfill');
+  const calls = () => fake.foregroundCalls.filter((c) => c.promptName === 'canon.backfill');
   // Only this file's players: other files' players share the database.
   const only = () => [admin.userId, player.userId];
 
