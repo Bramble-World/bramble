@@ -105,6 +105,7 @@ export function choiceView(
       client?.phoneApps && choice.act
         ? { type: choice.act.type, surface: choice.act.surface }
         : null,
+    typed: choice.typed ?? false,
   };
   // orderIndex is absent: the array order IS the order. Shipping both invites a
   // client that sorts by one and renders the other.
@@ -630,7 +631,11 @@ export function endingView(ending: StoredEnding, history: TurnWithChoices[]): En
     keyChoices: ending.keyChoices.flatMap((choice) => {
       const turn = turns.get(choice.turnId);
       const picked = turn?.choices.find((c) => c.id === turn.selectedChoiceId);
-      return picked ? [{ label: choice.label, position: picked.orderIndex }] : [];
+      if (!picked) return [];
+      // A typed reply has no place among the choices offered: ink, with a
+      // position an app that doesn't know `typed` can still read.
+      const typed = picked.typed ?? false;
+      return [{ label: choice.label, position: typed ? 0 : picked.orderIndex, typed }];
     }),
     facts: {
       choices: history.length,

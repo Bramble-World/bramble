@@ -1307,7 +1307,13 @@ describe('endings and the next story', () => {
       title: 'the long way home',
       summary: 'you said the true thing in the end. it cost you the easy version of the night.',
       // The fake also names a beat that never happened; it is dropped.
-      keyChoices: [{ label: `you chose to ${first.choices[0].label.toLowerCase()}`, position: 0 }],
+      keyChoices: [
+        {
+          label: `you chose to ${first.choices[0].label.toLowerCase()}`,
+          position: 0,
+          typed: false,
+        },
+      ],
       facts: { choices: 1, storyNights: 1, peopleMet: expect.any(Array) },
     });
   });

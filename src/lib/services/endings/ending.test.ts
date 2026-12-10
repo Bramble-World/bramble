@@ -6,6 +6,7 @@ import {
   endingStatus,
   keyChoicesFor,
   mayAttemptEnding,
+  TYPED_KEY_CHOICE_LABEL,
 } from './ending.service';
 
 /** An answered beat at `turnOrder`, its chosen option labelled `label`. */
@@ -83,6 +84,19 @@ describe('keyChoicesFor', () => {
       { turnId: 't5', label: 'choice 5' },
       { turnId: 't9', label: 'choice 9' },
     ]);
+  });
+
+  it("never names a reply in the reader's own words by its label or its words", () => {
+    const own = answered(2, 'Your own reply');
+    own.choices[0] = { ...own.choices[0], reply: 'ok but why', typed: true } as never;
+    const { keyChoices, fellBack } = keyChoicesFor([], [1, 2, 3], [turns[0], own]);
+
+    expect(fellBack).toBe(true);
+    expect(keyChoices).toEqual([
+      { turnId: 't1', label: 'choice 1' },
+      { turnId: 't2', label: TYPED_KEY_CHOICE_LABEL },
+    ]);
+    expect(TYPED_KEY_CHOICE_LABEL).toBe('you said it your own way');
   });
 
   it('falls back to every choice when there are three or fewer', () => {

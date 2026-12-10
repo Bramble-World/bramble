@@ -39,6 +39,11 @@ export type PublicChoice = {
    */
   act: ChoiceAct | null;
   orderIndex: number;
+  /**
+   * The reader's own reply, typed rather than picked (`turn_choices.typed`):
+   * `reply` holds their words. Only ever a turn's answer, never offered.
+   */
+  typed?: boolean;
 };
 
 export type PublicTurn = {

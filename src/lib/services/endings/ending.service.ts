@@ -324,6 +324,9 @@ export function keyChoicesFor(
   return {
     keyChoices: picked.flatMap((turn) => {
       const chosen = turn.choices.find((choice) => choice.id === turn.selectedChoiceId);
+      // A typed reply's label ("Your own reply") is a placeholder, and its
+      // words are never put on the page: said neutrally instead.
+      if (chosen?.typed) return [{ turnId: turn.id, label: TYPED_KEY_CHOICE_LABEL }];
       const label = chosen?.label.trim();
       if (!label) return [];
       // The page is lowercase; the label's first word is a button's capital.
@@ -332,6 +335,9 @@ export function keyChoicesFor(
     fellBack: true,
   };
 }
+
+/** The fallback's words for a beat answered in the reader's own words. */
+export const TYPED_KEY_CHOICE_LABEL = 'you said it your own way';
 
 /** Up to `n` items, evenly spaced from the first to the last, in order. */
 function spread<T>(items: T[], n: number): T[] {

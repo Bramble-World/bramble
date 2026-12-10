@@ -419,7 +419,16 @@ export type AnalyticsEvent =
        * for the other side (recorded against its player). Counts and codes only.
        */
       name: 'duet_crossed';
-      properties: { from_side: 'a' | 'b'; held: boolean; count: number };
+      properties: {
+        from_side: 'a' | 'b';
+        held: boolean;
+        count: number;
+        /**
+         * `queued` for what crossed; `quoted` for beats kept back because they
+         * repeated a reply the reader typed (`quotesTyped`), which never cross.
+         */
+        outcome: 'queued' | 'quoted';
+      };
     }
   | {
       /** A crossing reached the other player's beat. */

@@ -1024,14 +1024,16 @@ reconstructing state locally.
           "label": "Text back: \"i still think about it\"",
           "description": "It may not land.",
           "reply": "i still think about it",
-          "act": null
+          "act": null,
+          "typed": false
         },
         {
           "id": "uuid",
           "label": "Change the subject",
           "description": null,
           "reply": null,
-          "act": null
+          "act": null,
+          "typed": false
         }
       ],
       "surfaces": [
@@ -1063,7 +1065,8 @@ reconstructing state locally.
               "label": "Say the true thing",
               "description": null,
               "reply": null,
-              "act": null
+              "act": null,
+              "typed": false
             }
           ],
           "surfaces": [],
@@ -1105,7 +1108,7 @@ is between two episodes, so show the break before asking for the next beat. See
 "ending": {
   "title": "the train home",
   "summary": "you never said it. jordan got married, and you watched the first dance on your phone, alone.",
-  "keyChoices": [{ "label": "you texted back at 1:48 am", "position": 0 }],
+  "keyChoices": [{ "label": "you texted back at 1:48 am", "position": 0, "typed": false }],
   "facts": { "choices": 14, "storyNights": 3, "peopleMet": ["jordan", "mae", "theo"] }
 }
 ```
@@ -1128,7 +1131,10 @@ is between two episodes, so show the break before asking for the next beat. See
   re-worded "you …", or, when the writer named none the reader made, the
   labels as the reader tapped them (first letter lowercased).
   `position` is the choice's place in its beat (0-based), so it takes that
-  beat's choice colour.
+  beat's choice colour. **`typed`** is true for a beat the reader answered in
+  their own words: show it in ink, not a colour. Its `position` is 0, only so
+  an app that doesn't know `typed` still reads it. On the fallback such a beat
+  is "you said it your own way", never their words.
 - **`facts`** — `choices` made, `storyNights` (null when the story's clock
   doesn't say: leave it out of the line), and the people met, by name.
 
@@ -1155,14 +1161,15 @@ Every turn has three parts, whatever it is shown on:
 | `choices`   | 2–4 options, in display order. `[]` on an ending.                                          |
 | `episode`   | In a story told in episodes, where this beat is (below). **Null in every other story.**    |
 
-**A choice** is `{ id, label, description, reply, act }`:
+**A choice** is `{ id, label, description, reply, act, typed }`:
 
-| Field         | What it is                                                                                                                                                                                                 |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `label`       | What the choice is, in a few words: `Text back: "tell me."`, `Call Jordan right now`.                                                                                                                      |
-| `description` | One clause on what it risks. Often null.                                                                                                                                                                   |
-| `reply`       | **The exact words the reader sends as a text by picking it** (or, on an email beat, as their answer to the email), lowercase and casual like the story's texts — or **null** when the choice is an action. |
-| `act`         | What picking it does in a phone app (pay a request in tab, accept an invite in soon), or null. Only ever non-null for an app that can show phone apps: see "Choices that act in an app".                   |
+| Field         | What it is                                                                                                                                                                                                                                                                                                                                     |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `label`       | What the choice is, in a few words: `Text back: "tell me."`, `Call Jordan right now`.                                                                                                                                                                                                                                                          |
+| `description` | One clause on what it risks. Often null.                                                                                                                                                                                                                                                                                                       |
+| `reply`       | **The exact words the reader sends as a text by picking it** (or, on an email beat, as their answer to the email), lowercase and casual like the story's texts — or **null** when the choice is an action.                                                                                                                                     |
+| `act`         | What picking it does in a phone app (pay a request in tab, accept an invite in soon), or null. Only ever non-null for an app that can show phone apps: see "Choices that act in an app".                                                                                                                                                       |
+| `typed`       | True for a reply the reader wrote in their own words instead of picking an option: `reply` is their words, `label` "Your own reply", `act` null. Only ever on an answered turn (in `history`, as its `chosenChoiceId`), after the options offered; never on an open turn. Show it in ink, never a choice colour. False for every other choice. |
 
 `reply` is always present. Show a choice with a reply as a message ready to send
 in the thread, and one without as an action button; never parse the words out of
