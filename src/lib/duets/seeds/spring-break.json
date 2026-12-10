@@ -24,6 +24,19 @@
         "want": "The trip they've been promising themselves all year.",
         "avoids": "Losing the money, or losing you to it.",
         "voiceTone": null,
+        "texting": {
+          "case": "all lowercase",
+          "punctuation": "some periods",
+          "shape": "one text at a time",
+          "length": "a sentence or two",
+          "abbreviations": "some",
+          "emoji": ["😂"],
+          "emojiHowOften": "rarely",
+          "words": ["lol", "wait"],
+          "slang": [],
+          "feelings": "says it straight, then a joke",
+          "samples": ["wait did you see this", "ok im on my way lol"]
+        },
         "closeness": "you've been each other's person since seventh grade",
         "tension": "they've covered for your family before and they're tired of it"
       },
@@ -36,6 +49,19 @@
         "want": "You safe, at home, for one more spring.",
         "avoids": "Saying the real reason she's scared.",
         "voiceTone": "short texts, then a long one",
+        "texting": {
+          "case": "normal capitals",
+          "punctuation": "periods, then one long text",
+          "shape": "one text at a time",
+          "length": "long",
+          "abbreviations": "never",
+          "emoji": ["🙏"],
+          "emojiHowOften": "rarely",
+          "words": ["Honey", "Please"],
+          "slang": [],
+          "feelings": "short texts, then a long one",
+          "samples": ["Please text me when you stop.", "Honey I just worry. Love, Mom 🙏"]
+        },
         "closeness": "close, until you push",
         "tension": "she said no without listening"
       }
@@ -87,6 +113,19 @@
         "want": "To go without blowing up their family.",
         "avoids": "Telling you it might not happen.",
         "voiceTone": null,
+        "texting": {
+          "case": "all lowercase",
+          "punctuation": "some periods",
+          "shape": "one text at a time",
+          "length": "a sentence or two",
+          "abbreviations": "some",
+          "emoji": ["😂"],
+          "emojiHowOften": "rarely",
+          "words": ["lol", "wait"],
+          "slang": [],
+          "feelings": "says it straight, then a joke",
+          "samples": ["wait did you see this", "ok im on my way lol"]
+        },
         "closeness": "you've been each other's person since seventh grade",
         "tension": "you've covered for their family before"
       },
@@ -99,6 +138,19 @@
         "want": "A free week at the beach.",
         "avoids": "Taking sides.",
         "voiceTone": "lazy, all caps when excited",
+        "texting": {
+          "case": "lowercase, caps for emphasis",
+          "punctuation": "none",
+          "shape": "bursts of 2 to 4 short texts",
+          "length": "a few words",
+          "abbreviations": "a lot",
+          "emoji": ["🏖️"],
+          "emojiHowOften": "rarely",
+          "words": ["dude", "wait"],
+          "slang": ["bro"],
+          "feelings": "lazy until he is excited",
+          "samples": ["bro", "wait we're ACTUALLY going??", "lmk if someone drops"]
+        },
         "closeness": "easy",
         "tension": "he's already packed, just in case"
       }

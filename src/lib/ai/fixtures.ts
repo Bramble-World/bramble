@@ -30,6 +30,8 @@ import { audiencePrompt } from './prompts/audience.prompt';
 import { relationshipKind } from '@/lib/life/standing';
 import { MAX_LINK_SITUATIONS, situationsPrompt } from './prompts/situations.prompt';
 import { SEED_STORIES } from '@/lib/pool/seeds';
+import { textingPrompt } from './prompts/texting.prompt';
+import type { TextingProfile } from '@/lib/voices/texting';
 import type { ModelAct } from '@/lib/phone/acts';
 import { SURFACE_GROUPS, type SurfaceGroupName, type SurfaceKind } from '@/lib/surfaces';
 
@@ -737,7 +739,59 @@ export function registerFixtures(fake: FakeGenerator): void {
 
   // Every story fits the audience, and never genders "you".
   fake.register(audiencePrompt, () => ({ verdict: 'fits' as const, youPronouns: null }));
+
+  // Each person a different one of a few profiles, by their place in the list,
+  // answered by the id they were shown.
+  fake.register(textingPrompt, ({ vars }) => ({
+    people: vars.people.map((person, i) => ({
+      id: person.id,
+      texting: FIXTURE_TEXTING[i % FIXTURE_TEXTING.length],
+    })),
+  }));
 }
+
+/** A few profiles that differ from each other, for the fixtures. */
+export const FIXTURE_TEXTING: TextingProfile[] = [
+  {
+    case: 'all lowercase',
+    punctuation: 'none, "??" when impatient',
+    shape: 'bursts of 2 to 4 short texts',
+    length: 'a few words',
+    abbreviations: 'a lot',
+    emoji: ['💀'],
+    emojiHowOften: 'rarely',
+    words: ['wait', 'ok but'],
+    slang: ['gang'],
+    feelings: 'jokes it off',
+    samples: ['nah gang, wbu?', 'wait WHAT'],
+  },
+  {
+    case: 'normal capitals',
+    punctuation: 'periods, always',
+    shape: 'one text at a time',
+    length: 'a sentence or two',
+    abbreviations: 'never',
+    emoji: ['👍'],
+    emojiHowOften: 'rarely',
+    words: [],
+    slang: [],
+    feelings: 'over-explains',
+    samples: ['Ok. Call me when you get there.', 'Love, Mom'],
+  },
+  {
+    case: 'all lowercase',
+    punctuation: 'none',
+    shape: 'one text at a time',
+    length: 'a few words',
+    abbreviations: 'some',
+    emoji: [],
+    emojiHowOften: 'never',
+    words: ['lol', 'ok'],
+    slang: [],
+    feelings: 'goes quiet',
+    samples: ['lol ok', 'idk'],
+  },
+];
 
 /** The fixture's recast; see `registerFixtures`. Exported for tests that build on it. */
 // The reader's canon: the fixture establishes nothing about them, so a test

@@ -40,7 +40,8 @@ const {
   users,
 } = await import('@/db/schema/tables');
 const { createFakeGenerator } = await import('@/lib/ai');
-const { registerFixtures, NOTHING_ABOUT_THE_READER } = await import('@/lib/ai/fixtures');
+const { FIXTURE_TEXTING, registerFixtures, NOTHING_ABOUT_THE_READER } =
+  await import('@/lib/ai/fixtures');
 const { consequencePrompt } = await import('@/lib/ai/prompts/consequence.prompt');
 const { turnPrompt } = await import('@/lib/ai/prompts/turn.prompt');
 const sessionReader = await import('../sessions/sessions.reader');
@@ -155,7 +156,12 @@ beforeAll(async () => {
   storylineId = storyline.id;
   await storylines.markStatus(userId, storylineId, 'ready');
   const self = await persons.getOrCreateSelfPerson(userId, 'Blossom');
-  const maya = await persons.createPerson(userId, { name: 'Maya' });
+  const maya = await persons.createPerson(userId, {
+    name: 'Maya',
+    // How she texts, so a beat's \`later\` work is only the settle: a person
+    // without one is given one there (texting-voices.service.ts).
+    voiceProfile: { texting: FIXTURE_TEXTING[2] },
+  });
   const a = await storylines.castCharacter(userId, storylineId, self.id, { role: 'protagonist' });
   const b = await storylines.castCharacter(userId, storylineId, maya.id);
   await storylines.relateCharacters(userId, storylineId, a.id, b.id, { closeness: 'was close' });
@@ -342,7 +348,7 @@ describe('settling alongside the beat', () => {
     const next = await beat;
     await Promise.all(later.map((work) => work()));
     // The beat's prompt saw none of it, as when the settle came after.
-    const asked = fake.calls.filter((c) => c.promptName === 'turn.generate').at(-1)!;
+    const asked = fake.foregroundCalls.filter((c) => c.promptName === 'turn.generate').at(-1)!;
     expect(asked.prompt).not.toContain(marker);
     // Written after the beat.
     const [written] = await consequenceEvents(turn.id);
@@ -368,11 +374,13 @@ describe('settling alongside the beat', () => {
     await commitChoice(userId, first.id, first.choices[0].id);
     const second = await generateTurn(userId, session.id, { generator: fake });
     await commitChoice(userId, second.id, second.choices[0].id);
-    const before = fake.calls.length;
+    const before = fake.foregroundCalls.length;
 
     await advanceSession(userId, session.id, { generator: fake });
 
-    const settled = fake.calls.slice(before).filter((c) => c.promptName === 'consequence.commit');
+    const settled = fake.foregroundCalls
+      .slice(before)
+      .filter((c) => c.promptName === 'consequence.commit');
     expect(settled).toHaveLength(2);
     expect(await owedIn(session.id)).toStrictEqual([]);
     const [one] = await consequenceEvents(first.id);

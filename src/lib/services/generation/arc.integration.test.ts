@@ -21,7 +21,7 @@ let fake: FakeGenerator;
 
 /** Arc calls for this test's storyline, ignoring everything else the sweep found. */
 const callsForOurStoryline = () =>
-  fake.calls.filter((c) => c.promptName === 'arc.summarise' && c.prompt.includes(title));
+  fake.foregroundCalls.filter((c) => c.promptName === 'arc.summarise' && c.prompt.includes(title));
 
 async function makeStoryline(title: string): Promise<string> {
   const storyline = await storylines.createStoryline(userId, {
@@ -134,13 +134,13 @@ describe('summarizeArc', () => {
 
   it('skips a storyline whose summary is already current', async () => {
     await summarizeArc(userId, storylineId, { generator: fake });
-    const callsAfterFirst = fake.calls.length;
+    const callsAfterFirst = fake.foregroundCalls.length;
 
     await expect(summarizeArc(userId, storylineId, { generator: fake })).resolves.toBe(
       'already-current'
     );
     // And it skipped without paying for a generation.
-    expect(fake.calls.length).toBe(callsAfterFirst);
+    expect(fake.foregroundCalls.length).toBe(callsAfterFirst);
   });
 
   it('recomputes once new beats arrive', async () => {
@@ -164,7 +164,7 @@ describe('summarizeArc', () => {
     await expect(summarizeArc(userId, empty.id, { generator: fake })).resolves.toBe(
       'nothing-to-summarise'
     );
-    expect(fake.calls).toHaveLength(0);
+    expect(fake.foregroundCalls).toHaveLength(0);
   });
 
   // Recomputation is triggered by idleness, not held under a lock, so two sweeps

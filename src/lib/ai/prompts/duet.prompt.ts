@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { PromptSpec } from '../prompt';
-import { storyTemplateSchema } from '@/lib/pool/template';
+import { TEXTING_RULES } from '@/lib/voices/texting';
+import { writtenStoryTemplateSchema } from '@/lib/pool/template';
 import { PARTNER, type DuetPremise } from '@/lib/duets/premise';
 import { ENGAGEMENT_RUBRIC } from './timeline';
 import { CHAOS_RULES, ENTERTAINMENT_SCORE } from './pool.prompt';
@@ -29,8 +30,8 @@ export const PAIRINGS = [
 ] as const;
 
 export const duetWriteOutputSchema = z.object({
-  a: storyTemplateSchema.describe('Side A: the player who sent the invite.'),
-  b: storyTemplateSchema.describe('Side B: the player who accepted it.'),
+  a: writtenStoryTemplateSchema.describe('Side A: the player who sent the invite.'),
+  b: writtenStoryTemplateSchema.describe('Side B: the player who accepted it.'),
 });
 
 export type DuetWriteOutput = z.infer<typeof duetWriteOutputSchema>;
@@ -88,6 +89,11 @@ export const duetWritePrompt: PromptSpec<DuetWriteVars, DuetWriteOutput> = {
       '  situation, nothing that happens. The opening lines are three short',
       '  lowercase lines, shown one at a time before play; the last is the moment',
       '  the story begins. They give away nothing past that moment.',
+      '',
+      ...TEXTING_RULES,
+      `- ${PARTNER}, the other player, texts like an ordinary friend their age: no`,
+      '  slang, and nothing about them a real person could take personally.',
+      '- Anyone on both sides texts the same way on both.',
       '',
       ENGAGEMENT_RUBRIC,
     ].join('\n'),

@@ -100,13 +100,16 @@ function fingerprint(episode: boolean, kinds: readonly string[]): string {
  * the reader" beside it, the system prompt untouched), from after that. And
  * all four by no dashes (2026-12-09: `NO_DASHES_RULE` in `VOICE`, and no em
  * dash left in the prompts' own text, the cast's lines and the history's "On
- * your phone, ..." included, here in the fixture too), from after that.
+ * your phone, ..." included, here in the fixture too), from after that. And
+ * all four by texting profiles (2026-12-09: `VOICE`'s lines on slang,
+ * abbreviations and profiles, and the reply rule, in the system prompt; this
+ * cast has no profile), from after that.
  */
 const BEFORE_TAB: Record<string, string> = {
-  'turn.generate': '7b4b78f2ddfde4376b4e1fc2f5330cde2a7e16e213b6c9261a0002cb9a146249',
-  'turn.generate.more_surfaces': '0569ffc42ba8092db0c116a65758377b7dd5cae180892114827981ec4685bce2',
-  'turn.episode': 'f0e586729dfcab3f0eb43f2c77b2292096e056be0f68ddb4862d19462a0c9ccc',
-  'turn.episode.more_surfaces': 'cc226eecf75fcb8f5ca1414dec5510daaeff2dbdcb2f93520e38efc087559bc8',
+  'turn.generate': '3eab159a4062b06f84ec3fac8b5504966ecc5c26bd24f56fffb2258ba70614ef',
+  'turn.generate.more_surfaces': 'e7ecd5d19811133165ecb5d54aab741650f3aa2640094c6d6a973fc4e1cf5b56',
+  'turn.episode': 'a5c74cfbfe2753a471e9b6dd8599375956839a16907ebdd74c23ce16db1b6a3d',
+  'turn.episode.more_surfaces': '9ad0037ba38f8b1fe515f3fa030c5fdc7fb6565f86d98f01d4a151fd934428ec',
 };
 
 describe('every writer without phone apps', () => {

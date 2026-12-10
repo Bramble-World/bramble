@@ -464,6 +464,35 @@ describe('when a player leaves', () => {
       timeZone: 'UTC',
     });
 
+    // How the cast texts can name them too: every person in Maya's side.
+    const cast = await db
+      .select({ personId: characters.personId })
+      .from(characters)
+      .where(eq(characters.storylineId, mine.sideAStorylineId!));
+    const texting = {
+      case: 'all lowercase',
+      punctuation: 'none',
+      shape: 'one text at a time',
+      length: 'a few words',
+      abbreviations: 'some',
+      emoji: [],
+      emojiHowOften: 'never',
+      words: [],
+      slang: [],
+      feelings: 'jokes it off',
+      samples: ['is Sam coming or', 'lol ok'],
+    } as const;
+    for (const { personId } of cast) {
+      await db
+        .update(persons)
+        .set({
+          voiceProfile: {
+            texting: { ...texting, emoji: [], words: [], slang: [], samples: [...texting.samples] },
+          },
+        })
+        .where(eq(persons.id, personId));
+    }
+
     await purgeUsersByEmail('sam@invites.local');
 
     const [duet] = await db.select().from(duets).where(eq(duets.id, duetId));
@@ -480,6 +509,14 @@ describe('when a player leaves', () => {
       await db.select().from(events).where(eq(events.storylineId, duet.sideAStorylineId!))
     );
     expect(text).not.toMatch(/\bSam\b/);
+    const voices = await db
+      .select({ voiceProfile: persons.voiceProfile })
+      .from(characters)
+      .innerJoin(persons, eq(persons.id, characters.personId))
+      .where(eq(characters.storylineId, duet.sideAStorylineId!));
+    expect(voices.length).toBeGreaterThan(0);
+    expect(JSON.stringify(voices)).not.toMatch(/\bSam\b/);
+    expect(JSON.stringify(voices)).toContain(`is ${duet.sideBName} coming or`);
     const [plan] = await db.select().from(plans).where(eq(plans.userId, maya));
     expect(JSON.stringify(plan)).not.toMatch(/\bSam\b/);
     expect(plan.title).toBe(`movie night at ${duet.sideBName}'s`);

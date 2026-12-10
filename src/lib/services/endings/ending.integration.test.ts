@@ -83,7 +83,8 @@ async function endedSession() {
   return { session, first };
 }
 
-const endingCalls = () => fake.calls.filter((c) => c.promptName === 'ending.summarise').length;
+const endingCalls = () =>
+  fake.foregroundCalls.filter((c) => c.promptName === 'ending.summarise').length;
 
 /** Moves the session's last attempt (and, optionally, its ending) into the past. */
 async function backdate(sessionId: string, { attemptMs = 0, endedMs = 0 } = {}) {
@@ -114,7 +115,7 @@ describe("the reader's pronouns", () => {
     try {
       const { session } = await endedSession();
       await writeEnding(userId, session.id, { generator: fake });
-      const call = fake.calls.find((c) => c.promptName.startsWith('ending.'))!;
+      const call = fake.foregroundCalls.find((c) => c.promptName.startsWith('ending.'))!;
       expect(call.vars).toMatchObject({ reader: 'they' });
       expect(call.prompt).toContain('## The reader\nThe reader is they/them.');
     } finally {

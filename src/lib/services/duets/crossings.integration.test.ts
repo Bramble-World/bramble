@@ -166,7 +166,7 @@ describe("a story for two's readers", () => {
     await advanceSession(sam, samSession, { generator: fake });
 
     const beatOf = (sessionId: string) =>
-      fake.calls.findLast(
+      fake.foregroundCalls.findLast(
         (c) =>
           c.promptName.startsWith('turn.') &&
           (c.vars as { session: { sessionId: string } }).session.sessionId === sessionId
@@ -197,7 +197,7 @@ describe('a crossing', () => {
     const texts = (surface.payload as { notifications: { characterId: string }[] }).notifications;
     expect(texts.length).toBeGreaterThan(0);
     expect(texts.every((t) => t.characterId === mayaOnSams)).toBe(true);
-    const asked = fake.calls.filter((c) => c.promptName === 'turn.generate').at(-1)!;
+    const asked = fake.foregroundCalls.filter((c) => c.promptName === 'turn.generate').at(-1)!;
     expect(asked.prompt).toContain('## What Maya just did');
 
     const [delivered] = await crossingsTo(sam);
@@ -222,7 +222,9 @@ describe('a crossing', () => {
     await choose(maya, mayaSession!, crosses);
 
     // Maya's own consequence step is told her canon, and that a crossing beat never restates it.
-    const mayaStep = fake.calls.findLast((c) => c.promptName.startsWith('consequence.duet'))!;
+    const mayaStep = fake.foregroundCalls.findLast((c) =>
+      c.promptName.startsWith('consequence.duet')
+    )!;
     expect(mayaStep.prompt).toContain('- Home: lives above the laundromat.');
     expect(mayaStep.system).toContain('never restates "## About the reader"');
 
@@ -230,7 +232,7 @@ describe('a crossing', () => {
     await advanceSession(sam, samSession!, { generator: fake });
     const crossed = await crossingsTo(sam);
     expect(crossed.length).toBeGreaterThan(0);
-    const asked = fake.calls.filter((c) => c.promptName.startsWith('turn.')).at(-1)!;
+    const asked = fake.foregroundCalls.filter((c) => c.promptName.startsWith('turn.')).at(-1)!;
     expect(asked.prompt).toContain('## What Maya just did');
     for (const text of [JSON.stringify(crossed), asked.prompt, asked.system]) {
       expect(text).not.toMatch(/laundromat|bakery/);
@@ -262,7 +264,7 @@ describe('a crossing', () => {
 
     await choose(maya, mayaSession!, crosses);
     await advanceSession(sam, samSession!, { generator: fake });
-    const asked = fake.calls.filter((c) => c.promptName === 'turn.generate').at(-1)!;
+    const asked = fake.foregroundCalls.filter((c) => c.promptName === 'turn.generate').at(-1)!;
     // The crossing and the standing both reach the writer, and what the other
     // player did wins over how their character feels.
     expect(asked.prompt).toContain('## What Maya just did');

@@ -38,7 +38,8 @@ export type StageName =
   | 'situations'
   | 'card'
   | 'audience'
-  | 'audienceFlex';
+  | 'audienceFlex'
+  | 'voice';
 
 export type StageModel = {
   model: string;
@@ -101,4 +102,8 @@ export const STAGE_MODELS: Record<StageName, StageModel> = {
   // The same, for stories nobody waits on (the pool's from answers, the
   // backfill): flex, half the price, beside the pool check's own flex wait.
   audienceFlex: { model: DEFAULT_MODEL, reasoningEffort: 'low', flex: { withinMs: 60_000 } },
+  // How the people in a story text, for anyone without a profile yet
+  // (`voice.texting`): a few labels and samples, after a beat or in the
+  // backfill, so nobody waits on it. Flex, half the price.
+  voice: { model: DEFAULT_MODEL, reasoningEffort: 'low', flex: { withinMs: 60_000 } },
 };

@@ -23,6 +23,19 @@
       "want": "To have both worlds without choosing.",
       "avoids": "Admitting she's been drifting on purpose.",
       "voiceTone": "fast, lowercase, lots of \"ok but\"",
+      "texting": {
+        "case": "lowercase, caps for emphasis",
+        "punctuation": "none, \"??\" when she wants an answer",
+        "shape": "bursts of 2 to 4 short texts",
+        "length": "a few words",
+        "abbreviations": "a lot",
+        "emoji": ["😭", "💀"],
+        "emojiHowOften": "a lot",
+        "words": ["ok but", "literally", "wait"],
+        "slang": ["girl"],
+        "feelings": "jokes it off, then a paragraph at 2am",
+        "samples": ["ok but WHY is nobody answering", "girl i literally cannot 😭", "wyd rn??"]
+      },
       "closeness": "you share a google doc of inside jokes",
       "tension": "she's been \"busy\" three weekends in a row"
     },
@@ -35,6 +48,19 @@
       "want": "Kenzie to herself.",
       "avoids": "Being the obvious villain.",
       "voiceTone": "sweet with a knife in it",
+      "texting": {
+        "case": "normal capitals",
+        "punctuation": "exclamation points that read too sweet",
+        "shape": "one text at a time",
+        "length": "a sentence or two",
+        "abbreviations": "some",
+        "emoji": ["🤍"],
+        "emojiHowOften": "rarely",
+        "words": ["omg", "honestly"],
+        "slang": [],
+        "feelings": "gets nicer, which is worse",
+        "samples": ["Omg hiii!! We should hang soon 🤍", "Honestly no worries at all!"]
+      },
       "closeness": null,
       "tension": "she's the one who posted the party"
     }

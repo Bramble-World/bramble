@@ -23,6 +23,19 @@
       "want": "To be the one you pick, without asking.",
       "avoids": "Saying she wants it.",
       "voiceTone": "heart emojis, then nothing",
+      "texting": {
+        "case": "lowercase, caps for emphasis",
+        "punctuation": "\"!!!\" then nothing",
+        "shape": "bursts of 2 to 4 short texts",
+        "length": "a few words",
+        "abbreviations": "some",
+        "emoji": ["💖", "🥺"],
+        "emojiHowOften": "a lot",
+        "words": ["omg", "literally"],
+        "slang": [],
+        "feelings": "hearts, then silence",
+        "samples": ["OMG THE SETLIST 💖", "i literally made a sign", "ok"]
+      },
       "closeness": "your oldest friend",
       "tension": "she's been left out before"
     },
@@ -35,6 +48,19 @@
       "want": "To belong.",
       "avoids": "Making it awkward.",
       "voiceTone": "self-deprecating jokes",
+      "texting": {
+        "case": "all lowercase",
+        "punctuation": "\"…\" a lot",
+        "shape": "one text at a time",
+        "length": "a sentence or two",
+        "abbreviations": "a lot",
+        "emoji": ["😅"],
+        "emojiHowOften": "rarely",
+        "words": ["lol", "ngl"],
+        "slang": [],
+        "feelings": "self-deprecating jokes",
+        "samples": ["ngl i'd just be the third wheel lol", "it's fine i'm used to it…"]
+      },
       "closeness": "closer every month",
       "tension": "they think you prefer lily"
     }

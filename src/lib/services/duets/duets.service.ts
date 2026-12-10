@@ -252,6 +252,16 @@ async function renameInStoryline(
     sql`update events set ${swap('title')}, ${swap('description')}, ${swap('stakes')} where storyline_id = ${id}`
   );
   await tx.execute(sql`update context_entries set ${swap('content')} where storyline_id = ${id}`);
+  // How the cast texts (their texting profiles' samples can name them), on
+  // the people of this story and on its characters.
+  await tx.execute(sql`
+    update persons set voice_profile = regexp_replace(voice_profile::text, ${re}, ${to}, 'g')::jsonb
+    where voice_profile is not null
+      and id in (select person_id from characters where storyline_id = ${id})`);
+  await tx.execute(sql`
+    update characters
+    set voice_profile_override = regexp_replace(voice_profile_override::text, ${re}, ${to}, 'g')::jsonb
+    where storyline_id = ${id} and voice_profile_override is not null`);
   await tx.execute(sql`
     update story_turns set ${swap('headline')}, ${swap('narrative_content')}
     where session_id in (select id from storyline_sessions where storyline_id = ${id})`);

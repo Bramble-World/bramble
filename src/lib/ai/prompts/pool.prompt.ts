@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { PromptSpec } from '../prompt';
-import { storyTemplateSchema, type StoryTemplate } from '@/lib/pool/template';
+import { TEXTING_RULES } from '@/lib/voices/texting';
+import { writtenStoryTemplateSchema, type StoryTemplate } from '@/lib/pool/template';
 import { ENGAGEMENT_RUBRIC } from './timeline';
 import { NO_DASHES_RULE } from '../noDashes';
 
@@ -54,7 +55,7 @@ export const rewriteOutputSchema = z.object({
     .enum(DECLINE_CODES)
     .nullable()
     .describe('Why it was declined. Null when verdict is story.'),
-  story: storyTemplateSchema.nullable().describe('The story. Null when declined.'),
+  story: writtenStoryTemplateSchema.nullable().describe('The story. Null when declined.'),
 });
 
 export type RewriteOutput = z.infer<typeof rewriteOutputSchema>;
@@ -145,6 +146,8 @@ export const rewritePrompt: PromptSpec<{ answer: PoolAnswer; targetBeats: number
         '  from the opening, shown one at a time before play; the last is the',
         '  moment the story begins. The hook must not give away what the opening',
         '  lines reveal, and the lines must reveal nothing past that moment.',
+        '',
+        ...TEXTING_RULES,
         '',
         ENGAGEMENT_RUBRIC,
       ].join('\n'),
