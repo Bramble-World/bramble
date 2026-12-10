@@ -23,6 +23,23 @@
       "want": "To be liked.",
       "avoids": "Remembering who she used to be.",
       "voiceTone": "exclamation points, real ones",
+      "texting": {
+        "case": "normal capitals",
+        "punctuation": "real exclamation points, lots of them",
+        "shape": "bursts of 2 to 4 short texts",
+        "length": "a sentence or two",
+        "abbreviations": "some",
+        "emoji": ["😊", "🥹"],
+        "emojiHowOften": "a lot",
+        "words": ["sorry", "wait", "omg"],
+        "slang": [],
+        "feelings": "over-explains and apologises",
+        "samples": [
+          "Sorry if that was weird!! I just meant",
+          "Wait are you mad at me? 🥹",
+          "Omg ok sorry lol"
+        ]
+      },
       "closeness": "you share a 12-by-15 room",
       "tension": "she made your seventh grade miserable"
     },
@@ -35,6 +52,19 @@
       "want": "To march into housing and fix it.",
       "avoids": "Letting you handle it.",
       "voiceTone": "calls, never texts",
+      "texting": {
+        "case": "normal capitals",
+        "punctuation": "periods, every time",
+        "shape": "one text at a time",
+        "length": "a sentence or two",
+        "abbreviations": "never",
+        "emoji": ["👍"],
+        "emojiHowOften": "rarely",
+        "words": ["Honey"],
+        "slang": [],
+        "feelings": "asks three questions in a row",
+        "samples": ["Ok. Call me when you get there.", "Did you eat? Love, Mom"]
+      },
       "closeness": null,
       "tension": null
     }

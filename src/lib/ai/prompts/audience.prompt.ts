@@ -1,3 +1,4 @@
+import { renderTexting } from '@/lib/voices/texting';
 import { z } from 'zod';
 import { PromptSpec } from '../prompt';
 import { TEMPLATE_PRONOUNS, type StoryTemplate } from '@/lib/pool/template';
@@ -131,6 +132,7 @@ export const audiencePrompt: PromptSpec<AudienceVars, AudienceOutput> = {
         `  wants: ${m.want}`,
         `  avoids: ${m.avoids}`,
         ...(m.voiceTone ? [`  voice: ${m.voiceTone}`] : []),
+        ...(m.texting ? renderTexting(m.texting) : []),
         ...(m.closeness ? [`  closeness: ${m.closeness}`] : []),
         ...(m.tension ? [`  tension: ${m.tension}`] : []),
       ]),

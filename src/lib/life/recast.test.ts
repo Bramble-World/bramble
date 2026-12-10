@@ -249,6 +249,25 @@ describe('problemsWith', () => {
     );
   });
 
+  it('never reads a capitalised word in a texting sample as a name', () => {
+    const texting = {
+      case: 'normal capitals' as const,
+      punctuation: 'periods',
+      shape: 'one text at a time' as const,
+      length: 'a sentence or two' as const,
+      abbreviations: 'never' as const,
+      emoji: [],
+      emojiHowOften: 'never' as const,
+      words: [],
+      slang: [],
+      feelings: 'over-explains',
+      samples: ['Will do. Ivo can wait.', 'Priya? Call me.'],
+    };
+    const recast = structuredClone(recastAsNessa);
+    recast.cast = recast.cast.map((m) => ({ ...m, texting }));
+    expect(problemsWith(source, recast, ['p-nessa', null], [nessa, ivo])).toEqual([]);
+  });
+
   it("keeps out the player's people who weren't given a role", () => {
     const leak = structuredClone(recastAsNessa);
     leak.background = ['Ivo would have hated this.'];

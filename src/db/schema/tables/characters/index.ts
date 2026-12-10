@@ -1,3 +1,4 @@
+import type { TextingProfile } from '@/lib/voices/texting';
 import { pgTable, uuid, index, jsonb, text, pgEnum, uniqueIndex } from 'drizzle-orm/pg-core';
 import { timestamps } from '../../../util/timestamps';
 import { storylines } from '../storylines';
@@ -47,6 +48,7 @@ export const characters = pgTable(
       vocabulary?: string[];
       tone?: string;
       quirks?: string[];
+      texting?: TextingProfile;
     }>(),
 
     ...timestamps,

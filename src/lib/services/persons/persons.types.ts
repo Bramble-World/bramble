@@ -1,10 +1,19 @@
 import { ContactRef } from './persons.contact';
+import type { TextingProfile } from '@/lib/voices/texting';
 
+/**
+ * `vocabulary`, `tone`, `quirks` and `sampleTurns` are the Mac app's, read from
+ * imported conversations; `texting` is how they text in every story
+ * (`src/lib/voices/texting.ts`). Every field optional: old profiles have no
+ * `texting`, and a story's own (`characters.voiceProfileOverride`) usually only
+ * a tone. Read `texting` through `readTexting`, never as stored.
+ */
 export type VoiceProfile = {
   vocabulary?: string[];
   tone?: string;
   quirks?: string[];
   sampleTurns?: string[];
+  texting?: TextingProfile;
 };
 
 export type Person = {

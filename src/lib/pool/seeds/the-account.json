@@ -23,6 +23,19 @@
       "want": "For you to believe her.",
       "avoids": "Telling you who she told.",
       "voiceTone": "calm, too calm",
+      "texting": {
+        "case": "all lowercase",
+        "punctuation": "periods, which read too calm",
+        "shape": "one text at a time",
+        "length": "a sentence or two",
+        "abbreviations": "never",
+        "emoji": [],
+        "emojiHowOften": "never",
+        "words": ["honestly"],
+        "slang": [],
+        "feelings": "gets calmer and calmer",
+        "samples": ["it wasn't me.", "honestly i don't know what else to say."]
+      },
       "closeness": "best friends since you were six",
       "tension": "you've never doubted her before"
     },
@@ -35,6 +48,19 @@
       "want": "Homecoming king, and control.",
       "avoids": "Being linked to the account.",
       "voiceTone": "like a press release",
+      "texting": {
+        "case": "normal capitals",
+        "punctuation": "full punctuation, every comma",
+        "shape": "one text at a time",
+        "length": "long",
+        "abbreviations": "never",
+        "emoji": ["🙂"],
+        "emojiHowOften": "rarely",
+        "words": ["Just wanted to", "Happy to help"],
+        "slang": [],
+        "feelings": "sounds like an announcement",
+        "samples": ["Hey! Just wanted to check in about Friday 🙂", "Happy to help however I can."]
+      },
       "closeness": null,
       "tension": "he offered to \"help investigate\""
     }

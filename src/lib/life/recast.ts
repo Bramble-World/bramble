@@ -168,7 +168,7 @@ export function mentionsName(text: string, name: string): boolean {
  */
 export function namedIn(template: StoryTemplate, name: string): boolean {
   const lowercase = [template.hook, ...template.openingLines].join('\n');
-  const rest = templateText({ ...template, hook: '', openingLines: [] });
+  const rest = templateText({ ...withoutTexting(template), hook: '', openingLines: [] });
   return mentionsName(rest, name) || mentions(lowercase, name);
 }
 
@@ -185,8 +185,17 @@ function nameParts(name: string): string[] {
 function storyText(template: StoryTemplate): string {
   return templateText({
     ...template,
-    cast: template.cast.map((member) => ({ ...member, name: '' })),
+    cast: template.cast.map((member) => ({ ...member, name: '', texting: undefined })),
   });
+}
+
+/**
+ * A template without its cast's texting profiles: their samples are style, not
+ * story ("Ok. Call me when you get there."), never shown to the player, so a
+ * capitalised word in them is never a name left behind.
+ */
+function withoutTexting(template: StoryTemplate): StoryTemplate {
+  return { ...template, cast: template.cast.map((member) => ({ ...member, texting: undefined })) };
 }
 
 /**

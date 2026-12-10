@@ -41,7 +41,7 @@ for (const parts of allTurnParts()) {
 
 /** Writers that share a name differ in their schema (the turn's parts). */
 function schemaKey(spec: PromptSpec<unknown, unknown>): string {
-  return JSON.stringify(z.toJSONSchema(spec.schema));
+  return JSON.stringify(z.toJSONSchema(spec.schema, { io: 'input' }));
 }
 
 const DASHED = 'wait — no';
@@ -111,7 +111,7 @@ function expectClean(value: unknown) {
 }
 
 const answers = [...writers.values()].map((spec) => {
-  const answer = sample(z.toJSONSchema(spec.schema) as JsonSchema);
+  const answer = sample(z.toJSONSchema(spec.schema, { io: 'input' }) as JsonSchema);
   return { name: spec.name, spec, answer };
 });
 

@@ -11,6 +11,12 @@ import { VOICE } from './turn.prompt';
  */
 const PROMPTS = join(process.cwd(), 'src/lib/ai/prompts');
 
+/**
+ * Prompt text that lives outside the prompts folder: the texting rules every
+ * story writer is given, and how a profile renders in a cast.
+ */
+const ELSEWHERE = [join(process.cwd(), 'src/lib/voices/texting.ts')];
+
 function promptFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((entry) => {
     const path = join(dir, entry);
@@ -20,21 +26,25 @@ function promptFiles(dir: string): string[] {
 }
 
 describe('the prompt files', () => {
-  const files = promptFiles(PROMPTS);
+  const files = [...promptFiles(PROMPTS), ...ELSEWHERE];
 
   it('are all found', () => {
     expect(files.length).toBeGreaterThanOrEqual(20);
     expect(files.some((f) => f.endsWith('turn.prompt.ts'))).toBe(true);
     expect(files.some((f) => f.endsWith('__golden__/fingerprints.ts'))).toBe(true);
+    expect(files.some((f) => f.endsWith('voices/texting.ts'))).toBe(true);
   });
 
-  it.each(files.map((f) => [f.slice(PROMPTS.length + 1), f]))('%s has no em dash', (_name, f) => {
-    const lines = readFileSync(f, 'utf8')
-      .split('\n')
-      .map((line, i) => `${i + 1}: ${line}`)
-      .filter((line) => /[—―⸺⸻]/.test(line));
-    expect(lines).toEqual([]);
-  });
+  it.each(files.map((f) => [f.slice(process.cwd().length + 1), f]))(
+    '%s has no em dash',
+    (_name, f) => {
+      const lines = readFileSync(f, 'utf8')
+        .split('\n')
+        .map((line, i) => `${i + 1}: ${line}`)
+        .filter((line) => /[—―⸺⸻]/.test(line));
+      expect(lines).toEqual([]);
+    }
+  );
 });
 
 describe('the rule against dashes', () => {
