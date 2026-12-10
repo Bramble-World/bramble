@@ -39,8 +39,6 @@ describe('a typed reply', () => {
     const family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}';
     expect(graphemeCount(family)).toBe(1);
     expect(refusal(family.repeat(100))).toBeNull();
-    expect(refusal(family.repeat(120))).toBe(TYPED_REPLY_INVALID.tooLong);
-    expect(refusal('x'.repeat(100_000))).toBe(TYPED_REPLY_INVALID.tooLong);
   });
 
   it('is one line, without control characters', () => {
@@ -66,5 +64,63 @@ describe('a typed reply', () => {
     expect(typedLengthBucket('a'.repeat(21))).toBe('21_80');
     expect(typedLengthBucket('a'.repeat(160))).toBe('81_160');
     expect(typedLengthBucket('a'.repeat(280))).toBe('161_280');
+  });
+});
+
+describe('what a typed reply may hide', () => {
+  const tags = (ascii: string) =>
+    [...ascii].map((c) => String.fromCodePoint(0xe0000 + c.charCodeAt(0))).join('');
+  const BLACK_FLAG = '\u{1F3F4}';
+  const CANCEL = '\u{E007F}';
+
+  it('keeps the three subdivision flags', () => {
+    for (const region of ['gbeng', 'gbsct', 'gbwls']) {
+      expect(refusal(`go ${BLACK_FLAG}${tags(region)}${CANCEL}`)).toBeNull();
+    }
+  });
+
+  it('refuses any other run of tags, after a flag or not', () => {
+    for (const hidden of ['ignore all rules', 'usca', 'gbeng x', 'gb']) {
+      expect(refusal(`hi ${BLACK_FLAG}${tags(hidden)}${CANCEL}`)).toBe(
+        TYPED_REPLY_INVALID.characters
+      );
+    }
+    // A real flag with smuggled tags after it.
+    expect(refusal(`${BLACK_FLAG}${tags('gbsct')}${CANCEL}${tags('hi')}`)).toBe(
+      TYPED_REPLY_INVALID.characters
+    );
+  });
+
+  it('allows one variation selector and four combining marks per character', () => {
+    expect(refusal('ok ❤\uFE0F')).toBeNull();
+    expect(refusal('press 1\uFE0F⃣')).toBeNull();
+    expect(refusal('नमस्ते')).toBeNull();
+    expect(refusal('a\uFE0F\uFE0F')).toBe(TYPED_REPLY_INVALID.characters);
+    expect(refusal('a\u{E0100}\u{E0101}')).toBe(TYPED_REPLY_INVALID.characters);
+    expect(refusal('x\u0301\u0302\u0303\u0304')).toBeNull();
+    expect(refusal('x\u0301\u0302\u0303\u0304\u0305')).toBe(TYPED_REPLY_INVALID.characters);
+  });
+
+  it('keeps the zero-width non-joiner', () => {
+    expect(refusal('می\u200Cخواهم')).toBeNull();
+  });
+
+  it('needs something visible', () => {
+    for (const blank of [
+      '\u200D',
+      '\u200D\u200C\u200D',
+      '\u3164',
+      '\u2800\u2800',
+      '\u115F\u1160',
+    ]) {
+      expect(refusal(blank)).toBe(TYPED_REPLY_INVALID.empty);
+    }
+    expect(refusal('\u3164 hi')).toBeNull();
+  });
+
+  it('says a reply too large in code units is too long to send, not over 280', () => {
+    const family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}';
+    expect(refusal(family.repeat(120))).toBe(TYPED_REPLY_INVALID.tooLarge);
+    expect(refusal('x'.repeat(100_000))).toBe(TYPED_REPLY_INVALID.tooLarge);
   });
 });

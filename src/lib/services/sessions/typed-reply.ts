@@ -1,4 +1,5 @@
 import type { ResolvedSurface } from '@/lib/surfaces';
+import { SUBDIVISION_FLAG } from '@/lib/ai/prompts/typed-reply';
 import { ValidationError } from '@/lib/utils/errors';
 import type { TurnWithChoices } from './sessions.types';
 
@@ -48,18 +49,40 @@ export const TYPED_REPLY_MAX_CODE_UNITS = 1200;
  */
 const RAW_CEILING = TYPED_REPLY_MAX_CODE_UNITS * 4;
 
-/** A flag's tag sequence (🏴 then tag letters, ended by the cancel tag), the one place tag characters belong. */
-const FLAG_TAG_SEQUENCE = /\u{1F3F4}[\u{E0020}-\u{E007E}]+\u{E007F}/gu;
-
 /** Control characters (`\p{Cc}`, which has \n, \r, \t and U+0085) and the two other line breaks. */
 const CONTROL_OR_LINE_BREAK = /[\p{Cc}\u2028\u2029]/u;
 
 /**
  * Format characters (`\p{Cf}`: bidi controls, zero-width spaces, BOM, soft
- * hyphens, tag characters) other than the zero-width joiner, which emoji
- * sequences need. Tag characters inside a flag are taken out before this runs.
+ * hyphens, tag characters) other than the zero-width joiner (emoji sequences)
+ * and non-joiner (Persian, Hindi and other scripts). The tags of the three
+ * subdivision flags (`SUBDIVISION_FLAG`: England, Scotland, Wales) are taken
+ * out before this runs; any other tag character, after a 🏴 or not, is refused.
  */
-const FORMAT_EXCEPT_ZWJ = /(?!\u200D)\p{Cf}/u;
+const FORMAT_EXCEPT_JOINERS = /(?![\u200C\u200D])\p{Cf}/u;
+
+/** Variation selectors: at most one belongs to a character (an emoji's U+FE0F). */
+const VARIATION_SELECTOR = /[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/gu;
+
+/** Combining marks other than variation selectors. */
+const COMBINING_MARK = /(?![\uFE00-\uFE0F\u{E0100}-\u{E01EF}])\p{M}/gu;
+
+/**
+ * Per grapheme, at most one variation selector and four combining marks:
+ * enough for any real script (a Devanagari or Thai cluster) or emoji (a keycap
+ * is one of each); past it, marks stack into "zalgo" or carry text no one sees.
+ */
+export const MAX_SELECTORS_PER_GRAPHEME = 1;
+export const MAX_MARKS_PER_GRAPHEME = 4;
+
+/**
+ * Letters and symbols to Unicode that draw nothing: the Hangul fillers and the
+ * blank braille pattern. Never counted as something to send.
+ */
+const BLANK_LOOKALIKES = /[\u115F\u1160\u3164\uFFA0\u2800]/gu;
+
+/** Something a person can see: a letter, number, punctuation mark or symbol. */
+const VISIBLE = /[\p{L}\p{N}\p{P}\p{S}]/u;
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
@@ -76,6 +99,7 @@ export function graphemeCount(text: string): number {
 export const TYPED_REPLY_INVALID = {
   empty: 'write something to send',
   tooLong: `must be at most ${TYPED_REPLY_MAX_GRAPHEMES} characters`,
+  tooLarge: 'too long to send',
   characters: 'must be one line, without control or invisible characters',
 } as const;
 
@@ -88,14 +112,24 @@ export function normaliseTypedReply(raw: string): string {
   const refuse = (why: keyof typeof TYPED_REPLY_INVALID): never => {
     throw new ValidationError('That reply cannot be sent', { text: TYPED_REPLY_INVALID[why] });
   };
-  if (raw.length > RAW_CEILING) refuse('tooLong');
+  if (raw.length > RAW_CEILING) refuse('tooLarge');
   if (!raw.isWellFormed()) refuse('characters');
   const text = raw.normalize('NFC').trim();
   if (text.length === 0) refuse('empty');
   if (CONTROL_OR_LINE_BREAK.test(text)) refuse('characters');
-  if (FORMAT_EXCEPT_ZWJ.test(text.replace(FLAG_TAG_SEQUENCE, ''))) refuse('characters');
-  if (text.length > TYPED_REPLY_MAX_CODE_UNITS) refuse('tooLong');
-  if (graphemeCount(text) > TYPED_REPLY_MAX_GRAPHEMES) refuse('tooLong');
+  if (FORMAT_EXCEPT_JOINERS.test(text.replace(SUBDIVISION_FLAG, ''))) refuse('characters');
+  if (!VISIBLE.test(text.replace(BLANK_LOOKALIKES, ''))) refuse('empty');
+  if (text.length > TYPED_REPLY_MAX_CODE_UNITS) refuse('tooLarge');
+  let count = 0;
+  for (const { segment } of graphemes.segment(text)) {
+    count++;
+    const selectors = segment.match(VARIATION_SELECTOR)?.length ?? 0;
+    const marks = segment.match(COMBINING_MARK)?.length ?? 0;
+    if (selectors > MAX_SELECTORS_PER_GRAPHEME || marks > MAX_MARKS_PER_GRAPHEME) {
+      refuse('characters');
+    }
+  }
+  if (count > TYPED_REPLY_MAX_GRAPHEMES) refuse('tooLong');
   return text;
 }
 
@@ -139,4 +173,13 @@ export function typedLengthBucket(text: string): TypedLengthBucket {
   if (n <= 80) return '21_80';
   if (n <= 160) return '81_160';
   return '161_280';
+}
+
+/** What a typed reply was typed on, for analytics: texts, DMs, anything else, or nothing. */
+export type TypedReplySurface = 'imessage_notifications' | 'dm_messages' | 'other' | 'none';
+
+export function typedReplySurface(surfaces: readonly ResolvedSurface[]): TypedReplySurface {
+  const type = surfaces[0]?.type;
+  if (type === undefined) return 'none';
+  return type === 'imessage_notifications' || type === 'dm_messages' ? type : 'other';
 }
