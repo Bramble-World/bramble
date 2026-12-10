@@ -388,7 +388,7 @@ export type AnalyticsEvent =
         outcome: 'queued' | 'limited' | 'flagged' | 'not_written';
         /** `write_my_story` in ChatGPT, or a link ChatGPT wrote, opened in the iPhone app. */
         via: 'mcp' | 'link';
-        /** How many stories were queued: one at most from `write_my_story`, up to five from a link. */
+        /** How many stories were queued: one at most from `write_my_story`, up to eight from a link. */
         stories: number;
         /** A link that came to nothing: how many situations the model found in it before fitting (fit.ts). */
         situations_returned?: number;
