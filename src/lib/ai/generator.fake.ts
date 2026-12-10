@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { InternalServerError } from '@/lib/utils/errors';
 import { STAGE_MODELS } from './models';
+import { withoutDashesFitting } from './noDashes';
 import { DeepPartial, Generator, GenerationResult, PromptSpec, RunOptions } from './prompt';
 
 /** What a fixture is handed: the prompt's own vars, plus a stable seed. */
@@ -107,7 +108,8 @@ export function createFakeGenerator(): FakeGenerator {
       }
 
       return {
-        value: parsed.data,
+        // As the real client does: no dashes in anything the reader sees.
+        value: withoutDashesFitting(parsed.data, spec.schema),
         meta: {
           promptName: spec.name,
           model: `fake:${STAGE_MODELS[spec.stage].model}`,

@@ -7,6 +7,8 @@
  * friend who loves you but doesn't trust you from one who is simply distant.
  */
 
+import { noDashes } from '@/lib/ai/noDashes';
+
 export const STANDING_MIN = 0;
 export const STANDING_MAX = 100;
 
@@ -247,12 +249,15 @@ export function tidyFact(text: string | null | undefined): string | null {
 
 /** New facts: tidied, de-duplicated against each other and what is known, capped. */
 export function newFacts(proposed: readonly (string | null)[], known: readonly string[]): string[] {
-  const seen = new Set(known.map((fact) => (tidyFact(fact) ?? fact).toLowerCase()));
+  // Compared without dashes: new facts are written without them (noDashes.ts),
+  // and one saved before that may still have one.
+  const key = (fact: string) => noDashes(fact).toLowerCase();
+  const seen = new Set(known.map((fact) => key(tidyFact(fact) ?? fact)));
   const kept: string[] = [];
   for (const raw of proposed) {
     const fact = tidyFact(raw);
-    if (!fact || seen.has(fact.toLowerCase())) continue;
-    seen.add(fact.toLowerCase());
+    if (!fact || seen.has(key(fact))) continue;
+    seen.add(key(fact));
     kept.push(fact);
     if (kept.length === MAX_NEW_FACTS) break;
   }

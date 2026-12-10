@@ -6,6 +6,7 @@ import { CHAOS_RULES, DECLINE_CODES, ENTERTAINMENT_SCORE, QUALITY_BAR } from './
 import { ENGAGEMENT_RUBRIC } from './timeline';
 import { renderAboutReader, renderReader, type ReaderPronouns } from './you';
 import type { ReaderCanon } from '@/lib/life/canon';
+import { NO_DASHES_RULE } from '../noDashes';
 
 /**
  * The two prompts that write a story for one player from what ChatGPT sent
@@ -105,6 +106,8 @@ export const personalRewritePrompt: PromptSpec<
       "You turn a real, unresolved situation in someone's life into the premise of",
       'an interactive story that they will play themselves, as a way to live it',
       'out differently.',
+      '',
+      NO_DASHES_RULE,
       '',
       'The game: the player is "you", the protagonist. A story is about',
       `${targetBeats} beats long. Each beat ends on a choice, and the choices`,

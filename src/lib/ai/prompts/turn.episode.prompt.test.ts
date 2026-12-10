@@ -108,7 +108,7 @@ describe('episodes in the turn prompt', () => {
     );
     expect(prompt).toContain('This beat opens episode 2, after a break.');
     expect(prompt).toContain('It ended on: who was in the car?');
-    expect(prompt).toContain('— End of an episode. It ended on: who was in the car?');
+    expect(prompt).toContain('(End of an episode. It ended on: who was in the car?)');
   });
 
   it("gives the last episode the story's own ending rules", () => {

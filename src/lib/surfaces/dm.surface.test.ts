@@ -174,7 +174,7 @@ describe('a DM in the history the writer is shown', () => {
       ),
       people
     );
-    expect(surfaceHistoryLine(surface)).toBe('In your DMs — Maya: "first"; "second"');
+    expect(surfaceHistoryLine(surface)).toBe('In your DMs, Maya: "first"; "second"');
   });
 });
 

@@ -212,7 +212,7 @@ export const turnOutputSchema = z.object({
         text: z
           .string()
           .describe(
-            'One message, as they would type it. No line breaks — several thoughts are several notifications.'
+            'One message, as they would type it. No line breaks: several thoughts are several notifications.'
           ),
       })
     )
@@ -842,6 +842,9 @@ export const VOICE = [
   '  slangy word or phrase a beat, often none. Never stack slang or explain a',
   '  joke, and no trends, memes, or real apps, brands or their features. Emoji',
   '  rare and in character; keysmashes and all caps rarer still.',
+  // NO_DASHES_RULE, wrapped like the rest.
+  '- Never use em dashes or en dashes in anything the reader sees; real people',
+  "  texting don't. Use a comma, a full stop, '...', or a new text.",
   '- Each person texts differently: one dry, one who over-explains, one who',
   '  replies in one word. Their voice notes win.',
   '- Humour is dry and specific: deadpan understatement, the oddly specific',
@@ -918,28 +921,28 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
         'Rules:',
         '- Do not open by restating what the reader chose. They know what they did.',
         '  Start from what it caused: the reply, the silence, the thing it set off.',
-        '- Someone other than the reader starts something in most beats — not merely',
+        '- Someone other than the reader starts something in most beats, not merely',
         '  answers. Adding to what the reader raised is responding; bringing their own',
         '  concern into it is acting. A character who only ever responds is furniture.',
         '- Choose whoever it is most interesting to hear from, which is often not the',
         '  person who spoke last. Usually it is whoever has most to gain or lose from',
         '  what just happened. Over several beats this should not be the same person',
-        '  every time — but rotate for a reason, never to be fair.',
+        '  every time, but rotate for a reason, never to be fair.',
         '- Invent what happens next. The timeline and background are what is already',
         '  true, not a limit on what may happen: new events, new complications and new',
         '  information are yours to make, so long as they follow from these people and',
-        '  the world they live in. The one thing you may not invent is a person — the',
+        '  the world they live in. The one thing you may not invent is a person: the',
         '  cast you are given is everyone.',
         '- Characters speak in their own voice. Use the voice notes where given.',
         '- Background is what you know, not what you state. Let it shape the beat.',
         '- Mind the time between beats. A reply that took three weeks is a different',
         '  reply from one that took an hour, and the silences are part of the story.',
         '- Offer choices that differ in kind, not in wording. At most one may ask for',
-        '  information; at least one must risk something — saying the awkward thing,',
+        '  information; at least one must risk something: saying the awkward thing,',
         '  committing to something, or letting a moment pass. A turn where every option',
         '  is a question is a turn where nothing can happen.',
         '- A choice that is you texting someone in the scene carries reply: the exact',
-        '  words you send, one message, the way you would type it — lowercase, casual,',
+        '  words you send, one message, the way you would type it: lowercase, casual,',
         '  in the same register as the texts already in the story. The label still',
         '  says what the choice is. Any other choice (calling, going over, putting the',
         '  phone down, waiting, saying something in person) has reply null. Never',
@@ -958,12 +961,12 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
       ...joinLines([
         `# ${storyline.storyline.title}`,
         // Directive, not descriptive. Extraction already reads the register well
-        // — "ambitious, funny, increasingly strained" — and it was rendered as a
+        // ("ambitious, funny, increasingly strained"), and it was rendered as a
         // label the model could note and ignore. What a story optimises for is the
         // one thing that genuinely differs between a romance, a grudge and a
         // fundraise, and it is the model's own reading of this conversation.
         storyline.storyline.tone
-          ? `Play this for its register: ${storyline.storyline.tone}. That is what this story is good at — lean on it rather than writing around it.`
+          ? `Play this for its register: ${storyline.storyline.tone}. That is what this story is good at: lean on it rather than writing around it.`
           : null,
         storyline.storyline.setting ? `Setting: ${storyline.storyline.setting}` : null,
         // `arcSummary` is deliberately NOT rendered. It is computed from the whole
@@ -1003,8 +1006,8 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
           : ['## What has happened', 'Nothing yet. This is the very beginning.', '']),
         // Per-character background was assembled and then dropped on the floor.
         // Rendered under the same heading rather than a new one, because the rule
-        // that governs this material — "Background is what you know, not what you
-        // state" — keys on the word Background, and material the model has no
+        // that governs this material ("Background is what you know, not what you
+        // state") keys on the word Background, and material the model has no
         // instruction about is material it is most likely to blurt.
         //
         // Iterated by cast, not by Object.entries: the order is then stable, and
@@ -1036,7 +1039,7 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
         '## Cast',
         ...storyline.characters.map((character) =>
           [
-            `- ${character.name}${character.isSelf ? ' (you)' : ''} [${shortId(character.id)}] — ${character.role}`,
+            `- ${character.name}${character.isSelf ? ' (you)' : ''} [${shortId(character.id)}], ${character.role}`,
             // The reader said how to refer to them, so it is not the model's to
             // guess from a name.
             character.pronouns ? `  Pronouns: ${PRONOUN_LABELS[character.pronouns]}` : null,
@@ -1096,8 +1099,8 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
                   ...(turn.endsEpisode
                     ? [
                         turn.episodeHook
-                          ? `  — End of an episode. It ended on: ${turn.episodeHook}`
-                          : '  — End of an episode.',
+                          ? `  (End of an episode. It ended on: ${turn.episodeHook})`
+                          : '  (End of an episode.)',
                       ]
                     : []),
                 ].join('\n')
@@ -1122,7 +1125,7 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
         ...(beyondScript
           ? [
               'The setup this story started from has run out. There is no next',
-              'planned event waiting to be told — whatever happens now is something',
+              'planned event waiting to be told: whatever happens now is something',
               'these people have not done before. Invent it from who they are, and',
               'do not stall: silence and non-reply are not a beat.',
             ]
@@ -1212,11 +1215,11 @@ export const turnPhoneAppsPrompt = turnPromptFor({
  * per notification, newest first.
  */
 const TEXT_RULES = [
-  `  notifications — 1 to ${MAX_NOTIFICATIONS}, newest first. Each comes from a cast member other`,
+  `  notifications: 1 to ${MAX_NOTIFICATIONS}, newest first. Each comes from a cast member other`,
   '  than you, named by the id in brackets, and is written in their own voice and',
   '  texting register. The texts are the beat; the narrative is your reaction.',
   `- One notification is ONE message: no line breaks, and under ${MAX_NOTIFICATION_CHARS}`,
-  '  characters — the way a single text reads on a lock screen. Someone sending',
+  '  characters, the way a single text reads on a lock screen. Someone sending',
   '  three thoughts sends three messages, so write three notifications, not one',
   '  with three lines in it.',
   `- Usually 1 or 2. Use ${MAX_NOTIFICATIONS} only when they are arriving in a burst, one`,
@@ -1239,7 +1242,7 @@ function surfaceRules(kinds: readonly SurfaceKind[]): string[] {
       '  phone: set surfaceKind to imessage_notifications and write the texts as',
       ...TEXT_RULES,
       '- Otherwise set surfaceKind to none, clockTime and dateLabel to null, and leave',
-      '  notifications empty. Most beats are not texts — do not reach for a phone to',
+      '  notifications empty. Most beats are not texts: do not reach for a phone to',
       '  make a scene feel modern.',
     ];
   }
@@ -1332,7 +1335,7 @@ function youLines(you: LifeStats): string[] {
 const ENDING_SHAPE = [
   '- An ending is one beat with isEnding true and no choices. It resolves what',
   '  this story has been about: what the reader wanted, what the others wanted,',
-  '  and what the reader chose along the way. Their choices decide how it ends —',
+  '  and what the reader chose along the way. Their choices decide how it ends:',
   '  the same story ends differently for someone who chose differently.',
   '- It can be messy, petty, triumphant or bittersweet, whatever the choices',
   '  earned, but it lands. Never a lesson, a moral, or everyone making up neatly.',
@@ -1479,7 +1482,7 @@ function buildUpRules(left: number): string[] {
  * The protagonist always, plus anyone who took part in the beats the reader can
  * currently see. A twelve-person group chat rendering two lines each is
  * unconditional growth on a prompt that already carries a timeline and the whole
- * playthrough — and a character who has not been near the story for twenty beats
+ * playthrough, and a character who has not been near the story for twenty beats
  * is not who the next one is about.
  *
  * Everyone stays in `## Cast` regardless; this governs only the extra lines.
