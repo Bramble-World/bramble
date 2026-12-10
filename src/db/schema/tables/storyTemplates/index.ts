@@ -71,6 +71,8 @@ export const storyTemplateReasonEnum = pgEnum('story_template_reason', [
   'quotes_answer',
   'spoils_opening',
   // A `chatgpt` story had a real person do or reveal something the player didn't say.
+  // Given until 2026-12-10, with `spoils_opening` and `low_quality` for `chatgpt` stories:
+  // kept for the rows it's on; a `chatgpt` story is now refused only for safety.
   'harms_real_person',
   'low_quality',
   'moderation',

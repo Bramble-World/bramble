@@ -1,6 +1,6 @@
 import { and, eq, inArray, or } from 'drizzle-orm';
 import { db } from '@/index';
-import { personRelationships } from '@/db/schema/tables';
+import { personRelationships, storylines, storyTemplates } from '@/db/schema/tables';
 import { NotFoundError } from '@/lib/utils/errors';
 import { EMAIL_TYPE, surfaceHistoryLine } from '@/lib/surfaces';
 import { resolveTurnSurfaces } from '../sessions/sessions.reader';
@@ -14,6 +14,24 @@ import {
   StorylineContext,
   UserContext,
 } from './generation.types';
+
+/**
+ * Whether a storyline was made from what ChatGPT sent. Never throws: a failed
+ * read is treated as one, so the canon it gates shows less, never more.
+ */
+async function fromRealLife(userId: string, storylineId: string): Promise<boolean> {
+  try {
+    const [row] = await db
+      .select({ origin: storyTemplates.origin })
+      .from(storylines)
+      .innerJoin(storyTemplates, eq(storyTemplates.id, storylines.templateId))
+      .where(and(eq(storylines.id, storylineId), eq(storylines.userId, userId)))
+      .limit(1);
+    return row?.origin === 'chatgpt';
+  } catch {
+    return true;
+  }
+}
 
 /** Compares by code unit, not locale, so the order never depends on the runtime's ICU data. */
 function byCodeUnit(a: string, b: string): number {
@@ -39,8 +57,12 @@ export async function assembleStorylineContext(
   storylineId: string
 ): Promise<StorylineContext> {
   // The player's canon, read alongside (never throws; null when nothing is
-  // known yet): every prompt that writes "you" shows it.
-  const aboutReader = readerCanon(userId);
+  // known yet): every prompt that writes "you" shows it. A story from the
+  // player's real life (made from what ChatGPT sent) is shown only what such
+  // stories set, never what fiction did (the first story, pool stories).
+  const aboutReader = fromRealLife(userId, storylineId).then((forRealLife) =>
+    readerCanon(userId, { forRealLife })
+  );
 
   // One nested read. This is what PR #22's relational graph was for; the
   // alternative is six hand-written joins that drift apart.

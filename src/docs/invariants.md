@@ -124,8 +124,9 @@ product's central claim, not an implementation detail.
 - **What ChatGPT sends goes nowhere but OpenAI and `chatgpt_contexts`, and
   not for long.** `write_my_story` (`/api/mcp`) moderates it first and keeps
   nothing flagged. The pool job writes its story (`personal.rewrite`, which
-  keeps the names it was given; `personal.check`, which rejects anything a
-  named person does or has revealed that the player didn't say), then deletes
+  keeps the names it was given; `personal.check`, which rejects only on
+  safety, minors, abuse or self-harm, and a story that quotes what was sent;
+  moderation), then deletes
   the context whatever the outcome, so a finished story is the only copy. A
   link ChatGPT wrote (`POST /api/v1/stories/from-chatgpt`) is a note of up to
   eight situations: `chatgpt.situations` sorts it, dropping anything sensitive or
@@ -516,8 +517,25 @@ The rules are in `canonAfter` (pure and tested):
 - A decision that swaps the partner for someone else is believed only when the
   old partner is in that story's cast; otherwise its love-life part is dropped.
 - The exception: a story made from what ChatGPT sent (`origin: chatgpt`, the
-  player's real life) overwrites the love life the first time it settles it
-  (`love_life_storyline_id` remembers which story did), whatever its source.
+  player's real life) overwrites each fact (love life, home with who they
+  live with, school or work) the first time it settles it, whatever its
+  source.
+- **Each fact remembers the story that set it** (`love_life_storyline_id`,
+  `home_storyline_id`, `school_or_work_storyline_id`, and
+  `player_canon_household.storyline_id`; null for the backfill and for facts
+  from before 2026-12-10, set null if the story is deleted). **A story from
+  the player's real life is told only facts a story from real life set**
+  (`readerCanon(…, { forRealLife: true })`: its premise in the pool job, and
+  every beat, consequence and ending through `assembleStorylineContext`),
+  never the first story's, a pool story's or the backfill's, which are
+  fiction about them. A story from real life never wipes what an earlier one
+  set by leaving it out (the same home keeps its household, "together"
+  without a partner keeps the partner), only what it says differently. A
+  first story replaced for good at its break (`startAtBreak`) takes its facts
+  with it (`forgetCanonFrom`), and those no story is recorded for only when
+  it's the player's only story. Deleting a ChatGPT story (`deleteStory`)
+  takes the facts it set. **Fails:** loudly, in `canon.integration.test.ts`
+  and `first-story-replaced.integration.test.ts`.
 - A decision restating the same home leaves the household; a full household
   keeps its newest; nobody lives with the reader in a romantic role but the
   partner.

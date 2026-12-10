@@ -59,7 +59,10 @@ vi.mock('@/lib/analytics/analytics', async (importOriginal) => {
 });
 
 const { db } = await import('@/index');
-const { storylineSessions, storyTemplates, storyTurns, users } = await import('@/db/schema/tables');
+const { playerCanon, storylines, storylineSessions, storyTemplates, storyTurns, users } =
+  await import('@/db/schema/tables');
+const storylinesService = await import('@/lib/services/storylines/storylines.service');
+const sessionsService = await import('@/lib/services/sessions/sessions.service');
 const { SEED_STORIES } = await import('@/lib/pool/seeds');
 const { redis } = await import('@/lib/redis/client');
 const auth = vi.mocked(await import('@/lib/services/auth/auth.service'));
@@ -343,6 +346,98 @@ describe('the first story on build 55', () => {
     expect(res.status).toBe(200);
     const { turn } = await res.json();
     expect(turn).toMatchObject({ isEnding: false, episode: { number: 2, of: 4, endsHere: false } });
+  });
+});
+
+describe('what the replaced first story said about the reader', () => {
+  /** A story of theirs made from ChatGPT, not offered (declined), to own a fact. */
+  async function realLifeStoryline(userId: string) {
+    const [template] = await db
+      .insert(storyTemplates)
+      .values({ origin: 'chatgpt', userId, status: 'declined', reason: 'too_thin' })
+      .returning({ id: storyTemplates.id });
+    const storyline = await storylinesService.createStoryline(userId, {
+      title: 'the science fair',
+      sourceSurface: 'imessage',
+    });
+    await db
+      .update(storylines)
+      .set({ templateId: template.id })
+      .where(eq(storylines.id, storyline.id));
+    return storyline.id;
+  }
+
+  /** Facts from the first story, from no story recorded, and from real life. */
+  async function seedCanon(userId: string, firstStorylineId: string) {
+    const real = await realLifeStoryline(userId);
+    await db.delete(playerCanon).where(eq(playerCanon.userId, userId));
+    await db.insert(playerCanon).values({
+      userId,
+      relationship: 'single',
+      loveLifeStorylineId: firstStorylineId,
+      home: 'lives with dad',
+      homeStorylineId: null,
+      schoolOrWork: 'shifts at a boba place',
+      schoolOrWorkStorylineId: real,
+    });
+    return real;
+  }
+
+  async function replace(player: Player, sessionId: string) {
+    await chatgptStory(player.id, 'ready');
+    const started = await nextRoute.POST(
+      player.request('POST', `/api/v1/sessions/${sessionId}/next`, { how: 'begin_now' }),
+      ctx({ sessionId })
+    );
+    expect(started.status).toBe(201);
+    const [row] = await db.select().from(playerCanon).where(eq(playerCanon.userId, player.id));
+    return row;
+  }
+
+  async function firstStorylineOf(sessionId: string) {
+    const [row] = await db
+      .select({ storylineId: storylineSessions.storylineId })
+      .from(storylineSessions)
+      .where(eq(storylineSessions.id, sessionId));
+    return row.storylineId;
+  }
+
+  it('goes with it, with the facts no story was recorded for; real life stays', async () => {
+    const player = new Player('canon_only', 55);
+    const { sessionId } = await toBeatFive(player);
+    const real = await seedCanon(player.id, await firstStorylineOf(sessionId));
+
+    expect(await replace(player, sessionId)).toMatchObject({
+      relationship: null,
+      loveLifeStorylineId: null,
+      home: null,
+      schoolOrWork: 'shifts at a boba place',
+      schoolOrWorkStorylineId: real,
+    });
+  });
+
+  it('keeps the facts no story was recorded for when they have played other stories', async () => {
+    const player = new Player('canon_merged', 55);
+    const { sessionId } = await toBeatFive(player);
+    // As an account a guest's first story merged into: an earlier story of its own.
+    const earlier = await storylinesService.createStoryline(player.id, {
+      title: 'an earlier story',
+      sourceSurface: 'imessage',
+    });
+    await storylinesService.markStatus(player.id, earlier.id, 'ready');
+    const earlierSession = await sessionsService.startSession(player.id, earlier.id);
+    await db
+      .update(storylineSessions)
+      .set({ endedAt: new Date(Date.now() - 86_400_000) })
+      .where(eq(storylineSessions.id, earlierSession.id));
+    await seedCanon(player.id, await firstStorylineOf(sessionId));
+
+    expect(await replace(player, sessionId)).toMatchObject({
+      relationship: null,
+      loveLifeStorylineId: null,
+      home: 'lives with dad',
+      schoolOrWork: 'shifts at a boba place',
+    });
   });
 });
 

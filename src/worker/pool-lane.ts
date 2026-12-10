@@ -53,9 +53,7 @@ export async function poolLane(id: number, control: Control, log: Log): Promise<
         // Codes, scores and durations only (TemplateReport).
         ...(found?.reason ? { reason: found.reason } : {}),
         ...(found?.qualityScore != null ? { qualityScore: found.qualityScore } : {}),
-        ...(found
-          ? { writeMs: found.writeMs, checkMs: found.checkMs, rewritten: found.rewritten }
-          : {}),
+        ...(found ? { writeMs: found.writeMs, checkMs: found.checkMs } : {}),
       });
     } catch {
       // Bookkeeping failed; the row is reclaimed once stale.

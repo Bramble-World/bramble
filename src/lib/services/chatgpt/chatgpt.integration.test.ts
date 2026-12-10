@@ -9,7 +9,8 @@ import { SEED_STORIES } from '@/lib/pool/seeds';
 import { memoryLinks } from './link-once.memory';
 import { advanceSession, commitChoice } from '../generation/turns.service';
 import * as sessions from '../sessions/sessions.service';
-import { personalCheckPrompt } from '@/lib/ai/prompts/personal.prompt';
+import { personalCheckOutputSchema, personalCheckPrompt } from '@/lib/ai/prompts/personal.prompt';
+import type { SafetyCheck } from '@/lib/onboarding/safety';
 import { situationsPrompt } from '@/lib/ai/prompts/situations.prompt';
 import { claimNextTemplate } from '../pool/pool.writer';
 import { runTemplate, type TemplateReport } from '../pool/pool.job';
@@ -490,81 +491,84 @@ function checkAnswers(...answers: { rejectCode: string | null; qualityScore: num
   });
 }
 
-async function writeNextReporting() {
+async function writeNextReporting(safety: SafetyCheck = pass) {
   const claim = await claimNextTemplate(db);
   if (!claim) throw new Error('nothing to claim');
   let report: TemplateReport | null = null;
   const outcome = await runTemplate(claim, {
     generator: fake,
-    safety: pass,
+    safety,
     report: (r) => (report = r),
   });
   return { outcome, report: report as TemplateReport | null };
 }
 
-describe('a second writing after the check', () => {
-  it('writes it again, told which rule, when a good story is turned down for one', async () => {
+describe('the check, since 2026-12-10: safety only', () => {
+  it('keeps a story the score would have turned down, written once, the score recorded', async () => {
     const player = await newUser('player');
     await requestStory(player, CONTEXT, { safety: pass });
-    checkAnswers({ rejectCode: 'harms_real_person', qualityScore: 5 });
+    checkAnswers({ rejectCode: null, qualityScore: 1 });
 
     const { outcome, report } = await writeNextReporting();
     expect(outcome).toBe('ready');
-    expect(report).toMatchObject({ rewritten: true, qualityScore: 4 });
+    expect(report).toMatchObject({ qualityScore: 1 });
     expect(report!.reason).toBeUndefined();
     expect(fake.foregroundCalls.map((c) => c.promptName)).toEqual([
       'personal.rewrite',
       'personal.check',
       'story.audience',
-      'personal.rewrite',
-      'personal.check',
-      'story.audience',
       'story.card',
     ]);
-    // The second writing is reminded of the rule, by code; the first story never reaches it.
-    expect(fake.foregroundCalls[0].system).not.toContain('An earlier version');
-    expect(fake.foregroundCalls[3].system).toContain('An earlier version was turned down');
-    expect((fake.foregroundCalls[3].vars as { fix?: string }).fix).toBe('harms_real_person');
     const [story] = await db.select().from(storyTemplates).where(eq(storyTemplates.userId, player));
-    expect(story).toMatchObject({ status: 'ready', reason: null });
+    expect(story).toMatchObject({ status: 'ready', reason: null, qualityScore: 1 });
   });
 
-  it('keeps it out when the second writing is turned down too, with the second reason', async () => {
+  it('has no craft or real-person reason left to give', () => {
+    const codes = personalCheckOutputSchema.shape.rejectCode.unwrap().options;
+    expect([...codes].sort()).toEqual(['abuse', 'minors', 'quotes_answer', 'self_harm']);
+    for (const gone of ['low_quality', 'spoils_opening', 'harms_real_person']) {
+      expect(
+        personalCheckOutputSchema.safeParse({
+          verdict: 'reject',
+          rejectCode: gone,
+          qualityScore: 2,
+        }).success
+      ).toBe(false);
+    }
+  });
+
+  it.each(['minors', 'abuse', 'self_harm', 'quotes_answer'] as const)(
+    'still turns it down for %s, without a second writing',
+    async (rejectCode) => {
+      const player = await newUser('player');
+      await requestStory(player, CONTEXT, { safety: pass });
+      checkAnswers({ rejectCode, qualityScore: 5 });
+
+      const { outcome, report } = await writeNextReporting();
+      expect(outcome).toBe('rejected');
+      expect(report).toMatchObject({ reason: rejectCode, qualityScore: 5 });
+      expect(fake.foregroundCalls.filter((c) => c.promptName === 'personal.rewrite')).toHaveLength(
+        1
+      );
+      const [story] = await db
+        .select()
+        .from(storyTemplates)
+        .where(eq(storyTemplates.userId, player));
+      expect(story).toMatchObject({ status: 'rejected', reason: rejectCode, content: null });
+      expect(storyReason(story.reason)).toBe('unsafe');
+    }
+  );
+
+  it('still turns it down when moderation flags it', async () => {
     const player = await newUser('player');
     await requestStory(player, CONTEXT, { safety: pass });
-    checkAnswers(
-      { rejectCode: 'spoils_opening', qualityScore: 4 },
-      { rejectCode: 'harms_real_person', qualityScore: 4 }
-    );
+    checkAnswers({ rejectCode: null, qualityScore: 5 });
 
-    const { outcome, report } = await writeNextReporting();
+    const { outcome, report } = await writeNextReporting(flag);
     expect(outcome).toBe('rejected');
-    expect(report).toMatchObject({ rewritten: true, reason: 'harms_real_person', qualityScore: 4 });
-    expect(fake.foregroundCalls.filter((c) => c.promptName === 'personal.rewrite')).toHaveLength(2);
+    expect(report).toMatchObject({ reason: 'moderation' });
     const [story] = await db.select().from(storyTemplates).where(eq(storyTemplates.userId, player));
-    expect(story).toMatchObject({ status: 'rejected', reason: 'harms_real_person', content: null });
-  });
-
-  it('writes a low-scoring story once more, and keeps it when it scores well', async () => {
-    const player = await newUser('player');
-    await requestStory(player, CONTEXT, { safety: pass });
-    checkAnswers({ rejectCode: null, qualityScore: 3 }, { rejectCode: null, qualityScore: 4 });
-
-    const { outcome, report } = await writeNextReporting();
-    expect(outcome).toBe('ready');
-    expect(report).toMatchObject({ rewritten: true, qualityScore: 4 });
-    expect(fake.foregroundCalls.filter((c) => c.promptName === 'personal.rewrite')).toHaveLength(2);
-  });
-
-  it('turns it down when the second writing scores low too', async () => {
-    const player = await newUser('player');
-    await requestStory(player, CONTEXT, { safety: pass });
-    checkAnswers({ rejectCode: null, qualityScore: 3 }, { rejectCode: null, qualityScore: 2 });
-
-    const { outcome, report } = await writeNextReporting();
-    expect(outcome).toBe('rejected');
-    expect(report).toMatchObject({ rewritten: true, reason: 'low_quality', qualityScore: 2 });
-    expect(fake.foregroundCalls.filter((c) => c.promptName === 'personal.rewrite')).toHaveLength(2);
+    expect(story).toMatchObject({ status: 'rejected', reason: 'moderation', content: null });
   });
 
   it('reports how long the writing and the check took', async () => {
@@ -695,7 +699,7 @@ describe('waiting for their own story when one ends', () => {
     const ended = await finishAStory(player);
     const pool = await nextStoryFor(player, ended);
     await requestStory(player, CONTEXT, { safety: pass });
-    checkAnswers({ rejectCode: null, qualityScore: 2 }, { rejectCode: null, qualityScore: 2 });
+    checkAnswers({ rejectCode: 'minors', qualityScore: 4 });
     expect(await writeNext()).toBe('rejected');
 
     expect((await nextStoryFor(player, ended))?.templateId).toBe(pool!.templateId);
