@@ -5,7 +5,7 @@ import { PromptSpec } from '../prompt';
  * Sorts what a link from ChatGPT carried into the situations Bramble will
  * write stories from (`POST /api/v1/stories/from-chatgpt`).
  *
- * ChatGPT is asked to put up to five situations from its user's life in the
+ * ChatGPT is asked to put up to eight situations from its user's life in the
  * link, but nothing holds it to what it was asked: the link is one piece of
  * text it wrote. So this step decides for itself what is a story and what is
  * not, and drops whatever it shouldn't keep, whatever ChatGPT sent. Only what
@@ -19,7 +19,7 @@ import { PromptSpec } from '../prompt';
  */
 
 /** The most situations one link can make stories from. */
-export const MAX_LINK_SITUATIONS = 5;
+export const MAX_LINK_SITUATIONS = 8;
 
 /**
  * Why a situation in the note wasn't kept, as a code: logged and counted, so

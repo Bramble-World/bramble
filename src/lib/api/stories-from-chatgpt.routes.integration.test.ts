@@ -25,6 +25,22 @@ const NOTE = [
   'my best friend Priya got into the summer program and I did not, and we have not talked about it.',
 ].join('\n\n');
 
+const NAMES = ['Jordan', 'Priya', 'Maya', 'Theo', 'Nessa', 'Sam', 'Riley', 'Ana'];
+
+/**
+ * A note of eight situations, one per paragraph, each about 1500 characters,
+ * `total` characters in all: what the app sends when ChatGPT fills the link.
+ */
+function eightSituations(total: number): string {
+  const per = Math.floor((total - 2 * (NAMES.length - 1)) / NAMES.length);
+  const paragraphs = NAMES.map((name, i) => {
+    const length = i === NAMES.length - 1 ? total - 2 * (NAMES.length - 1) - per * i : per;
+    const opening = `my friend ${name} and I had a falling out at the party and nothing is settled yet`;
+    return `${opening}${' and it still hurts'.repeat(length)}`.slice(0, length);
+  });
+  return paragraphs.join('\n\n');
+}
+
 let player: string;
 
 const post = (body: unknown) =>
@@ -104,8 +120,8 @@ describe('POST /api/v1/stories/from-chatgpt', () => {
     expect(body.error.retryAfter).toBe(retryAfter);
   });
 
-  it('refuses an empty note, a blank one and one over 6000 characters: 400', async () => {
-    for (const context of [undefined, '', '   \n ', 'x'.repeat(6001)]) {
+  it('refuses an empty note, a blank one and one over 12000 characters: 400', async () => {
+    for (const context of [undefined, '', '   \n ', 'x'.repeat(12001)]) {
       const response = await post({ context });
       expect(response.status).toBe(400);
       expect((await response.json()).error.code).toBe('VALIDATION_ERROR');
@@ -113,7 +129,30 @@ describe('POST /api/v1/stories/from-chatgpt', () => {
     expect(await templatesOf(player)).toEqual([]);
     // At the limit it's taken: what becomes of it is the model's (with the
     // fake, one long situation, trimmed to fit and queued).
-    expect((await post({ context: 'x'.repeat(6000) })).status).not.toBe(400);
+    expect((await post({ context: 'x'.repeat(12000) })).status).not.toBe(400);
+  });
+
+  it('takes a 12000-character note of eight situations and queues all eight, then no ninth', async () => {
+    const note = eightSituations(12000);
+    expect(note).toHaveLength(12000);
+
+    const response = await post({ context: note });
+    expect(response.status).toBe(202);
+    expect(await response.json()).toEqual({
+      outcome: 'queued',
+      stories: 8,
+      left: 0,
+      overLimit: 0,
+    });
+    const templates = await templatesOf(player);
+    expect(templates).toHaveLength(8);
+    expect(new Set(templates.map((t) => t.batchId)).size).toBe(1);
+
+    // The day's eight are used: a ninth is over the limit.
+    const ninth = await post({ context: NOTE });
+    expect(ninth.status).toBe(429);
+    expect((await ninth.json()).error.code).toBe('RATE_LIMITED');
+    expect(await templatesOf(player)).toHaveLength(8);
   });
 
   it('refuses a guest: 403 SIGNUP_REQUIRED', async () => {

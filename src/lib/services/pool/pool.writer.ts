@@ -100,8 +100,8 @@ export type ClaimedTemplate = {
  * runner rather than left `generating` forever. Raw qualifiers inside the
  * subquery, for the reason given on `claimable` in imports.writer.ts.
  *
- * **Everyone's first story before anyone's second.** A link queues up to five
- * stories at once, and oldest-first made the next player wait behind all five
+ * **Everyone's first story before anyone's second.** A link queues up to eight
+ * stories at once, and oldest-first made the next player wait behind all of them
  * (2026-11-26: fifteen in a row at the evening peak, while players whose first
  * story had just ended were given a pool story instead). So a template whose
  * player already has one of their own being written, or written and not yet

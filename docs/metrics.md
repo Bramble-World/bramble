@@ -254,10 +254,10 @@ players go on.
 
 `chatgpt_connected` (once per account, the first signed-in call to `/api/mcp`)
 and `chatgpt_story_requested`, once per request, with `outcome` (`queued`,
-`limited` past five a day, `flagged` by moderation and not kept, `not_written`
+`limited` past eight a day, `flagged` by moderation and not kept, `not_written`
 when a link had nothing to make a story from), `via` (`mcp` for
 `write_my_story`, `link` for a link ChatGPT wrote, sent by the iPhone app) and
-`stories` (how many were queued: at most 1 from `mcp`, up to 5 from a link).
+`stories` (how many were queued: at most 1 from `mcp`, up to 8 from a link).
 A link's `not_written` also carries `situations_returned`, how many situations
 the model found before they were fitted to a story's limits (`fit.ts`), so
 "nothing there" can be told from "nothing fitted"; `note_size` (`short` under
