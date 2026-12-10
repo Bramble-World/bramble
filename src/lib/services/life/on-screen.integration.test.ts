@@ -66,7 +66,8 @@ const storylines = await import('@/lib/services/storylines/storylines.service');
 const sessions = await import('@/lib/services/sessions/sessions.service');
 const timeline = await import('@/lib/services/timeline/timeline.service');
 const { getGenerator } = await import('@/lib/ai');
-const { NOTHING_ABOUT_THE_READER } = await import('@/lib/ai/fixtures');
+const { NOTHING_ABOUT_THE_READER, registerFixtures } = await import('@/lib/ai/fixtures');
+const { turnPrompt } = await import('@/lib/ai/prompts/turn.prompt');
 const { lifeConsequencePrompt } = await import('@/lib/ai/prompts/consequence.prompt');
 const { shortId } = await import('@/lib/ai/prompts/short-ids');
 const { baselineFor } = await import('@/lib/life/standing');
@@ -176,7 +177,7 @@ let moves: Partial<Record<'maya' | 'jordan' | 'michael', Move>> = {};
 let movesFor: Story;
 
 const fake = getGenerator() as import('@/lib/ai').FakeGenerator;
-fake.register(lifeConsequencePrompt, () => ({
+const lifeConsequenceFixture = () => ({
   aboutReader: NOTHING_ABOUT_THE_READER,
   events: [],
   contextEntries: [],
@@ -190,7 +191,8 @@ fake.register(lifeConsequencePrompt, () => ({
     memory: move.memory ?? null,
     facts: move.facts ?? [],
   })),
-}));
+});
+fake.register(lifeConsequencePrompt, lifeConsequenceFixture);
 
 async function drainAfterWork() {
   await Promise.allSettled(afterWork.splice(0));
@@ -204,6 +206,9 @@ async function wipe() {
 beforeEach(async () => {
   await wipe();
   vi.clearAllMocks();
+  // Any beat a test wrote for itself is put back: the defaults, then this file's own.
+  registerFixtures(fake);
+  fake.register(lifeConsequencePrompt, lifeConsequenceFixture);
   env.STANDING_ON_SCREEN = 'admins';
   env.LIFE_STATE = 'admins';
   broken.current = false;
@@ -828,6 +833,28 @@ describe('drift (stage 2, unit 1)', () => {
     const s = story.admin;
     // Jordan is only in the first scene; Maya in every one.
     const old = daysAgo(2);
+    // Every beat is Maya's texts. The default beat texts from the first of the
+    // met cast on an even seed (a hash of the session's ids), and the cast is
+    // in casting order, ties by name: when Maya and Jordan were cast in the
+    // same millisecond, Jordan came first, texted the second beat about half
+    // the time, and was rightly seen in it.
+    fake.register(turnPrompt, ({ vars }) => {
+      const maya = vars.storyline.characters.find((c) => c.id === s.maya.characterId)!;
+      return {
+        isEnding: false,
+        headline: 'Maya just texted you.',
+        surfaceKind: 'imessage_notifications' as const,
+        clockTime: '1:47',
+        dateLabel: null,
+        notifications: [{ senderCharacterId: shortId(maya.id), text: 'are you up' }],
+        narrative: 'You read it twice.',
+        replyLater: 'none' as const,
+        choices: [
+          { label: 'Text back', description: null, reply: 'yeah' },
+          { label: 'Leave it', description: null, reply: null },
+        ],
+      };
+    });
     await db.insert(personStandings).values(
       [s.maya.personId, s.jordan.personId].map((personId) => ({
         userId: s.userId,

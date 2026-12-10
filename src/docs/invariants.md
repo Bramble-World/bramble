@@ -570,6 +570,23 @@ and every person of theirs left out (`cleanTeaser`), a story's own line names
 nobody, and the hook is used only when it names nobody unmet. Logs carry ids
 and reason codes only (`repair:<person id>`).
 
+**No dashes in generated text (2026-12-09).** Em dashes read as an AI
+giveaway, so every generated output is passed through `withoutDashes`
+(`src/lib/ai/noDashes.ts`) where it is parsed, in both generators
+(`generator.openai.ts`, `generator.fake.ts`), the finished value and every
+streamed partial, before any writer reads it. Nothing downstream has to
+remember it, and nothing should write generated text that bypasses a
+`Generator`. Strings under ids, codes, names and time labels (`keepsDashes`)
+are left as written; everything else (beats, surfaces, endings, teasers,
+templates, standing and life lines) has em dashes, spaced en dashes and lone
+double hyphens rewritten as commas or "…". It runs after the provider has
+checked the schema, so an answer the cleaning would take past a limit (an
+unspaced dash, "a—b" to "a, b") is cleaned compactly instead ("a,b"), which
+never makes a field longer (`withoutDashesFitting`). Text saved before this
+keeps its dashes, so anything compared with saved text compares both without
+them (`withUnanswered`, `newFacts`, the canon's `sameHome`). The prompts carry `NO_DASHES_RULE` and no em dash of their own, which
+`no-dashes.prompt.test.ts` holds; how it fails: silently, a dash on screen.
+
 ---
 
 ## 6. Conventions with no enforcement

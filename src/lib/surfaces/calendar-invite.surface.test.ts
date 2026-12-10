@@ -160,7 +160,7 @@ describe('the calendar invite surface', () => {
       clockTime: '1:47',
     });
     expect(surfaceHistoryLine(resolved)).toBe(
-      'A calendar invite from Maya — "party at maya\'s", 2026-12-12, 9:00 pm, at maya\'s place, with Nessa'
+      'A calendar invite from Maya: "party at maya\'s", 2026-12-12, 9:00 pm, at maya\'s place, with Nessa'
     );
     expect(resolveSurfaces(stored, new Map([['p2', people.get('p2')!]]))).toEqual([]);
     const [withoutNessa] = resolveSurfaces(stored, new Map([['p1', people.get('p1')!]]));

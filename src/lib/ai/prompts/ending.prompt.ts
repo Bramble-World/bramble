@@ -3,12 +3,13 @@ import { PromptSpec } from '../prompt';
 import type { SessionContext } from '@/lib/services/generation/generation.types';
 import { renderAboutReader, renderReader, type ReaderPronouns } from './you';
 import type { ReaderCanon } from '@/lib/life/canon';
+import { NO_DASHES_RULE } from '../noDashes';
 
 /**
  * The ending page: how a finished story went, written once after its last beat.
  *
- * Shown only this playthrough — the beats the reader lived and the choices they
- * made — and never the storyline's timeline or arc summary, so it can describe
+ * Shown only this playthrough (the beats the reader lived and the choices they
+ * made) and never the storyline's timeline or arc summary, so it can describe
  * nothing they haven't reached. That is what lets it be returned when the arc
  * summary never is.
  */
@@ -102,6 +103,8 @@ export const endingPrompt: PromptSpec<EndingVars, EndingOutput> = {
     system: [
       'A story has just ended. Write its ending page.',
       '',
+      NO_DASHES_RULE,
+      '',
       'Rules:',
       '- Describe only what happened in the beats below. Nothing else is true yet,',
       '  and nothing after the last beat happened.',
@@ -110,7 +113,7 @@ export const endingPrompt: PromptSpec<EndingVars, EndingOutput> = {
       '- Two sentences for the summary: how it ended, then what it cost or gave.',
       "- Key choices: the three of the reader's own choices that most decided the",
       '  ending, by the number in its "### Beat N" heading, each re-worded as "you …"',
-      '  — "you texted back at 1:48 am", not "Text back". Only numbered beats have a',
+      '  ("you texted back at 1:48 am", not "Text back"). Only numbered beats have a',
       '  choice; the last beat has none, and no number.',
       '- Count story nights from the clock times and dates on the beats. Null if',
       '  you cannot tell.',

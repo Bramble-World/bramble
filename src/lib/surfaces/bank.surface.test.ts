@@ -193,10 +193,10 @@ describe('a stored bank surface', () => {
 
   it('has a history line later beats can remember', () => {
     const resolved = resolveSurfaces([bankFromModel(request, cast)!], people)[0];
-    expect(surfaceHistoryLine(resolved)).toBe('On tab — Nessa requested $18.00 · 🍕 pizza night');
+    expect(surfaceHistoryLine(resolved)).toBe('On tab: Nessa requested $18.00 · 🍕 pizza night');
     const bought = resolveSurfaces([bankFromModel(tickets, cast)!], people)[0];
     expect(bankHistoryLine(bought as Extract<ResolvedSurface, { type: 'bank_transaction' }>)).toBe(
-      'On tab — you paid the paper moons $48.00 · 🎟️ finally!! (2 tickets · ferry hall, tue, dec 15, 8 pm)'
+      'On tab: you paid the paper moons $48.00 · 🎟️ finally!! (2 tickets · ferry hall, tue, dec 15, 8 pm)'
     );
   });
 

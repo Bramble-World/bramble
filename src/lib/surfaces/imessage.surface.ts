@@ -138,13 +138,13 @@ export function resolveImessage(
   };
 }
 
-/** `On your phone — Maya: "…"; Theo: "…"`, oldest first so it reads in order. */
+/** `On your phone, Maya: "…"; Theo: "…"`, oldest first so it reads in order. */
 export function imessageHistoryLine(surface: ResolvedImessageNotifications): string {
   const texts = [...surface.notifications]
     .reverse()
     .map((n) => `${n.sender.name}: "${n.text}"`)
     .join('; ');
-  return `On your phone — ${texts}`;
+  return `On your phone, ${texts}`;
 }
 
 function shortOrNull(value: string | null, max: number): string | null {

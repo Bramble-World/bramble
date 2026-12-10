@@ -333,6 +333,14 @@ describe('a follow-up as stored', () => {
     ).toEqual([n('maya', 'you there?'), n('maya-id', 'where are you'), n('maya-id', 'hello??')]);
   });
 
+  it('drops an echo of a text saved with a dash, now written without one', () => {
+    expect(
+      withUnanswered([n('maya', 'you there?'), n('maya', 'wait, where are you')], from, [
+        'wait — where are you',
+      ])
+    ).toEqual([n('maya', 'you there?'), n('maya-id', 'wait — where are you')]);
+  });
+
   it('as written when the beat doesn’t open with them, or only echoes', () => {
     const other = [n('jo', 'hey')];
     expect(withUnanswered(other, from, ['where are you'])).toEqual(other);

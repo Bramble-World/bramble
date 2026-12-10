@@ -83,10 +83,10 @@ export function resolveBoardingPass(payload: BoardingPassPayload): ResolvedBoard
   return { type: BOARDING_PASS_TYPE, ...payload };
 }
 
-/** `Your boarding pass — new york (JFK) to lisbon (LIS), FRI 10/03, boards 9:40 PM, six days from now`. */
+/** `Your boarding pass: new york (JFK) to lisbon (LIS), FRI 10/03, boards 9:40 PM, six days from now`. */
 export function boardingPassHistoryLine(surface: ResolvedBoardingPass): string {
   return [
-    `Your boarding pass — ${surface.fromCity} (${surface.fromCode}) to ${surface.toCity} (${surface.toCode})`,
+    `Your boarding pass: ${surface.fromCity} (${surface.fromCode}) to ${surface.toCity} (${surface.toCode})`,
     surface.dateLabel,
     `boards ${surface.boardsLabel}`,
     ...(surface.whenLabel ? [surface.whenLabel] : []),

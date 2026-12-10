@@ -18,7 +18,7 @@ const beat = (n: number, occurredAt: string | null, title = `Beat ${n}`): BeatCo
 describe('renderTimeline', () => {
   it('keeps the order, the title and the description', () => {
     const [line] = renderTimeline([beat(1000, null, 'Where things stood')]);
-    expect(line).toBe('1000. Where things stood — what happened');
+    expect(line).toBe('1000. Where things stood: what happened');
   });
 
   // The gap is the point. A model asked to subtract two ISO strings will
@@ -58,20 +58,20 @@ describe('renderTimeline', () => {
       beat(2000, '2026-07-20T09:00:00Z'),
     ]);
 
-    expect(lines[1]).toBe('1500. Beat 1500 — what happened');
+    expect(lines[1]).toBe('1500. Beat 1500: what happened');
     expect(lines[2]).toContain('a week later');
   });
 
   it('ignores a date that will not parse', () => {
     const [line] = renderTimeline([beat(1000, 'the third of never')]);
-    expect(line).toBe('1000. Beat 1000 — what happened');
+    expect(line).toBe('1000. Beat 1000: what happened');
   });
 
   it('leaves an entirely undated timeline exactly as it was', () => {
     const lines = renderTimeline([beat(1000, null), beat(2000, null)]);
     expect(lines).toStrictEqual([
-      '1000. Beat 1000 — what happened',
-      '2000. Beat 2000 — what happened',
+      '1000. Beat 1000: what happened',
+      '2000. Beat 2000: what happened',
     ]);
   });
 });
@@ -93,13 +93,13 @@ describe('stakes', () => {
     // the words — `toContain('At stake')` would pass on a label with nothing
     // behind it.
     expect(line).toBe(
-      '1000. Where things stood — what happened\n  At stake: Whether it gets named at all.'
+      '1000. Where things stood: what happened\n  At stake: Whether it gets named at all.'
     );
   });
 
   it('says nothing when the stakes are blank rather than absent', () => {
     const [line] = renderTimeline([withStakes(beat(1000, null), '   ')]);
-    expect(line).toBe('1000. Beat 1000 — what happened');
+    expect(line).toBe('1000. Beat 1000: what happened');
   });
 
   // Stakes run ~90 characters and a timeline may hold twenty beats. The old ones are

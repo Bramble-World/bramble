@@ -108,13 +108,13 @@ export function resolveDm(
   };
 }
 
-/** `In your DMs — Maya: "…"; "…"`, oldest first so it reads in order. */
+/** `In your DMs, Maya: "…"; "…"`, oldest first so it reads in order. */
 export function dmHistoryLine(surface: ResolvedDmMessages): string {
   const messages = [...surface.messages]
     .reverse()
     .map((m) => `"${m.text}"`)
     .join('; ');
-  return `In your DMs — ${surface.sender.name}: ${messages}`;
+  return `In your DMs, ${surface.sender.name}: ${messages}`;
 }
 
 function shortOrNull(value: string | null, max: number): string | null {

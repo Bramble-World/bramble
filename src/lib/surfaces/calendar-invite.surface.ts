@@ -191,10 +191,10 @@ export function resolveCalendarInvite(
   };
 }
 
-/** `A calendar invite from Maya — "party at maya's", 2026-12-12, 9:00 pm, at maya's place`. */
+/** `A calendar invite from Maya: "party at maya's", 2026-12-12, 9:00 pm, at maya's place`. */
 export function calendarInviteHistoryLine(surface: ResolvedCalendarInvite): string {
   return [
-    `A calendar invite from ${surface.from.name} — "${surface.title}"`,
+    `A calendar invite from ${surface.from.name}: "${surface.title}"`,
     surface.date,
     ...(surface.timeLabel ? [surface.timeLabel] : []),
     ...(surface.place ? [`at ${surface.place}`] : []),

@@ -81,7 +81,7 @@ const session: SessionContext = {
       turnOrder: 1,
       headline: 'Maya just texted you.',
       narrativeContent: 'You read it twice.',
-      surfaceLines: ['On your phone — Maya: "are you up"'],
+      surfaceLines: ['On your phone, Maya: "are you up"'],
       choices: [],
       selectedChoiceLabel: 'Text back',
       selectedChoiceReply: 'yeah',

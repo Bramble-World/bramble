@@ -25,7 +25,7 @@ export function renderStandings(standings: PromptStanding[]): string[] {
     '## How they see the reader',
     ...standings.map((person) =>
       [
-        `- ${shortId(person.characterId)} — ${person.name}: ${describeStanding(person.standing)}`,
+        `- ${shortId(person.characterId)} (${person.name}): ${describeStanding(person.standing)}`,
         ...(person.line ? [`  now: ${person.line}`] : []),
         ...(person.memory ? [`  remembers: ${person.memory}`] : []),
         ...(person.facts.length ? [`  knows: ${person.facts.join('; ')}`] : []),
