@@ -49,17 +49,17 @@
       "avoids": "The real reason she left.",
       "voiceTone": "one-word answers, then a paragraph",
       "texting": {
-        "case": "normal capitals",
+        "case": "all lowercase",
         "punctuation": "periods, which read cold",
         "shape": "one text at a time",
         "length": "a few words",
-        "abbreviations": "never",
+        "abbreviations": "some",
         "emoji": [],
         "emojiHowOften": "never",
-        "words": ["Sure.", "Ok."],
+        "words": ["sure.", "ok."],
         "slang": [],
         "feelings": "one-word replies, then one long text",
-        "samples": ["Sure.", "Fine. I will do the conclusion."]
+        "samples": ["sure.", "fine. ill do the conclusion", "idk ask him"]
       },
       "closeness": "you were best friends until eighth grade",
       "tension": "neither of you mentions it"

@@ -32,10 +32,10 @@
           "abbreviations": "some",
           "emoji": ["😂"],
           "emojiHowOften": "rarely",
-          "words": ["lol", "wait"],
+          "words": ["lol", "ok so"],
           "slang": [],
           "feelings": "says it straight, then a joke",
-          "samples": ["wait did you see this", "ok im on my way lol"]
+          "samples": ["ok did u see this", "ok im on my way lol"]
         },
         "closeness": "you send each other everything",
         "tension": "you're not sure they deleted it like they said"
@@ -121,10 +121,10 @@
           "abbreviations": "some",
           "emoji": ["😂"],
           "emojiHowOften": "rarely",
-          "words": ["lol", "wait"],
+          "words": ["lol", "ok so"],
           "slang": [],
           "feelings": "says it straight, then a joke",
-          "samples": ["wait did you see this", "ok im on my way lol"]
+          "samples": ["ok did u see this", "ok im on my way lol"]
         },
         "closeness": "you send each other everything",
         "tension": "they trusted you with this one"
@@ -139,19 +139,20 @@
         "avoids": "Taking the blame for posting it.",
         "voiceTone": "earnest, full sentences, never lowercase",
         "texting": {
-          "case": "normal capitals",
-          "punctuation": "full sentences, full stops",
+          "case": "all lowercase",
+          "punctuation": "full stops when she means it, which reads scared",
           "shape": "one text at a time",
           "length": "a sentence or two",
-          "abbreviations": "never",
+          "abbreviations": "some",
           "emoji": [],
           "emojiHowOften": "never",
-          "words": ["I promise", "Honestly"],
+          "words": ["i promise", "honestly"],
           "slang": [],
           "feelings": "over-explains",
           "samples": [
-            "I promise I didn't send it to anyone.",
-            "Honestly I would never do that to you."
+            "i promise i didnt send it to anyone.",
+            "honestly i would never do that to u",
+            "pls just call me"
           ]
         },
         "closeness": "friendly, not close",

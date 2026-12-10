@@ -6,13 +6,18 @@
  * writer gives anyone it meets without one a profile anyway, after the beat;
  * this does the rest at once. `voice.texting`: low effort, at flex.
  *
+ * It also rewrites, from themselves, the profiles of pool templates and people
+ * written before the current rules (`TEXTING_VERSION`, 2026-12-10), so new
+ * copies of an old template don't each pay for a rewrite after their first
+ * beat. The dry run counts fills and rewrites apart (`fills`, `rewrites`).
+ *
  * Prints counts only: never a name or a word of a profile.
  *
  *   porter app run bramble -- node dist/scripts/backfill-texting-voices.js --dry-run
  *   porter app run bramble -- node dist/scripts/backfill-texting-voices.js --limit 50
  *
  * `--limit N` is the most calls in a run, pool stories first. Safe to run
- * again: a template or person with a profile is never called for or changed,
+ * again: a template or person with a current profile is never called for or changed,
  * and one whose call fails is left for the next run.
  */
 import { backfillTextingVoices } from '@/lib/services/persons/texting-voices.service';

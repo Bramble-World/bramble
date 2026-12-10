@@ -18,7 +18,12 @@ import {
   type TextingVars,
 } from '@/lib/ai/prompts/texting.prompt';
 import { storyTemplateSchema } from '@/lib/pool/template';
-import { readTexting, textingText, type TextingProfile } from '@/lib/voices/texting';
+import {
+  readTexting,
+  textingIsCurrent,
+  textingText,
+  type TextingProfile,
+} from '@/lib/voices/texting';
 import { getSafetyCheck, type SafetyCheck } from '@/lib/onboarding/safety';
 import { fillTexting } from './texting';
 
@@ -35,9 +40,19 @@ import { fillTexting } from './texting';
  *   not again for a while after a failure.
  * - **In bulk** (`backfillTextingVoices`, `src/scripts/backfill-texting-voices.ts`).
  *
+ * A profile from before the current rules (`textingIsCurrent`) is owed too, on
+ * the lazy path only: the next beat its person is in rewrites it from the old
+ * one (`TextingPersonVars.before`), with the same claim, backoff and
+ * moderation, and the beat uses the old one until then. The backfill rewrites
+ * them too, people and pool templates alike, from themselves, when it is run
+ * (`--dry-run` counts fills and rewrites apart). A person's rewrite is never
+ * copied back onto the template they came from: a person can be reused,
+ * recast and merged across stories, so theirs is no longer the role's.
+ *
  * Every profile goes through moderation (`getSafetyCheck`, the pool's own)
  * before it's kept; a flagged one is dropped. Only ever fills a missing or
- * unreadable profile (`fillTexting`). Logs counts and ids only,
+ * unreadable profile, or replaces one from before the current rules
+ * (`fillTexting`). Logs counts and ids only,
  * never a name or a word of a profile.
  */
 
@@ -77,7 +92,7 @@ export function textingVoicesOwed(
   return cast.some(
     (c) =>
       !c.isSelf &&
-      !c.texting &&
+      !textingIsCurrent(c.texting) &&
       !writing.has(c.personId) &&
       (failedUntil.get(c.personId) ?? 0) <= now
   );
@@ -162,30 +177,47 @@ async function castOf(userId: string, storylineId: string) {
 }
 
 /**
- * Gives everyone in one story who has no texting profile one, in one call.
- * Returns how many profiles were written. Never throws: a failure is logged
- * and the people are left for a later beat, after `RETRY_AFTER_MS`.
+ * Gives everyone in one story who has no texting profile one, and rewrites
+ * any from before the current rules, in one call. Returns how many profiles
+ * were written. Never throws: a failure is logged and the people are left for
+ * a later beat, after `RETRY_AFTER_MS`.
  */
 export async function ensureTextingVoices(
   userId: string,
   storylineId: string,
   deps: TextingDeps = {}
 ): Promise<number> {
+  const { filled, rewritten } = await writeTextingVoices(userId, storylineId, deps);
+  return filled + rewritten;
+}
+
+/** `ensureTextingVoices`, telling profiles given (`filled`) from profiles rewritten. */
+async function writeTextingVoices(
+  userId: string,
+  storylineId: string,
+  deps: TextingDeps
+): Promise<{ filled: number; rewritten: number }> {
   let claimed: string[] = [];
   const written = new Set<string>();
+  const rewrites = new Set<string>();
+  const counts = () => ({
+    filled: [...written].filter((id) => !rewrites.has(id)).length,
+    rewritten: [...written].filter((id) => rewrites.has(id)).length,
+  });
   try {
     const read = await castOf(userId, storylineId);
-    if (!read) return 0;
+    if (!read) return counts();
     const now = Date.now();
     const owed = read.cast.filter(
       (c) =>
         !c.isSelf &&
-        !c.personTexting &&
+        !textingIsCurrent(c.personTexting) &&
         !writing.has(c.personId) &&
         (failedUntil.get(c.personId) ?? 0) <= now
     );
-    if (owed.length === 0) return 0;
+    if (owed.length === 0) return counts();
     claimed = owed.map((c) => c.personId);
+    for (const c of owed) if (c.personTexting) rewrites.add(c.personId);
     claimed.forEach((id) => writing.add(id));
 
     const vars: TextingVars = {
@@ -200,6 +232,7 @@ export async function ensureTextingVoices(
           toYou: read.toYou.get(c.personId) ?? null,
           description: c.description,
           voiceTone: c.voiceTone,
+          before: c.personTexting,
         })
       ),
       others: read.cast
@@ -229,7 +262,10 @@ export async function ensureTextingVoices(
         flagged += 1;
         continue;
       }
-      if (await db.transaction((tx) => fillTexting(tx, personId, entry.texting!))) {
+      const filled = await db.transaction((tx) =>
+        fillTexting(tx, personId, entry.texting!, { replaceOutdated: true })
+      );
+      if (filled) {
         written.add(personId);
       }
     }
@@ -239,15 +275,16 @@ export async function ensureTextingVoices(
         storylineId,
         owed: owed.length,
         written: written.size,
+        rewritten: counts().rewritten,
         flagged,
       })
     );
-    return written.size;
+    return counts();
   } catch (error) {
     console.warn(
       JSON.stringify({ event: 'texting_voices_failed', storylineId, ...failureFields(error) })
     );
-    return written.size;
+    return counts();
   } finally {
     // Anyone claimed and not given one (the call failed, the answer left them
     // out or couldn't be read, moderation flagged it) waits before another try.
@@ -259,22 +296,33 @@ export async function ensureTextingVoices(
   }
 }
 
+/** A cast member's profile is owed: none, or one from before the current rules. */
+function owedMember(member: { texting?: TextingProfile | null }): boolean {
+  return !textingIsCurrent(member.texting);
+}
+
 /**
  * Fills the texting profile of every cast member of a stored template who has
- * none, in one call. A template being changed meanwhile keeps what it has: only
- * members still without one are filled, under a row lock. Returns how many.
+ * none, and rewrites any from before the current rules from the old one, in
+ * one call. A template being changed meanwhile keeps what it has: only members
+ * still owed one are written, under a row lock, and only with a current one.
+ * Returns how many were filled and how many rewritten.
  */
-async function fillTemplate(templateId: string, deps: TextingDeps): Promise<number> {
+async function fillTemplate(
+  templateId: string,
+  deps: TextingDeps
+): Promise<{ filled: number; rewritten: number }> {
+  const none = { filled: 0, rewritten: 0 };
   const [row] = await db
     .select({ content: storyTemplates.content })
     .from(storyTemplates)
     .where(eq(storyTemplates.id, templateId));
   const parsed = row?.content ? storyTemplateSchema.safeParse(row.content) : null;
-  if (!parsed?.success) return 0;
+  if (!parsed?.success) return none;
   const story = parsed.data;
   const ids: string[] = story.cast.map(() => randomUUID());
-  const owed = story.cast.flatMap((member, i) => (member.texting ? [] : [i]));
-  if (owed.length === 0) return 0;
+  const owed = story.cast.flatMap((member, i) => (owedMember(member) ? [i] : []));
+  if (owed.length === 0) return none;
 
   const generator = deps.generator ?? getGenerator();
   const { value } = await withDeadline(
@@ -292,9 +340,12 @@ async function fillTemplate(templateId: string, deps: TextingDeps): Promise<numb
             toYou: story.cast[i].relationshipType,
             description: story.cast[i].description,
             voiceTone: story.cast[i].voiceTone,
+            before: story.cast[i].texting ?? null,
           })),
           others: story.cast.flatMap((member) =>
-            member.texting ? [{ name: member.name, texting: member.texting }] : []
+            member.texting && !owedMember(member)
+              ? [{ name: member.name, texting: member.texting }]
+              : []
           ),
         },
         { signal }
@@ -309,11 +360,12 @@ async function fillTemplate(templateId: string, deps: TextingDeps): Promise<numb
     const id = resolve(entry.id);
     const index = id ? ids.indexOf(id) : -1;
     if (index < 0 || byIndex.has(index) || !entry.texting) continue;
+    if (!textingIsCurrent(entry.texting)) continue;
     // A profile moderation flags is dropped; the member is tried again next run.
     if ((await safety(textingText(entry.texting))).flagged) continue;
     byIndex.set(index, entry.texting);
   }
-  if (byIndex.size === 0) return 0;
+  if (byIndex.size === 0) return none;
 
   return db.transaction(async (tx) => {
     const [locked] = await tx
@@ -322,49 +374,63 @@ async function fillTemplate(templateId: string, deps: TextingDeps): Promise<numb
       .where(eq(storyTemplates.id, templateId))
       .for('update');
     const current = locked?.content ? storyTemplateSchema.safeParse(locked.content) : null;
-    if (!current?.success || current.data.cast.length !== story.cast.length) return 0;
-    let filled = 0;
+    if (!current?.success || current.data.cast.length !== story.cast.length) return none;
+    const done = { filled: 0, rewritten: 0 };
     const cast = current.data.cast.map((member, i) => {
       const texting = byIndex.get(i);
-      if (member.texting || !texting) return member;
-      filled += 1;
+      if (!texting || !owedMember(member)) return member;
+      if (member.texting) done.rewritten += 1;
+      else done.filled += 1;
       return { ...member, texting };
     });
-    if (filled === 0) return 0;
+    if (done.filled + done.rewritten === 0) return none;
     await tx
       .update(storyTemplates)
       .set({ content: storyTemplateSchema.parse({ ...current.data, cast }) })
       .where(eq(storyTemplates.id, templateId));
-    return filled;
+    return done;
   });
 }
 
 /**
- * Ready templates with a cast member who has no profile it can be read by,
- * newest first. Seeds are in the repo. Read in code (`storyTemplateSchema`,
+ * Ready templates with a cast member who has no profile it can be read by, or
+ * one from before the current rules, newest first, with how many members of
+ * each. Seeds are in the repo. Read in code (`storyTemplateSchema`,
  * `readTexting`), as `fillTemplate` judges it, so what's owed is what can be
- * filled.
+ * written.
  */
-async function templatesOwed(): Promise<string[]> {
+async function templatesOwed(): Promise<{ ids: string[]; fills: number; rewrites: number }> {
   const rows = await db
     .select({ id: storyTemplates.id, content: storyTemplates.content })
     .from(storyTemplates)
     .where(and(eq(storyTemplates.status, 'ready'), ne(storyTemplates.origin, 'seed')))
     .orderBy(desc(storyTemplates.createdAt), storyTemplates.id);
-  return rows
-    .filter((row) => {
-      const parsed = storyTemplateSchema.safeParse(row.content);
-      return parsed.success && parsed.data.cast.some((member) => !member.texting);
-    })
-    .map((row) => row.id);
+  const owed = { ids: [] as string[], fills: 0, rewrites: 0 };
+  for (const row of rows) {
+    const parsed = storyTemplateSchema.safeParse(row.content);
+    if (!parsed.success) continue;
+    const members = parsed.data.cast.filter(owedMember);
+    if (members.length === 0) continue;
+    owed.ids.push(row.id);
+    for (const member of members) {
+      if (member.texting) owed.rewrites += 1;
+      else owed.fills += 1;
+    }
+  }
+  return owed;
 }
 
 /**
- * Stories with someone in them who has no profile that can be read, newest
- * first, one per person's newest story. Unreadable counts as none, as
- * `fillTexting` judges it.
+ * Stories with someone in them who has no profile that can be read, or one
+ * from before the current rules, newest first, one per person's newest story,
+ * with how many people of each. Unreadable counts as none, as `fillTexting`
+ * judges it.
  */
-async function storiesOwed(): Promise<Array<{ userId: string; storylineId: string }>> {
+async function storiesOwed(): Promise<{
+  stories: Array<{ userId: string; storylineId: string }>;
+  fills: number;
+  rewrites: number;
+}> {
   const rows = await db
     .select({
       userId: storylines.userId,
@@ -379,25 +445,41 @@ async function storiesOwed(): Promise<Array<{ userId: string; storylineId: strin
     .orderBy(desc(storylines.createdAt), storylines.id);
   const seen = new Set<string>();
   const stories = new Map<string, { userId: string; storylineId: string }>();
+  let fills = 0;
+  let rewrites = 0;
   for (const row of rows) {
-    if (seen.has(row.personId) || readTexting(row.voiceProfile?.texting)) continue;
+    const texting = readTexting(row.voiceProfile?.texting);
+    if (seen.has(row.personId) || textingIsCurrent(texting)) continue;
     seen.add(row.personId);
+    if (texting) rewrites += 1;
+    else fills += 1;
     stories.set(row.storylineId, { userId: row.userId, storylineId: row.storylineId });
   }
-  return [...stories.values()];
+  return { stories: [...stories.values()], fills, rewrites };
 }
 
-export type TextingBackfillResult = {
-  templates: { owed: number; called: number; filled: number };
-  stories: { owed: number; called: number; filled: number };
+type BackfillCounts = {
+  /** Templates, or stories, with someone owed a profile. */
+  owed: number;
+  /** Members, or people, with none: given one. */
+  fills: number;
+  /** Members, or people, with one from before the current rules: rewritten from it. */
+  rewrites: number;
+  called: number;
+  filled: number;
+  rewritten: number;
 };
 
+export type TextingBackfillResult = { templates: BackfillCounts; stories: BackfillCounts };
+
 /**
- * Gives existing pool templates and people a texting profile
+ * Gives existing pool templates and people a texting profile, and rewrites
+ * those from before the current rules from themselves
  * (`src/scripts/backfill-texting-voices.ts`). One call per template and one
  * per story, `limit` calls in all (templates first). Idempotent: what has a
- * profile is never called for or changed, so a second run does nothing new.
- * `dryRun` counts what is owed and calls nothing.
+ * current profile is never called for or changed, so a second run does
+ * nothing new. `dryRun` counts what is owed, fills and rewrites apart, and
+ * calls nothing.
  */
 export async function backfillTextingVoices({
   dryRun = false,
@@ -410,34 +492,49 @@ export async function backfillTextingVoices({
   generator?: Generator;
   safety?: SafetyCheck;
 } = {}): Promise<TextingBackfillResult> {
-  const [templateIds, stories] = await Promise.all([templatesOwed(), storiesOwed()]);
+  const [templates, stories] = await Promise.all([templatesOwed(), storiesOwed()]);
+  const zero = { called: 0, filled: 0, rewritten: 0 };
   const result: TextingBackfillResult = {
-    templates: { owed: templateIds.length, called: 0, filled: 0 },
-    stories: { owed: stories.length, called: 0, filled: 0 },
+    templates: {
+      owed: templates.ids.length,
+      fills: templates.fills,
+      rewrites: templates.rewrites,
+      ...zero,
+    },
+    stories: {
+      owed: stories.stories.length,
+      fills: stories.fills,
+      rewrites: stories.rewrites,
+      ...zero,
+    },
   };
   if (dryRun) return result;
 
   let budget = limit ?? Number.POSITIVE_INFINITY;
-  for (const templateId of templateIds) {
+  for (const templateId of templates.ids) {
     if (budget <= 0) break;
     budget -= 1;
     result.templates.called += 1;
     try {
-      result.templates.filled += await fillTemplate(templateId, { generator, safety });
+      const done = await fillTemplate(templateId, { generator, safety });
+      result.templates.filled += done.filled;
+      result.templates.rewritten += done.rewritten;
     } catch (error) {
       console.warn(
         JSON.stringify({ event: 'texting_template_failed', templateId, ...failureFields(error) })
       );
     }
   }
-  for (const story of stories) {
+  for (const story of stories.stories) {
     if (budget <= 0) break;
     budget -= 1;
     result.stories.called += 1;
-    result.stories.filled += await ensureTextingVoices(story.userId, story.storylineId, {
+    const done = await writeTextingVoices(story.userId, story.storylineId, {
       generator,
       safety,
     });
+    result.stories.filled += done.filled;
+    result.stories.rewritten += done.rewritten;
   }
   return result;
 }
