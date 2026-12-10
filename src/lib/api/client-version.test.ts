@@ -11,6 +11,8 @@ import {
   clientShowsEpisodes,
   MIN_IOS_BUILD_FOR_MORE_SURFACES,
   parseClientHeader,
+  clientTypesReplies,
+  MIN_IOS_BUILD_FOR_TYPED_REPLIES,
 } from './client-version';
 
 /**
@@ -220,5 +222,20 @@ describe('clientPlaysFirstSeason', () => {
     expect(clientPlaysFirstSeason(asking())).toBe(false);
     expect(clientPlaysFirstSeason(asking('macos/1.0 (99)'))).toBe(false);
     expect(clientPlaysFirstSeason(asking('ios/1.2 (54)'), 50)).toBe(true);
+  });
+});
+
+describe('clientTypesReplies', () => {
+  const from = (header?: string) =>
+    new Request('https://api.test/x', header ? { headers: { [CLIENT_HEADER]: header } } : {});
+  const build = MIN_IOS_BUILD_FOR_TYPED_REPLIES;
+
+  it('is the iPhone build that ships typing, and later, only', () => {
+    expect(build).toBeGreaterThan(57); // the newest TestFlight build when this was written
+    expect(clientTypesReplies(from(`ios/1.2 (${build})`))).toBe(true);
+    expect(clientTypesReplies(from(`ios/1.2 (${build + 10})`))).toBe(true);
+    expect(clientTypesReplies(from(`ios/1.2 (${build - 1})`))).toBe(false);
+    expect(clientTypesReplies(from(`macos/1.1 (${build + 100})`))).toBe(false);
+    expect(clientTypesReplies(from())).toBe(false);
   });
 });

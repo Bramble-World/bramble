@@ -46,6 +46,7 @@ import * as timeline from '../timeline/timeline.service';
 import * as timelineReader from '../timeline/timeline.reader';
 import * as timelineWriter from '../timeline/timeline.writer';
 import { TurnWithChoices } from '../sessions/sessions.types';
+import { offered, typedRecipient } from '../sessions/typed-reply';
 import { NewEvent } from '../timeline/timeline.types';
 import { assembleSessionContext, assembleStorylineContext } from './context.reader';
 import * as textingVoices from '../persons/texting-voices.service';
@@ -1009,7 +1010,14 @@ async function workOutConsequences(
       surfaceLines: turn.surfaces.map(surfaceHistoryLine),
       chosenLabel: chosen.label,
       chosenDescription: chosen.description,
-      rejectedLabels: turn.choices.filter((c) => c.id !== chosen.id).map((c) => c.label),
+      // What was offered and not taken: never the reader's own reply.
+      rejectedLabels: offered(turn.choices)
+        .filter((c) => c.id !== chosen.id)
+        .map((c) => c.label),
+      // Only for a reply the reader typed, so every other decision's prompt is unchanged.
+      ...(chosen.typed && chosen.reply
+        ? { typed: { words: chosen.reply, to: typedRecipient(turn.surfaces) } }
+        : {}),
     },
   };
   const options = { signal: deps.signal, cacheKey: `consequence:${session.id}` };
@@ -1144,7 +1152,10 @@ async function workOutConsequences(
       await crossings.queueCrossings(
         tx,
         duet,
-        crossed.map((event) => ({ title: event.title, description: event.description }))
+        crossed.map((event) => ({ title: event.title, description: event.description })),
+        // No reply the reader typed in this story ever crosses, even quoted
+        // by the model, this decision's or an earlier one's.
+        { typed: await sessionReader.typedRepliesOfSession(tx, session.id) }
       );
     }
 

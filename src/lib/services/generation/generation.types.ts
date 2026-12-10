@@ -140,6 +140,12 @@ export type SessionContext = {
     selectedChoiceLabel: string | null;
     /** The text the reader sent by that choice, word for word. Null for an action. */
     selectedChoiceReply: string | null;
+    /**
+     * That reply was typed in the reader's own words, not picked
+     * (`turn_choices.typed`): prompts quote it as data (`renderTypedReply`).
+     * Absent otherwise.
+     */
+    selectedChoiceTyped?: boolean;
     /** That reply answered an email (post), not a text. Absent otherwise. */
     repliedByEmail?: boolean;
     /** This beat ended its episode (an episodic story only; story-phase.ts). */

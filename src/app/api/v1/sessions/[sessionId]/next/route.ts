@@ -7,6 +7,7 @@ import {
   clientShowsEpisodes,
   clientShowsPhoneApps,
   clientShowsSeasonSwap,
+  readerTypesReplies,
 } from '@/lib/api/client-version';
 import { NEXT_STORY_HOW, startNextStory } from '@/lib/services/pool/next.service';
 
@@ -43,6 +44,7 @@ export const POST = withUser(async (user, request, { params }: Params) => {
       session: await sessionResponse(user, started.sessionId, {
         phoneApps: clientShowsPhoneApps(request),
         seasonSwap: clientShowsSeasonSwap(request),
+        typing: readerTypesReplies(user, request),
       }),
     },
     { status: 201 }

@@ -1,4 +1,4 @@
-import { and, eq, exists, gt, isNotNull, isNull, lt, notExists, or, sql } from 'drizzle-orm';
+import { and, eq, exists, gt, isNotNull, isNull, lt, max, notExists, or, sql } from 'drizzle-orm';
 import {
   duetCrossings,
   events,
@@ -10,6 +10,7 @@ import {
 import { Executor } from '../executor';
 import { MORNING_KIND } from '../generation/morning-text';
 import { NewTurn, PublicSession } from './sessions.types';
+import { TYPED_REPLY_LABEL } from './typed-reply';
 
 export async function insertSession(
   tx: Executor,
@@ -104,6 +105,34 @@ export async function insertTurn(
   }
 
   return written.id;
+}
+
+/**
+ * Adds the reader's own reply to a turn, as a choice of its own
+ * (`turn_choices.typed`), after the choices offered. Only `answerTypedTurn`
+ * calls this, under the session's lock and once the words have passed
+ * moderation; the answer itself is then `answerTurnGuarded` with its id.
+ */
+export async function insertTypedChoice(
+  tx: Executor,
+  turnId: string,
+  words: string
+): Promise<string> {
+  const [last] = await tx
+    .select({ order: max(turnChoices.orderIndex) })
+    .from(turnChoices)
+    .where(eq(turnChoices.turnId, turnId));
+  const [row] = await tx
+    .insert(turnChoices)
+    .values({
+      turnId,
+      label: TYPED_REPLY_LABEL,
+      reply: words,
+      typed: true,
+      orderIndex: (last?.order ?? -1) + 1,
+    })
+    .returning({ id: turnChoices.id });
+  return row.id;
 }
 
 /**

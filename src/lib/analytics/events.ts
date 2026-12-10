@@ -130,6 +130,26 @@ export type AnalyticsEvent =
       properties: { outcome: 'accepted' | 'declined' };
     }
   | {
+      /**
+       * A reply typed in the reader's own words instead of a choice (typed
+       * replies), once per attempt that got as far as the beat: `sent` (it is
+       * the turn's answer; a retry of the same words is never counted again),
+       * `held` (moderation flagged it, for care or as something a story can't
+       * carry: never told apart here), `unchecked` (moderation couldn't run),
+       * `not_typable` (the beat doesn't take one). A bucket of its length,
+       * never the length, never the words. Not recorded for a reply refused
+       * as malformed or by the throttle.
+       */
+      name: 'reply_typed';
+      properties: {
+        outcome: 'sent' | 'held' | 'unchecked' | 'not_typable';
+        length_bucket: '1_20' | '21_80' | '81_160' | '161_280';
+        /** What the beat opens on: texts, DMs, any other surface (`other`), or none. */
+        surface: 'imessage_notifications' | 'dm_messages' | 'other' | 'none';
+        turn_order: number;
+      };
+    }
+  | {
       /** A beat that pauses was answered: its reply comes later, in real time (pauses.ts). */
       name: 'reply_paused';
       properties: { delay: 'soon' | 'tonight' | 'tomorrow' };
@@ -419,7 +439,16 @@ export type AnalyticsEvent =
        * for the other side (recorded against its player). Counts and codes only.
        */
       name: 'duet_crossed';
-      properties: { from_side: 'a' | 'b'; held: boolean; count: number };
+      properties: {
+        from_side: 'a' | 'b';
+        held: boolean;
+        count: number;
+        /**
+         * `queued` for what crossed; `quoted` for beats kept back because they
+         * repeated a reply the reader typed (`quotesTyped`), which never cross.
+         */
+        outcome: 'queued' | 'quoted';
+      };
     }
   | {
       /** A crossing reached the other player's beat. */
@@ -533,4 +562,5 @@ export const ALLOWED_PROPERTY_KEYS = [
   'open_beat',
   'window_known',
   'hours_from_window',
+  'length_bucket',
 ] as const;

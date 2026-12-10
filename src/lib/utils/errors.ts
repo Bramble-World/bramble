@@ -213,6 +213,42 @@ export class NextStoryReadyError extends AppError {
   }
 }
 
+/**
+ * A typed reply that can't be sent (typed replies): moderation flagged it.
+ * `flag` is what the app shows: `care` (it talks about self-harm: the care
+ * check, with helplines) or `blocked` (something a story can't carry). 422:
+ * the request is well-formed, its words are what's refused. Nothing was
+ * written or spent. The message is fixed and never quotes the reply.
+ */
+export class ReplyFlaggedError extends AppError {
+  constructor(public flag: 'care' | 'blocked') {
+    super('That reply cannot be sent', 'REPLY_FLAGGED', 422);
+  }
+}
+
+/**
+ * A typed reply to a beat that doesn't take one (`TurnView.typable` is null
+ * for it): a guest, an app that can't type, an ending, a beat that doesn't
+ * open on texts or DMs, or one whose choices act in an app or send no words.
+ * Nothing was written or spent.
+ */
+export class ReplyNotTypableError extends AppError {
+  constructor() {
+    super('This beat cannot be answered in your own words', 'REPLY_NOT_TYPABLE', 409);
+  }
+}
+
+/**
+ * Too many typed replies flagged lately (5 in 10 minutes): no more are
+ * checked until `retryAfter` seconds have passed. Hide the compose field for
+ * this beat and pick a choice instead. Nothing was written or spent.
+ */
+export class ReplyLimitError extends AppError {
+  constructor(public retryAfter: number) {
+    super('Too many replies could not be sent. Pick a reply for now.', 'REPLY_LIMITED', 429);
+  }
+}
+
 export class GenerationInProgressError extends AppError {
   constructor(public retryAfter = 2) {
     super('A turn is already being generated for this session', 'GENERATION_IN_PROGRESS', 409);

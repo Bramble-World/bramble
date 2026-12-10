@@ -59,6 +59,7 @@ import type { SoonMonth } from '@/lib/services/phone/soon.service';
 import { timeLabel } from '@/lib/phone/soon/dates';
 import type { YourLife } from '@/lib/services/life/your-life.service';
 import { EPISODES_PER_STORY } from '@/lib/services/generation/story-phase';
+import { beatIsTypable, TYPED_REPLY_MAX_GRAPHEMES } from '@/lib/services/sessions/typed-reply';
 import type { StoredEnding } from '@/lib/endings/ending';
 import type { Remembered, StandingOnScreen } from '@/lib/life/on-screen';
 import type { LifePerson, PeopleInYourLife } from '@/lib/life/your-people';
@@ -105,6 +106,7 @@ export function choiceView(
       client?.phoneApps && choice.act
         ? { type: choice.act.type, surface: choice.act.surface }
         : null,
+    typed: choice.typed ?? false,
   };
   // orderIndex is absent: the array order IS the order. Shipping both invites a
   // client that sorts by one and renders the other.
@@ -215,6 +217,11 @@ export type ClientSurfaces = {
   phoneApps: boolean;
   /** `clientShowsSeasonSwap`: the player's own story offered at an episode break. */
   seasonSwap?: boolean;
+  /**
+   * The reader may type their own replies: an account (never a guest) on an
+   * app that can (`clientTypesReplies`). Absent is no: `typable` is null.
+   */
+  typing?: boolean;
 };
 
 /**
@@ -258,6 +265,10 @@ export function turnView(
     choices: turn.choices.map((choice) => choiceView(choice, client)),
     surfaces: surfacesFor(turn.surfaces, client),
     episode: episodeView(turn),
+    typable:
+      client?.typing && beatIsTypable(turn, { phoneApps: client.phoneApps })
+        ? { maxLength: TYPED_REPLY_MAX_GRAPHEMES }
+        : null,
   };
   // Only on the beat being shown, and only when the reader is covered: absent
   // is "not shown", `[]` is "nobody this beat".
@@ -630,7 +641,11 @@ export function endingView(ending: StoredEnding, history: TurnWithChoices[]): En
     keyChoices: ending.keyChoices.flatMap((choice) => {
       const turn = turns.get(choice.turnId);
       const picked = turn?.choices.find((c) => c.id === turn.selectedChoiceId);
-      return picked ? [{ label: choice.label, position: picked.orderIndex }] : [];
+      if (!picked) return [];
+      // A typed reply has no place among the choices offered: ink, with a
+      // position an app that doesn't know `typed` can still read.
+      const typed = picked.typed ?? false;
+      return [{ label: choice.label, position: typed ? 0 : picked.orderIndex, typed }];
     }),
     facts: {
       choices: history.length,

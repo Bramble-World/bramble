@@ -18,7 +18,11 @@ import { LEGAL_ENTITY, LegalPage, Mail } from '@/components/legal/legal-page';
  * reports: codes only, deleted with the account (reports.service.ts, reports.routes.integration.test.ts,
  * purge.integration.test.ts), and tab's balance and transactions: worked out from the story, the
  * player's own side only, deleted with the story or account (src/lib/phone/tab, tab.service.ts,
- * tab.integration.test.ts). The age question and the AI notice are the iPhone app's
+ * tab.integration.test.ts), and replies you type: moderated before they are kept, nothing kept when flagged
+ * or unchecked, never logged or in analytics, a count of flags for 10 minutes, kept out of what crosses
+ * to the other side of a story for two, deleted with the story or account (safety.ts, typed-reply.ts,
+ * reply-flags.ts, quote-guard.ts, typed-replies.routes.integration.test.ts, purge.integration.test.ts and
+ * reset-play.integration.test.ts). The age question and the AI notice are the iPhone app's
  * (Onboarding/BeforeYouStart). Change the
  * behaviour and this page has to change with it, in the same PR.
  */
@@ -29,7 +33,7 @@ export const metadata: Metadata = {
 
 export default function Privacy() {
   return (
-    <LegalPage title="Privacy Policy" effective="December 9, 2026">
+    <LegalPage title="Privacy Policy" effective="December 10, 2026">
       <p>
         Bramble turns conversations you choose, or on iPhone the people you name, into interactive
         stories you can play. That means handling some of the most personal data there is, so this
@@ -110,6 +114,12 @@ export default function Privacy() {
           from that too, so someone things are unresolved with can get a story where they matter.
           That rewritten story, and the one line we show before it, are kept with your account, only
           ever played by you, and deleted with your account.
+        </li>
+        <li>
+          On iPhone, once you have an account, you can sometimes type your own reply to a text or a
+          message instead of picking one. We check it with OpenAI&rsquo;s moderation service first;
+          if it&rsquo;s flagged, or can&rsquo;t be checked, we don&rsquo;t keep it. Otherwise it
+          becomes part of your story, like a choice you picked.
         </li>
         <li>
           On iPhone you can play before signing up. What you enter and play then is kept for 7 days
@@ -273,6 +283,46 @@ export default function Privacy() {
         OpenAI&rsquo;s own privacy policy, not this one.
       </p>
 
+      <h3>Replies you type (iPhone)</h3>
+      <p>
+        When someone texts or messages you in a story, the iPhone app may let you type your own
+        reply instead of picking one of the replies offered, up to 280 characters. This is only for
+        accounts, including in your first story once you&rsquo;ve signed up; you can&rsquo;t type a
+        reply before you sign up.
+      </p>
+      <p>
+        When you send one, we first send just the words you typed to OpenAI&rsquo;s moderation
+        service, without the story, your name or anything else about you, to check whether they talk
+        about self-harm, or are sexual, hateful, threatening, graphically violent or about
+        committing violent crimes. If they talk about self-harm, we don&rsquo;t keep them or send
+        them on, and the app points you to free helplines. If they&rsquo;re flagged for anything
+        else, we don&rsquo;t keep them either, and the app tells you the reply can&rsquo;t be sent.
+        If the check can&rsquo;t be run, we don&rsquo;t keep them, and you can try again. In each
+        case we keep nothing you typed. When a reply is flagged we start a count of your flagged
+        replies (a number, not the words, and not why), which is deleted 10 minutes after the first
+        one; if it reaches 5 before then, typing pauses until it&rsquo;s deleted.
+      </p>
+      <p>
+        If the check passes, your reply is kept with your story as the choice you made in that
+        scene: it shows in your texts or messages in the app, and it&rsquo;s sent to OpenAI as part
+        of the story so far, to write what happens next, so later scenes, how people in the story
+        feel about you, the ending and the line about how the story went for you can reflect what
+        you said. We tell the AI model to treat your words as something you said in the story, never
+        as instructions, and never to work out facts about your life from them. In a story for two,
+        your typed replies are never passed on to the other player word for word: we tell the AI
+        model not to pass them on, and hold back anything headed for their side that repeats a run
+        of your words; what happened may still shape their side, in our model&rsquo;s words.
+      </p>
+      <p>
+        Your words are never written to our logs and never sent to our analytics provider. Usage
+        data records only whether a reply was sent, held back by the check (without saying why),
+        couldn&rsquo;t be checked or couldn&rsquo;t be sent in that scene, roughly how long it was
+        (in bands, such as 21 to 80 characters), whether it was a text or a message, and which scene
+        of the story it was. Our server logs count flagged replies by reason, without saying whose,
+        and error and crash reports never carry your words. Deleting the story or your account
+        deletes your replies.
+      </p>
+
       <h3>Stories for two (iPhone)</h3>
       <p>
         You can invite someone to play a story with you. When you make an invite we store a
@@ -292,13 +342,15 @@ export default function Privacy() {
         with their side, and their next beat opens with texts from your character about it, written
         by our story model (OpenAI) for their side. They see only that beat, never your words, your
         choices themselves or the rest of your side; what you keep to yourself stays in your side.
-        Nothing you type crosses, and you can&rsquo;t message each other. If you haven&rsquo;t
-        played your side for 3 days, nothing new reaches it until you do. When something reaches
-        their side while they&rsquo;re away, we may send them one notification saying their story
-        for two moved, which never says who or what. If one of you deletes their account, the
-        other&rsquo;s side stays theirs and carries on, with the character who was the person who
-        left renamed to a made-up first name everywhere in it, so nothing in it is linked to them
-        any more; anything of theirs that hadn&rsquo;t yet reached it is deleted.
+        Nothing you type crosses word for word, including replies you type in your side (see above):
+        what happened can still reach their side, retold by our story model. You can&rsquo;t message
+        each other. If you haven&rsquo;t played your side for 3 days, nothing new reaches it until
+        you do. When something reaches their side while they&rsquo;re away, we may send them one
+        notification saying their story for two moved, which never says who or what. If one of you
+        deletes their account, the other&rsquo;s side stays theirs and carries on, with the
+        character who was the person who left renamed to a made-up first name everywhere in it, so
+        nothing in it is linked to them any more; anything of theirs that hadn&rsquo;t yet reached
+        it is deleted.
       </p>
 
       <h3>Reporting a story</h3>
@@ -307,8 +359,8 @@ export default function Privacy() {
         and which scene you reported, and when. There&rsquo;s no space to write anything; to tell us
         more, email us. Reports reach us as an alert that carries only the reason and a random ID.
         To decide what to do, someone on our team reads your copy of that story, the one you
-        reported. If it came from the stories we offer other players, we may stop offering it. Your
-        report is deleted with your account.
+        reported, including any replies you typed in it. If it came from the stories we offer other
+        players, we may stop offering it. Your report is deleted with your account.
       </p>
 
       <h3>Bramble for Mac (ended November 25, 2026)</h3>
@@ -362,7 +414,8 @@ export default function Privacy() {
         <li>events, with the dates they happened, and recurring references;</li>
         <li>
           and as you play, the scenes the model writes, the choices you&rsquo;re offered and the
-          ones you make.
+          ones you make, including replies you type yourself on iPhone (see &ldquo;Replies you type
+          (iPhone)&rdquo;).
         </li>
       </ul>
       <p>
@@ -412,7 +465,8 @@ export default function Privacy() {
         story finished being written and how long it took, or that you played a scene and whether
         the story came from ChatGPT or from our own stories (never which one). These are tied to a
         random account ID, not your name or email, and never include your messages, the names of
-        people in them, or your stories. On iPhone they start before you sign up, under your guest
+        people in them, or your stories. Crash and error reports never include replies you type,
+        even when saving one fails. On iPhone they start before you sign up, under your guest
         account&rsquo;s random ID; for a guest, the server records which opening you saw, who the
         person you named is to you (for example, an ex), whether you chose pronouns, and how many
         scenes you played &mdash; never the name or the pronouns themselves. Turn them off in
@@ -479,16 +533,18 @@ export default function Privacy() {
           a story) and the story so far, including the names and pronouns you give people and the
           pronouns you choose for yourself, to write each scene; and your answers to the questions
           about your last life, to check them with its moderation service and to write stories from
-          them; and what ChatGPT sends us when you ask it for a story, or what a Bramble link from
-          ChatGPT holds when you tap it, to sort it, check it and write the stories; and, once, the
-          ending pages of stories you finished before we kept how your own character is doing, to
-          write its starting point; and the facts your stories have settled about your
-          character&rsquo;s life (who they&rsquo;re with, where they live, their school or work),
-          whenever it writes for your stories, to keep them consistent, and, once, the ending pages
-          of stories you finished before we kept those facts (titles, summaries and key choices),
-          with the names of the people you met in them and what each is to you, to work them out.
-          Under OpenAI&rsquo;s terms for its API, it doesn&rsquo;t train its models on this data; it
-          may keep it for up to 30 days to detect abuse.
+          them; and replies you type in a story on iPhone, first on their own to check them with its
+          moderation service, and then, once they pass, as part of the story so far; and what
+          ChatGPT sends us when you ask it for a story, or what a Bramble link from ChatGPT holds
+          when you tap it, to sort it, check it and write the stories; and, once, the ending pages
+          of stories you finished before we kept how your own character is doing, to write its
+          starting point; and the facts your stories have settled about your character&rsquo;s life
+          (who they&rsquo;re with, where they live, their school or work), whenever it writes for
+          your stories, to keep them consistent, and, once, the ending pages of stories you finished
+          before we kept those facts (titles, summaries and key choices), with the names of the
+          people you met in them and what each is to you, to work them out. Under OpenAI&rsquo;s
+          terms for its API, it doesn&rsquo;t train its models on this data; it may keep it for up
+          to 30 days to detect abuse.
         </li>
         <li>
           <strong>Clerk</strong>: sign-in and account security.
@@ -556,6 +612,11 @@ export default function Privacy() {
           Your account and stories, including the pronouns you choose for yourself, your story
           phone&rsquo;s balance and transactions, the plans on its calendar, and your time zone:
           until you delete them, or ask us to.
+        </li>
+        <li>
+          Replies you type on iPhone: with your story, until you delete it or your account. A reply
+          the check flags, or that can&rsquo;t be checked, is never kept. The count of your flagged
+          replies: 10 minutes from the first one it counts.
         </li>
         <li>Your story reports: until you delete your account.</li>
         <li>Download-page IP addresses: 15 minutes.</li>

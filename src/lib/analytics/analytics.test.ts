@@ -80,6 +80,15 @@ const EVERY_EVENT: AnalyticsEvent[] = [
   },
   { name: 'calendar_invite_answered', properties: { outcome: 'declined' } },
   { name: 'morning_text_set', properties: { source: 'first_text', day: 0, open_beat: false } },
+  {
+    name: 'reply_typed',
+    properties: {
+      outcome: 'held',
+      length_bucket: '21_80',
+      surface: 'imessage_notifications',
+      turn_order: 3,
+    },
+  },
 ];
 
 describe('what a property may be', () => {
