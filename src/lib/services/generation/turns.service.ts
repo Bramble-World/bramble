@@ -1152,8 +1152,9 @@ async function workOutConsequences(
         tx,
         duet,
         crossed.map((event) => ({ title: event.title, description: event.description })),
-        // A reply the reader typed never crosses, even quoted by the model.
-        { typed: chosen.typed ? chosen.reply : null }
+        // No reply the reader typed in this story ever crosses, even quoted
+        // by the model, this decision's or an earlier one's.
+        { typed: await sessionReader.typedRepliesOfSession(tx, session.id) }
       );
     }
 

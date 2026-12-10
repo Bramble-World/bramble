@@ -303,6 +303,23 @@ describe('a crossing', () => {
     ]);
   });
 
+  it('never carries a reply typed earlier in the story, on a later picked choice', async () => {
+    const { maya, sam, mayaSession } = await pair();
+    beatDescription = 'Nothing much.';
+    crossing = false;
+    const first = await advanceSession(maya, mayaSession!, { generator: fake });
+    await answerTyped(maya, first.id, 'ur so dramatic');
+    await generateConsequences(maya, first.id, { generator: fake });
+    crossing = true;
+
+    // A later beat the model wrote quoting it, on a choice that was picked.
+    beatDescription = 'Maya told everyone you called her "ur so dramatic".';
+    const second = await advanceSession(maya, mayaSession!, { generator: fake });
+    await commitChoice(maya, second.id, second.choices[0].id);
+    await generateConsequences(maya, second.id, { generator: fake });
+    expect(await crossingsTo(sam)).toEqual([]);
+  });
+
   it('is never made from what the reader keeps to themselves', async () => {
     const { maya, sam, mayaSession } = await pair();
     await choose(maya, mayaSession!, keepsQuiet);

@@ -4,7 +4,7 @@ import type { SessionContext } from '@/lib/services/generation/generation.types'
 import { renderAboutReader, renderReader, type ReaderPronouns } from './you';
 import type { ReaderCanon } from '@/lib/life/canon';
 import { NO_DASHES_RULE } from '../noDashes';
-import { typedReplyLine } from './typed-reply';
+import { TYPED_WORDS_RULES, typedReplyLine } from './typed-reply';
 
 /**
  * The ending page: how a finished story went, written once after its last beat.
@@ -148,6 +148,9 @@ export const endingPrompt: PromptSpec<EndingVars, EndingOutput> = {
               : '(no choice: the story ended here)',
         ].join('\n')
       ),
+      // Only with a reply typed in the reader's own words, so every other
+      // ending's prompt is unchanged.
+      ...(session.turns.some((turn) => turn.selectedChoiceTyped) ? TYPED_WORDS_RULES : []),
     ]
       .filter((line) => line !== null)
       .join('\n'),

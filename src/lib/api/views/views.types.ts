@@ -179,6 +179,14 @@ export type ChoiceView = {
    * app that can't show phone apps. See `ChoiceActView`.
    */
   act: ChoiceActView | null;
+  /**
+   * The reader wrote this reply themselves instead of picking one: `reply` is
+   * their words, `label` is "Your own reply". Only ever the answer of an
+   * answered turn (never offered on an open one), and always after the
+   * choices that were offered. Show it in ink, never a choice colour. False
+   * for every other choice.
+   */
+  typed: boolean;
 };
 
 /**
@@ -774,8 +782,14 @@ export type EndingView = {
   /** Up to three of the reader's own choices, re-worded "you …", in story order. */
   keyChoices: Array<{
     label: string;
-    /** The choice's place in its beat (0-based): its colour, as on the choice buttons. */
+    /**
+     * The choice's place in its beat (0-based): its colour, as on the choice
+     * buttons. For a reply typed in the reader's own words it is 0, only so an
+     * app that doesn't know `typed` still reads it; go by `typed` instead.
+     */
     position: number;
+    /** A reply in the reader's own words: show it in ink, not a choice colour. */
+    typed: boolean;
   }>;
   facts: {
     /** Choices made in this story. */

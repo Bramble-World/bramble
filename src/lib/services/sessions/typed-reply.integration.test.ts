@@ -15,6 +15,7 @@ import * as sessions from './sessions.service';
 import * as reader from './sessions.reader';
 import { answerTyped } from './__fixtures__/typed-answer';
 import { TYPED_REPLY_LABEL } from './typed-reply';
+import { answeredTurnView } from '@/lib/api/views';
 
 /**
  * Typed replies as stored (`turn_choices.typed`): a row of its own that is the
@@ -87,6 +88,18 @@ describe('a typed reply row', () => {
       orderIndex: turn.choices.length,
     });
     expect(answered.respondedAt).not.toBeNull();
+  });
+
+  it('is flagged in the API, on the answered turn only', async () => {
+    const { session, turn } = await typedFirstBeat();
+    await generateTurn(userId, session.id, { generator: fake });
+    const answered = (await reader.getTurnForUser(db, userId, turn.id))!;
+    const view = answeredTurnView(answered);
+    expect(view.turn.choices.map((c) => c.typed)).toEqual([...turn.choices.map(() => false), true]);
+    expect(view.turn.choices.find((c) => c.id === view.chosenChoiceId)).toMatchObject({
+      typed: true,
+      reply: WORDS,
+    });
   });
 
   it('is never one of the choices offered', async () => {

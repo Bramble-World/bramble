@@ -291,7 +291,7 @@ describe('the backfill', () => {
   it('shows ending pages only, newest first, and marks the stories that need a line', () => {
     expect(rendered.prompt).toContain('### s1: the wedding (needs a line)');
     expect(rendered.prompt).toContain('### s2: the spare key\n');
-    expect(rendered.prompt).toContain('what led there: you asked her to dance');
+    expect(rendered.prompt).toContain('what led there, quoted: "you asked her to dance"');
     expect(rendered.prompt.indexOf('s1')).toBeLessThan(rendered.prompt.indexOf('s2'));
   });
 

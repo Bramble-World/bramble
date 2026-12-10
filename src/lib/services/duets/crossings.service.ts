@@ -152,14 +152,14 @@ async function receiverFacts(tx: Executor, side: DuetSide): Promise<ReceiverFact
  * `MAX_QUEUED_CROSSINGS` waiting there (the oldest dropped). Inside the
  * transaction that records the beats it came from.
  *
- * `typed` is the reply the reader typed for this decision, if they did: a
- * beat quoting it (`quotesTyped`) never crosses.
+ * `typed` is every reply the reader has typed in this story: a beat quoting
+ * any of them (`quotesTyped`) never crosses.
  */
 export async function queueCrossings(
   tx: Executor,
   side: DuetSide,
   beats: ReadonlyArray<{ title: string; description: string }>,
-  { typed = null, now = new Date() }: { typed?: string | null; now?: Date } = {}
+  { typed = [], now = new Date() }: { typed?: readonly string[]; now?: Date } = {}
 ): Promise<CrossingVerdict> {
   // Never this player's own people: a beat naming someone this side was
   // recast with (a person of theirs from before this story) stays on this
@@ -182,7 +182,7 @@ export async function queueCrossings(
   }
   // Never the reader's own words: a beat repeating a run of what they typed
   // stays on this side, however the model came to write it.
-  const unquoted = typed
+  const unquoted = typed.length
     ? crossing.filter((beat) => !quotesTyped(`${beat.title}\n${beat.description}`, typed))
     : crossing;
   const quoted = crossing.length - unquoted.length;

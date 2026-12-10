@@ -84,7 +84,12 @@ export const castPrompt: PromptSpec<CastVars, CastOutput> = {
           `### Beat ${i + 1}`,
           `${turn.headline ? `${turn.headline} ` : ''}${turn.narrativeContent}`,
           ...turn.surfaceLines,
-          ...(turn.selectedChoiceLabel ? [`You chose: ${turn.selectedChoiceLabel}`] : []),
+          // A reply typed in the reader's own words: that they did, never the words.
+          ...(turn.selectedChoiceTyped
+            ? ['You texted in your own words.']
+            : turn.selectedChoiceLabel
+              ? [`You chose: ${turn.selectedChoiceLabel}`]
+              : []),
         ].join('\n')
       ),
     ]

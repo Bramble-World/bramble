@@ -742,3 +742,19 @@ function spentSince(userId: string, since: Date) {
     eq(storyTurns.free, false)
   );
 }
+
+/**
+ * Every reply the reader typed in this playthrough (`turn_choices.typed`, the
+ * answers only), oldest first: what the crossing quote guard keeps from the
+ * other side of a story for two. Set-aside beats too, since their words were
+ * sent.
+ */
+export async function typedRepliesOfSession(tx: Executor, sessionId: string): Promise<string[]> {
+  const rows = await tx
+    .select({ reply: turnChoices.reply })
+    .from(storyTurns)
+    .innerJoin(turnChoices, eq(turnChoices.id, storyTurns.selectedChoiceId))
+    .where(and(eq(storyTurns.sessionId, sessionId), eq(turnChoices.typed, true)))
+    .orderBy(asc(storyTurns.turnOrder));
+  return rows.flatMap((row) => (row.reply ? [row.reply] : []));
+}
