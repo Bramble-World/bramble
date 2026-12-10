@@ -246,7 +246,7 @@ export default function Privacy() {
       <p>
         You can also ask ChatGPT for a Bramble link without connecting: the &ldquo;make a story with
         chatgpt&rdquo; button in the app opens ChatGPT with that request, and ChatGPT replies with a
-        link that holds up to five situations from what it knows about you, each with the first
+        link that holds up to eight situations from what it knows about you, each with the first
         names of the people in it and who they are to you. What ChatGPT put in the link is in the
         part after the &ldquo;#&rdquo;, which your browser never sends to our website. If the link
         opens our website instead of the app (inside ChatGPT&rsquo;s browser, say), the page reads
@@ -261,7 +261,7 @@ export default function Privacy() {
         goes the way a story asked for in ChatGPT does, below. So that a link the app sends twice
         (if it lost the first answer) makes its stories only once, we keep a one-way fingerprint of
         the link and your account, which can&rsquo;t be turned back into what the link said, and
-        what we answered, both for 30 minutes. You can make up to five stories a day, however you
+        what we answered, both for 30 minutes. You can make up to eight stories a day, however you
         ask.
       </p>
       <p>

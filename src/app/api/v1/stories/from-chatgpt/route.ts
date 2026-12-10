@@ -5,8 +5,11 @@ import { parseBody } from '@/lib/api/params';
 import { requestStoriesFromLink } from '@/lib/services/chatgpt/chatgpt.service';
 import { RateLimitError } from '@/lib/utils/errors';
 
-/** The most a link's note may be, after trimming. */
-const MAX_CONTEXT_CHARACTERS = 6000;
+/**
+ * The most a link's note may be, after trimming: room for eight situations of
+ * about 1500 characters each (2026-12-10).
+ */
+const MAX_CONTEXT_CHARACTERS = 12000;
 
 const bodySchema = z.object({
   context: z.string().trim().min(1, 'Required').max(MAX_CONTEXT_CHARACTERS),
@@ -14,7 +17,7 @@ const bodySchema = z.object({
 
 /**
  * Stories from a link ChatGPT wrote: `https://www.brambleworld.com/open/story#<note>`,
- * where the note is up to five situations from the player's life. Tapping it
+ * where the note is up to eight situations from the player's life. Tapping it
  * opens the iPhone app, which sends the note here; the tap is the player's ok,
  * so nothing is shown first.
  *

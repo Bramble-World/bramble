@@ -2036,7 +2036,7 @@ Tools (`tools/list`):
 
 - **`write_my_story`** `{ about, people: [{ name, relationship, details }] (1–3), you? }`
   — moderated, then queued; `{ outcome: "queued" | "limited" | "flagged", storyId, left }`.
-  Five a day, shared with `POST /api/v1/stories/from-chatgpt`; one that couldn't be written doesn't count. What was sent is
+  Eight a day, shared with `POST /api/v1/stories/from-chatgpt`; one that couldn't be written doesn't count. What was sent is
   deleted once the story is written or refused. ChatGPT is told to call it as
   soon as the user asks, without showing them first (the iPhone's "make a story
   with chatgpt" link sends that request).
@@ -2055,7 +2055,7 @@ Tools (`tools/list`):
 Stories from a link ChatGPT wrote, for players without the plugin: the app
 opens ChatGPT with a prompt, ChatGPT replies with
 `https://www.brambleworld.com/open/story#<url-encoded note>`, where the note
-is up to five situations from the player's life, and tapping it opens the app,
+is up to eight situations from the player's life, and tapping it opens the app,
 which sends the note here. No editing step and no confirmation: the tap is the
 player's ok. Clerk bearer, **accounts only** (a guest is `403 SIGNUP_REQUIRED`).
 
@@ -2063,10 +2063,10 @@ player's ok. Clerk bearer, **accounts only** (a guest is `403 SIGNUP_REQUIRED`).
 { "context": "my ex Jordan texted me happy birthday…\n\nmy sister Maya…" }
 ```
 
-- `context` (required): the fragment, decoded. Trimmed; 1–6000 characters, or
+- `context` (required): the fragment, decoded. Trimmed; 1–12000 characters, or
   `400 VALIDATION_ERROR` (`fields.context`).
 
-A model (`chatgpt.situations`) sorts the note into at most five situations and
+A model (`chatgpt.situations`) sorts the note into at most eight situations and
 drops, whatever the note says, anything about health (including sexual health),
 mental-health crises or self-harm, money, legal trouble, identifying details,
 work or school logistics, anything sexual, and anything too thin to play. Each
@@ -2076,18 +2076,18 @@ by the pool job, and the player's next story. Only the situations are stored,
 never the note. Stories from one link share a batch, so `story_ready` is sent
 once, when the first is written.
 
-The day's allowance (five, over a sliding 24 hours, shared with
+The day's allowance (eight, over a sliding 24 hours, shared with
 `write_my_story`) is checked before the model is paid for. A link with more
 situations than are left writes as many as are left, in the order the model
 ranked them.
 
 | Status | Body                                                                              | When                                                                                        |
 | ------ | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| 202    | `{ "outcome": "queued", "stories": 3, "left": 2, "overLimit": 0 }`                | `stories` (1–5) queued; `left` today after them; `overLimit` situations skipped for the day |
+| 202    | `{ "outcome": "queued", "stories": 3, "left": 5, "overLimit": 0 }`                | `stories` (1–8) queued; `left` today after them; `overLimit` situations skipped for the day |
 | 200    | `{ "outcome": "not_written", "reason": "not_a_story" }`                           | Nothing in the note to make a story from (or nothing left once dropped). Nothing is kept    |
 | 200    | `{ "outcome": "not_written", "reason": "unsafe" }`                                | Moderation flagged every situation. Nothing is kept                                         |
 | 429    | `RATE_LIMITED`, `Retry-After` (seconds)                                           | None left today; the header says when one comes back. The model isn't called                |
-| 400    | `VALIDATION_ERROR`                                                                | No `context`, blank, or over 6000 characters                                                |
+| 400    | `VALIDATION_ERROR`                                                                | No `context`, blank, or over 12000 characters                                               |
 | 401    | `UNAUTHORIZED`                                                                    | No valid token                                                                              |
 | 403    | `SIGNUP_REQUIRED`                                                                 | A guest                                                                                     |
 | 5xx    | `GENERATION_FAILED`, `GENERATION_TIMEOUT`, `UPSTREAM_BUSY`, `GENERATION_UNUSABLE` | Sorting the note failed; nothing was kept or counted. Retry as the table above says         |
