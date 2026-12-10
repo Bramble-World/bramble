@@ -4,6 +4,7 @@ import type { SessionContext } from '@/lib/services/generation/generation.types'
 import { describeStanding, type Standing } from '@/lib/life/standing';
 import { shortId } from './short-ids';
 import { NO_DASHES_RULE } from '../noDashes';
+import { typedReplyLine } from './typed-reply';
 
 /**
  * The standings backfill: where the people in one of a player's ChatGPT
@@ -159,8 +160,13 @@ export const standingsBackfillPrompt: PromptSpec<StandingsBackfillVars, Standing
           `### Beat ${i + 1}`,
           `${turn.headline ? `${turn.headline} ` : ''}${turn.narrativeContent}`,
           ...turn.surfaceLines,
-          ...(turn.selectedChoiceLabel ? [`You chose: ${turn.selectedChoiceLabel}`] : []),
-          ...(turn.selectedChoiceReply ? [`You sent: "${turn.selectedChoiceReply}"`] : []),
+          // A reply the reader typed is their words, quoted (typed-reply.ts).
+          ...(turn.selectedChoiceTyped && turn.selectedChoiceReply
+            ? [typedReplyLine(turn.selectedChoiceReply)]
+            : [
+                ...(turn.selectedChoiceLabel ? [`You chose: ${turn.selectedChoiceLabel}`] : []),
+                ...(turn.selectedChoiceReply ? [`You sent: "${turn.selectedChoiceReply}"`] : []),
+              ]),
         ].join('\n')
       ),
       '',

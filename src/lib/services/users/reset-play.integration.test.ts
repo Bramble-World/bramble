@@ -37,6 +37,15 @@ const { createGuest } = await import('../guests/guests.service');
 const { createGuestStory } = await import('../onboarding/onboarding.service');
 const { claimGuest } = await import('../guests/guests.claim');
 const { resetPlay, RESET_STEPS, KEPT_TABLES } = await import('./reset-play');
+const { answerTyped } = await import('../sessions/__fixtures__/typed-answer');
+
+/** A reply typed on each account's first beat, found by its words. */
+const typedSentinel = (name: string) => `typed sentinel for ${name}, never kept`;
+const typedRows = (name: string) =>
+  db
+    .select({ id: t.turnChoices.id })
+    .from(t.turnChoices)
+    .where(eq(t.turnChoices.reply, typedSentinel(name)));
 
 const CLERK = 'user_reset_play_';
 const SEED_SLUG = 'reset-play-test-seed';
@@ -129,8 +138,9 @@ async function makeAccount(name: string, role: 'admin' | 'player') {
   const session = await sessions.startSession(userId, storyline.id);
   const turn = await generateTurn(userId, session.id, { generator: fake });
   // Answered, with the next beat open: deleting a beat's choices before the beat
-  // would reopen it beside that one.
-  await commitChoice(userId, turn.id, turn.choices[0].id);
+  // would reopen it beside that one. Answered in their own words, so a typed
+  // reply (its own `turn_choices` row) is among what goes.
+  await answerTyped(userId, turn.id, typedSentinel(name));
   const open = await generateTurn(userId, session.id, { generator: fake });
   expect(open.id).not.toBe(turn.id);
   await db
@@ -442,6 +452,8 @@ describe('resetPlay', () => {
       }
       expect(await rowsWhere('duet_crossings', 'to_user_id', [owner.userId])).toBe(0);
       expect(await rowsWhere('motifs', 'user_id', [owner.userId])).toBe(0);
+      // turn_choices has no user_id: the reply they typed goes with its beat.
+      expect(await typedRows('owner')).toEqual([]);
       expect(await redis('the test needs it').exists(`import:${ownerImportId}`)).toBe(0);
     });
 
@@ -469,6 +481,7 @@ describe('resetPlay', () => {
 
     it("leaves everyone else's rows alone", async () => {
       expect(await footprint(bystander.userId)).toEqual(bystanderBefore);
+      expect(await typedRows('bystander')).toHaveLength(1);
     });
 
     it("leaves the story for two to the other player, as if the owner's account had gone", async () => {

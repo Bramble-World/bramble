@@ -1,0 +1,2 @@
+ALTER TABLE "turn_choices" ADD COLUMN "typed" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+ALTER TABLE "turn_choices" ADD CONSTRAINT "chk_turn_choices_typed" CHECK (NOT "typed" OR ("reply" IS NOT NULL AND "act" IS NULL));

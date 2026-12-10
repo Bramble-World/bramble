@@ -4,6 +4,7 @@ import type { SessionContext } from '@/lib/services/generation/generation.types'
 import { renderAboutReader, renderReader, type ReaderPronouns } from './you';
 import type { ReaderCanon } from '@/lib/life/canon';
 import { NO_DASHES_RULE } from '../noDashes';
+import { typedReplyLine } from './typed-reply';
 
 /**
  * The ending page: how a finished story went, written once after its last beat.
@@ -139,9 +140,12 @@ export const endingPrompt: PromptSpec<EndingVars, EndingOutput> = {
           turn.selectedChoiceLabel ? `### Beat ${i + 1}` : '### The last beat',
           `${turn.headline ? `${turn.headline} ` : ''}${turn.narrativeContent}`,
           ...turn.surfaceLines,
-          turn.selectedChoiceLabel
-            ? `You chose: ${turn.selectedChoiceLabel}`
-            : '(no choice: the story ended here)',
+          // A reply the reader typed is their words, quoted (typed-reply.ts).
+          turn.selectedChoiceTyped && turn.selectedChoiceReply
+            ? typedReplyLine(turn.selectedChoiceReply)
+            : turn.selectedChoiceLabel
+              ? `You chose: ${turn.selectedChoiceLabel}`
+              : '(no choice: the story ended here)',
         ].join('\n')
       ),
     ]

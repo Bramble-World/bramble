@@ -13,6 +13,7 @@ import {
 import { mentionsName } from '@/lib/life/recast';
 import { track } from '@/lib/analytics/analytics';
 import type { Executor } from '../executor';
+import { quotesTyped } from './quote-guard';
 
 /**
  * Crossings (invariants.md §3): in a story for two, what one player does that
@@ -150,12 +151,15 @@ async function receiverFacts(tx: Executor, side: DuetSide): Promise<ReceiverFact
  * Queues what crossed from `side` for the other side, and keeps at most
  * `MAX_QUEUED_CROSSINGS` waiting there (the oldest dropped). Inside the
  * transaction that records the beats it came from.
+ *
+ * `typed` is the reply the reader typed for this decision, if they did: a
+ * beat quoting it (`quotesTyped`) never crosses.
  */
 export async function queueCrossings(
   tx: Executor,
   side: DuetSide,
   beats: ReadonlyArray<{ title: string; description: string }>,
-  now = new Date()
+  { typed = null, now = new Date() }: { typed?: string | null; now?: Date } = {}
 ): Promise<CrossingVerdict> {
   // Never this player's own people: a beat naming someone this side was
   // recast with (a person of theirs from before this story) stays on this
@@ -169,19 +173,50 @@ export async function queueCrossings(
     console.log(
       JSON.stringify({
         event: 'crossing_kept_back',
+        reason: 'recast',
         duetId: side.duetId,
         side: side.side,
         count: beats.length - crossing.length,
       })
     );
   }
-  beats = crossing;
-  if (beats.length === 0) return 'queue';
+  // Never the reader's own words: a beat repeating a run of what they typed
+  // stays on this side, however the model came to write it.
+  const unquoted = typed
+    ? crossing.filter((beat) => !quotesTyped(`${beat.title}\n${beat.description}`, typed))
+    : crossing;
+  const quoted = crossing.length - unquoted.length;
+  if (quoted) {
+    console.log(
+      JSON.stringify({
+        event: 'crossing_kept_back',
+        reason: 'quoted',
+        duetId: side.duetId,
+        side: side.side,
+        count: quoted,
+      })
+    );
+  }
+  beats = unquoted;
+  if (beats.length === 0 && !quoted) return 'queue';
   const facts = await receiverFacts(tx, side);
   const verdict = crossingVerdict(facts, now);
   if (verdict !== 'queue' && verdict !== 'hold') return verdict;
 
   const toUserId = side.otherUserId!;
+  // Counted like a crossing, with its own outcome, so the guard's work shows.
+  if (quoted) {
+    await track(toUserId, {
+      name: 'duet_crossed',
+      properties: {
+        from_side: side.side,
+        held: verdict === 'hold',
+        count: quoted,
+        outcome: 'quoted',
+      },
+    });
+  }
+  if (beats.length === 0) return verdict;
   await tx.insert(duetCrossings).values(
     beats.map((beat) => ({
       duetId: side.duetId,
@@ -195,7 +230,12 @@ export async function queueCrossings(
   await capQueued(tx, side.duetId, toUserId);
   await track(toUserId, {
     name: 'duet_crossed',
-    properties: { from_side: side.side, held: verdict === 'hold', count: beats.length },
+    properties: {
+      from_side: side.side,
+      held: verdict === 'hold',
+      count: beats.length,
+      outcome: 'queued',
+    },
   });
   return verdict;
 }

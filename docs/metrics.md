@@ -310,9 +310,11 @@ each run, and a high `rejected` means the writer prompt needs work.
 
 Crossings (what one side does that the other's character would know):
 `duet_crossed` on the receiving player, with `from_side`, `held` (their side
-hadn't started) and `count`, when the consequence step queues one; and
-`duet_crossing_delivered` when it opens their beat. Delivered / crossed is how
-often one actually lands. `push_sent` with `kind: duet_moved` is "your story for
+hadn't started), `count` and `outcome`: `queued` when the consequence step
+queues one, `quoted` for beats kept back because they repeated a reply the
+reader typed (5 or more words in a row; typed words never cross); and
+`duet_crossing_delivered` when it opens their beat. Delivered / crossed
+(`outcome: queued`) is how often one actually lands. `push_sent` with `kind: duet_moved` is "your story for
 two just moved", sent at most once per latest turn to a player away 30 minutes
 with a crossing waiting.
 

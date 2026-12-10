@@ -327,7 +327,7 @@ export async function findIdleSessionOwners(
     .where(and(lt(storylineSessions.lastActiveAt, idleSince), eq(users.isGuest, false)));
 }
 
-/** Whether a choice was one of the options offered on that turn. */
+/** Whether a choice was one of the options offered on that turn: never a typed reply. */
 export async function choiceBelongsToTurn(
   tx: Executor,
   turnId: string,
@@ -336,7 +336,13 @@ export async function choiceBelongsToTurn(
   const [row] = await tx
     .select({ id: turnChoices.id })
     .from(turnChoices)
-    .where(and(eq(turnChoices.id, choiceId), eq(turnChoices.turnId, turnId)))
+    .where(
+      and(
+        eq(turnChoices.id, choiceId),
+        eq(turnChoices.turnId, turnId),
+        eq(turnChoices.typed, false)
+      )
+    )
     .limit(1);
   return row !== undefined;
 }
