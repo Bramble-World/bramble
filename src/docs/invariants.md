@@ -128,7 +128,7 @@ product's central claim, not an implementation detail.
   named person does or has revealed that the player didn't say), then deletes
   the context whatever the outcome, so a finished story is the only copy. A
   link ChatGPT wrote (`POST /api/v1/stories/from-chatgpt`) is a note of up to
-  five situations: `chatgpt.situations` sorts it, dropping anything sensitive or
+  eight situations: `chatgpt.situations` sorts it, dropping anything sensitive or
   too thin, and only the situations it keeps are stored, each as a
   `write_my_story` context; the note itself is never stored. Never logged (the
   routes' request log reads no body), never in analytics (outcome codes and

@@ -294,6 +294,24 @@ describe('stories from a link', () => {
     expect(result).toEqual({ outcome: 'queued', stories: 1, left: 0, overLimit: 2 });
   });
 
+  it('queues eight stories from a link of nine situations, and a ninth story is over the day', async () => {
+    expect(CHATGPT_STORIES_PER_DAY).toBe(8);
+    const player = await newUser('player');
+    const nine = ['Jordan', 'Priya', 'Maya', 'Theo', 'Nessa', 'Sam', 'Riley', 'Ana', 'Ivo']
+      .map((name) => `my friend ${name} and I had a falling out and nothing is settled yet.`)
+      .join('\n\n');
+
+    const result = await requestStoriesFromLink(player, nine, { generator: fake, safety: pass });
+    // The model sorts out at most eight; all eight fit today's allowance.
+    expect(result).toEqual({ outcome: 'queued', stories: 8, left: 0, overLimit: 0 });
+    expect(await contextsOf(player)).toHaveLength(8);
+
+    expect(await requestStory(player, CONTEXT, { safety: pass })).toMatchObject({
+      outcome: 'limited',
+      left: 0,
+    });
+  });
+
   it('is limited before paying for the model when nothing is left today', async () => {
     const player = await newUser('player');
     for (let i = 0; i < CHATGPT_STORIES_PER_DAY; i++) {

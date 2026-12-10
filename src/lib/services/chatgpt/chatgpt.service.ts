@@ -40,10 +40,10 @@ import { sendToUser } from '../push/push.service';
 
 /**
  * Stories a player may ask for in a day, however they ask (`write_my_story`,
- * or a link): each is two model calls, and a story to play. Five, so one link
- * with five situations in it can make all five.
+ * or a link): each is two model calls, and a story to play. Eight, so one link
+ * with eight situations in it can make all eight (2026-12-10).
  */
-export const CHATGPT_STORIES_PER_DAY = 5;
+export const CHATGPT_STORIES_PER_DAY = 8;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
@@ -198,7 +198,7 @@ export type LinkRequest =
 
 /**
  * Stories from a link ChatGPT wrote (`/open/story#…`), sent by the iPhone app:
- * one note with up to five situations in it.
+ * one note with up to eight situations in it.
  *
  * `chatgpt.situations` sorts the note into situations first, dropping what is
  * sensitive or too thin whatever ChatGPT put in it, and only those situations
@@ -633,7 +633,7 @@ async function deleteRecastsInvolving(
 
 /**
  * How big a link's note was, in bands, and how many paragraphs it had: enough
- * to tell a one-line note from five situations, and nothing of what it said.
+ * to tell a one-line note from eight situations, and nothing of what it said.
  */
 export function noteShape(note: string): {
   noteSize: 'short' | 'medium' | 'long';
