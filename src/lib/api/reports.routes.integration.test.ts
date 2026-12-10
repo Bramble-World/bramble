@@ -16,6 +16,7 @@ const { createFakeGenerator } = await import('@/lib/ai');
 const { registerFixtures } = await import('@/lib/ai/fixtures');
 const { generateTurn } = await import('@/lib/services/generation/turns.service');
 const reports = await import('@/lib/services/reports/reports.service');
+const { answerTyped } = await import('@/lib/services/sessions/__fixtures__/typed-answer');
 const route = await import('@/app/api/v1/sessions/[sessionId]/report/route');
 
 const IDS = ['user_report_reader', 'user_report_second', 'user_report_author'];
@@ -145,6 +146,21 @@ describe('reviewing reports', () => {
     const story = await reports.readReportedStory(row.id);
     expect(story.title).toBe(CONTENT.title);
     expect(story.beats.filter((b) => b.reported)).toHaveLength(1);
+  });
+
+  it("shows the reporter's typed replies, marked as typed", async () => {
+    as(second);
+    const fake = createFakeGenerator();
+    registerFixtures(fake);
+    const turn = await generateTurn(second, secondSession, { generator: fake });
+    await answerTyped(second, turn.id, 'typed for the reviewer to read');
+    await post(secondSession, { reason: 'harmful', turnId: turn.id });
+    const [row] = await reportsOf(second);
+
+    const story = await reports.readReportedStory(row.id);
+    const beat = story.beats.find((b) => b.reported)!;
+    expect(beat.typedReply).toBe('typed for the reviewer to read');
+    expect(story.beats.filter((b) => b.typedReply !== null)).toHaveLength(1);
   });
 
   it('keep closes the report and the story stays', async () => {

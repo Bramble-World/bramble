@@ -23,6 +23,7 @@ import {
   playerCanon,
   playerCanonHousehold,
   storyTurns,
+  turnChoices,
 } from '@/db/schema/tables';
 import { SEED_STORIES } from '@/lib/pool/seeds';
 import { instantiateTemplate } from '@/lib/services/pool/next.service';
@@ -36,6 +37,15 @@ import * as timeline from '../timeline/timeline.service';
 import * as motifs from '../motifs/motifs.service';
 import { generateTurn } from '../generation/turns.service';
 import { purgeUsersByEmail } from './users.writer';
+import { answerTyped } from '../sessions/__fixtures__/typed-answer';
+
+/** A reply typed on each account's first beat, found by its words. */
+const typedSentinel = (email: string) => `typed sentinel for ${email}, never kept`;
+const typedRows = (email: string) =>
+  db
+    .select({ id: turnChoices.id })
+    .from(turnChoices)
+    .where(eq(turnChoices.reply, typedSentinel(email)));
 
 /**
  * "Email us and we delete your account" (privacy policy) rests on one claim:
@@ -133,6 +143,9 @@ async function makeAccount(clerkId: string, email: string) {
   registerFixtures(fake);
   const session = await sessions.startSession(userId, storyline.id);
   const turn = await generateTurn(userId, session.id, { generator: fake });
+  // Answered in their own words: a typed reply is a `turn_choices` row, which
+  // has no user_id for the scan below, so it is looked for by its words.
+  await answerTyped(userId, turn.id, typedSentinel(email));
   // Set aside for a reply (pauses.ts): the row stays, and goes with the account.
   await db.update(storyTurns).set({ setAsideAt: new Date() }).where(eq(storyTurns.id, turn.id));
   // Life state: how Maya sees them, a change and something she knows.
@@ -295,6 +308,7 @@ describe('purgeUsersByEmail', () => {
     let before = 0;
     for (const table of userTables) before += await rowsWhere(table, 'user_id', [ownerId]);
     expect(before).toBeGreaterThan(5);
+    expect(await typedRows(OWNER.email)).toHaveLength(1);
 
     // Matched case-insensitively, as every writer stores email lowercased.
     const purged = await purgeUsersByEmail('  OWNER@purge.LOCAL ');
@@ -313,11 +327,13 @@ describe('purgeUsersByEmail', () => {
         rows: 0,
       });
     }
+    expect(await typedRows(OWNER.email)).toEqual([]);
   });
 
   it("leaves everyone else's data alone", async () => {
     expect(await rowsWhere('users', 'id', [bystanderId])).toBe(1);
     expect(await rowsWhere('storylines', 'user_id', [bystanderId])).toBe(2);
+    expect(await typedRows(BYSTANDER.email)).toHaveLength(1);
   });
 
   /**

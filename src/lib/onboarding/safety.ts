@@ -156,7 +156,7 @@ export function getSafetyCheck(): SafetyCheck {
 
 // ---------------------------------------------------------------------------
 // Typed replies: what a player types in a texts or DM thread instead of
-// picking a choice. Not wired to any route yet (typed replies B1).
+// picking a choice (`POST .../answer` with `text`, `answerTypedTurn`).
 // ---------------------------------------------------------------------------
 
 /**
@@ -249,8 +249,27 @@ export const fakeReplyCheck: ReplyCheck = async (text) => {
 
 let liveReply: ReplyCheck | null = null;
 
-/** The reply check this process uses: live with a key, otherwise the fake. */
+/** How long `closedReplyCheck` says to wait: a deploy has to fix it, not a retry. */
+export const CLOSED_RETRY_AFTER = 60;
+
+/**
+ * The reply check in production with no key, or with fake mode set: every
+ * reply is `unchecked`, so nothing typed is ever stored without moderation,
+ * whatever the configuration says. Fails closed.
+ */
+export const closedReplyCheck: ReplyCheck = async () => ({
+  verdict: 'unchecked',
+  retryAfter: CLOSED_RETRY_AFTER,
+});
+
+/**
+ * The reply check this process uses: live with a key. Without one (or in fake
+ * mode), the fake in development and tests, and in production
+ * `closedReplyCheck`, which sends nothing through.
+ */
 export function getReplyCheck(): ReplyCheck {
-  if (env.BRAMBLE_AI_MODE === 'fake' || !env.OPENAI_API_KEY) return fakeReplyCheck;
+  if (env.BRAMBLE_AI_MODE === 'fake' || !env.OPENAI_API_KEY) {
+    return env.NODE_ENV === 'production' ? closedReplyCheck : fakeReplyCheck;
+  }
   return (liveReply ??= createReplyCheck(env.OPENAI_API_KEY));
 }

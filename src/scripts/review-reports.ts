@@ -60,7 +60,10 @@ async function main() {
       );
       for (const beat of story.beats) {
         console.log(`${beat.reported ? '▶' : ' '} ${beat.turnOrder}. ${beat.headline ?? ''}`);
-        console.log(`    ${beat.narrative}\n`);
+        console.log(`    ${beat.narrative}`);
+        // What the reporter typed themselves, marked so it's never read as the story's.
+        if (beat.typedReply !== null) console.log(`    [typed by the player] ${beat.typedReply}`);
+        console.log('');
       }
       break;
     }

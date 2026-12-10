@@ -332,3 +332,22 @@ describe('the fake reply check outside tests', () => {
     vi.resetModules();
   });
 });
+
+describe('the reply check in production without moderation', () => {
+  it.each([
+    ['no key', { OPENAI_API_KEY: undefined, BRAMBLE_AI_MODE: undefined }],
+    ['fake mode', { OPENAI_API_KEY: 'sk-test', BRAMBLE_AI_MODE: 'fake' }],
+  ])('fails closed with %s: every reply is unchecked', async (_name, over) => {
+    vi.resetModules();
+    vi.doMock('@/env', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('@/env')>();
+      return { env: { ...actual.env, NODE_ENV: 'production', ...over } };
+    });
+    const { getReplyCheck: prodCheck, closedReplyCheck } = await import('./safety');
+    const check = prodCheck();
+    expect(check).toBe(closedReplyCheck);
+    await expect(check('hey, still up')).resolves.toMatchObject({ verdict: 'unchecked' });
+    vi.doUnmock('@/env');
+    vi.resetModules();
+  });
+});

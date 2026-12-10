@@ -327,7 +327,7 @@ export async function findIdleSessionOwners(
     .where(and(lt(storylineSessions.lastActiveAt, idleSince), eq(users.isGuest, false)));
 }
 
-/** Whether a choice was one of the options offered on that turn. */
+/** Whether a choice was one of the options offered on that turn: never a typed reply. */
 export async function choiceBelongsToTurn(
   tx: Executor,
   turnId: string,
@@ -336,7 +336,13 @@ export async function choiceBelongsToTurn(
   const [row] = await tx
     .select({ id: turnChoices.id })
     .from(turnChoices)
-    .where(and(eq(turnChoices.id, choiceId), eq(turnChoices.turnId, turnId)))
+    .where(
+      and(
+        eq(turnChoices.id, choiceId),
+        eq(turnChoices.turnId, turnId),
+        eq(turnChoices.typed, false)
+      )
+    )
     .limit(1);
   return row !== undefined;
 }
@@ -735,4 +741,20 @@ function spentSince(userId: string, since: Date) {
     // A free beat (the first of a story begun from an ending, say) spends nothing.
     eq(storyTurns.free, false)
   );
+}
+
+/**
+ * Every reply the reader typed in this playthrough (`turn_choices.typed`, the
+ * answers only), oldest first: what the crossing quote guard keeps from the
+ * other side of a story for two. Set-aside beats too, since their words were
+ * sent.
+ */
+export async function typedRepliesOfSession(tx: Executor, sessionId: string): Promise<string[]> {
+  const rows = await tx
+    .select({ reply: turnChoices.reply })
+    .from(storyTurns)
+    .innerJoin(turnChoices, eq(turnChoices.id, storyTurns.selectedChoiceId))
+    .where(and(eq(storyTurns.sessionId, sessionId), eq(turnChoices.typed, true)))
+    .orderBy(asc(storyTurns.turnOrder));
+  return rows.flatMap((row) => (row.reply ? [row.reply] : []));
 }

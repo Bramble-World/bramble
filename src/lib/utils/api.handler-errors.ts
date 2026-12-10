@@ -1,5 +1,6 @@
 import * as Sentry from '@sentry/nextjs';
-import { AppError, ValidationError } from './errors';
+import { AppError, ReplyFlaggedError, ValidationError } from './errors';
+import { describeQueryError, isQueryError } from './query-error-scrub';
 
 /**
  * Anything that knows how long the caller should wait.
@@ -32,6 +33,7 @@ export function handleError(error: unknown): Response {
         message: error.message,
         ...(error instanceof ValidationError && error.fields ? { fields: error.fields } : {}),
         ...(retryAfter !== undefined ? { retryAfter } : {}),
+        ...(error instanceof ReplyFlaggedError ? { flag: error.flag } : {}),
       },
     };
 
@@ -47,7 +49,8 @@ export function handleError(error: unknown): Response {
   // explicitly: catching the error means Next's `onRequestError` hook in
   // instrumentation.ts never sees it, so Sentry would otherwise miss it.
   Sentry.captureException(error);
-  console.error('Unhandled error:', error);
+  // A failed query's error quotes the values it was sent: logged scrubbed.
+  console.error('Unhandled error:', isQueryError(error) ? describeQueryError(error) : error);
 
   return Response.json(
     {

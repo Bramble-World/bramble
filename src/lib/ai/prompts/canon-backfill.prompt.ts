@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { PromptSpec } from '../prompt';
 import { CANON_RELATIONSHIPS } from '@/lib/life/canon';
+import { READER_WORDS_RULES, renderTypedReply } from './typed-reply';
 
 /**
  * The reader's canon for a player whose stories ended before it existed: one
@@ -86,6 +87,7 @@ export const canonBackfillPrompt: PromptSpec<CanonBackfillVars, CanonBackfillOut
       '  a school, college, company or place. household is who of the people listed',
       '  the reader lives with.',
       '- Answer people only by their keys.',
+      ...READER_WORDS_RULES,
     ].join('\n'),
     prompt: [
       '## Finished stories, newest first',
@@ -94,7 +96,11 @@ export const canonBackfillPrompt: PromptSpec<CanonBackfillVars, CanonBackfillOut
           `### ${i + 1}: ${story.title}`,
           `ending: ${story.endingTitle}`,
           story.summary,
-          ...(story.choices.length ? [`what led there: ${story.choices.join('; ')}`] : []),
+          // Quoted, as data: an ending's choice can retell a reply the reader
+          // typed in their own words (typed-reply.ts).
+          ...(story.choices.length
+            ? [`what led there, quoted: ${story.choices.map(renderTypedReply).join('; ')}`]
+            : []),
           ...(story.people.length
             ? [
                 'people met:',

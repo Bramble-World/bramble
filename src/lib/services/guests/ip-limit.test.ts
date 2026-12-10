@@ -4,8 +4,8 @@ import { assertUnderIpLimit, clientIp, type CounterStore } from './ip-limit';
 
 /**
  * An in-memory stand-in for the three Redis commands, with a clock the test
- * moves. Enough of their semantics to matter: SET NX only when absent, INCR
- * keeps the expiry, an expired key is gone.
+ * moves. Enough of their semantics to matter: EXPIRE NX only when there is
+ * none, INCR keeps the expiry, an expired key is gone.
  */
 function fakeStore() {
   let now = 0;
@@ -16,11 +16,12 @@ function fakeStore() {
     return keys.get(key);
   };
   const store = {
-    // Called as set(key, value, 'EX', seconds, 'NX'); only the NX form exists here.
-    async set(key: string, value: number, ...[, seconds]: [string, number, string]) {
-      if (live(key)) return null;
-      keys.set(key, { value, expiresAt: now + seconds * 1000 });
-      return 'OK';
+    // Called as expire(key, seconds, 'NX'): only on a key with no expiry.
+    async expire(key: string, seconds: number, mode: string) {
+      const entry = live(key);
+      if (!entry || mode !== 'NX' || entry.expiresAt !== Infinity) return 0;
+      entry.expiresAt = now + seconds * 1000;
+      return 1;
     },
     async incr(key: string) {
       const entry = live(key) ?? { value: 0, expiresAt: Infinity };
@@ -37,6 +38,9 @@ function fakeStore() {
   return {
     store: store as unknown as CounterStore,
     advance: (ms: number) => (now += ms),
+    /** A counter with no expiry, as a crash between two commands leaves it. */
+    strand: (key: string, value: number) => keys.set(key, { value, expiresAt: Infinity }),
+    ttl: (key: string) => store.ttl(key),
   };
 }
 
@@ -60,6 +64,21 @@ describe('assertUnderIpLimit', () => {
 
     advance(3600_000);
     await expect(assertUnderIpLimit('guests', '1.2.3.4', 3, 3600, store)).resolves.toBeUndefined();
+  });
+
+  it('never leaves a counter without an expiry', async () => {
+    const { store, strand, ttl } = fakeStore();
+    strand('ratelimit:guests:1.2.3.4', 99);
+    await assertUnderIpLimit('guests', '1.2.3.4', 3, 3600, store).catch(() => {});
+    expect(await ttl('ratelimit:guests:1.2.3.4')).toBe(3600);
+  });
+
+  it('keeps the window where the first request opened it', async () => {
+    const { store, advance, ttl } = fakeStore();
+    await assertUnderIpLimit('guests', '1.2.3.4', 3, 3600, store);
+    advance(600_000);
+    await assertUnderIpLimit('guests', '1.2.3.4', 3, 3600, store);
+    expect(await ttl('ratelimit:guests:1.2.3.4')).toBe(3000);
   });
 
   it('counts each address and each bucket on its own', async () => {

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { PromptSpec } from '../prompt';
 import { MOOD_WORDS, SOCIAL_WORDS } from '@/lib/life/your-life';
 import { NO_DASHES_RULE } from '../noDashes';
+import { READER_WORDS_RULES, renderTypedReply } from './typed-reply';
 
 /**
  * "Your life" for a player whose stories ended before it existed: one call per
@@ -79,6 +80,7 @@ export const lifeBackfillPrompt: PromptSpec<LifeBackfillVars, LifeBackfillOutput
       '  under 8 words, starting with "you": the one thing they would say they did.',
       '  Plain and light: "you danced", "you finally said it". Only what the story',
       '  says happened, and only people named in it.',
+      ...READER_WORDS_RULES,
     ].join('\n'),
     prompt: [
       '## Finished stories, newest first',
@@ -87,7 +89,11 @@ export const lifeBackfillPrompt: PromptSpec<LifeBackfillVars, LifeBackfillOutput
           `### ${story.key}: ${story.title}${story.needsLine ? ' (needs a line)' : ''}`,
           `ending: ${story.endingTitle}`,
           story.summary,
-          ...(story.choices.length ? [`what led there: ${story.choices.join('; ')}`] : []),
+          // Quoted, as data: an ending's choice can retell a reply the reader
+          // typed in their own words (typed-reply.ts).
+          ...(story.choices.length
+            ? [`what led there, quoted: ${story.choices.map(renderTypedReply).join('; ')}`]
+            : []),
         ].join('\n')
       ),
     ].join('\n\n'),

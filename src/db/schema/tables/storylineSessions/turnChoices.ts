@@ -1,4 +1,5 @@
-import { index, integer, jsonb, pgTable, text, uuid } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+import { boolean, check, index, integer, jsonb, pgTable, text, uuid } from 'drizzle-orm/pg-core';
 import { storyTurns } from './storyTurns';
 import { timestamps } from '../../../util/timestamps';
 
@@ -27,8 +28,24 @@ export const turnChoices = pgTable(
      */
     act: jsonb().$type<unknown>(),
     orderIndex: integer('order_index').notNull(),
+    /**
+     * The reader wrote this one themselves instead of picking an offered
+     * choice: `reply` holds their words (trimmed, NFC, one line, at most 280
+     * graphemes) and `label` is "Your own reply". Never offered: every reader
+     * that lists, counts or reads back the choices offered skips it, and it is
+     * written only as the turn's answer. Never an act, and never without words
+     * (CHECK). Its words reach a prompt only as one JSON-quoted line
+     * (`renderTypedReply`), never a crossing.
+     */
+    typed: boolean().notNull().default(false),
 
     ...timestamps,
   },
-  (table) => [index('idx_turn_choices_turn').on(table.turnId)]
+  (table) => [
+    index('idx_turn_choices_turn').on(table.turnId),
+    check(
+      'chk_turn_choices_typed',
+      sql`NOT ${table.typed} OR (${table.reply} IS NOT NULL AND ${table.act} IS NULL)`
+    ),
+  ]
 );

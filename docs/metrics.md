@@ -310,9 +310,11 @@ each run, and a high `rejected` means the writer prompt needs work.
 
 Crossings (what one side does that the other's character would know):
 `duet_crossed` on the receiving player, with `from_side`, `held` (their side
-hadn't started) and `count`, when the consequence step queues one; and
-`duet_crossing_delivered` when it opens their beat. Delivered / crossed is how
-often one actually lands. `push_sent` with `kind: duet_moved` is "your story for
+hadn't started), `count` and `outcome`: `queued` when the consequence step
+queues one, `quoted` for beats kept back because they repeated a reply the
+reader typed (5 or more words in a row; typed words never cross); and
+`duet_crossing_delivered` when it opens their beat. Delivered / crossed
+(`outcome: queued`) is how often one actually lands. `push_sent` with `kind: duet_moved` is "your story for
 two just moved", sent at most once per latest turn to a player away 30 minutes
 with a crossing waiting.
 
@@ -673,6 +675,45 @@ The consequence step's prompt names carry `.plans` when plans were on offer
 and cost read off the `generation` log lines. A failure to store a decision's
 plans logs `soon_plans_failed` with `stage` (`gate`, `record`) and the error's
 code; nothing else is lost.
+
+## Typed replies (PostHog and logs)
+
+One server event, never the words.
+
+- **`reply_typed`**: a reply typed in the reader's own words reached the beat
+  (`POST .../answer` with `text`). `outcome`: `sent` (it answered the beat; a
+  retry of the same words is never counted again), `held` (moderation flagged
+  it, for the care check or as something a story can't carry: the two are
+  deliberately never told apart on a person), `unchecked` (moderation couldn't
+  run; nothing was kept) or `not_typable` (the beat doesn't take one: an app
+  bug if it's more than a trickle). `length_bucket` (`1_20`, `21_80`,
+  `81_160`, `161_280` graphemes), `surface` (the beat's first surface type:
+  `imessage_notifications` or `dm_messages`; `other` or `none` would mean a
+  typable beat that doesn't open on either, a bug) and `turn_order`. Not recorded
+  for a malformed reply (400) or one refused by the throttle (`REPLY_LIMITED`).
+  Like every server event, not sent for a player who turned usage data off, or
+  an admin.
+- **`reply_held`** log line (`{"event":"reply_held","kind":"care"|"blocked"}`),
+  one per flagged reply, with no player id: how many of each, across everyone.
+  `reply_flags_unavailable` (`stage`: `read`, `count`) says Redis couldn't be
+  reached for the throttle, which then lets replies through to moderation.
+  `typed_reply_write_failed` (`as`: the database error's code) says a passed
+  reply couldn't be saved (a 500); the words are never in it, nor in the
+  error sent on.
+
+Questions it answers:
+
+- **How many players type:** distinct people with `reply_typed` and `outcome
+= 'sent'`, against people with `beat_played` on a texts or DM beat, by week.
+- **How much of play is typed:** `reply_typed` `sent` over answers on beats
+  that could take one. The server doesn't record typable beats shown, so read
+  it against `beat_played` with `surface` `imessage_notifications` or
+  `dm_messages`, an upper bound.
+- **Whether moderation gets in the way:** the share of `held` and `unchecked`
+  among all `reply_typed`. `unchecked` above a percent or two means
+  moderation is timing out (its warnings are `reply check retrying` and
+  `reply check failed`).
+- **How long replies are:** `reply_typed` `sent` by `length_bucket`.
 
 ## Your pronouns (PostHog)
 

@@ -88,7 +88,8 @@ needs build 40 (`MIN_IOS_BUILD_FOR_PAUSES`, "Replies later"), and phone apps
 in episodes build 49 (`MIN_IOS_BUILD_FOR_EPISODES`, "Stories in episodes",
 read from the request that starts the story), and a first story told as a
 season build 55 (`MIN_IOS_BUILD_FOR_FIRST_SEASON`, read from
-`POST /api/v1/onboarding/story`). Below those, or
+`POST /api/v1/onboarding/story`), and typing your own reply build 58
+(`MIN_IOS_BUILD_FOR_TYPED_REPLIES`, `TurnView.typable`). Below those, or
 without the header, the feature is simply never given; nothing is refused.
 
 ### The player's time zone
@@ -129,7 +130,8 @@ One envelope, every failure:
 ```
 
 `retryAfter` (seconds) appears on `RATE_LIMITED`, `UPSTREAM_BUSY`,
-`GENERATION_TIMEOUT` and `REPLY_PENDING`.
+`GENERATION_TIMEOUT`, `REPLY_PENDING` and `REPLY_LIMITED`. `flag` (`care` or
+`blocked`) appears on `REPLY_FLAGGED`.
 
 | Status | Code                        | Meaning                                                                                                                                                                                                                                                                                                                                                |
 | ------ | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -139,17 +141,20 @@ One envelope, every failure:
 | 403    | `SIGNUP_REQUIRED`           | A guest asked for an account-only thing: a fourth beat, an import, account deletion, stories from ChatGPT                                                                                                                                                                                                                                              |
 | 403    | `REVERIFICATION_REQUIRED`   | Deleting an account needs a sign-in from the last 10 minutes. Re-verify, then resend                                                                                                                                                                                                                                                                   |
 | 404    | `NOT_FOUND`                 | Unknown id — **or someone else's**. Never 403                                                                                                                                                                                                                                                                                                          |
-| 409    | `CONFLICT`                  | A turn already answered with a _different_ choice; an attested key with a live guest                                                                                                                                                                                                                                                                   |
+| 409    | `CONFLICT`                  | A turn already answered with a _different_ choice (or other typed words); an attested key with a live guest                                                                                                                                                                                                                                            |
 | 409    | `STORYLINE_NOT_READY`       | Storyline is not `ready` to play                                                                                                                                                                                                                                                                                                                       |
 | 409    | `IMPORT_LIMIT_REACHED`      | All three conversation slots are spent                                                                                                                                                                                                                                                                                                                 |
 | 409    | `GENERATION_IN_PROGRESS`    | Another generation holds this session                                                                                                                                                                                                                                                                                                                  |
 | 409    | `REPLY_PENDING`             | Someone in the story replies later and it isn't time yet (see "Replies later"; not sent while the story goes on around the wait, the default). Nothing written or spent. `Retry-After`                                                                                                                                                                 |
 | 409    | `NEXT_STORY_READY`          | `POST .../turn` at an episode break whose `episodeBreak.replaces` is true (the season swap): the reader's own story takes over here, start it with `POST .../next`. With `Retry-After` it's still being written (`nextStatus: preparing`): read the session again. Nothing written or spent. Only to builds `MIN_IOS_BUILD_FOR_SEASON_SWAP` and later. |
+| 409    | `REPLY_NOT_TYPABLE`         | `POST .../answer` with `text` on a beat whose `typable` is null. Nothing written. Pick a choice                                                                                                                                                                                                                                                        |
 | 409    | `STORY_NOT_CURRENT`         | `POST .../turn`, `POST .../answer` or `POST /storylines/{id}/sessions` (resuming) on a playthrough put away for the reader's own story (the season swap): shelved (it comes back later as a `next` with `resumes: true`) or replaced. Nothing written or spent. Read `GET /world`'s `current` and go there.                                            |
 | 410    | `TRANSCRIPT_EXPIRED`        | Transcript gone before the worker read it. Re-send                                                                                                                                                                                                                                                                                                     |
 | 413    | `TRANSCRIPT_TOO_LARGE`      | Over 400,000 characters                                                                                                                                                                                                                                                                                                                                |
+| 422    | `REPLY_FLAGGED`             | `POST .../answer` with `text`: moderation flagged the words. `flag` is `care` or `blocked`. Nothing written or spent                                                                                                                                                                                                                                   |
 | 429    | `RATE_LIMITED`              | Out of energy — or, on the guest routes, too many from one address; or no stories from ChatGPT left today. `Retry-After`                                                                                                                                                                                                                               |
-| 429    | `UPSTREAM_BUSY`             | The model provider throttled us. Clears on its own                                                                                                                                                                                                                                                                                                     |
+| 429    | `UPSTREAM_BUSY`             | The model provider throttled us, or a typed reply's moderation couldn't run. Clears on its own. `Retry-After`                                                                                                                                                                                                                                          |
+| 429    | `REPLY_LIMITED`             | `POST .../answer` with `text` after 5 typed replies flagged in 10 minutes. Hide the field for this beat. `Retry-After`                                                                                                                                                                                                                                 |
 | 500    | `GENERATION_UNUSABLE`       | Model output did not match the schema. Retrying burns money for the same failure                                                                                                                                                                                                                                                                       |
 | 500    | `INTERNAL_SERVER_ERROR`     | Unexpected                                                                                                                                                                                                                                                                                                                                             |
 | 502    | `APPLE_REVOCATION_FAILED`   | Account deletion: Apple refused the code. Nothing was deleted                                                                                                                                                                                                                                                                                          |
@@ -1024,14 +1029,16 @@ reconstructing state locally.
           "label": "Text back: \"i still think about it\"",
           "description": "It may not land.",
           "reply": "i still think about it",
-          "act": null
+          "act": null,
+          "typed": false
         },
         {
           "id": "uuid",
           "label": "Change the subject",
           "description": null,
           "reply": null,
-          "act": null
+          "act": null,
+          "typed": false
         }
       ],
       "surfaces": [
@@ -1063,7 +1070,8 @@ reconstructing state locally.
               "label": "Say the true thing",
               "description": null,
               "reply": null,
-              "act": null
+              "act": null,
+              "typed": false
             }
           ],
           "surfaces": [],
@@ -1105,7 +1113,7 @@ is between two episodes, so show the break before asking for the next beat. See
 "ending": {
   "title": "the train home",
   "summary": "you never said it. jordan got married, and you watched the first dance on your phone, alone.",
-  "keyChoices": [{ "label": "you texted back at 1:48 am", "position": 0 }],
+  "keyChoices": [{ "label": "you texted back at 1:48 am", "position": 0, "typed": false }],
   "facts": { "choices": 14, "storyNights": 3, "peopleMet": ["jordan", "mae", "theo"] }
 }
 ```
@@ -1128,7 +1136,10 @@ is between two episodes, so show the break before asking for the next beat. See
   re-worded "you …", or, when the writer named none the reader made, the
   labels as the reader tapped them (first letter lowercased).
   `position` is the choice's place in its beat (0-based), so it takes that
-  beat's choice colour.
+  beat's choice colour. **`typed`** is true for a beat the reader answered in
+  their own words: show it in ink, not a colour. Its `position` is 0, only so
+  an app that doesn't know `typed` still reads it. On the fallback such a beat
+  is "you said it your own way", never their words.
 - **`facts`** — `choices` made, `storyNights` (null when the story's clock
   doesn't say: leave it out of the line), and the people met, by name.
 
@@ -1154,15 +1165,30 @@ Every turn has three parts, whatever it is shown on:
 | `isEnding`  | True on the story's last beat. An ending has **no choices** and is never answered.         |
 | `choices`   | 2–4 options, in display order. `[]` on an ending.                                          |
 | `episode`   | In a story told in episodes, where this beat is (below). **Null in every other story.**    |
+| `typable`   | Whether the reader may type their own reply (below). **Null when they may not.**           |
 
-**A choice** is `{ id, label, description, reply, act }`:
+**`typable`** is `{ "maxLength": 280 }` when the reader may answer this beat in
+their own words (`POST .../answer` with `text`, "Answering in your own words"),
+and null otherwise. Non-null only when all of these hold: the reader has an
+account (never a guest), the app is iOS build 58 or later
+(`MIN_IOS_BUILD_FOR_TYPED_REPLIES`), the beat is open (unanswered, not an
+ending), it opens on texts (`surfaces[0]` is `imessage_notifications`), or on
+DMs (`dm_messages`) for an app that shows phone apps, at least one choice has
+a `reply`, and no choice has an `act`. It is the same on every route that
+returns the beat (`POST .../turn` and its stream's `done`, `GET
+/sessions/{id}`, starting a story or the next one, the answer), the first story
+included, and always null in `history`. Show the compose field only while it's
+non-null, taking at most `maxLength` graphemes.
 
-| Field         | What it is                                                                                                                                                                                                 |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `label`       | What the choice is, in a few words: `Text back: "tell me."`, `Call Jordan right now`.                                                                                                                      |
-| `description` | One clause on what it risks. Often null.                                                                                                                                                                   |
-| `reply`       | **The exact words the reader sends as a text by picking it** (or, on an email beat, as their answer to the email), lowercase and casual like the story's texts — or **null** when the choice is an action. |
-| `act`         | What picking it does in a phone app (pay a request in tab, accept an invite in soon), or null. Only ever non-null for an app that can show phone apps: see "Choices that act in an app".                   |
+**A choice** is `{ id, label, description, reply, act, typed }`:
+
+| Field         | What it is                                                                                                                                                                                                                                                                                                                                     |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `label`       | What the choice is, in a few words: `Text back: "tell me."`, `Call Jordan right now`.                                                                                                                                                                                                                                                          |
+| `description` | One clause on what it risks. Often null.                                                                                                                                                                                                                                                                                                       |
+| `reply`       | **The exact words the reader sends as a text by picking it** (or, on an email beat, as their answer to the email), lowercase and casual like the story's texts — or **null** when the choice is an action.                                                                                                                                     |
+| `act`         | What picking it does in a phone app (pay a request in tab, accept an invite in soon), or null. Only ever non-null for an app that can show phone apps: see "Choices that act in an app".                                                                                                                                                       |
+| `typed`       | True for a reply the reader wrote in their own words instead of picking an option: `reply` is their words, `label` "Your own reply", `act` null. Only ever on an answered turn (in `history`, as its `chosenChoiceId`), after the options offered; never on an open turn. Show it in ink, never a choice colour. False for every other choice. |
 
 `reply` is always present. Show a choice with a reply as a message ready to send
 in the thread, and one without as an action button; never parse the words out of
@@ -1621,6 +1647,8 @@ it at once.
 { "turnId": "uuid", "choiceId": "uuid" }
 ```
 
+(or `text` in place of `choiceId`: "Answering in your own words", below).
+
 Returns `{ "turn": TurnView }`. Fast — one guarded UPDATE, no model call — so
 fire `POST .../turn` immediately after and animate over the top of it. That
 overlap is the whole latency budget of the loop.
@@ -1633,6 +1661,66 @@ lost response cannot strand you on an operation that succeeded. A _different_
 choice is a real 409.
 
 An ending cannot be answered: answering it is `409 CONFLICT`.
+
+#### Answering in your own words
+
+When the turn's `typable` is non-null, the reader may type their own reply
+instead of picking one. Send `text` in place of `choiceId`:
+
+```json
+{ "turnId": "uuid", "text": "ok but why are you up" }
+```
+
+The body has **exactly one** of `choiceId` and `text`; both or neither is
+`400 VALIDATION_ERROR` with `fields.choiceId` and `fields.text`.
+
+The words are trimmed and NFC-normalised, then must be 1–280 graphemes (what a
+person counts as characters, `Intl.Segmenter`) and at most about 1,200 UTF-16
+code units, on one line: no control characters (`\p{Cc}`, which has `\n`,
+`\r`, `\t` and U+0085), no U+2028 or U+2029, and no invisible format
+characters (`\p{Cf}`) except the zero-width non-joiner U+200C, the zero-width
+joiner U+200D and the tag characters of the England, Scotland and Wales flags
+(no other tag characters, which could hide words). At most one variation
+selector and four combining marks per grapheme, and at least one visible
+character: a reply of only joiners, blank Hangul fillers (U+115F, U+1160,
+U+3164, U+FFA0) or blank Braille (U+2800) is empty. Otherwise it's `400
+VALIDATION_ERROR` with `fields.text` saying which rule (`write something to
+send`, `must be at most 280 characters`, `too long to send` for the code-unit
+cap, `must be one line, without control or invisible characters`); **no error
+ever quotes the words.** Count graphemes the same way in the field (Swift's
+`String.count`) and keep the same rules there, so the server's 400 is only
+ever a backstop.
+
+The words are checked by OpenAI's moderation before anything is written, so
+this answer waits on one call: typically well under a second, at most about
+3 s (two tries, 1.6 s and 1 s). Then:
+
+| Status | Code                | What happened, and what to do                                                                                                                                                                                                                                                     |
+| ------ | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 200    | —                   | `{ "turn": TurnView }`: answered. Its choices end with the reader's reply (`typed: true`, `reply` their words as stored, `label` "Your own reply", `act` null). Fire `POST .../turn` as after a choice.                                                                           |
+| 422    | `REPLY_FLAGGED`     | Moderation flagged it; `flag` says how: **`care`** (it talks about self-harm: show the care check, with helplines) or **`blocked`** (something a story can't carry: say it can't be sent, keep the words in the field to edit). Nothing written or spent; the beat is still open. |
+| 429    | `UPSTREAM_BUSY`     | Moderation couldn't run (or, on a server without moderation, can't: `retryAfter` 60). `retryAfter` (and `Retry-After`) seconds; nothing written or spent. Retry the same words after it, or pick a choice.                                                                        |
+| 429    | `REPLY_LIMITED`     | 5 typed replies flagged in 10 minutes: no more are checked until `retryAfter` seconds have passed. Hide the field for this beat (the reader picks a choice). Nothing written or spent. Not the same as `RATE_LIMITED` (battery).                                                  |
+| 409    | `REPLY_NOT_TYPABLE` | This beat doesn't take a typed reply (`typable` would be null: a guest, an older build, an ending, not a texts or DM beat, a choice that acts in an app, no choice that sends words). Nothing written. Pick a choice.                                                             |
+| 409    | `CONFLICT`          | Already answered, with a choice or with other words; or set aside for a reply while it was checked (re-read the session).                                                                                                                                                         |
+| 409    | `STORY_NOT_CURRENT` | The playthrough was put away for the reader's own story, as for a choice.                                                                                                                                                                                                         |
+| 404    | `NOT_FOUND`         | No such turn in this session, as for a choice.                                                                                                                                                                                                                                    |
+
+**Retrying is safe.** The same words again (after the same trimming and
+normalising) on a turn already answered with them return 200 and the same
+turn, without another moderation call, so a lost response never strands the
+app; different words, or a choice, are `409 CONFLICT`. After a 422 or a 429
+nothing was written, so the reader can edit and send again, or pick a choice.
+
+**What's kept.** Passed, the words are stored as the turn's answer and quoted
+to the story model as the reader's text in what it writes next; they are never
+logged (a failed save is a fixed 500, logged by its database code only), never
+in error or crash reports, never in analytics (`reply_typed` has an outcome
+and a length bucket) and never passed word for word to the other player in a
+story for two (what happened may still shape their side, in the model's
+words). A reported story shows them to the team, marked as typed. Flagged or
+unchecked, nothing is kept: a flag only adds to a count, which is deleted 10
+minutes after its first. See `/privacy`, "Replies you type (iPhone)".
 
 ### The next story
 

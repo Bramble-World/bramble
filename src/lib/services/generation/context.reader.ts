@@ -4,6 +4,7 @@ import { personRelationships } from '@/db/schema/tables';
 import { NotFoundError } from '@/lib/utils/errors';
 import { EMAIL_TYPE, surfaceHistoryLine } from '@/lib/surfaces';
 import { resolveTurnSurfaces } from '../sessions/sessions.reader';
+import { offered } from '../sessions/typed-reply';
 import { readTexting } from '@/lib/voices/texting';
 import { readerCanon } from '../life/canon.service';
 import {
@@ -265,13 +266,16 @@ export async function assembleSessionContext(
       narrativeContent: turn.narrativeContent,
       surfaceLines: turn.surfaces.map(surfaceHistoryLine),
       surfaceTypes: turn.surfaces.map((surface) => surface.type),
-      choices: turn.choices.map((choice) => ({
+      // The options offered: never the reader's own reply.
+      choices: offered(turn.choices).map((choice) => ({
         id: choice.id,
         label: choice.label,
         description: choice.description,
       })),
       selectedChoiceLabel: turn.selectedChoice?.label ?? null,
       selectedChoiceReply: turn.selectedChoice?.reply ?? null,
+      // Set only for a reply the reader typed, so every other context is as it was.
+      ...(turn.selectedChoice?.typed ? { selectedChoiceTyped: true } : {}),
       // Set only for an email beat's reply, so every other context is as it was.
       ...(turn.selectedChoice?.reply && turn.surfaces.some((s) => s.type === EMAIL_TYPE)
         ? { repliedByEmail: true }
