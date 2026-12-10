@@ -140,7 +140,7 @@ describe('surfaces read back', () => {
   it('remembers the texts in the order they were sent', () => {
     const [surface] = resolveSurfaces(stored, people);
     expect(surfaceHistoryLine(surface)).toBe(
-      'On your phone — Maya: "are you up"; Theo: "answer maya"'
+      'On your phone, Maya: "are you up"; Theo: "answer maya"'
     );
   });
 });

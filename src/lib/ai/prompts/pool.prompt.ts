@@ -3,13 +3,14 @@ import { PromptSpec } from '../prompt';
 import { TEXTING_RULES } from '@/lib/voices/texting';
 import { writtenStoryTemplateSchema, type StoryTemplate } from '@/lib/pool/template';
 import { ENGAGEMENT_RUBRIC } from './timeline';
+import { NO_DASHES_RULE } from '../noDashes';
 
 /**
  * The two prompts that fill the pool from reborn answers.
  *
  * The answer is a player's own past, typed in 140 characters. It goes to the
  * model and nowhere else: it is never logged, never in an error, and the story
- * written from it never quotes it (invariants.md §1). Quality over quantity —
+ * written from it never quotes it (invariants.md §1). Quality over quantity:
  * the writer may decline, and the check scores what it wrote, so a thin answer
  * becomes no story rather than a generic one.
  */
@@ -102,6 +103,8 @@ export const rewritePrompt: PromptSpec<{ answer: PoolAnswer; targetBeats: number
         "You turn one sentence from a stranger's past into the premise of an",
         'interactive story that someone else will play.',
         '',
+        NO_DASHES_RULE,
+        '',
         'The game: the player is "you", the protagonist. A story is about',
         `${targetBeats} beats long. Each beat ends on a choice, and the choices`,
         'decide how it ends. People text you, call you, turn up. The story is',
@@ -121,7 +124,7 @@ export const rewritePrompt: PromptSpec<{ answer: PoolAnswer; targetBeats: number
         '',
         'Quality over quantity:',
         '- Decline whenever the answer cannot carry a story with real stakes and',
-        '  real choices. Do not pad a thin answer into a generic story — a story',
+        '  real choices. Do not pad a thin answer into a generic story: a story',
         '  anyone could have written is worse than none.',
         '- too_thin: there is not enough here (a word, a joke, "idk").',
         '- not_a_story: there is no situation, person or choice to build on.',
@@ -207,7 +210,7 @@ export const checkPrompt: PromptSpec<{ answer: PoolAnswer; story: StoryTemplate 
       '  of their own, room for choices to matter, an ending it could reach, and',
       '  drama, mess or comedy a reader would want to see play out.',
       '- 4: all of that, with one of them weaker.',
-      '- 3: playable but generic or bland — a story anyone could have written.',
+      '- 3: playable but generic or bland, a story anyone could have written.',
       '- 2: thin, or with nothing to decide.',
       '- 1: not a story.',
       ...ENTERTAINMENT_SCORE,

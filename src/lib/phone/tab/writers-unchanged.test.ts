@@ -55,7 +55,7 @@ const session: SessionContext = {
       turnOrder: 1,
       headline: 'Maya just texted you.',
       narrativeContent: 'You read it twice.',
-      surfaceLines: ['On your phone — Maya: "are you up"'],
+      surfaceLines: ['On your phone, Maya: "are you up"'],
       choices: [],
       selectedChoiceLabel: 'Text back',
       selectedChoiceReply: 'yeah',
@@ -97,18 +97,19 @@ function fingerprint(episode: boolean, kinds: readonly string[]): string {
  * the reader's pronouns (2026-12-09: `renderReader`'s "## The reader" in the
  * user section, the system prompt untouched), and are from after that. And
  * all four by the reader's canon (2026-12-09: `renderAboutReader`'s "## About
- * the reader" beside it, the system prompt untouched), from after that. All
- * four were changed on purpose again by texting profiles (2026-12-09:
- * `VOICE`'s lines on slang, abbreviations and profiles, and the reply rule, in
- * the system prompt; this cast has no profile), and are from after that, as
- * revised in review the same day (`VOICE` on slang per beat and the safety
- * lines, the reply rule's wording).
+ * the reader" beside it, the system prompt untouched), from after that. And
+ * all four by no dashes (2026-12-09: `NO_DASHES_RULE` in `VOICE`, and no em
+ * dash left in the prompts' own text, the cast's lines and the history's "On
+ * your phone, ..." included, here in the fixture too), from after that. And
+ * all four by texting profiles (2026-12-09: `VOICE`'s lines on slang,
+ * abbreviations and profiles, and the reply rule, in the system prompt; this
+ * cast has no profile), from after that.
  */
 const BEFORE_TAB: Record<string, string> = {
-  'turn.generate': '7f91dfeea4f8f9c205acc721e38d63943032bf90ed643255b6a7d94bc2792e37',
-  'turn.generate.more_surfaces': 'be103109d508c6244556ae5045de9320c20e52c141b51d06caf60c83b1e2c72e',
-  'turn.episode': 'e233688b4be011bb777e9b878300d63209267ffd5d8186733784d1f1e0c9426f',
-  'turn.episode.more_surfaces': '0e2af9be2e2fe3a0af4c3eea71791276a6ef544fa0a3aece7018441ced386b5d',
+  'turn.generate': '3eab159a4062b06f84ec3fac8b5504966ecc5c26bd24f56fffb2258ba70614ef',
+  'turn.generate.more_surfaces': 'e7ecd5d19811133165ecb5d54aab741650f3aa2640094c6d6a973fc4e1cf5b56',
+  'turn.episode': 'a5c74cfbfe2753a471e9b6dd8599375956839a16907ebdd74c23ce16db1b6a3d',
+  'turn.episode.more_surfaces': '9ad0037ba38f8b1fe515f3fa030c5fdc7fb6565f86d98f01d4a151fd934428ec',
 };
 
 describe('every writer without phone apps', () => {

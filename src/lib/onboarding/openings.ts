@@ -230,7 +230,7 @@ function wedding(naming: Naming): StorySetup {
       },
       {
         title: 'Two texts at 1:47 AM',
-        description: `${naming.name} texted you in the middle of the night before the wedding: hey, are you up — and then that ${p.they} needed to say something before ${p.they} got married.`,
+        description: `${naming.name} texted you in the middle of the night before the wedding: hey, are you up, and then that ${p.they} needed to say something before ${p.they} got married.`,
         engagementScore: 9,
       },
     ],
@@ -283,7 +283,7 @@ function weddingForCrush(naming: Naming): StorySetup {
       },
       {
         title: 'Two texts at 1:47 AM',
-        description: `${naming.name} texted you in the middle of the night before the wedding: hey, are you up — and then that ${p.they} needed to say something before ${p.they} got married. You don't know what.`,
+        description: `${naming.name} texted you in the middle of the night before the wedding: hey, are you up, and then that ${p.they} needed to say something before ${p.they} got married. You don't know what.`,
         engagementScore: 9,
       },
     ],

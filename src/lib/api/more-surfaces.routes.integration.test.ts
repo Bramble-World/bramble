@@ -295,7 +295,7 @@ describe('who may be written an email or a boarding pass', () => {
     expect(call.system).toBe(usual.system);
     expect(call.prompt).toBe(usual.prompt);
     expect(call.system).toContain(
-      '  notifications empty. Most beats are not texts — do not reach for a phone to'
+      '  notifications empty. Most beats are not texts: do not reach for a phone to'
     );
   });
 });

@@ -13,6 +13,7 @@
 import type { StoryTemplate } from '@/lib/pool/template';
 import { relationshipKind } from './standing';
 import type { CastPerson } from './recast';
+import { noDashes } from '@/lib/ai/noDashes';
 
 export const CANON_RELATIONSHIPS = ['single', 'seeing_someone', 'together'] as const;
 export type CanonRelationship = (typeof CANON_RELATIONSHIPS)[number];
@@ -139,9 +140,13 @@ function tidyHousehold(members: HouseholdMember[], selfPersonId?: string): House
   return kept;
 }
 
-/** Two home phrases that say the same thing ("Lives with dad" and "lives with dad."). */
+/**
+ * Two home phrases that say the same thing ("Lives with dad" and "lives with
+ * dad."). Without dashes: a new one is written without them (noDashes.ts), and
+ * one saved before that may still have one.
+ */
 function sameHome(a: string | null, b: string | null): boolean {
-  return a !== null && b !== null && a.toLowerCase() === b.toLowerCase();
+  return a !== null && b !== null && noDashes(a).toLowerCase() === noDashes(b).toLowerCase();
 }
 
 /**

@@ -33,63 +33,71 @@ import { unchangedFingerprints } from './__golden__/fingerprints';
  * for every reader. `canon.prompt.test.ts` holds that the system prompts and
  * cache breaks are the same whatever the canon says.
  *
+ * Then no dashes (2026-12-09, the product owner's call: em dashes read as an
+ * instant AI giveaway): `NO_DASHES_RULE` in `VOICE` and in every consequence
+ * system prompt, and every em dash taken out of the prompts' own text so the
+ * model has none to mirror (the cast's "- Maya [id], role", the timeline's
+ * "1000. Title: description", the history's "On your phone, Maya: ...", here
+ * in the fixture's `surfaceLines` too, and a person's standing as "- id (Maya):
+ * ...") moved every pin, recomputed with the same file. Every cache break is still in the same place: the same count, each
+ * before the same line.
+ *
  * Then texting profiles (2026-12-09, `VOICE`'s lines on slang, abbreviations and
- * each person's profile, and the reader's replies kept in their own style)
- * moved every `turn.*` pin, recomputed with the same file, and again after
- * review the same day (slang at most once per person per beat, the profile
- * never over the safety lines, the reply rule's wording). The fixture's cast
- * has no profile, so the user sections are as they were; the consequence
+ * each person's profile, slang at most once per person per beat, the profile
+ * never over the safety lines, and the reader's replies kept in their own
+ * style) moved every `turn.*` pin, recomputed with the same file. The fixture's
+ * cast has no profile, so the user sections are as they were; the consequence
  * prompts are untouched by it, and their pins are as they were.
  */
 const BEFORE_SOON: Record<string, string> = {
-  'turn.generate:plain': '6bd14dbebaaa41a4',
-  'turn.generate:life': '945eda85d7865025',
-  'turn.generate:paused': 'fc68e15767408900',
-  'turn.generate:closing': '5a144fda3acff4cb',
-  'turn.generate:crossing': '59dfffa581aa0ffe',
-  'turn.generate:episode': 'd9f26ccc4e22cae2',
-  'turn.generate.more_surfaces:plain': '246a67f199e80508',
-  'turn.generate.more_surfaces:life': '3f10e634561cbcf4',
-  'turn.generate.more_surfaces:paused': 'ef1db2c4dc73bf7a',
-  'turn.generate.more_surfaces:closing': 'cd9ebff9450272ca',
-  'turn.generate.more_surfaces:crossing': 'dac42e391e45e6cf',
-  'turn.generate.more_surfaces:episode': '64137f2e21456bfa',
-  'turn.episode:plain': '6bf554a029665c5d',
-  'turn.episode:life': '2484d047e4fc875e',
-  'turn.episode:paused': 'e80ee7ca35aac271',
-  'turn.episode:closing': '91d2f61984703946',
-  'turn.episode:crossing': '2ffae1c6c65dd434',
-  'turn.episode:episode': 'd9442e037d647b8b',
-  'turn.episode.more_surfaces:plain': '2d9073e6803732a2',
-  'turn.episode.more_surfaces:life': 'bcf1854b54fa0f1e',
-  'turn.episode.more_surfaces:paused': '338659e269516d2d',
-  'turn.episode.more_surfaces:closing': '0ec09bab2fa6b275',
-  'turn.episode.more_surfaces:crossing': 'b79b3f7a609925b1',
-  'turn.episode.more_surfaces:episode': '4477d069f9a3470a',
-  'consequence.commit:plain': 'c6232cd4aac67ca6',
-  'consequence.commit:life': '72e479255459998e',
-  'consequence.commit:lifeYou': 'c97cb11988fefb06',
-  'consequence.commit:duet': '4c2363ee0b12c1f1',
-  'consequence.duet:plain': 'b149681c857f486a',
-  'consequence.duet:life': '2cbf1f8404eb93e5',
-  'consequence.duet:lifeYou': '7b08e7f6f56c4b99',
-  'consequence.duet:duet': 'a80c4d33bd6ffec8',
-  'consequence.life:plain': '933f4de0e88ea766',
-  'consequence.life:life': '803b91ef10a75779',
-  'consequence.life:lifeYou': '3982315aa4c8afc1',
-  'consequence.life:duet': '16465cdfc56a2ed0',
-  'consequence.duet.life:plain': 'bdcb11746fb99d56',
-  'consequence.duet.life:life': '2e62519e7dd707b4',
-  'consequence.duet.life:lifeYou': '689e8133a7a19b56',
-  'consequence.duet.life:duet': '3c6aee699cb8b94e',
-  'consequence.life.you:plain': '1f848387e02d126c',
-  'consequence.life.you:life': 'dfeb3a2355fcb87f',
-  'consequence.life.you:lifeYou': '78d5e1092bae2798',
-  'consequence.life.you:duet': 'd86e7de93c0d9e01',
-  'consequence.duet.life.you:plain': 'dea087d5ee9fc64e',
-  'consequence.duet.life.you:life': 'b1f8184f05911c12',
-  'consequence.duet.life.you:lifeYou': 'e741d9c167f06589',
-  'consequence.duet.life.you:duet': '2351af60b47451a9',
+  'turn.generate:plain': 'b6bea1e412ff6522',
+  'turn.generate:life': '25e8909d89cd990d',
+  'turn.generate:paused': '306b523ffefbe853',
+  'turn.generate:closing': 'f5163a95e7f4d7ea',
+  'turn.generate:crossing': '187640143d4953d3',
+  'turn.generate:episode': 'dc4028b7ead80760',
+  'turn.generate.more_surfaces:plain': 'fc3af3a93c63d330',
+  'turn.generate.more_surfaces:life': '9e9f09fb8d7412a4',
+  'turn.generate.more_surfaces:paused': '63b85179aae8ccd8',
+  'turn.generate.more_surfaces:closing': '00a5c1319ac01e7f',
+  'turn.generate.more_surfaces:crossing': '42c5d03ccd01d90f',
+  'turn.generate.more_surfaces:episode': '55214848dbcd56a9',
+  'turn.episode:plain': '896c0fcfc86622ab',
+  'turn.episode:life': '6c5b7833d7d425e8',
+  'turn.episode:paused': 'f8ca77d2dab3268c',
+  'turn.episode:closing': 'c0ca1c861b891f19',
+  'turn.episode:crossing': '2dc0b4ee395aeee8',
+  'turn.episode:episode': 'aa0440408dbafb07',
+  'turn.episode.more_surfaces:plain': '23f23dd2185c9b85',
+  'turn.episode.more_surfaces:life': '5b576cb2e92530a1',
+  'turn.episode.more_surfaces:paused': 'f4688dc4523cfb1c',
+  'turn.episode.more_surfaces:closing': 'acfabd3f5b880cea',
+  'turn.episode.more_surfaces:crossing': '66b41d0bddb6c2af',
+  'turn.episode.more_surfaces:episode': '29ada972069b4021',
+  'consequence.commit:plain': '0b9fb64d6bc2dc1a',
+  'consequence.commit:life': '0698425ea66defd6',
+  'consequence.commit:lifeYou': '8e1693ecc43b8b2e',
+  'consequence.commit:duet': '4b5bc9fb161f2ac6',
+  'consequence.duet:plain': 'b0f21072ac16379a',
+  'consequence.duet:life': '93d56ff0ece1fe05',
+  'consequence.duet:lifeYou': '6e5f010fd968210b',
+  'consequence.duet:duet': '1c657365a3bed71d',
+  'consequence.life:plain': '75026dbcc12e21c3',
+  'consequence.life:life': 'a729a8e6edba427a',
+  'consequence.life:lifeYou': '6f8cb71d34aa44c0',
+  'consequence.life:duet': '5338dd5ecc0334b2',
+  'consequence.duet.life:plain': 'db504fc22b0eb269',
+  'consequence.duet.life:life': 'fdb29cf2b334e217',
+  'consequence.duet.life:lifeYou': '73457cf79266ddea',
+  'consequence.duet.life:duet': '1f3ec0d4e7a1f333',
+  'consequence.life.you:plain': 'd65154dd6ae0575a',
+  'consequence.life.you:life': '9c632c26a895edc4',
+  'consequence.life.you:lifeYou': '6307f60c2ca3d903',
+  'consequence.life.you:duet': '92d1cf4d2f90e4e0',
+  'consequence.duet.life.you:plain': '342983a82419aa44',
+  'consequence.duet.life.you:life': '50b5f6bb0757c7d3',
+  'consequence.duet.life.you:lifeYou': '957240da9c063fa7',
+  'consequence.duet.life.you:duet': 'd1953df8f36aa38e',
 };
 
 describe('everyone without phone apps', () => {

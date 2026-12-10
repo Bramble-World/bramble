@@ -30,7 +30,7 @@ describe('the recast prompt', () => {
     expect(system).toMatch(/Never cast\s+someone against what they are/);
     expect(prompt).toContain(`1. ${story.cast[0].name}`);
     expect(prompt).toContain(
-      `- ${shortId(vars.people[0].personId)} — Nessa (she), your best friend, main cast`
+      `- ${shortId(vars.people[0].personId)}: Nessa (she), your best friend, main cast`
     );
     expect(prompt).toContain('where you stand: closeness high, trust high, tension low');
     expect(prompt).toContain('knows: you gave up the house');
@@ -41,7 +41,7 @@ describe('the recast prompt', () => {
   it('marks the person a story was picked for, and only them', () => {
     expect(recastPrompt.render(vars).prompt).not.toContain('THIS STORY IS FOR THEM');
     const { system, prompt } = recastPrompt.render({ ...vars, focus: vars.people[0].personId });
-    expect(prompt).toMatch(/Nessa .*main cast — THIS STORY IS FOR THEM/);
+    expect(prompt).toMatch(/Nessa .*main cast \(THIS STORY IS FOR THEM\)/);
     expect(system).toContain('Teaser:');
   });
 

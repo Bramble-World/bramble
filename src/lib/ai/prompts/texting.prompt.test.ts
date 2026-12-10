@@ -125,7 +125,7 @@ describe('texting profiles in the beat writer', () => {
 
       const cast = castOf(withProfiles.prompt);
       expect(cast).toContain(
-        '- Maya [mayach] — supporting\n  Your best friend since sixth grade.\n  Voice: fast and loud\n  Texts: all lowercase; none, "??" when impatient; bursts of 2 to 4 short texts, a few words; abbreviates a lot; emoji rarely (💀); says "wait", "ok but"; their own slang "gang"; feelings: jokes it off.\n  Sounds like (style only; never send these exact texts): "nah gang, wbu?" / "wait WHAT"'
+        '- Maya [mayach], supporting\n  Your best friend since sixth grade.\n  Voice: fast and loud\n  Texts: all lowercase; none, "??" when impatient; bursts of 2 to 4 short texts, a few words; abbreviates a lot; emoji rarely (💀); says "wait", "ok but"; their own slang "gang"; feelings: jokes it off.\n  Sounds like (style only; never send these exact texts): "nah gang, wbu?" / "wait WHAT"'
       );
       expect(cast).toContain(
         '  Texts: normal capitals; periods, always; one text at a time, a sentence or two; never abbreviates; emoji rarely (👍); feelings: over-explains.\n  Sounds like (style only; never send these exact texts): "Ok. Call me when you get there." / "Love, Mom"'
@@ -135,12 +135,12 @@ describe('texting profiles in the beat writer', () => {
       // Only for whoever is in play: Theo, cast but not lately, keeps his note
       // and none of his profile, so a big cast doesn't carry every sample.
       const theo = cast.slice(cast.indexOf('- Theo'));
-      expect(theo).toBe('- Theo [theoch] — supporting\n  Your lab partner.\n  Voice: deadpan');
+      expect(theo).toBe('- Theo [theoch], supporting\n  Your lab partner.\n  Voice: deadpan');
       // A dry friend's profile names no slang at all.
       expect(castOf(other.prompt)).toContain('never uses emoji; says "lol", "ok"; feelings');
       expect(castOf(other.prompt)).not.toContain('slang');
       // The reader never has one rendered.
-      expect(cast.split('\n')[1]).toBe('- Blossom (you) [selfch] — protagonist');
+      expect(cast.split('\n')[1]).toBe('- Blossom (you) [selfch], protagonist');
       expect(cast.split('\n')[2]).toMatch(/^- Maya/);
     }
   );
@@ -226,7 +226,7 @@ describe('the writers that make a story', () => {
       fixed: [],
     });
     expect(prompt).toContain(
-      '- 0f9e8d — Nessa (she), your best friend, main cast\n  Texts: all lowercase; none; one text at a time'
+      '- 0f9e8d: Nessa (she), your best friend, main cast\n  Texts: all lowercase; none; one text at a time'
     );
     expect(system).toContain('copy it exactly, never a new one');
   });
