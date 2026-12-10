@@ -6,7 +6,7 @@ import { sessionResponse } from '@/lib/api/session-response';
 import {
   clientShowsPhoneApps,
   clientShowsSeasonSwap,
-  clientTypesReplies,
+  readerTypesReplies,
 } from '@/lib/api/client-version';
 import * as sessions from '@/lib/services/sessions/sessions.service';
 
@@ -60,7 +60,7 @@ export const POST = withUser(async (user, request, { params }: Params) => {
       session: await sessionResponse(user, session.id, {
         phoneApps: clientShowsPhoneApps(request),
         seasonSwap: clientShowsSeasonSwap(request),
-        typing: !user.isGuest && clientTypesReplies(request),
+        typing: readerTypesReplies(user, request),
       }),
     },
     { status: 201 }

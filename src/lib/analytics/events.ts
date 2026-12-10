@@ -144,8 +144,8 @@ export type AnalyticsEvent =
       properties: {
         outcome: 'sent' | 'held' | 'unchecked' | 'not_typable';
         length_bucket: '1_20' | '21_80' | '81_160' | '161_280';
-        /** The beat's first surface type (`imessage_notifications`, `dm_messages`…), or `none`. */
-        surface: SurfaceKind;
+        /** What the beat opens on: texts, DMs, any other surface (`other`), or none. */
+        surface: 'imessage_notifications' | 'dm_messages' | 'other' | 'none';
         turn_order: number;
       };
     }

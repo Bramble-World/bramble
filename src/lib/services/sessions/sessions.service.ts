@@ -1,6 +1,7 @@
 import { applyChoiceAct, writesOnAnswer } from '@/lib/phone/apply-act';
 import { db } from '@/index';
 import {
+  AppError,
   ConflictError,
   InternalServerError,
   NotFoundError,
@@ -12,8 +13,13 @@ import {
   ValidationError,
 } from '@/lib/utils/errors';
 import { getReplyCheck, type ReplyCheck } from '@/lib/onboarding/safety';
-import type { SurfaceKind } from '@/lib/surfaces';
-import { beatIsTypable, normaliseTypedReply, typedLengthBucket } from './typed-reply';
+import {
+  beatIsTypable,
+  normaliseTypedReply,
+  typedLengthBucket,
+  typedReplySurface,
+} from './typed-reply';
+import { failureCode } from '@/lib/life/shown';
 import { assertUnderReplyFlagLimit, countReplyFlag } from './reply-flags';
 import * as storylineReader from '../storylines/storylines.reader';
 import * as timelineReader from '../timeline/timeline.reader';
@@ -493,7 +499,7 @@ export async function answerTypedTurn(
       properties: {
         outcome,
         length_bucket: typedLengthBucket(text),
-        surface: (before.surfaces[0]?.type ?? 'none') as SurfaceKind,
+        surface: typedReplySurface(before.surfaces),
         turn_order: before.turnOrder,
       },
     });
@@ -519,29 +525,41 @@ export async function answerTypedTurn(
     throw new UpstreamBusyError(verdict.retryAfter);
   }
 
-  const answered = await db.transaction(async (tx) => {
-    // The session first, as `answerTurn` and the consequence step take it.
-    await writer.lockSessionOfTurn(tx, turnId);
-    if (await reader.isPutAway(tx, { turnId })) throw new StoryNotCurrentError();
-    // Again under the lock: it may have been answered, set aside or ended
-    // while the words were being checked.
-    const now = await reader.getTurnForUser(tx, userId, turnId);
-    if (!now) throw new NotFoundError('Turn', turnId);
-    const late = typedRefusal(now, text, { phoneApps, typing });
-    if (late === 'same') return { turn: now, fresh: false };
-    if (late) throw late;
+  let answered: { turn: TurnWithChoices; fresh: boolean };
+  try {
+    answered = await db.transaction(async (tx) => {
+      // The session first, as `answerTurn` and the consequence step take it.
+      await writer.lockSessionOfTurn(tx, turnId);
+      if (await reader.isPutAway(tx, { turnId })) throw new StoryNotCurrentError();
+      // Again under the lock: it may have been answered, set aside or ended
+      // while the words were being checked.
+      const now = await reader.getTurnForUser(tx, userId, turnId);
+      if (!now) throw new NotFoundError('Turn', turnId);
+      const late = typedRefusal(now, text, { phoneApps, typing });
+      if (late === 'same') return { turn: now, fresh: false };
+      if (late) throw late;
 
-    const choiceId = await writer.insertTypedChoice(tx, turnId, text);
-    const recorded = await writer.answerTurnGuarded(tx, userId, turnId, choiceId);
-    // Can't happen under the lock with the checks above; refused rather than
-    // leaving a typed row that answers nothing.
-    if (!recorded) throw new ConflictError('This turn has already been answered');
-    await settleAnswer(tx, recorded.sessionId);
-    const turn = await reader.getTurn(tx, turnId);
-    if (!turn) throw new NotFoundError('Turn', turnId);
-    await pauseIfDue(tx, userId, recorded.sessionId, turn);
-    return { turn, fresh: true };
-  });
+      const choiceId = await writer.insertTypedChoice(tx, turnId, text);
+      const recorded = await writer.answerTurnGuarded(tx, userId, turnId, choiceId);
+      // Can't happen under the lock with the checks above; refused rather than
+      // leaving a typed row that answers nothing.
+      if (!recorded) throw new ConflictError('This turn has already been answered');
+      await settleAnswer(tx, recorded.sessionId);
+      const turn = await reader.getTurn(tx, turnId);
+      if (!turn) throw new NotFoundError('Turn', turnId);
+      await pauseIfDue(tx, userId, recorded.sessionId, turn);
+      return { turn, fresh: true };
+    });
+  } catch (error) {
+    // Refused under the lock (the beat changed while the words were checked).
+    if (error instanceof ReplyNotTypableError) await told('not_typable');
+    if (error instanceof AppError) throw error;
+    // Anything else is a failed query, and a failed query's error carries its
+    // parameters: the words. Logged and thrown as a fixed error with no
+    // cause, so they reach neither the logs nor Sentry.
+    console.error(JSON.stringify({ event: 'typed_reply_write_failed', as: failureCode(error) }));
+    throw new InternalServerError('The reply could not be saved');
+  }
 
   if (answered.fresh) await told('sent');
   return answered.turn;

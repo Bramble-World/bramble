@@ -18,7 +18,7 @@ import {
   clientShowsPauses,
   clientShowsPhoneApps,
   clientShowsSeasonSwap,
-  clientTypesReplies,
+  readerTypesReplies,
 } from '@/lib/api/client-version';
 import { assertMayGoOnAtBreak } from '@/lib/services/pool/next.service';
 import { lateRemembered, rememberedFor } from '@/lib/services/life/on-screen.service';
@@ -86,7 +86,7 @@ export const POST = withUser(async (user, request, { params }: Params) => {
   if (clientShowsSeasonSwap(request)) await assertMayGoOnAtBreak(user.id, sessionId);
   const phoneApps = clientShowsPhoneApps(request);
   // Typing your own reply: an account (never a guest) on an app that can.
-  const client = { phoneApps, typing: !user.isGuest && clientTypesReplies(request) };
+  const client = { phoneApps, typing: readerTypesReplies(user, request) };
   const advance = (stream: Pick<AdvanceDeps, 'onDraft' | 'onRestart'> = {}) =>
     withDeadline(
       // The Mac app can't show an ending, so its stories don't get one.

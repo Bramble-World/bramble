@@ -382,6 +382,12 @@ describe('views', () => {
       expect(turnView(dmTurn, undefined, { phoneApps: false, typing: true }).typable).toBeNull();
     });
 
+    it('is null on a beat set aside for a reply', () => {
+      expect(
+        turnView({ ...phoneTurn, setAsideAt: new Date() }, undefined, typing).typable
+      ).toBeNull();
+    });
+
     it('is null without texts, on an ending, or once answered', () => {
       expect(turnView(turn, undefined, typing).typable).toBeNull();
       expect(turnView({ ...phoneTurn, isEnding: true }, undefined, typing).typable).toBeNull();

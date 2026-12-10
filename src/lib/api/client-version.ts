@@ -205,6 +205,15 @@ export function clientTypesReplies(request: Request): boolean {
   return client?.platform === 'ios' && client.build >= MIN_IOS_BUILD_FOR_TYPED_REPLIES;
 }
 
+/**
+ * Whether this reader may type their own replies, for `ClientSurfaces.typing`:
+ * an account (never a guest) on an app that can (`clientTypesReplies`). One
+ * rule for every route that returns a turn.
+ */
+export function readerTypesReplies(user: { isGuest: boolean }, request: Request): boolean {
+  return !user.isGuest && clientTypesReplies(request);
+}
+
 export function clientShowsEndings(request: Request): boolean {
   return parseClientHeader(request.headers.get(CLIENT_HEADER))?.platform !== 'macos';
 }

@@ -18,6 +18,12 @@ vi.mock('next/server', async (importOriginal) => ({
   ...(await importOriginal<typeof import('next/server')>()),
   after: () => {},
 }));
+// What would be reported to Sentry: none of it may carry the words.
+vi.mock('@sentry/nextjs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@sentry/nextjs')>()),
+  captureException: vi.fn(),
+  captureMessage: vi.fn(),
+}));
 const captured = vi.hoisted(
   () =>
     [] as Array<{ userId: string; event: { name: string; properties: Record<string, unknown> } }>
@@ -49,6 +55,11 @@ const { ALLOWED_PROPERTY_KEYS } = await import('@/lib/analytics/events');
 const { ConflictError, ReplyNotTypableError } = await import('@/lib/utils/errors');
 const answerRoute = await import('@/app/api/v1/sessions/[sessionId]/answer/route');
 const sessionRoute = await import('@/app/api/v1/sessions/[sessionId]/route');
+const turnRoute = await import('@/app/api/v1/sessions/[sessionId]/turn/route');
+const nextRoute = await import('@/app/api/v1/sessions/[sessionId]/next/route');
+const startRoute = await import('@/app/api/v1/storylines/[storylineId]/sessions/route');
+const Sentry = vi.mocked(await import('@sentry/nextjs'));
+const { replyFlagKey } = await import('@/lib/services/sessions/reply-flags');
 
 const CLERK = 'user_typed_replies_route';
 /** Only ever in what's typed: found anywhere else, it leaked. */
@@ -614,5 +625,174 @@ describe('analytics', () => {
       expect(JSON.stringify(event)).not.toContain(SENTINEL);
     }
     expect(events[1].event.properties.length_bucket).toBe('161_280');
+  });
+});
+
+/** An error as text, all of it: message, stack, own fields and causes. */
+function everything(value: unknown, depth = 0): string {
+  if (depth > 5 || value == null) return String(value);
+  if (value instanceof Error) {
+    const own = Object.fromEntries(Object.entries(value));
+    return [
+      value.message,
+      value.stack,
+      JSON.stringify(own),
+      everything((value as { cause?: unknown }).cause, depth + 1),
+    ].join(' ');
+  }
+  if (typeof value === 'object') return JSON.stringify(value);
+  return String(value);
+}
+
+describe('a typed reply that cannot be saved', () => {
+  it('is a fixed 500 whose words reach neither the logs nor Sentry', async () => {
+    const poison = 'failsentinel';
+    // A constraint only these words break, so the insert's query fails with
+    // them as its parameter, as a real database failure would.
+    await db.execute(
+      sql.raw(`alter table turn_choices add constraint typed_reply_fails
+        check (reply is null or reply not like '%${poison}%') not valid`)
+    );
+    try {
+      Sentry.captureException.mockClear();
+      Sentry.captureMessage.mockClear();
+      const { sessionId, turnId } = await openBeat(account);
+      const before = logged.length;
+      const failed = await answer(sessionId, { turnId, text: `${poison} ${SENTINEL}` });
+      expect(failed.status).toBe(500);
+      expect(failed.body.error.code).toBe('INTERNAL_SERVER_ERROR');
+      const said = [
+        JSON.stringify(failed.body),
+        ...logged.slice(before),
+        ...Sentry.captureException.mock.calls.flat().map((v) => everything(v)),
+        ...Sentry.captureMessage.mock.calls.flat().map((v) => everything(v)),
+      ].join('\n');
+      expect(said).not.toContain(poison);
+      expect(said).not.toContain(SENTINEL);
+      // Logged as a failure with its code, so it is still seen.
+      expect(logged.slice(before)).toContain(
+        JSON.stringify({ event: 'typed_reply_write_failed', as: '23514' })
+      );
+      // Nothing half-written: the beat is still open.
+      expect(await typedRows(turnId)).toEqual([]);
+      const [turn] = await db.select().from(t.storyTurns).where(eq(t.storyTurns.id, turnId));
+      expect(turn.selectedChoiceId).toBeNull();
+      expect(typedEvents()).toEqual([]);
+    } finally {
+      await db.execute(sql.raw('alter table turn_choices drop constraint typed_reply_fails'));
+    }
+  });
+});
+
+describe('the same words, twice at once', () => {
+  it('answer once: one row, one event, both 200 with the same choice', async () => {
+    const { sessionId, turnId } = await openBeat(account);
+    const [a, b] = await Promise.all([
+      answer(sessionId, { turnId, text: 'omw' }),
+      answer(sessionId, { turnId, text: 'omw' }),
+    ]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    expect(a.body.turn.choices.at(-1)!.id).toBe(b.body.turn.choices.at(-1)!.id);
+    expect(await typedRows(turnId)).toHaveLength(1);
+    expect(typedEvents().map((e) => e.event.properties.outcome)).toEqual(['sent']);
+  });
+});
+
+describe('typable, wherever a beat is returned', () => {
+  const request = (path: string, headers: Record<string, string> = {}, body?: unknown) =>
+    new Request(`http://api.test${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-bramble-client': NEW_IOS, ...headers },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+
+  it("is on the stream's done", async () => {
+    const { sessionId, turnId } = await openBeat(account);
+    const response = await turnRoute.POST(
+      request(`/api/v1/sessions/${sessionId}/turn`, { accept: 'text/event-stream' }),
+      ctx(sessionId)
+    );
+    expect(response.headers.get('content-type')).toContain('text/event-stream');
+    const blocks = (await response.text()).split('\n\n').filter(Boolean);
+    const done = blocks.find((block) => block.startsWith('event: done'))!;
+    const data = JSON.parse(done.split('\n')[1].replace('data: ', ''));
+    expect(data.turn.id).toBe(turnId);
+    expect(data.turn.typable).toStrictEqual({ maxLength: 280 });
+  });
+
+  it('is on POST /storylines/{id}/sessions, resuming', async () => {
+    const { sessionId } = await openBeat(account);
+    const response = await startRoute.POST(
+      request(`/api/v1/storylines/${account.storylineId}/sessions`),
+      { params: Promise.resolve({ storylineId: account.storylineId }) }
+    );
+    expect(response.status).toBe(201);
+    const { session } = await response.json();
+    expect(session.id).toBe(sessionId);
+    expect(session.turn.typable).toStrictEqual({ maxLength: 280 });
+  });
+
+  it("is on /next's session once its first beat is open", async () => {
+    const { sessionId } = await openBeat(account, { isEnding: true, choices: [] });
+    const next = () =>
+      nextRoute.POST(request(`/api/v1/sessions/${sessionId}/next`), ctx(sessionId));
+    const first = await next();
+    expect(first.status).toBe(201);
+    const started = (await first.json()).session;
+    // Its first beat, texts from someone in its cast.
+    const [cast] = await db
+      .select({ id: t.characters.id, personId: t.characters.personId })
+      .from(t.characters)
+      .innerJoin(t.persons, eq(t.persons.id, t.characters.personId))
+      .where(and(eq(t.characters.storylineId, started.storylineId), eq(t.persons.isSelf, false)));
+    await sessions.openTurn(account.id, started.id, {
+      headline: 'A text.',
+      narrativeContent: 'You read it.',
+      choices: [{ label: 'Text back', reply: 'hey' }, { label: 'Leave it' }],
+      surfaces: [
+        {
+          type: 'imessage_notifications',
+          version: 1,
+          payload: {
+            clockTime: '9:12',
+            dateLabel: null,
+            notifications: [{ characterId: cast.id, personId: cast.personId, text: 'hi' }],
+          },
+        },
+      ],
+    });
+    const again = (await (await next()).json()).session;
+    expect(again.id).toBe(started.id);
+    expect(again.turn.typable).toStrictEqual({ maxLength: 280 });
+  });
+
+  it('is null on a beat set aside for a reply', async () => {
+    const { sessionId, turnId } = await openBeat(account);
+    await writer.setTurnAside(db, turnId);
+    expect(await typable(sessionId)).toBeNull();
+  });
+});
+
+describe('the flag count', () => {
+  it('is given its 10 minutes even when an earlier count was left without them', async () => {
+    const key = replyFlagKey(account.id);
+    // As a process that died between INCR and EXPIRE would leave it.
+    await redis('test').set(key, '1');
+    expect(await redis('test').ttl(key)).toBe(-1);
+    const { sessionId, turnId } = await openBeat(account);
+    await answer(sessionId, { turnId, text: `hi ${REPLY_CHECK_MARKERS.blocked}` });
+    expect(await redis('test').get(key)).toBe('2');
+    const ttl = await redis('test').ttl(key);
+    expect(ttl).toBeGreaterThan(0);
+    expect(ttl).toBeLessThanOrEqual(600);
+  });
+
+  it("doesn't move its 10 minutes with later flags", async () => {
+    const key = replyFlagKey(account.id);
+    const { sessionId, turnId } = await openBeat(account);
+    await answer(sessionId, { turnId, text: `hi ${REPLY_CHECK_MARKERS.blocked}` });
+    await redis('test').expire(key, 100);
+    await answer(sessionId, { turnId, text: `hi again ${REPLY_CHECK_MARKERS.blocked}` });
+    expect(await redis('test').ttl(key)).toBeLessThanOrEqual(100);
   });
 });

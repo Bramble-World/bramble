@@ -5,7 +5,7 @@ import { parseBody, uuidParam } from '@/lib/api/params';
 import { turnView } from '@/lib/api/views';
 import * as sessions from '@/lib/services/sessions/sessions.service';
 import { NotFoundError, ValidationError } from '@/lib/utils/errors';
-import { clientShowsPhoneApps, clientTypesReplies } from '@/lib/api/client-version';
+import { clientShowsPhoneApps, readerTypesReplies } from '@/lib/api/client-version';
 
 type Params = { params: Promise<{ sessionId: string }> };
 
@@ -53,7 +53,7 @@ export const POST = withUser(async (user, request, { params }: Params) => {
   const session = await sessions.getSession(user.id, sessionId);
   const client = {
     phoneApps: clientShowsPhoneApps(request),
-    typing: !user.isGuest && clientTypesReplies(request),
+    typing: readerTypesReplies(user, request),
   };
 
   if ((body.choiceId === undefined) === (body.text === undefined)) {
