@@ -49,17 +49,17 @@
       "avoids": "Making a scene.",
       "voiceTone": "formal, careful",
       "texting": {
-        "case": "normal capitals",
-        "punctuation": "full punctuation",
+        "case": "all lowercase",
+        "punctuation": "full stops, careful",
         "shape": "one text at a time",
         "length": "a sentence or two",
         "abbreviations": "never",
         "emoji": [],
         "emojiHowOften": "never",
-        "words": ["I understand"],
+        "words": ["i understand", "its ok"],
         "slang": [],
-        "feelings": "careful and formal",
-        "samples": ["Hi. I saw the messages.", "I understand. Thank you for telling me."]
+        "feelings": "careful, then says less",
+        "samples": ["hi. i saw the messages.", "its ok. thank you for telling me."]
       },
       "closeness": null,
       "tension": "you've never been mean to her, until now"
