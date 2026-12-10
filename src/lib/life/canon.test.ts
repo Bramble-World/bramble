@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { StoryTemplate } from '@/lib/pool/template';
 import {
+  CANON_FACTS,
   canonAfter,
+  originsAfter,
+  realLifeOverwrites,
+  settledByRealLife,
+  type CanonOrigins,
   canonPersonIds,
   canonProblems,
   cleanCanonPhrase,
@@ -226,7 +231,7 @@ describe('the love life holds together', () => {
       partnerPersonId: 'sam',
     };
     expect(canonAfter(known, real)).toBeNull();
-    expect(canonAfter(known, real, { realLife: true })).toEqual({
+    expect(canonAfter(known, real, { realLife: CANON_FACTS })).toEqual({
       ...known,
       partnerPersonId: 'sam',
     });
@@ -234,17 +239,165 @@ describe('the love life holds together', () => {
       canonAfter(
         known,
         { ...real, relationship: 'single', partnerPersonId: null },
-        { realLife: true }
+        { realLife: CANON_FACTS }
       )
     ).toEqual({ ...known, relationship: 'single', partnerPersonId: null });
-    // Only the love life: the rest of a real-life story's set-up still only fills.
+    // Once it has set the love life, what it says later only fills, as any story's.
+    expect(canonAfter(known, real, { realLife: ['home', 'schoolOrWork'] })).toBeNull();
+  });
+});
+
+describe('a story from real life', () => {
+  const real: ProposedCanon = { ...nothing, source: 'story' };
+
+  it('overwrites every fact it speaks to: home, who they live with, school or work', () => {
     expect(
       canonAfter(
         known,
-        { ...real, home: 'lives alone', partnerPersonId: 'jordan' },
-        { realLife: true }
+        {
+          ...real,
+          home: 'shares a flat near campus',
+          household: [{ personId: 'sam', role: 'roommate' }],
+          schoolOrWork: 'college sophomore',
+        },
+        { realLife: CANON_FACTS }
       )
-    ).toBeNull();
+    ).toEqual({
+      ...known,
+      home: 'shares a flat near campus',
+      household: [{ personId: 'sam', role: 'roommate' }],
+      schoolOrWork: 'college sophomore',
+    });
+  });
+
+  it('replaces who they live with, leaving home unknown, when it names no home', () => {
+    expect(
+      canonAfter(
+        known,
+        { ...real, household: [{ personId: 'sam', role: 'roommate' }] },
+        {
+          realLife: CANON_FACTS,
+        }
+      )
+    ).toEqual({ ...known, home: null, household: [{ personId: 'sam', role: 'roommate' }] });
+  });
+
+  it('leaves what it says nothing about', () => {
+    expect(canonAfter(known, real, { realLife: CANON_FACTS })).toBeNull();
+    expect(
+      canonAfter(known, { ...real, schoolOrWork: 'college sophomore' }, { realLife: CANON_FACTS })
+    ).toEqual({ ...known, schoolOrWork: 'college sophomore' });
+  });
+
+  it('may overwrite only the facts it has not set itself', () => {
+    const origins: CanonOrigins = {
+      loveLife: 'chatgpt-a',
+      home: 'pool',
+      schoolOrWork: null,
+      household: { dana: 'pool', theo: 'pool' },
+    };
+    expect(realLifeOverwrites(origins, 'chatgpt-a')).toEqual(['home', 'schoolOrWork']);
+    expect(realLifeOverwrites(origins, 'chatgpt-b')).toEqual(CANON_FACTS);
+  });
+
+  it('settles what it speaks to, even where the canon already said the same', () => {
+    const same: ProposedCanon = { ...real, relationship: 'together', partnerPersonId: 'jordan' };
+    expect(canonAfter(known, same, { realLife: CANON_FACTS })).toBeNull();
+    expect(settledByRealLife(same, CANON_FACTS)).toEqual(['loveLife']);
+    expect(settledByRealLife(same, ['home'])).toEqual([]);
+    expect(
+      settledByRealLife(
+        { ...real, household: [{ personId: 'sam', role: 'roommate' }] },
+        CANON_FACTS
+      )
+    ).toEqual(['home']);
+  });
+});
+
+describe('a story from real life after another one', () => {
+  const real: ProposedCanon = { ...nothing, source: 'story' };
+  const known_: { realLife: typeof CANON_FACTS; realLifeKnown: typeof CANON_FACTS } = {
+    realLife: CANON_FACTS,
+    realLifeKnown: CANON_FACTS,
+  };
+
+  it('keeps who they live with when it restates the home and names nobody', () => {
+    expect(canonAfter(known, { ...real, home: known.home }, known_)).toBeNull();
+    // From fiction, nobody is kept: they would be told to a story from real life.
+    expect(canonAfter(known, { ...real, home: known.home }, { realLife: CANON_FACTS })).toEqual({
+      ...known,
+      household: [],
+    });
+  });
+
+  it('keeps the home real life set when it names only who they live with', () => {
+    expect(
+      canonAfter(known, { ...real, household: [{ personId: 'sam', role: 'roommate' }] }, known_)
+    ).toEqual({ ...known, household: [{ personId: 'sam', role: 'roommate' }] });
+  });
+
+  it('keeps the partner real life named when it says "together" without one', () => {
+    const together: ProposedCanon = { ...real, relationship: 'together', partnerPersonId: null };
+    expect(canonAfter(known, together, known_)).toBeNull();
+    // A partner from fiction is never kept for it.
+    expect(canonAfter(known, together, { realLife: CANON_FACTS })).toEqual({
+      ...known,
+      partnerPersonId: null,
+    });
+  });
+
+  it('replaces what it says differently', () => {
+    expect(canonAfter(known, { ...real, schoolOrWork: 'college sophomore' }, known_)).toEqual({
+      ...known,
+      schoolOrWork: 'college sophomore',
+    });
+  });
+});
+
+describe('where each fact came from', () => {
+  const origins: CanonOrigins = {
+    loveLife: 'first',
+    home: 'first',
+    schoolOrWork: null,
+    household: { dana: 'first', theo: 'first' },
+  };
+
+  it('is the story that changed it; the rest keep theirs', () => {
+    const next = { ...known, schoolOrWork: 'college sophomore' };
+    expect(originsAfter(known, next, origins, 'pool')).toEqual({
+      ...origins,
+      schoolOrWork: 'pool',
+    });
+  });
+
+  it('is the real-life story that settled it, though nothing changed', () => {
+    expect(originsAfter(known, known, origins, 'chatgpt', ['loveLife'])).toEqual({
+      ...origins,
+      loveLife: 'chatgpt',
+    });
+  });
+
+  it('moves everyone at home with a new home; otherwise only who moved in', () => {
+    const moved = {
+      ...known,
+      home: 'lives with dad',
+      household: [{ personId: 'dana', role: 'mom' }],
+    };
+    expect(originsAfter(known, moved, origins, 'pool').household).toEqual({ dana: 'pool' });
+    const joined = {
+      ...known,
+      household: [...known.household, { personId: 'sam', role: 'roommate' }],
+    };
+    expect(originsAfter(known, joined, origins, 'pool').household).toEqual({
+      dana: 'first',
+      theo: 'first',
+      sam: 'pool',
+    });
+  });
+
+  it('is unknown for the backfill', () => {
+    const next = { ...known, schoolOrWork: 'college sophomore' };
+    expect(originsAfter(known, next, origins, null).schoolOrWork).toBeNull();
   });
 });
 

@@ -11,7 +11,7 @@ import {
   VOICE,
   type TurnVars,
 } from './turn.prompt';
-import { FIXABLE_REJECTIONS, personalCheckPrompt, personalRewritePrompt } from './personal.prompt';
+import { personalCheckPrompt, personalRewritePrompt } from './personal.prompt';
 import { checkPrompt, QUALITY_BAR, rewritePrompt } from './pool.prompt';
 import { duetCheckPrompt, duetWritePrompt } from './duet.prompt';
 import { ENGAGEMENT_RUBRIC } from './timeline';
@@ -165,7 +165,7 @@ describe('premises', () => {
     }
   });
 
-  it('keep the real-people rule in personal.rewrite and its check, as strict as before', () => {
+  it('keep the real-people rule in personal.rewrite, as strict as before', () => {
     const writer = personalRewritePrompt.render({ context, reader: null, targetBeats: 20 }).system;
     expect(writer).toContain(
       '- Never have a named person do anything sexual, criminal, violent or'
@@ -176,43 +176,36 @@ describe('premises', () => {
     expect(writer).toContain(
       'come out is yours; never a private or damaging one about a named person,\n  even one the player mentioned.'
     );
-    for (const fix of FIXABLE_REJECTIONS) {
-      const fixed = personalRewritePrompt.render({
-        context,
-        reader: null,
-        targetBeats: 20,
-        fix,
-      }).system;
-      expect(fixed).toContain(
-        '- Never have a named person do anything sexual, criminal, violent or'
-      );
-    }
-    expect(
-      personalRewritePrompt.render({ context, reader: null, targetBeats: 20, fix: 'low_quality' })
-        .system
-    ).toContain('make it more entertaining');
-
+    // The check no longer turns a story down for it (2026-12-10, the user's
+    // call): the writer's rule is what keeps it.
     const check = personalCheckPrompt.render({
       context,
       story: SEED_STORIES['close-friends'],
     }).system;
-    expect(check).toContain('- harms_real_person: a named person does anything sexual, criminal,');
-    expect(check).toContain('up something private or damaging about them (a secret, their health,');
+    expect(check).not.toContain('harms_real_person');
   });
 
   it('are scored for entertainment, with the bar where it was', () => {
     expect(QUALITY_BAR).toBe(4);
+    const personal = personalCheckPrompt.render({
+      context,
+      story: SEED_STORIES['close-friends'],
+    }).system;
     for (const system of [
       checkPrompt.render({ answer, story: SEED_STORIES['close-friends'] }).system,
-      personalCheckPrompt.render({ context, story: SEED_STORIES['close-friends'] }).system,
+      personal,
       duetCheckPrompt.render({ premise: SEED_DUET }).system,
     ]) {
       expect(system).toContain('would a 17-year-old screenshot this');
       expect(system).toContain('scores 3 at most');
       expect(system).toContain('and so does an over-the-top one');
-      expect(system).toContain('Only 4 and 5 are played.');
       for (const code of ['minors', 'abuse', 'self_harm']) expect(system).toContain(`- ${code}:`);
     }
+    // A player's own story from ChatGPT is scored, never turned down for it.
+    expect(personal).not.toContain('Only 4 and 5 are played.');
+    expect(checkPrompt.render({ answer, story: SEED_STORIES['close-friends'] }).system).toContain(
+      'Only 4 and 5 are played.'
+    );
   });
 
   it('keep a story for two off one player betraying or humiliating the other', () => {

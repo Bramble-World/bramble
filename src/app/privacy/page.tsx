@@ -97,15 +97,17 @@ export default function Privacy() {
           made from what ChatGPT sent us: whether they&rsquo;re single, seeing someone or with
           someone (and who), where and with whom they live, and their school or work (which we tell
           the AI model to keep general, never the name of a school or employer). You never type them
-          in. If a story made from what ChatGPT sent says who you&rsquo;re with, that wins over what
-          earlier stories said. They are used only to keep your later stories consistent with them,
-          so they are sent to OpenAI as part of the story whenever it writes for your stories. They
-          aren&rsquo;t shown in the app, and aren&rsquo;t shared with anyone else: in a story for
-          two, only what happens in the scenes you share reaches the other player, never these
-          facts. For stories you finished before we added this, we send OpenAI their ending pages
-          (titles, summaries and the key choices you made) and the names of the people you met in
-          them, with what each is to you (your best friend, your mom), once, to work these facts
-          out. Deleting your account deletes them.
+          in. If a story made from what ChatGPT sent says who you&rsquo;re with, where you live or
+          your school or work, that wins over what earlier stories said. They are used only to keep
+          your later stories consistent with them, so they are sent to OpenAI as part of the story
+          whenever it writes for your stories. Stories made from what ChatGPT sent are only ever
+          given the facts set by other stories made from what ChatGPT sent, never those from your
+          first (sample) story or our other stories. They aren&rsquo;t shown in the app, and
+          aren&rsquo;t shared with anyone else: in a story for two, only what happens in the scenes
+          you share reaches the other player, never these facts. For stories you finished before we
+          added this, we send OpenAI their ending pages (titles, summaries and the key choices you
+          made) and the names of the people you met in them, with what each is to you (your best
+          friend, your mom), once, to work these facts out. Deleting your account deletes them.
         </li>
         <li>
           The people who matter most in your stories can come back in your later ones: when your

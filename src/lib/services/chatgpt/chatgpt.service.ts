@@ -3,6 +3,7 @@ import { situationsFromLink, type FallbackKind } from '@/lib/chatgpt/fit';
 import { and, eq, gt, gte, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { env } from '@/env';
 import { db } from '@/index';
+import { forgetCanonFrom } from '../life/canon.service';
 import {
   characters,
   persons,
@@ -570,6 +571,10 @@ export async function deleteStory(userId: string, storyId: string): Promise<bool
           )
         );
       await deleteRecastsInvolving(tx, userId, added);
+
+      // What the story set about the reader goes with it, rather than lingering
+      // with no story behind it for pool stories to be told.
+      for (const copyId of copyIds) await forgetCanonFrom(tx, userId, copyId);
 
       // Cascades to sessions, turns, characters, events and context.
       await tx.delete(storylines).where(inArray(storylines.id, copyIds));
