@@ -150,7 +150,7 @@ describe('writing a story from what ChatGPT sent', () => {
     expect(story.content!.cast.map((c) => c.name)).toContain('Priya');
     expect(await contextsOf(player)).toHaveLength(0);
     // Then its card for the storyteller, judged from the story alone.
-    expect(fake.calls.map((c) => c.promptName)).toEqual([
+    expect(fake.foregroundCalls.map((c) => c.promptName)).toEqual([
       'personal.rewrite',
       'personal.check',
       'story.audience',
@@ -173,7 +173,7 @@ describe('writing a story from what ChatGPT sent', () => {
       .where(and(eq(persons.userId, he), eq(persons.isSelf, true)));
     await requestStory(he, CONTEXT, { safety: pass });
     expect(await writeNext()).toBe('ready');
-    const told = fake.calls.find((c) => c.promptName === 'personal.rewrite')!;
+    const told = fake.foregroundCalls.find((c) => c.promptName === 'personal.rewrite')!;
     expect(told.vars).toMatchObject({ reader: 'he' });
     expect(told.prompt).toContain('## The reader\nThe reader is he/him.');
 
@@ -182,7 +182,7 @@ describe('writing a story from what ChatGPT sent', () => {
     const unset = await newUser('unset');
     await requestStory(unset, CONTEXT, { safety: pass });
     expect(await writeNext()).toBe('ready');
-    const notes = fake.calls.find((c) => c.promptName === 'personal.rewrite')!;
+    const notes = fake.foregroundCalls.find((c) => c.promptName === 'personal.rewrite')!;
     expect(notes.vars).toMatchObject({ reader: null });
     expect(notes.prompt).toContain(
       "## The reader\nThe reader's gender is not known: follow only what the notes below say"
@@ -268,7 +268,7 @@ describe('stories from a link', () => {
       left: CHATGPT_STORIES_PER_DAY - 3,
       overLimit: 0,
     });
-    expect(fake.calls.map((c) => c.promptName)).toEqual(['chatgpt.situations']);
+    expect(fake.foregroundCalls.map((c) => c.promptName)).toEqual(['chatgpt.situations']);
 
     const kept = await contextsOf(player);
     expect(kept).toHaveLength(3);
@@ -301,7 +301,7 @@ describe('stories from a link', () => {
     }
     const result = await requestStoriesFromLink(player, NOTE, { generator: fake, safety: pass });
     expect(result).toMatchObject({ outcome: 'limited', left: 0 });
-    expect(fake.calls).toEqual([]);
+    expect(fake.foregroundCalls).toEqual([]);
   });
 
   // A model's situation with a fourth person and a long relationship used to be
@@ -349,7 +349,9 @@ describe('stories from a link', () => {
     });
     expect(again).toEqual(first);
     expect(await contextsOf(player)).toHaveLength(3);
-    expect(fake.calls.filter((c) => c.promptName === 'chatgpt.situations')).toHaveLength(1);
+    expect(fake.foregroundCalls.filter((c) => c.promptName === 'chatgpt.situations')).toHaveLength(
+      1
+    );
   });
 
   it('writes nothing from a note with no situation in it', async () => {
@@ -399,7 +401,7 @@ describe('stories from a link', () => {
 
       // Written with that role as their name, and told there is none.
       expect(await writeNext()).toBe('ready');
-      const rewrite = fake.calls.find((c) => c.promptName === 'personal.rewrite');
+      const rewrite = fake.foregroundCalls.find((c) => c.promptName === 'personal.rewrite');
       expect(JSON.stringify(rewrite)).toContain('a guy from class (no name given)');
       const [story] = await db
         .select()
@@ -492,7 +494,7 @@ describe('a second writing after the check', () => {
     expect(outcome).toBe('ready');
     expect(report).toMatchObject({ rewritten: true, qualityScore: 4 });
     expect(report!.reason).toBeUndefined();
-    expect(fake.calls.map((c) => c.promptName)).toEqual([
+    expect(fake.foregroundCalls.map((c) => c.promptName)).toEqual([
       'personal.rewrite',
       'personal.check',
       'story.audience',
@@ -502,9 +504,9 @@ describe('a second writing after the check', () => {
       'story.card',
     ]);
     // The second writing is reminded of the rule, by code; the first story never reaches it.
-    expect(fake.calls[0].system).not.toContain('An earlier version');
-    expect(fake.calls[3].system).toContain('An earlier version was turned down');
-    expect((fake.calls[3].vars as { fix?: string }).fix).toBe('harms_real_person');
+    expect(fake.foregroundCalls[0].system).not.toContain('An earlier version');
+    expect(fake.foregroundCalls[3].system).toContain('An earlier version was turned down');
+    expect((fake.foregroundCalls[3].vars as { fix?: string }).fix).toBe('harms_real_person');
     const [story] = await db.select().from(storyTemplates).where(eq(storyTemplates.userId, player));
     expect(story).toMatchObject({ status: 'ready', reason: null });
   });
@@ -520,7 +522,7 @@ describe('a second writing after the check', () => {
     const { outcome, report } = await writeNextReporting();
     expect(outcome).toBe('rejected');
     expect(report).toMatchObject({ rewritten: true, reason: 'harms_real_person', qualityScore: 4 });
-    expect(fake.calls.filter((c) => c.promptName === 'personal.rewrite')).toHaveLength(2);
+    expect(fake.foregroundCalls.filter((c) => c.promptName === 'personal.rewrite')).toHaveLength(2);
     const [story] = await db.select().from(storyTemplates).where(eq(storyTemplates.userId, player));
     expect(story).toMatchObject({ status: 'rejected', reason: 'harms_real_person', content: null });
   });
@@ -533,7 +535,7 @@ describe('a second writing after the check', () => {
     const { outcome, report } = await writeNextReporting();
     expect(outcome).toBe('ready');
     expect(report).toMatchObject({ rewritten: true, qualityScore: 4 });
-    expect(fake.calls.filter((c) => c.promptName === 'personal.rewrite')).toHaveLength(2);
+    expect(fake.foregroundCalls.filter((c) => c.promptName === 'personal.rewrite')).toHaveLength(2);
   });
 
   it('turns it down when the second writing scores low too', async () => {
@@ -544,7 +546,7 @@ describe('a second writing after the check', () => {
     const { outcome, report } = await writeNextReporting();
     expect(outcome).toBe('rejected');
     expect(report).toMatchObject({ rewritten: true, reason: 'low_quality', qualityScore: 2 });
-    expect(fake.calls.filter((c) => c.promptName === 'personal.rewrite')).toHaveLength(2);
+    expect(fake.foregroundCalls.filter((c) => c.promptName === 'personal.rewrite')).toHaveLength(2);
   });
 
   it('reports how long the writing and the check took', async () => {

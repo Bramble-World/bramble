@@ -153,7 +153,7 @@ function answers(people: Answer[]) {
 }
 
 function backfillCalls() {
-  return fake.calls.filter((c) => c.promptName === standingsBackfillPrompt.name);
+  return fake.foregroundCalls.filter((c) => c.promptName === standingsBackfillPrompt.name);
 }
 
 async function standingOf(personId: string) {

@@ -179,7 +179,7 @@ async function playOne(client?: string) {
   const response = await turnRoute.POST(turnRequest(session.id, client), ctx(session.id));
   expect(response.status).toBe(200);
   const body = await response.json();
-  return { session, turn: body.turn, call: getFakeGenerator().calls.at(-1)! };
+  return { session, turn: body.turn, call: getFakeGenerator().foregroundCalls.at(-1)! };
 }
 
 describe('who may be written an email or a boarding pass', () => {
@@ -255,7 +255,7 @@ describe('who may be written an email or a boarding pass', () => {
 
   it('the Mac never is: it is refused before anything is written', async () => {
     const session = await sessions.startSession(userId, storylineId);
-    const before = getFakeGenerator().calls.length;
+    const before = getFakeGenerator().foregroundCalls.length;
 
     const response = await turnRoute.POST(
       turnRequest(session.id, 'macos/1.0 (11)'),
@@ -263,7 +263,7 @@ describe('who may be written an email or a boarding pass', () => {
     );
 
     expect(response.status).toBe(426);
-    expect(getFakeGenerator().calls.length).toBe(before);
+    expect(getFakeGenerator().foregroundCalls.length).toBe(before);
   });
 
   it('a player the switch does not cover is not', async () => {

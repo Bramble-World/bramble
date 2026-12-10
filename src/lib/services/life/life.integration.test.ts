@@ -153,7 +153,7 @@ describe('who records life state', () => {
     const turn = await answeredTurn(player);
     await generateConsequences(player.userId, turn.id, { generator: fake });
 
-    const call = fake.calls.at(-1)!;
+    const call = fake.foregroundCalls.at(-1)!;
     expect(call.promptName).toBe('consequence.commit');
     expect(call.prompt).not.toContain('How they see the reader');
     expect(await standingOf(player.mayaPersonId)).toBeUndefined();
@@ -166,7 +166,7 @@ describe('recording a decision', () => {
     const turn = await answeredTurn(admin);
     await generateConsequences(admin.userId, turn.id, { generator: fake });
 
-    const call = fake.calls.at(-1)!;
+    const call = fake.foregroundCalls.at(-1)!;
     expect(call.promptName).toBe('consequence.life');
     expect(call.prompt).toContain(`${shortId(admin.mayaCharacterId)} (Maya):`);
     // Nothing moved, so nothing is stored: the baseline is only shown.
@@ -394,9 +394,9 @@ describe('what can go wrong', () => {
     await generateConsequences(admin.userId, turn.id, { generator: fake });
     warn.mockRestore();
 
-    const names = fake.calls.map((c) => c.promptName);
+    const names = fake.foregroundCalls.map((c) => c.promptName);
     expect(names.slice(-2)).toEqual(['consequence.life', 'consequence.commit']);
-    expect(fake.calls.at(-1)!.prompt).not.toContain('How they see the reader');
+    expect(fake.foregroundCalls.at(-1)!.prompt).not.toContain('How they see the reader');
     expect(await standingOf(admin.mayaPersonId)).toBeUndefined();
   });
 

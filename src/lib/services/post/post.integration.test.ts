@@ -210,7 +210,8 @@ fake.register(turnMoreSurfacesPrompt, ({ vars }) => {
   };
 });
 
-const lastPrompt = () => fake.calls.filter((c) => c.promptName.startsWith('turn.')).at(-1)!;
+const lastPrompt = () =>
+  fake.foregroundCalls.filter((c) => c.promptName.startsWith('turn.')).at(-1)!;
 
 type TurnBody = {
   turn: {

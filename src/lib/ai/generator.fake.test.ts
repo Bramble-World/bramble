@@ -76,6 +76,19 @@ describe('the fake generator', () => {
     expect(fake.calls[0].system).toContain('narrating');
   });
 
+  it('keeps background work out of the foreground calls, and in every call', async () => {
+    const background: PromptSpec<Vars, Out> = { ...spec, name: 'voice.texting' };
+    fake.register(spec, () => ({ narrative: 'x', choices: ['A', 'B'] }));
+    fake.register(background, () => ({ narrative: 'y', choices: ['A', 'B'] }));
+
+    await fake.run(spec, { title: 'Unsent', beats: 3 });
+    await fake.run(background, { title: 'Unsent', beats: 3 });
+
+    expect(fake.calls.map((c) => c.promptName)).toEqual(['test.turn', 'voice.texting']);
+    expect(fake.foregroundCalls.map((c) => c.promptName)).toEqual(['test.turn']);
+    expect(fake.foregroundCalls.at(-1)?.promptName).toBe('test.turn');
+  });
+
   it('surfaces a throwing renderer instead of swallowing it', async () => {
     const broken: PromptSpec<Vars, Out> = {
       ...spec,

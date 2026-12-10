@@ -124,11 +124,11 @@ describe('generateTurn', () => {
     const session = await freshSession();
 
     const first = await generateTurn(userId, session.id, { generator: fake });
-    const callsAfterFirst = fake.calls.length;
+    const callsAfterFirst = fake.foregroundCalls.length;
     const second = await generateTurn(userId, session.id, { generator: fake });
 
     expect(second.id).toBe(first.id);
-    expect(fake.calls.length).toBe(callsAfterFirst);
+    expect(fake.foregroundCalls.length).toBe(callsAfterFirst);
   });
 
   it('gives the model the storyline and the loop so far', async () => {
@@ -136,7 +136,7 @@ describe('generateTurn', () => {
 
     await generateTurn(userId, session.id, { generator: fake });
 
-    const call = fake.calls.at(-1)!;
+    const call = fake.foregroundCalls.at(-1)!;
     expect(call.promptName).toBe('turn.generate');
     expect(call.prompt).toContain('The Unsent Apology');
     expect(call.prompt).toContain('Where things stood');
@@ -150,7 +150,7 @@ describe('generateTurn', () => {
     const stored = await db.query.persons.findMany({ where: { userId } });
     for (const person of stored) {
       if (person.sourceContactRef) {
-        expect(fake.calls.at(-1)!.prompt).not.toContain(person.sourceContactRef);
+        expect(fake.foregroundCalls.at(-1)!.prompt).not.toContain(person.sourceContactRef);
       }
     }
   });
@@ -160,7 +160,7 @@ describe('commitChoice then generateConsequences', () => {
   it('records the answer without calling the model', async () => {
     const session = await freshSession();
     const turn = await generateTurn(userId, session.id, { generator: fake });
-    const before = fake.calls.length;
+    const before = fake.foregroundCalls.length;
 
     const answered = await commitChoice(userId, turn.id, turn.choices[0].id);
 
@@ -168,7 +168,7 @@ describe('commitChoice then generateConsequences', () => {
     expect(answered.respondedAt).not.toBeNull();
     // The user is waiting on this half; a model call here would put a
     // multi-second wait inside their click.
-    expect(fake.calls.length).toBe(before);
+    expect(fake.foregroundCalls.length).toBe(before);
   });
 
   /**
@@ -307,11 +307,11 @@ describe('commitChoice then generateConsequences', () => {
     }));
 
     await generateConsequences(userId, turn.id, { generator: fake });
-    const callsAfterFirst = fake.calls.length;
+    const callsAfterFirst = fake.foregroundCalls.length;
     const second = await generateConsequences(userId, turn.id, { generator: fake });
 
     expect(second.events).toBe(0);
-    expect(fake.calls.length).toBe(callsAfterFirst);
+    expect(fake.foregroundCalls.length).toBe(callsAfterFirst);
     expect(await db.query.events.findMany({ where: { triggeredByTurnId: turn.id } })).toHaveLength(
       1
     );
@@ -539,7 +539,7 @@ describe('the playhead', () => {
     const session = await freshSession();
 
     await generateTurn(userId, session.id, { generator: fake });
-    const call = fake.calls.at(-1)!;
+    const call = fake.foregroundCalls.at(-1)!;
 
     expect(orders(call)).toStrictEqual([1000]);
     // Both halves matter. Without the first, deleting renderTimeline entirely
@@ -559,14 +559,16 @@ describe('the playhead', () => {
     expect((await sessions.getSession(userId, session.id)).playheadOrder).toBe(2000);
 
     await generateTurn(userId, session.id, { generator: fake });
-    expect(fake.calls.at(-1)!.prompt).toContain('The message');
+    expect(fake.foregroundCalls.at(-1)!.prompt).toContain('The message');
   });
 
   it('tells the turn once the source conversation is spent', async () => {
     const session = await freshSession();
 
     const first = await generateTurn(userId, session.id, { generator: fake });
-    expect((fake.calls.at(-1)!.vars as { beyondScript: boolean }).beyondScript).toBe(false);
+    expect((fake.foregroundCalls.at(-1)!.vars as { beyondScript: boolean }).beyondScript).toBe(
+      false
+    );
 
     // Past the last extracted beat (2000).
     await commitChoice(userId, first.id, first.choices[0].id);
@@ -574,7 +576,9 @@ describe('the playhead', () => {
     await commitChoice(userId, second.id, second.choices[0].id);
     await generateTurn(userId, session.id, { generator: fake });
 
-    expect((fake.calls.at(-1)!.vars as { beyondScript: boolean }).beyondScript).toBe(true);
+    expect((fake.foregroundCalls.at(-1)!.vars as { beyondScript: boolean }).beyondScript).toBe(
+      true
+    );
   });
 
   /**
@@ -604,7 +608,7 @@ describe('the playhead', () => {
 
     const session = await freshSession();
     await generateTurn(userId, session.id, { generator: fake });
-    const call = fake.calls.at(-1)!;
+    const call = fake.foregroundCalls.at(-1)!;
 
     // Present in the storyline, absent from the prompt — including the
     // description, which is where the ending was actually leaking.
@@ -626,7 +630,7 @@ describe('the playhead', () => {
 
     await generateConsequences(userId, turn.id, { generator: fake });
 
-    const call = fake.calls.filter((c) => c.promptName === 'consequence.commit').at(-1)!;
+    const call = fake.foregroundCalls.filter((c) => c.promptName === 'consequence.commit').at(-1)!;
     expect(orders(call)).toStrictEqual(expect.arrayContaining([1000, 2000]));
   });
 });
@@ -673,18 +677,18 @@ describe('endings', () => {
   it('tells the model it may end the story, and when it must', async () => {
     await playToTheEnd();
 
-    const [opening, closing] = fake.calls.filter((c) => c.promptName === 'turn.generate');
+    const [opening, closing] = fake.foregroundCalls.filter((c) => c.promptName === 'turn.generate');
     expect(opening.prompt).toContain('Do not resolve the story yet');
     expect(closing.prompt).toContain('Do not end it just because you may.');
   });
 
   it('serves the ending again for free, without calling the model', async () => {
     const { session, ending } = await playToTheEnd();
-    const calls = fake.calls.length;
+    const calls = fake.foregroundCalls.length;
 
     expect((await generateTurn(userId, session.id, { generator: fake })).id).toBe(ending.id);
     expect((await advanceSession(userId, session.id, { generator: fake })).id).toBe(ending.id);
-    expect(fake.calls.length).toBe(calls);
+    expect(fake.foregroundCalls.length).toBe(calls);
   });
 
   it('refuses an answer to the ending', async () => {
@@ -705,7 +709,7 @@ describe('endings', () => {
     expect(second.isEnding).toBe(false);
     expect(second.choices.length).toBeGreaterThanOrEqual(2);
     // The beat's call: the first choice's consequences are settled after it.
-    const beat = fake.calls.filter((c) => c.promptName === 'turn.generate').at(-1)!;
+    const beat = fake.foregroundCalls.filter((c) => c.promptName === 'turn.generate').at(-1)!;
     expect(beat.prompt).toContain('Do not resolve the story yet');
   });
 
@@ -730,7 +734,7 @@ describe('endings', () => {
     await expect(generateTurn(userId, session.id, { generator: fake })).rejects.toBeInstanceOf(
       GenerationUnusableError
     );
-    expect(fake.calls.filter((c) => c.promptName === 'turn.generate')).toHaveLength(2);
+    expect(fake.foregroundCalls.filter((c) => c.promptName === 'turn.generate')).toHaveLength(2);
     expect(await sessionReader.getOpenTurn(db, session.id)).toBeNull();
   });
 });
@@ -890,11 +894,11 @@ describe('advanceSession', () => {
     const session = await freshSession();
     const turn = await generateTurn(userId, session.id, { generator: fake });
     await commitChoice(userId, turn.id, turn.choices[0].id);
-    const before = fake.calls.length;
+    const before = fake.foregroundCalls.length;
 
     await advanceSession(userId, session.id, { generator: fake });
 
-    expect(fake.calls.slice(before).map((c) => c.promptName)).toStrictEqual([
+    expect(fake.foregroundCalls.slice(before).map((c) => c.promptName)).toStrictEqual([
       'turn.generate',
       'consequence.commit',
     ]);
@@ -906,7 +910,7 @@ describe('advanceSession', () => {
     const turn = await generateTurn(userId, session.id, { generator: fake });
     await commitChoice(userId, turn.id, turn.choices[0].id);
     const queued: Array<() => Promise<void>> = [];
-    const before = fake.calls.length;
+    const before = fake.foregroundCalls.length;
 
     const next = await advanceSession(userId, session.id, {
       generator: fake,
@@ -915,7 +919,9 @@ describe('advanceSession', () => {
 
     // Returned with the beat written and the consequences not yet started.
     expect(next.id).not.toBe(turn.id);
-    expect(fake.calls.slice(before).map((c) => c.promptName)).toStrictEqual(['turn.generate']);
+    expect(fake.foregroundCalls.slice(before).map((c) => c.promptName)).toStrictEqual([
+      'turn.generate',
+    ]);
     expect(queued).toHaveLength(1);
     const owed = await sessionReader.findTurnsOwedConsequences(db, session.id);
     expect(owed.map((t) => t.id)).toStrictEqual([turn.id]);
@@ -934,11 +940,11 @@ describe('advanceSession', () => {
     await commitChoice(userId, second.id, second.choices[0].id);
     const owedBefore = await sessionReader.findTurnsOwedConsequences(db, session.id);
     expect(owedBefore.map((t) => t.id)).toStrictEqual([first.id, second.id]);
-    const before = fake.calls.length;
+    const before = fake.foregroundCalls.length;
 
     await advanceSession(userId, session.id, { generator: fake });
 
-    expect(fake.calls.slice(before).map((c) => c.promptName)).toStrictEqual([
+    expect(fake.foregroundCalls.slice(before).map((c) => c.promptName)).toStrictEqual([
       'turn.generate',
       'consequence.commit',
       'consequence.commit',
@@ -972,13 +978,13 @@ describe('advanceSession', () => {
   it('is safe to call twice — the second finds the work done', async () => {
     const session = await freshSession();
     await advanceSession(userId, session.id, { generator: fake });
-    const callsAfterFirst = fake.calls.length;
+    const callsAfterFirst = fake.foregroundCalls.length;
 
     const again = await advanceSession(userId, session.id, { generator: fake });
 
     expect(again).toBeTruthy();
     // No new generation: the open turn is returned as it stands.
-    expect(fake.calls.length).toBe(callsAfterFirst);
+    expect(fake.foregroundCalls.length).toBe(callsAfterFirst);
   });
 
   // A storyline can fail after a session has begun, and nothing else re-checks.
@@ -1112,10 +1118,10 @@ describe('surfaces', () => {
     await commitChoice(userId, turn.id, turn.choices[0].id);
 
     await generateConsequences(userId, turn.id, { generator: fake });
-    expect(fake.calls.at(-1)!.prompt).toContain('On your phone, Maya: "are you up"');
+    expect(fake.foregroundCalls.at(-1)!.prompt).toContain('On your phone, Maya: "are you up"');
 
     await generateTurn(userId, session.id, { generator: fake });
-    const next = fake.calls.at(-1)!;
+    const next = fake.foregroundCalls.at(-1)!;
     expect(next.promptName).toBe('turn.generate');
     expect(next.prompt).toContain(
       '- Maya just texted you at 1:47. You read it with the sound off.'
@@ -1177,11 +1183,11 @@ describe('surfaces', () => {
       await commitChoice(userId, turn.id, turn.choices[0].id);
       await generateConsequences(userId, turn.id, { generator: fake });
       const line = 'In your inbox, from Maya, "about the key": i kept it on purpose.';
-      expect(fake.calls.at(-1)!.prompt).toContain(line);
+      expect(fake.foregroundCalls.at(-1)!.prompt).toContain(line);
 
       await generateTurn(userId, session.id, { generator: fake, moreSurfaces: true });
-      expect(fake.calls.at(-1)!.promptName).toBe('turn.generate.more_surfaces');
-      expect(fake.calls.at(-1)!.prompt).toContain(`  ${line}`);
+      expect(fake.foregroundCalls.at(-1)!.promptName).toBe('turn.generate.more_surfaces');
+      expect(fake.foregroundCalls.at(-1)!.prompt).toContain(`  ${line}`);
     });
 
     // The one thing the model may not invent is a person: an email from
@@ -1206,7 +1212,7 @@ describe('surfaces', () => {
     it('is never offered to a caller that does not say the app can show it', async () => {
       const session = await freshSession();
       await generateTurn(userId, session.id, { generator: fake });
-      expect(fake.calls.at(-1)!.promptName).toBe('turn.generate');
+      expect(fake.foregroundCalls.at(-1)!.promptName).toBe('turn.generate');
     });
   });
 
@@ -1267,7 +1273,7 @@ describe('the ending page', () => {
 
     expect(ending?.title).toBe('the long way home');
     expect(again).toEqual(ending);
-    const calls = fake.calls.filter((c) => c.promptName === 'ending.summarise');
+    const calls = fake.foregroundCalls.filter((c) => c.promptName === 'ending.summarise');
     expect(calls).toHaveLength(1);
     // Neither the storyline's timeline nor its arc summary reaches the prompt:
     // only the beats the reader lived.
@@ -1291,7 +1297,7 @@ describe('the ending page', () => {
     await advanceSession(userId, session.id, { generator: fake });
 
     expect(await writeEnding(userId, session.id, { generator: fake })).toBeNull();
-    expect(fake.calls.some((c) => c.promptName === 'ending.summarise')).toBe(false);
+    expect(fake.foregroundCalls.some((c) => c.promptName === 'ending.summarise')).toBe(false);
   });
 });
 
@@ -1381,7 +1387,9 @@ describe('the first story', () => {
       ...Array<boolean>(9).fill(false),
       true,
     ]);
-    const asks = fake.calls.filter((c) => c.promptName === 'turn.generate').map((c) => c.prompt);
+    const asks = fake.foregroundCalls
+      .filter((c) => c.promptName === 'turn.generate')
+      .map((c) => c.prompt);
     expect(asks[3]).not.toContain('beats after this one');
     expect(asks[4]).toContain('The story ends 5 beats after this one');
     expect(asks[8]).toContain('The next beat is the last one');
@@ -1436,17 +1444,17 @@ describe("the reader's pronouns", () => {
     await generateConsequences(userId, turn.id, { generator: fake });
 
     const he = `## The reader\n${renderReader('he')[1]}\n`;
-    const beat = fake.calls.find((c) => c.promptName.startsWith('turn.'))!;
+    const beat = fake.foregroundCalls.find((c) => c.promptName.startsWith('turn.'))!;
     expect(beat.prompt).toContain(he);
     expect(beat.system).not.toContain(renderReader('he')[1]);
-    const consequence = fake.calls.find((c) => c.promptName.startsWith('consequence.'))!;
+    const consequence = fake.foregroundCalls.find((c) => c.promptName.startsWith('consequence.'))!;
     expect(consequence.prompt).toContain(he);
   });
 
   it('say the gender is not known when the self person has none', async () => {
     const session = await freshSession();
     await generateTurn(userId, session.id, { generator: fake });
-    const beat = fake.calls.find((c) => c.promptName.startsWith('turn.'))!;
+    const beat = fake.foregroundCalls.find((c) => c.promptName.startsWith('turn.'))!;
     expect(beat.prompt).toContain(`## The reader\n${renderReader(null)[1]}\n`);
   });
 });

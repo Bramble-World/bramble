@@ -244,11 +244,11 @@ describe('running out', () => {
    */
   it('spends nothing when it refuses', async () => {
     const session = await spendEverything();
-    const before = fake.calls.length;
+    const before = fake.foregroundCalls.length;
 
     await advanceSession(userId, session.id, { generator: fake }).catch(() => undefined);
 
-    expect(fake.calls.length).toBe(before);
+    expect(fake.foregroundCalls.length).toBe(before);
   });
 
   /**
@@ -285,10 +285,10 @@ describe('running out', () => {
       .where(eq(storylineSessions.userId, userId));
     expect(owed.length).toBe(ENERGY_LIMIT);
 
-    const before = fake.calls.length;
+    const before = fake.foregroundCalls.length;
     await advanceSession(userId, session.id, { generator: fake }).catch(() => undefined);
 
-    expect(fake.calls.length).toBe(before);
+    expect(fake.foregroundCalls.length).toBe(before);
   });
 
   /**

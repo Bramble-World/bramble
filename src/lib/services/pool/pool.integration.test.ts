@@ -124,13 +124,13 @@ describe('writing stories from answers', () => {
       expect(text).not.toContain(word);
     // The writer and the checker both saw the answer; nothing else did. The
     // audience and the card are judged from the story alone.
-    expect(fake.calls.map((c) => c.promptName)).toEqual([
+    expect(fake.foregroundCalls.map((c) => c.promptName)).toEqual([
       'pool.rewrite',
       'pool.check',
       'story.audience',
       'story.card',
     ]);
-    for (const call of fake.calls.slice(2))
+    for (const call of fake.foregroundCalls.slice(2))
       expect(JSON.stringify(call.vars)).not.toMatch(/adeyemi|leeds|conservatory|piano/i);
     expect(story).toMatchObject({
       weight: 'twist',
@@ -145,7 +145,7 @@ describe('writing stories from answers', () => {
     expect(await writeNext()).toBe('declined');
     const [story] = await templatesOf(author);
     expect(story).toMatchObject({ status: 'declined', reason: 'too_thin', content: null });
-    expect(fake.calls.map((c) => c.promptName)).toEqual(['pool.rewrite']);
+    expect(fake.foregroundCalls.map((c) => c.promptName)).toEqual(['pool.rewrite']);
     expect(await claimNextTemplate(db)).toBeNull();
   });
 

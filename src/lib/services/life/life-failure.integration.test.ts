@@ -93,9 +93,9 @@ describe('when recording life state fails', () => {
     expect(logged.join('\n')).not.toContain('Maya');
 
     // Not asked again: the decision is settled.
-    const calls = fake.calls.length;
+    const calls = fake.foregroundCalls.length;
     await generateConsequences(userId, turn.id, { generator: fake });
-    expect(fake.calls.length).toBe(calls);
+    expect(fake.foregroundCalls.length).toBe(calls);
     warn.mockRestore();
   });
 });
