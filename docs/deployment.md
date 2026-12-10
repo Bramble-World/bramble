@@ -381,6 +381,49 @@ It deletes the user rows (everything they own cascades;
 with that email. Then, by hand, delete the PostHog persons whose ids it prints
 (People → the id → Delete person and data), and reply to confirm.
 
+## Starting over on an admin account
+
+`reset-play` wipes an **admin** account's play and keeps the account, so the
+team can judge the game on their own account as a new player would. It refuses
+any account that isn't an admin (`users.role`, copied from Clerk's public
+metadata).
+
+```sh
+porter app run bramble -- node dist/scripts/reset-play.js someone@brambleworld.com --dry-run
+porter app run bramble -- node dist/scripts/reset-play.js someone@brambleworld.com --confirm
+```
+
+Without `--confirm` (or with `--dry-run`) it does every delete in one
+transaction and rolls it back, printing the rows per table it would delete. It
+prints counts and the account id only.
+
+- **Goes:** every storyline and playthrough (beats, surfaces, choices, endings,
+  episodes, pauses, held pushes, the morning text), everyone met in them with
+  their standings, facts, relationships and motifs, soon's plans, the player's
+  canon and "your life", their ChatGPT stories and what ChatGPT sent, their
+  side of any story for two, their reports, the record of pushes sent, and Mac
+  imports (with any transcript still in Redis). The phone's DMs, texts, tab and
+  post are read from the beats, so they go with them.
+- **Stays:** the `users` row (Clerk identity, role, preferences, usage and
+  notification switches, time zone), registered devices, invites, reborn
+  answers and the pool stories written from them (other players play those),
+  and the player's own person with its name and pronouns.
+- **A story for two** carries on for the other player exactly as if this
+  account had been deleted: this player's character there is renamed
+  (`forgetDuetPartner`) and the pair no longer names this account.
+- PostHog events are left alone. Nothing new is collected, so `/privacy` is
+  unchanged.
+
+The account then has no story (`current` is null on `GET /api/v1/world`), and
+the desk has nothing lit. To start as a new player: delete and reinstall the
+app (its per-install flags, such as the first-session guidance and the ChatGPT
+asks, live on the phone), play the first screen as a guest, and sign in at the
+save sheet: the guest's first story moves into the account (`claimGuest`), and
+the account's pronouns win over the guest's.
+
+`reset-play.integration.test.ts` fails when a table is added that the script
+neither resets nor keeps.
+
 ## The ending sweep
 
 `ending-sweep` (`node dist/sweeps/ending-sweep.js`, cron `*/5 * * * *`) writes
