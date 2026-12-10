@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, desc, eq, inArray, ne, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, ne, or } from 'drizzle-orm';
 import { db } from '@/index';
 import {
   characters,
@@ -18,7 +18,8 @@ import {
   type TextingVars,
 } from '@/lib/ai/prompts/texting.prompt';
 import { storyTemplateSchema } from '@/lib/pool/template';
-import { readTexting, type TextingProfile } from '@/lib/voices/texting';
+import { readTexting, textingText, type TextingProfile } from '@/lib/voices/texting';
+import { getSafetyCheck, type SafetyCheck } from '@/lib/onboarding/safety';
 import { fillTexting } from './texting';
 
 /**
@@ -34,7 +35,9 @@ import { fillTexting } from './texting';
  *   not again for a while after a failure.
  * - **In bulk** (`backfillTextingVoices`, `src/scripts/backfill-texting-voices.ts`).
  *
- * Only ever fills a missing profile (`fillTexting`). Logs counts and ids only,
+ * Every profile goes through moderation (`getSafetyCheck`, the pool's own)
+ * before it's kept; a flagged one is dropped. Only ever fills a missing or
+ * unreadable profile (`fillTexting`). Logs counts and ids only,
  * never a name or a word of a profile.
  */
 
@@ -56,7 +59,12 @@ export function resetTextingVoices(): void {
   failedUntil.clear();
 }
 
-export type TextingDeps = { generator?: Generator; signal?: AbortSignal };
+export type TextingDeps = {
+  generator?: Generator;
+  signal?: AbortSignal;
+  /** Moderation for each profile before it's kept (the pool's own check); a flagged one is dropped. */
+  safety?: SafetyCheck;
+};
 
 /**
  * Whether anyone in a story's cast still needs a profile, from the context the
@@ -164,6 +172,7 @@ export async function ensureTextingVoices(
   deps: TextingDeps = {}
 ): Promise<number> {
   let claimed: string[] = [];
+  const written = new Set<string>();
   try {
     const read = await castOf(userId, storylineId);
     if (!read) return 0;
@@ -208,25 +217,45 @@ export async function ensureTextingVoices(
       deps.signal
     );
     const resolve = idResolver(claimed);
-    let written = 0;
+    const safety = deps.safety ?? getSafetyCheck();
+    const done = new Set<string>();
+    let flagged = 0;
     for (const entry of value.people) {
       const personId = resolve(entry.id);
-      if (!personId) continue;
-      if (await fillTexting(db, personId, entry.texting)) written += 1;
+      // Unknown, already answered, or a profile that couldn't be held to its limits.
+      if (!personId || done.has(personId) || !entry.texting) continue;
+      done.add(personId);
+      if ((await safety(textingText(entry.texting))).flagged) {
+        flagged += 1;
+        continue;
+      }
+      if (await db.transaction((tx) => fillTexting(tx, personId, entry.texting!))) {
+        written.add(personId);
+      }
     }
     console.log(
-      JSON.stringify({ event: 'texting_voices_written', storylineId, owed: owed.length, written })
+      JSON.stringify({
+        event: 'texting_voices_written',
+        storylineId,
+        owed: owed.length,
+        written: written.size,
+        flagged,
+      })
     );
-    return written;
+    return written.size;
   } catch (error) {
-    const until = Date.now() + RETRY_AFTER_MS;
-    claimed.forEach((id) => failedUntil.set(id, until));
     console.warn(
       JSON.stringify({ event: 'texting_voices_failed', storylineId, ...failureFields(error) })
     );
-    return 0;
+    return written.size;
   } finally {
-    claimed.forEach((id) => writing.delete(id));
+    // Anyone claimed and not given one (the call failed, the answer left them
+    // out or couldn't be read, moderation flagged it) waits before another try.
+    const until = Date.now() + RETRY_AFTER_MS;
+    for (const id of claimed) {
+      if (!written.has(id)) failedUntil.set(id, until);
+      writing.delete(id);
+    }
   }
 }
 
@@ -274,10 +303,15 @@ async function fillTemplate(templateId: string, deps: TextingDeps): Promise<numb
     deps.signal
   );
   const resolve = idResolver(owed.map((i) => ids[i]));
+  const safety = deps.safety ?? getSafetyCheck();
   const byIndex = new Map<number, TextingProfile>();
   for (const entry of value.people) {
     const id = resolve(entry.id);
-    if (id) byIndex.set(ids.indexOf(id), entry.texting);
+    const index = id ? ids.indexOf(id) : -1;
+    if (index < 0 || byIndex.has(index) || !entry.texting) continue;
+    // A profile moderation flags is dropped; the member is tried again next run.
+    if ((await safety(textingText(entry.texting))).flagged) continue;
+    byIndex.set(index, entry.texting);
   }
   if (byIndex.size === 0) return 0;
 
@@ -305,45 +339,48 @@ async function fillTemplate(templateId: string, deps: TextingDeps): Promise<numb
   });
 }
 
-/** Ready templates with a cast member who has no profile, newest first. Seeds are in the repo. */
+/**
+ * Ready templates with a cast member who has no profile it can be read by,
+ * newest first. Seeds are in the repo. Read in code (`storyTemplateSchema`,
+ * `readTexting`), as `fillTemplate` judges it, so what's owed is what can be
+ * filled.
+ */
 async function templatesOwed(): Promise<string[]> {
   const rows = await db
-    .select({ id: storyTemplates.id })
+    .select({ id: storyTemplates.id, content: storyTemplates.content })
     .from(storyTemplates)
-    .where(
-      and(
-        eq(storyTemplates.status, 'ready'),
-        ne(storyTemplates.origin, 'seed'),
-        sql`exists (select 1 from jsonb_array_elements(${storyTemplates.content} -> 'cast') as m where m -> 'texting' is null)`
-      )
-    )
+    .where(and(eq(storyTemplates.status, 'ready'), ne(storyTemplates.origin, 'seed')))
     .orderBy(desc(storyTemplates.createdAt), storyTemplates.id);
-  return rows.map((r) => r.id);
+  return rows
+    .filter((row) => {
+      const parsed = storyTemplateSchema.safeParse(row.content);
+      return parsed.success && parsed.data.cast.some((member) => !member.texting);
+    })
+    .map((row) => row.id);
 }
 
-/** Stories with someone in them who has no profile, newest first, one per person's newest story. */
+/**
+ * Stories with someone in them who has no profile that can be read, newest
+ * first, one per person's newest story. Unreadable counts as none, as
+ * `fillTexting` judges it.
+ */
 async function storiesOwed(): Promise<Array<{ userId: string; storylineId: string }>> {
   const rows = await db
     .select({
       userId: storylines.userId,
       storylineId: storylines.id,
       personId: persons.id,
+      voiceProfile: persons.voiceProfile,
     })
     .from(characters)
     .innerJoin(persons, eq(persons.id, characters.personId))
     .innerJoin(storylines, eq(storylines.id, characters.storylineId))
-    .where(
-      and(
-        eq(persons.isSelf, false),
-        sql`(${persons.voiceProfile} -> 'texting') is null`,
-        eq(storylines.status, 'ready')
-      )
-    )
+    .where(and(eq(persons.isSelf, false), eq(storylines.status, 'ready')))
     .orderBy(desc(storylines.createdAt), storylines.id);
   const seen = new Set<string>();
   const stories = new Map<string, { userId: string; storylineId: string }>();
   for (const row of rows) {
-    if (seen.has(row.personId)) continue;
+    if (seen.has(row.personId) || readTexting(row.voiceProfile?.texting)) continue;
     seen.add(row.personId);
     stories.set(row.storylineId, { userId: row.userId, storylineId: row.storylineId });
   }
@@ -366,10 +403,12 @@ export async function backfillTextingVoices({
   dryRun = false,
   limit,
   generator,
+  safety,
 }: {
   dryRun?: boolean;
   limit?: number;
   generator?: Generator;
+  safety?: SafetyCheck;
 } = {}): Promise<TextingBackfillResult> {
   const [templateIds, stories] = await Promise.all([templatesOwed(), storiesOwed()]);
   const result: TextingBackfillResult = {
@@ -384,7 +423,7 @@ export async function backfillTextingVoices({
     budget -= 1;
     result.templates.called += 1;
     try {
-      result.templates.filled += await fillTemplate(templateId, { generator });
+      result.templates.filled += await fillTemplate(templateId, { generator, safety });
     } catch (error) {
       console.warn(
         JSON.stringify({ event: 'texting_template_failed', templateId, ...failureFields(error) })
@@ -397,6 +436,7 @@ export async function backfillTextingVoices({
     result.stories.called += 1;
     result.stories.filled += await ensureTextingVoices(story.userId, story.storylineId, {
       generator,
+      safety,
     });
   }
   return result;

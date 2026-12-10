@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { PromptSpec } from '../prompt';
-import { renderTexting, TEXTING_RULES } from '@/lib/voices/texting';
+import { renderTexting, TEXTING_RULES, type TextingProfile } from '@/lib/voices/texting';
 import { writtenPersonalTemplateSchema, type StoryTemplate } from '@/lib/pool/template';
 import { shortId } from './short-ids';
 import { TEASER_MAX_CHARS } from '@/lib/life/storyteller';
@@ -29,6 +29,8 @@ export type RecastPersonVars = {
   line: string | null;
   memory: string | null;
   facts: string[];
+  /** How they already text (`persons.voiceProfile.texting`), or null when they have no profile yet. */
+  texting: TextingProfile | null;
 };
 
 export type RecastVars = {
@@ -154,9 +156,10 @@ export const recastPrompt: PromptSpec<RecastVars, RecastOutput> = {
       '- Keep every length limit: the hook one line, three lowercase opening lines',
       '  of at most 40 characters each that give nothing away past the first beat.',
       '- Never put numbers on feelings; never mention this recasting.',
-      '- Keep the texting profile of every role you do not recast, as written. For',
-      '  a role you recast, write how that person would text; a person who already',
-      '  has a way of texting keeps their own whatever you write.',
+      '- Keep the texting profile of every role you do not recast, as written. A',
+      '  role you give someone from "## Your people" takes how they already text,',
+      '  shown under them: copy it exactly, never a new one. Only for someone shown',
+      '  without one, write how they would text.',
       '',
       ...TEXTING_RULES,
       '',
@@ -192,6 +195,7 @@ export const recastPrompt: PromptSpec<RecastVars, RecastOutput> = {
           ...(person.line ? [`  now: ${person.line}`] : []),
           ...(person.memory ? [`  remembers: ${person.memory}`] : []),
           ...(person.facts.length ? [`  knows: ${person.facts.join('; ')}`] : []),
+          ...(person.texting ? renderTexting(person.texting) : []),
         ].join('\n')
       ),
       ...(problems?.length

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { textingSchema } from '@/lib/voices/texting';
+import { readTexting, writtenTextingSchema } from '@/lib/voices/texting';
 
 /**
  * A story in the shared pool, before it is anyone's.
@@ -43,10 +43,11 @@ const SETTING_RULE: Record<Names, string> = {
 
 /**
  * Whether the schema is a writer's answer (`written`: every cast member's
- * `texting` required, as structured output needs every field) or a template as
- * stored (`stored`: `texting` may be missing, because templates written before
- * it, and the pool's older stories, have none; their people get one later,
- * `texting-voices.service.ts`).
+ * `texting` asked for, as structured output needs every field, then held to
+ * its limits, and dropped rather than failing the story when it can't be) or
+ * a template as stored (`stored`: `texting` may be missing or unreadable, as in
+ * templates written before it, and reads as none). Either way a cast member
+ * without one has their person given one later (`texting-voices.service.ts`).
  */
 type Mode = 'written' | 'stored';
 
@@ -69,8 +70,12 @@ const castMemberSchema = (names: Names, mode: Mode) =>
     voiceTone: z.string().nullable().describe('How they talk, briefly. Null if unremarkable.'),
     texting:
       mode === 'written'
-        ? textingSchema.describe('How they text, in every story they are in.')
-        : textingSchema.optional(),
+        ? writtenTextingSchema.describe('How they text, in every story they are in.')
+        : // Missing or unreadable reads as none: the person is given one later.
+          z
+            .unknown()
+            .optional()
+            .transform((value) => readTexting(value) ?? undefined),
     closeness: z.string().nullable().describe('How close you two are when the story starts.'),
     tension: z.string().nullable().describe('What is unresolved between you when it starts.'),
   });

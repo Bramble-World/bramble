@@ -16,21 +16,16 @@
  * and one whose call fails is left for the next run.
  */
 import { backfillTextingVoices } from '@/lib/services/persons/texting-voices.service';
+import { parseBackfillArgs } from './backfill-texting-voices.args';
 
 async function main() {
-  const args = process.argv.slice(2);
-  const dryRun = args.includes('--dry-run');
-  const at = args.indexOf('--limit');
-  const limit = at >= 0 ? Number(args[at + 1]) : undefined;
-  const known = args.every((arg, i) => arg === '--dry-run' || arg === '--limit' || i === at + 1);
-  if (
-    !known ||
-    (at >= 0 && at + 1 >= args.length) ||
-    (limit !== undefined && (!Number.isInteger(limit) || limit < 1))
-  ) {
+  const args = parseBackfillArgs(process.argv.slice(2));
+  if ('error' in args) {
+    console.error(`backfill-texting-voices: ${args.error}`);
     console.error('usage: backfill-texting-voices [--dry-run] [--limit N]');
     process.exit(2);
   }
+  const { dryRun, limit } = args;
 
   const result = await backfillTextingVoices({ dryRun, limit });
   console.log(JSON.stringify({ event: 'backfill_texting_voices', dryRun, ...result }));

@@ -38,52 +38,122 @@ export const TEXTING_EMOJI = ['never', 'rarely', 'a lot'] as const;
 /** One text in a sample: a lock screen's worth. */
 export const TEXTING_SAMPLE_MAX_CHARS = 120;
 
+/** The most each free-text field holds, and how many of each list. */
+const LIMITS = {
+  punctuation: 80,
+  feelings: 120,
+  item: 24,
+  emoji: 16,
+  emojiCount: 3,
+  words: 3,
+  slang: 2,
+  samples: 3,
+} as const;
+
+const DESCRIBED = {
+  punctuation:
+    'Their punctuation in a few words: "none", "periods, which read cold", "trails off with …", "?? when impatient".',
+  length: 'How long one of their texts usually is.',
+  abbreviations:
+    'How much they abbreviate ("wbu", "idk", "rn", "ngl", "lmk", "omw", "fr", "nvm", "bc"). A parent, a teacher, a boss or a formal person: never.',
+  emoji: 'The 1 to 3 emoji they actually use. Empty if they never do.',
+  words:
+    'Up to 3 go-to words or fillers, plain and American ("literally", "wait", "ok but", "lol", "lmao", "omg", "honestly"). Never slang soup.',
+  slang:
+    'Up to 2 slang words that are theirs, a verbal tic they use in some of their texts ("gang", "bro", "dude", "girl", "deadass"). Empty for most people, always empty for adults.',
+  feelings:
+    'How feelings show over text, in a few words: "goes quiet", "one-word replies", "over-explains", "a paragraph", "jokes it off".',
+  samples:
+    '2 or 3 short texts in their voice, one message each, about nothing in this story, naming nobody.',
+} as const;
+
+/** A profile as stored and as read: every limit held. */
 export const textingSchema = z.object({
   case: z.enum(TEXTING_CASES),
-  punctuation: z
-    .string()
-    .min(1)
-    .max(80)
-    .describe(
-      'Their punctuation in a few words: "none", "periods, which read cold", "trails off with …", "?? when impatient".'
-    ),
+  punctuation: z.string().min(1).max(LIMITS.punctuation).describe(DESCRIBED.punctuation),
   shape: z.enum(TEXTING_SHAPES),
-  length: z.enum(TEXTING_LENGTHS).describe('How long one of their texts usually is.'),
-  abbreviations: z
-    .enum(TEXTING_ABBREVIATIONS)
-    .describe(
-      'How much they abbreviate ("wbu", "idk", "rn", "ngl", "lmk", "omw", "fr", "nvm", "bc"). A parent, a teacher, a boss or a formal person: never.'
-    ),
+  length: z.enum(TEXTING_LENGTHS).describe(DESCRIBED.length),
+  abbreviations: z.enum(TEXTING_ABBREVIATIONS).describe(DESCRIBED.abbreviations),
   emoji: z
-    .array(z.string().min(1).max(16))
-    .max(3)
-    .describe('The 1 to 3 emoji they actually use. Empty if they never do.'),
+    .array(z.string().min(1).max(LIMITS.emoji))
+    .max(LIMITS.emojiCount)
+    .describe(DESCRIBED.emoji),
   emojiHowOften: z.enum(TEXTING_EMOJI),
-  words: z
-    .array(z.string().min(1).max(24))
-    .max(3)
-    .describe(
-      'Up to 3 go-to words or fillers, plain and American ("literally", "wait", "ok but", "lol", "lmao", "omg", "honestly"). Never slang soup.'
-    ),
-  slang: z
-    .array(z.string().min(1).max(24))
-    .max(2)
-    .describe(
-      'Up to 2 slang words that are theirs, a verbal tic they use again and again ("gang", "bro", "dude", "bestie", "girl", "lowkey", "deadass"). Empty for most people, always empty for adults.'
-    ),
-  feelings: z
-    .string()
-    .min(1)
-    .max(120)
-    .describe(
-      'How feelings show over text, in a few words: "goes quiet", "one-word replies", "over-explains", "a paragraph", "jokes it off".'
-    ),
+  words: z.array(z.string().min(1).max(LIMITS.item)).max(LIMITS.words).describe(DESCRIBED.words),
+  slang: z.array(z.string().min(1).max(LIMITS.item)).max(LIMITS.slang).describe(DESCRIBED.slang),
+  feelings: z.string().min(1).max(LIMITS.feelings).describe(DESCRIBED.feelings),
   samples: z
     .array(z.string().min(1).max(TEXTING_SAMPLE_MAX_CHARS))
     .min(2)
-    .max(3)
-    .describe('2 or 3 short texts in their voice, one message each, about nothing in this story.'),
+    .max(LIMITS.samples)
+    .describe(DESCRIBED.samples),
 });
+
+/** A cut to `max` characters, trimmed. */
+function cut(text: string, max: number): string {
+  return text.trim().slice(0, max).trim();
+}
+
+/** A list's items trimmed and cut, the empty ones dropped, at most `count`. */
+function cutAll(items: string[], max: number, count: number): string[] {
+  return items
+    .map((item) => cut(item, max))
+    .filter(Boolean)
+    .slice(0, count);
+}
+
+/**
+ * A writer's profile held to the limits: long text cut, extra items dropped.
+ * Undefined when what's left still isn't a profile (fewer than two samples, an
+ * empty field), so the person is given one later (`texting-voices.service.ts`)
+ * rather than the whole story failing for it.
+ */
+export function clampTexting(raw: {
+  case: TextingProfile['case'];
+  punctuation: string;
+  shape: TextingProfile['shape'];
+  length: TextingProfile['length'];
+  abbreviations: TextingProfile['abbreviations'];
+  emoji: string[];
+  emojiHowOften: TextingProfile['emojiHowOften'];
+  words: string[];
+  slang: string[];
+  feelings: string;
+  samples: string[];
+}): TextingProfile | undefined {
+  const parsed = textingSchema.safeParse({
+    ...raw,
+    punctuation: cut(raw.punctuation, LIMITS.punctuation),
+    emoji: cutAll(raw.emoji, LIMITS.emoji, LIMITS.emojiCount),
+    words: cutAll(raw.words, LIMITS.item, LIMITS.words),
+    slang: cutAll(raw.slang, LIMITS.item, LIMITS.slang),
+    feelings: cut(raw.feelings, LIMITS.feelings),
+    samples: cutAll(raw.samples, TEXTING_SAMPLE_MAX_CHARS, LIMITS.samples),
+  });
+  return parsed.success ? parsed.data : undefined;
+}
+
+/**
+ * A profile as a writer answers it, in structured output: every field required
+ * and described, but no length or count limits, which a model can overshoot.
+ * What comes back is held to them by `clampTexting`, and one that can't be is
+ * dropped (undefined), never failing the story it came with.
+ */
+export const writtenTextingSchema = z
+  .object({
+    case: z.enum(TEXTING_CASES),
+    punctuation: z.string().describe(DESCRIBED.punctuation),
+    shape: z.enum(TEXTING_SHAPES),
+    length: z.enum(TEXTING_LENGTHS).describe(DESCRIBED.length),
+    abbreviations: z.enum(TEXTING_ABBREVIATIONS).describe(DESCRIBED.abbreviations),
+    emoji: z.array(z.string()).describe(DESCRIBED.emoji),
+    emojiHowOften: z.enum(TEXTING_EMOJI),
+    words: z.array(z.string()).describe(DESCRIBED.words),
+    slang: z.array(z.string()).describe(DESCRIBED.slang),
+    feelings: z.string().describe(DESCRIBED.feelings),
+    samples: z.array(z.string()).describe(DESCRIBED.samples),
+  })
+  .transform(clampTexting);
 
 export type TextingProfile = z.infer<typeof textingSchema>;
 
@@ -115,6 +185,18 @@ export function mergedVoiceProfile<P extends StoredVoice>(
   return { ...(base ?? {}), texting } as P;
 }
 
+/** Every word of a profile, for moderation. */
+export function textingText(profile: TextingProfile): string {
+  return [
+    profile.punctuation,
+    ...profile.emoji,
+    ...profile.words,
+    ...profile.slang,
+    profile.feelings,
+    ...profile.samples,
+  ].join('\n');
+}
+
 /** `"a", "b"`, each in quotes. */
 function quoted(items: string[]): string {
   return items.map((item) => `"${item}"`).join(', ');
@@ -143,7 +225,7 @@ export function renderTexting(profile: TextingProfile): string[] {
   ];
   return [
     `  Texts: ${habits.join('; ')}.`,
-    `  Sounds like: ${profile.samples.map((s) => `"${s}"`).join(' / ')}`,
+    `  Sounds like (style only; never send these exact texts): ${profile.samples.map((s) => `"${s}"`).join(' / ')}`,
   ];
 }
 
@@ -166,12 +248,14 @@ export const TEXTING_RULES = [
   '  abbreviations, no slang.',
   '- Abbreviations ("wbu", "idk", "rn", "ngl", "lmk", "omw") are ordinary texting,',
   '  not slang; say how much each person uses them.',
-  '- Slang is a person\'s own tic ("gang", "bro", "dude", "bestie", "lowkey"), at',
+  '- Slang is a person\'s own tic ("gang", "bro", "dude", "girl", "deadass"), at',
   '  most two words, and only for someone who would really talk like that. Most',
   '  people have none. Never trends, memes or brands.',
   '- No two people in the story text alike: different case, punctuation, emoji',
   '  or shape.',
   '- The samples are two or three short texts in their voice, about anything',
-  '  but this story: "nah gang, wbu?", "lol ok", "Ok. Call me when you get there.',
-  '  Love, Mom".',
+  '  but this story, naming nobody: "nah gang, wbu?", "lol ok", "Ok. Call me',
+  '  when you get there. Love, Mom".',
+  '- Mild swearing at most, in the profile and the samples. No slurs, nothing',
+  '  sexual, nothing cruel.',
 ];

@@ -159,6 +159,20 @@ describe('copying a story', () => {
       .where(eq(persons.id, p.id));
     expect(row.voiceProfile).toEqual({ texting: HYPE });
   });
+
+  it('counts a profile it cannot read as none, and fills it, keeping the rest', async () => {
+    const userId = await newUser('unreadable');
+    const [p] = await db
+      .insert(persons)
+      .values({ userId, name: 'Theo', voiceProfile: { tone: 'dry', texting: { case: 'shouty' } } })
+      .returning({ id: persons.id });
+    expect(await db.transaction((tx) => fillTexting(tx, p.id, DRY))).toBe(true);
+    const [row] = await db
+      .select({ voiceProfile: persons.voiceProfile })
+      .from(persons)
+      .where(eq(persons.id, p.id));
+    expect(row.voiceProfile).toEqual({ tone: 'dry', texting: DRY });
+  });
 });
 
 describe('people without a profile, after a beat', () => {
@@ -236,6 +250,52 @@ describe('people without a profile, after a beat', () => {
     });
     for (const work of queued.splice(0)) await work();
     expect(fake.calls.slice(before).some((c) => c.promptName === textingPrompt.name)).toBe(false);
+  });
+});
+
+describe('what the profile writer answers', () => {
+  it('leaves out anyone its answer skips, and waits before asking for them again', async () => {
+    const userId = await newUser('skipped');
+    const { storylineId } = await copy(userId, withoutTexting(SEED_STORIES['decision-day']));
+    fake.register(textingPrompt, (vars) => ({
+      people: vars.people.slice(0, 1).map((p) => ({ id: p.id, texting: HYPE })),
+    }));
+    expect(await ensureTextingVoices(userId, storylineId, { generator: fake })).toBe(1);
+    const calls = textingCalls().length;
+    // The one left out isn't asked for again straight away.
+    expect(await ensureTextingVoices(userId, storylineId, { generator: fake })).toBe(0);
+    expect(textingCalls()).toHaveLength(calls);
+  });
+
+  it('keeps no profile moderation flags', async () => {
+    const userId = await newUser('flagged');
+    const { storylineId } = await copy(userId, withoutTexting(SEED_STORIES['the-leak']));
+    const checked: string[] = [];
+    const written = await ensureTextingVoices(userId, storylineId, {
+      generator: fake,
+      safety: async (text) => {
+        checked.push(text);
+        return { flagged: text.includes('Love, Mom') };
+      },
+    });
+    expect(checked.length).toBe(2);
+    expect(written).toBe(1);
+    const cast = (await castOf(storylineId)).filter((c) => c.name !== 'You');
+    const kept = cast.map((c) => readTexting(c.voiceProfile?.texting));
+    expect(kept.filter(Boolean)).toHaveLength(1);
+    expect(kept.some((t) => t?.samples.includes('Love, Mom'))).toBe(false);
+  });
+
+  it('keeps no flagged profile in a template either', async () => {
+    const templateId = await template(withoutTexting(SEED_STORIES['new-roommate']), 'reddit');
+    await backfillTextingVoices({ generator: fake, safety: async () => ({ flagged: true }) });
+    const [stored] = await db
+      .select({ content: storyTemplates.content })
+      .from(storyTemplates)
+      .where(eq(storyTemplates.id, templateId));
+    expect(storyTemplateSchema.parse(stored.content).cast.some((m) => m.texting)).toBe(false);
+    // Tidy: fill what's left, so other suites start from nothing owed.
+    await backfillTextingVoices({ generator: fake });
   });
 });
 

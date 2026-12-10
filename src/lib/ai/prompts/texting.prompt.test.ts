@@ -52,6 +52,15 @@ const MOM_CHAR: CharacterContext = {
   voice: null,
 };
 
+const THEO: CharacterContext = {
+  ...MAYA,
+  id: 'theo-character',
+  personId: 'p3',
+  name: 'Theo',
+  description: 'Your lab partner.',
+  voice: { tone: 'deadpan' },
+};
+
 function storyline(texting: Record<string, TextingProfile | null>): StorylineContext {
   return {
     storyline: {
@@ -63,7 +72,10 @@ function storyline(texting: Record<string, TextingProfile | null>): StorylineCon
       targetBeats: 20,
       openingId: null,
     },
-    characters: [SELF, MAYA, MOM_CHAR].map((c) => ({ ...c, texting: texting[c.name] ?? null })),
+    characters: [SELF, MAYA, MOM_CHAR, THEO].map((c) => ({
+      ...c,
+      texting: texting[c.name] ?? null,
+    })),
     relationships: [],
     timeline: Array.from({ length: 9 }, (_, i) => ({
       id: `e${i}`,
@@ -73,7 +85,8 @@ function storyline(texting: Record<string, TextingProfile | null>): StorylineCon
       stakes: null,
       origin: 'extracted' as const,
       occurredAt: null,
-      participantCharacterIds: [MAYA.id],
+      // Maya and Mom are in play; Theo was cast but isn't, lately.
+      participantCharacterIds: [MAYA.id, MOM_CHAR.id],
     })),
     background: { storylineLevel: [], byCharacterId: {} },
     motifs: [],
@@ -101,7 +114,7 @@ describe('texting profiles in the beat writer', () => {
     (_name, parts) => {
       const writer = turnPromptFor(parts);
       const without = writer.render(vars({}));
-      const withProfiles = writer.render(vars({ Maya: HYPE, Mom: MOM }));
+      const withProfiles = writer.render(vars({ Maya: HYPE, Mom: MOM, Theo: DRY }));
       const other = writer.render(vars({ Maya: DRY, Mom: null }));
 
       // The same system prompt and the same cache breaks, whoever texts how.
@@ -112,14 +125,17 @@ describe('texting profiles in the beat writer', () => {
 
       const cast = castOf(withProfiles.prompt);
       expect(cast).toContain(
-        '- Maya [mayach] — supporting\n  Your best friend since sixth grade.\n  Texts: all lowercase; none, "??" when impatient; bursts of 2 to 4 short texts, a few words; abbreviates a lot; emoji rarely (💀); says "wait", "ok but"; their own slang "gang"; feelings: jokes it off.\n  Sounds like: "nah gang, wbu?" / "wait WHAT"'
+        '- Maya [mayach] — supporting\n  Your best friend since sixth grade.\n  Voice: fast and loud\n  Texts: all lowercase; none, "??" when impatient; bursts of 2 to 4 short texts, a few words; abbreviates a lot; emoji rarely (💀); says "wait", "ok but"; their own slang "gang"; feelings: jokes it off.\n  Sounds like (style only; never send these exact texts): "nah gang, wbu?" / "wait WHAT"'
       );
       expect(cast).toContain(
-        '  Texts: normal capitals; periods, always; one text at a time, a sentence or two; never abbreviates; emoji rarely (👍); feelings: over-explains.\n  Sounds like: "Ok. Call me when you get there." / "Love, Mom"'
+        '  Texts: normal capitals; periods, always; one text at a time, a sentence or two; never abbreviates; emoji rarely (👍); feelings: over-explains.\n  Sounds like (style only; never send these exact texts): "Ok. Call me when you get there." / "Love, Mom"'
       );
-      // The profile replaces the bare voice note; without one, the note stays.
-      expect(cast).not.toContain('Voice: fast and loud');
+      // The story's voice note stays beside the profile.
       expect(castOf(without.prompt)).toContain('  Voice: fast and loud');
+      // Only for whoever is in play: Theo, cast but not lately, keeps his note
+      // and none of his profile, so a big cast doesn't carry every sample.
+      const theo = cast.slice(cast.indexOf('- Theo'));
+      expect(theo).toBe('- Theo [theoch] — supporting\n  Your lab partner.\n  Voice: deadpan');
       // A dry friend's profile names no slang at all.
       expect(castOf(other.prompt)).toContain('never uses emoji; says "lol", "ok"; feelings');
       expect(castOf(other.prompt)).not.toContain('slang');
@@ -132,8 +148,13 @@ describe('texting profiles in the beat writer', () => {
   it('tells the writer the profile wins, slang is a person’s own and abbreviations are not slang', () => {
     const voice = VOICE.join('\n');
     expect(voice).toContain(
-      '- Each person texts the way their profile says, every time: their case,\n  punctuation, emoji, message shape and words. Never let two people text\n  alike. The profile wins over these general notes.'
+      '- Each person texts the way their profile says, every time: their case,\n  punctuation, emoji, message shape and words. Never let two people text\n  alike. The profile wins over these general notes on style; never over the\n  swearing limit or the safety lines.'
     );
+    expect(voice).toContain(
+      'in some of their texts, never every one: at most one slang word per\n  person per beat'
+    );
+    // The cringe example is cringe for stacked slang nobody owns, not for a word.
+    expect(voice).toContain("The first is cringe for slang nobody's profile gives them, stacked");
     expect(voice).toContain('"wbu", "hbu"');
     expect(voice).toContain('ordinary texting, not slang');
     expect(voice).toContain('emails, invite notes and payment notes');
@@ -145,7 +166,7 @@ describe('texting profiles in the beat writer', () => {
   it('keeps the reader’s own replies in their own plain style', () => {
     const { system } = turnPromptFor(allTurnParts()[0]).render(vars({}));
     expect(system).toContain(
-      "in your own plain style, never borrowing anyone's slang, emoji or habits"
+      "in your own plain style, never borrowing anyone's slang, emoji or\n  signature words"
     );
   });
 });
@@ -181,7 +202,46 @@ describe('the writers that make a story', () => {
       fixed: [],
     });
     expect(prompt).toContain('   Texts: lowercase, caps for emphasis;');
-    expect(prompt).toContain('"bestie i literally cannot 😭"');
+    expect(prompt).toContain('"girl i literally cannot 😭"');
+  });
+
+  it('shows the recast how each of your people already texts, and to keep it', () => {
+    const { system, prompt } = recastPrompt.render({
+      story: SEED_STORIES['close-friends'],
+      reader: null,
+      people: [
+        {
+          personId: '0f9e8d7c-0000-0000-0000-000000000001',
+          name: 'Nessa',
+          pronouns: 'she',
+          toYou: 'your best friend',
+          tier: 'main',
+          standing: null,
+          line: null,
+          memory: null,
+          facts: [],
+          texting: DRY,
+        },
+      ],
+      fixed: [],
+    });
+    expect(prompt).toContain(
+      '- 0f9e8d — Nessa (she), your best friend, main cast\n  Texts: all lowercase; none; one text at a time'
+    );
+    expect(system).toContain('copy it exactly, never a new one');
+  });
+
+  it('tells a ChatGPT story writer its samples are invented', () => {
+    const { system } = personalRewritePrompt.render({
+      context: { about: 'x', people: [], you: null } as never,
+      reader: null,
+      targetBeats: 20,
+    });
+    expect(system).toContain('The samples are invented; never copy words from the notes.');
+    expect(
+      rewritePrompt.render({ answer: { question: 1, role: null, text: 'x' }, targetBeats: 20 })
+        .system
+    ).not.toContain('never copy words from the notes');
   });
 });
 

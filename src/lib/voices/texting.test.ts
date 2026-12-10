@@ -90,7 +90,7 @@ describe('a texting profile', () => {
   it('renders an abbreviating, slang-holding friend with her own slang and samples', () => {
     expect(renderTexting(HYPE)).toEqual([
       '  Texts: lowercase, caps for emphasis; none, "??" when she wants an answer; bursts of 2 to 4 short texts, a few words; abbreviates a lot; emoji a lot (💀); says "wait", "ok but"; their own slang "gang", "bro"; feelings: jokes it off.',
-      '  Sounds like: "nah gang, wbu?" / "bro WHAT 💀"',
+      '  Sounds like (style only; never send these exact texts): "nah gang, wbu?" / "bro WHAT 💀"',
     ]);
   });
 
@@ -105,7 +105,7 @@ describe('a texting profile', () => {
     expect(mom).toContain('emoji rarely (👍)');
     expect(mom).not.toContain('slang');
     expect(momSamples).toBe(
-      '  Sounds like: "Ok. Call me when you get there. Love, Mom" / "Did you eat?"'
+      '  Sounds like (style only; never send these exact texts): "Ok. Call me when you get there. Love, Mom" / "Did you eat?"'
     );
   });
 });
@@ -128,10 +128,58 @@ describe('templates and texting', () => {
 
   it('asks every writer for a profile for every cast member', () => {
     expect(writtenStoryTemplateSchema.safeParse(withoutTexting).success).toBe(false);
-    const schema = z.toJSONSchema(writtenStoryTemplateSchema) as {
+    const schema = z.toJSONSchema(writtenStoryTemplateSchema, { io: 'input' }) as {
       properties: { cast: { items: { required: string[] } } };
     };
     expect(schema.properties.cast.items.required).toContain('texting');
+  });
+
+  it("holds a writer's profile to its limits instead of failing the story", () => {
+    const long = 'x'.repeat(300);
+    const story = {
+      ...seed,
+      cast: seed.cast.map((member, i) =>
+        i === 0
+          ? {
+              ...member,
+              texting: {
+                ...HYPE,
+                punctuation: long,
+                feelings: long,
+                emoji: ['💀', '😭', '✨', '🙏', ''],
+                words: ['wait', 'ok but', 'lol', 'omg'],
+                slang: ['gang', 'bro', 'dude'],
+                samples: ['nah gang, wbu?', long, 'bro WHAT', 'one more'],
+              },
+            }
+          : i === 1
+            ? { ...member, texting: { ...HYPE, samples: ['only one', '   '] } }
+            : member
+      ),
+    };
+    const parsed = writtenStoryTemplateSchema.parse(story);
+    const held = parsed.cast[0].texting!;
+    expect(held.punctuation).toHaveLength(80);
+    expect(held.feelings).toHaveLength(120);
+    expect(held.emoji).toEqual(['💀', '😭', '✨']);
+    expect(held.words).toEqual(['wait', 'ok but', 'lol']);
+    expect(held.slang).toEqual(['gang', 'bro']);
+    expect(held.samples).toEqual(['nah gang, wbu?', 'x'.repeat(120), 'bro WHAT']);
+    // Too little left to be a profile: dropped, and the story still stands.
+    expect(parsed.cast[1].texting).toBeUndefined();
+    expect(parsed.cast).toHaveLength(seed.cast.length);
+  });
+
+  it('reads a stored template with an unreadable profile as having none', () => {
+    const stored = {
+      ...seed,
+      cast: seed.cast.map((member, i) =>
+        i === 0 ? { ...member, texting: { case: 'shouty' } } : member
+      ),
+    };
+    const parsed = storyTemplateSchema.parse(stored);
+    expect(parsed.cast[0].texting).toBeUndefined();
+    expect(parsed.cast[1].texting).toEqual(seed.cast[1].texting);
   });
 
   it('gives every seed person a profile, no two alike in a story, and no adult slang', () => {

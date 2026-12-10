@@ -575,8 +575,10 @@ and reason codes only (`repair:<person id>`).
 **A person's texting profile is only ever filled, never replaced.**
 `persons.voiceProfile.texting` is how that person texts in every story, so a
 later story's writer, a recast or the backfill may write one only where there
-is none (`fillTexting`: `WHERE voice_profile -> 'texting' IS NULL`), keeping the
-rest of the profile. Merging two of the same person keeps one
+is none it can read (`fillTexting`, under a row lock: `readTexting` is null),
+keeping the rest of the profile. One this build can't read counts as none here
+as everywhere that reads it. The only other change is the story-for-two
+rename when a player deletes their account (`renameInStoryline`). Merging two of the same person keeps one
 (`mergedVoiceProfile`). **Fails:** silently: Maya starts texting like someone
 else halfway through her life, and nothing errors.
 

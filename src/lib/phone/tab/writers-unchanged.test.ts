@@ -100,13 +100,15 @@ function fingerprint(episode: boolean, kinds: readonly string[]): string {
  * the reader" beside it, the system prompt untouched), from after that. All
  * four were changed on purpose again by texting profiles (2026-12-09:
  * `VOICE`'s lines on slang, abbreviations and profiles, and the reply rule, in
- * the system prompt; this cast has no profile), and are from after that.
+ * the system prompt; this cast has no profile), and are from after that, as
+ * revised in review the same day (`VOICE` on slang per beat and the safety
+ * lines, the reply rule's wording).
  */
 const BEFORE_TAB: Record<string, string> = {
-  'turn.generate': 'a2277a8dcf339130ee5a9985f2da871971d750bd1b28e103fc3f2a639a1fc2f8',
-  'turn.generate.more_surfaces': 'd3941adc3b2a96162a72344b2e96888ad49d3b7d38167dbee1237595d7e878b2',
-  'turn.episode': '2d8a23054e6889f0a833ef53afcd96f9963bcdedce2b9e9fd3b649655d5a5008',
-  'turn.episode.more_surfaces': 'c508ccf9ac2add6cdf9c5f881bb12c852afa4970cfc720bafe0d22a42cf4617d',
+  'turn.generate': '7f91dfeea4f8f9c205acc721e38d63943032bf90ed643255b6a7d94bc2792e37',
+  'turn.generate.more_surfaces': 'be103109d508c6244556ae5045de9320c20e52c141b51d06caf60c83b1e2c72e',
+  'turn.episode': 'e233688b4be011bb777e9b878300d63209267ffd5d8186733784d1f1e0c9426f',
+  'turn.episode.more_surfaces': '0e2af9be2e2fe3a0af4c3eea71791276a6ef544fa0a3aece7018441ced386b5d',
 };
 
 describe('every writer without phone apps', () => {

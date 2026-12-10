@@ -106,7 +106,7 @@ describe('the voice in every beat writer', () => {
       'Slang comes only from people whose profile gives it to them, and stays\n  theirs; never stack slang no one has, never explain it, never trends, memes\n  or brands.'
     );
     expect(voice).toContain('are\n  ordinary texting, not slang');
-    expect(voice).toContain('The profile wins over these general notes.');
+    expect(voice).toContain('The profile wins over these general notes on style;');
     expect(voice).toContain('Register, not content');
     expect(voice).toContain('Never reuse them.');
     expect(voice).toContain('- too much:');

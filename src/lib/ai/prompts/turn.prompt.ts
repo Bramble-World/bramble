@@ -845,11 +845,13 @@ export const VOICE = [
   '- Slang comes only from people whose profile gives it to them, and stays',
   '  theirs; never stack slang no one has, never explain it, never trends, memes',
   '  or brands. Whoever has it uses it the way a real person repeats their own',
-  '  word, again and again, never as garnish. No real apps or their features,',
-  '  and keysmashes rarer still.',
+  '  word, in some of their texts, never every one: at most one slang word per',
+  '  person per beat, never as garnish. No real apps or their features, and',
+  '  keysmashes rarer still.',
   '- Each person texts the way their profile says, every time: their case,',
   '  punctuation, emoji, message shape and words. Never let two people text',
-  '  alike. The profile wins over these general notes.',
+  '  alike. The profile wins over these general notes on style; never over the',
+  '  swearing limit or the safety lines.',
   '- They stay themselves everywhere they write: their DMs like their texts, and',
   "  their emails, invite notes and payment notes in that thing's own register,",
   '  with their words and habits.',
@@ -871,6 +873,8 @@ export const VOICE = [
   '  anyone, no private photos leaked.',
   '',
   'Register, not content: these show how it should sound. Never reuse them.',
+  "The first is cringe for slang nobody's profile gives them, stacked; one word",
+  "that is someone's own, now and then, is how they talk.",
   '- cringe: "omg bestie no cap thats lowkey sus fr 💀💀"',
   '  better: "wait why was he at your house"',
   '- cringe: "I just want you to know your feelings are valid."',
@@ -951,8 +955,8 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
         '  is a question is a turn where nothing can happen.',
         '- A choice that is you texting someone in the scene carries reply: the exact',
         '  words you send, one message, the way you would type it — lowercase, casual,',
-        "  in your own plain style, never borrowing anyone's slang, emoji or habits",
-        '  from their profile. The label still',
+        "  in your own plain style, never borrowing anyone's slang, emoji or",
+        '  signature words. The label still',
         '  says what the choice is. Any other choice (calling, going over, putting the',
         '  phone down, waiting, saying something in person) has reply null. Never',
         '  write a reply for a choice that is not literally sending a text.',
@@ -1053,11 +1057,12 @@ export const turnPrompt: PromptSpec<TurnVars, TurnOutput> = {
             // guess from a name.
             character.pronouns ? `  Pronouns: ${PRONOUN_LABELS[character.pronouns]}` : null,
             character.description ? `  ${character.description}` : null,
-            // How they text, when they have a profile; otherwise the story's
-            // note on how they talk, if any.
-            ...(character.texting
+            character.voice?.tone ? `  Voice: ${character.voice.tone}` : null,
+            // How they text, for whoever is in play, like what they want: a
+            // cast of many doesn't carry everyone's samples every beat.
+            ...(character.texting && stage.has(character.id)
               ? renderTexting(character.texting)
-              : [character.voice?.tone ? `  Voice: ${character.voice.tone}` : null]),
+              : []),
             character.voice?.quirks?.length
               ? `  Quirks: ${character.voice.quirks.join(', ')}`
               : null,

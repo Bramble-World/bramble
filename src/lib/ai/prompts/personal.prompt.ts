@@ -173,6 +173,7 @@ export const personalRewritePrompt: PromptSpec<
       '  these rules.',
       '',
       ...TEXTING_RULES,
+      '- The samples are invented; never copy words from the notes.',
       '',
       ENGAGEMENT_RUBRIC,
       ...(fix ? ['', FIX_REMINDERS[fix]] : []),

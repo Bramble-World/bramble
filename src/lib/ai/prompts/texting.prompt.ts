@@ -3,7 +3,7 @@ import { PromptSpec } from '../prompt';
 import {
   renderTexting,
   TEXTING_RULES,
-  textingSchema,
+  writtenTextingSchema,
   type TextingProfile,
 } from '@/lib/voices/texting';
 import { shortId } from './short-ids';
@@ -43,7 +43,7 @@ export const textingOutputSchema = z.object({
     .array(
       z.object({
         id: z.string().describe('The id in brackets under "## Write for".'),
-        texting: textingSchema,
+        texting: writtenTextingSchema,
       })
     )
     .describe('One entry for each person under "## Write for".'),
