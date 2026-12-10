@@ -8,6 +8,7 @@ import {
   storylineSessions,
   storyTemplates,
   storyTurns,
+  turnChoices,
 } from '@/db/schema/tables';
 import { track } from '@/lib/analytics/analytics';
 import { ConflictError, NotFoundError } from '@/lib/utils/errors';
@@ -147,7 +148,18 @@ export type ReportedStory = {
   report: Omit<OpenReport, 'reportsOnTemplate'> & { status: StoryReport['status'] };
   title: string;
   reportedTurnOrder: number | null;
-  beats: { turnOrder: number; headline: string | null; narrative: string; reported: boolean }[];
+  beats: {
+    turnOrder: number;
+    headline: string | null;
+    narrative: string;
+    reported: boolean;
+    /**
+     * The reply the reporter typed to this beat in their own words, or null.
+     * Shown, marked as typed, because what they wrote can be what the report
+     * is about (`/privacy`, "Reporting a story").
+     */
+    typedReply: string | null;
+  }[];
 };
 
 /**
@@ -180,9 +192,14 @@ export async function readReportedStory(reportId: string): Promise<ReportedStory
       turnOrder: storyTurns.turnOrder,
       headline: storyTurns.headline,
       narrative: storyTurns.narrativeContent,
+      typedReply: turnChoices.reply,
     })
     .from(storyTurns)
     .innerJoin(storylineSessions, eq(storylineSessions.id, storyTurns.sessionId))
+    .leftJoin(
+      turnChoices,
+      and(eq(turnChoices.id, storyTurns.selectedChoiceId), eq(turnChoices.typed, true))
+    )
     .where(eq(storylineSessions.storylineId, row.storylineId))
     .orderBy(asc(storyTurns.createdAt), asc(storyTurns.turnOrder));
 
@@ -203,6 +220,7 @@ export async function readReportedStory(reportId: string): Promise<ReportedStory
       headline: t.headline,
       narrative: t.narrative,
       reported: t.id === row.turnId,
+      typedReply: t.typedReply ?? null,
     })),
   };
 }

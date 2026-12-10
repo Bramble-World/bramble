@@ -9,7 +9,8 @@
  * three characters some readers also take as a line break are escaped too,
  * and so is every invisible format character (`\p{Cf}`: bidi overrides,
  * zero-width spaces, tag characters), except the ones emoji are built from (the
- * zero-width joiner, and the tags inside a flag like Scotland's). Past
+ * zero-width joiner, and the tags inside England's, Scotland's and Wales'
+ * flags, the only three: `SUBDIVISION_FLAG`). Past
  * `MAX_RENDERED` code units the words are cut, and end in "…".
  */
 export function renderTypedReply(words: string): string {
@@ -22,8 +23,17 @@ export function renderTypedReply(words: string): string {
 /** About 280 graphemes at their widest, and far past anything sent today. */
 export const MAX_RENDERED = 1200;
 
-/** A tag-sequence flag (🏴 + tags + cancel tag): kept as it is. Captured, so `split` keeps it. */
-const FLAG_TAGS = /(\u{1F3F4}[\u{E0020}-\u{E007E}]+\u{E007F})/u;
+/**
+ * The only tag sequences Unicode recommends, and so the only ones a keyboard
+ * makes: 🏴, then "gb" and "eng", "sct" or "wls" in tag letters, then the
+ * cancel tag (England, Scotland, Wales). Any other run of tag characters is
+ * invisible text, whatever it follows, and is escaped (or, on input, refused).
+ */
+export const SUBDIVISION_FLAG =
+  /\u{1F3F4}\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}/gu;
+
+/** The same, captured, so `split` keeps each flag as a part of its own. */
+const FLAG_TAGS = new RegExp(`(${SUBDIVISION_FLAG.source})`, 'u');
 
 /** Line breaks JSON leaves alone, and format characters, but the joiner emoji need. */
 const ESCAPED = /[\u0085\u2028\u2029]|(?!\u200D)\p{Cf}/gu;

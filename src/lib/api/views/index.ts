@@ -59,6 +59,7 @@ import type { SoonMonth } from '@/lib/services/phone/soon.service';
 import { timeLabel } from '@/lib/phone/soon/dates';
 import type { YourLife } from '@/lib/services/life/your-life.service';
 import { EPISODES_PER_STORY } from '@/lib/services/generation/story-phase';
+import { beatIsTypable, TYPED_REPLY_MAX_GRAPHEMES } from '@/lib/services/sessions/typed-reply';
 import type { StoredEnding } from '@/lib/endings/ending';
 import type { Remembered, StandingOnScreen } from '@/lib/life/on-screen';
 import type { LifePerson, PeopleInYourLife } from '@/lib/life/your-people';
@@ -216,6 +217,11 @@ export type ClientSurfaces = {
   phoneApps: boolean;
   /** `clientShowsSeasonSwap`: the player's own story offered at an episode break. */
   seasonSwap?: boolean;
+  /**
+   * The reader may type their own replies: an account (never a guest) on an
+   * app that can (`clientTypesReplies`). Absent is no: `typable` is null.
+   */
+  typing?: boolean;
 };
 
 /**
@@ -259,6 +265,10 @@ export function turnView(
     choices: turn.choices.map((choice) => choiceView(choice, client)),
     surfaces: surfacesFor(turn.surfaces, client),
     episode: episodeView(turn),
+    typable:
+      client?.typing && beatIsTypable(turn, { phoneApps: client.phoneApps })
+        ? { maxLength: TYPED_REPLY_MAX_GRAPHEMES }
+        : null,
   };
   // Only on the beat being shown, and only when the reader is covered: absent
   // is "not shown", `[]` is "nobody this beat".

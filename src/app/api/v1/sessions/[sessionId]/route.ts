@@ -5,7 +5,11 @@ import { json } from '@/lib/api/respond';
 import { uuidParam } from '@/lib/api/params';
 import { sessionResponse } from '@/lib/api/session-response';
 import { readerEnergy } from '@/lib/api/energy';
-import { clientShowsPhoneApps, clientShowsSeasonSwap } from '@/lib/api/client-version';
+import {
+  clientShowsPhoneApps,
+  clientShowsSeasonSwap,
+  readerTypesReplies,
+} from '@/lib/api/client-version';
 
 type Params = { params: Promise<{ sessionId: string }> };
 
@@ -35,6 +39,7 @@ export const GET = withUser(async (user, request, { params }: Params) => {
     session: await sessionResponse(user, sessionId, {
       phoneApps: clientShowsPhoneApps(request),
       seasonSwap: clientShowsSeasonSwap(request),
+      typing: readerTypesReplies(user, request),
     }),
   });
 });
