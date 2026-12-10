@@ -496,15 +496,21 @@ sweep's log counts `held`, `heldSent` and `heldSkipped`. No names or story text.
 **Who can be reached** (iOS, 2026-12-10). The app sets the person property
 `notification_permission` on the account: `allowed`, `provisional` (quiet:
 Notification Center only, asked for without a prompt as soon as there's an
-account), `denied`, `not_determined` (or `ephemeral`, never expected), on the
-first read each launch and whenever it changes; never for a guest, and not with
-usage data off or for an admin. Reachable = `allowed` or `provisional`; read
-`push_sent` opens by its value to see what quiet delivery is worth. The desk's
-ask (`notification_ask_shown` / `notification_ask_answered`) gained `from:
+account), `quiet_kept` (the player tapped Keep on a quiet notification: iOS
+then reports authorized, but with alerts and the lock screen off it still
+delivers to Notification Center only, and its prompt can't come back; only iOS
+Settings turns banners on), `denied`, `not_determined` (or `ephemeral`, never
+expected). It's set on the first read each launch and whenever it changes, once
+per value per account; only on an identified account, never a guest or anyone
+anonymous, and not with usage data off or for an admin. Reachable = `allowed`,
+`provisional` or `quiet_kept` (the last two quietly); read `push_sent` opens by
+its value to see what quiet delivery is worth. The desk's ask
+(`notification_ask_shown` / `notification_ask_answered`) gained `from:
 reply_sent`, the phone put down after a text or DM reply, beside
 `episode_break`, `waiting_reply` and `ending`; it and the ChatGPT buttons still
 show iOS's full prompt to a `provisional` player, so `provisional` moving to
-`allowed` is their conversion.
+`allowed` is mostly their conversion: a player can also turn banners on in iOS
+Settings, and Keep moves `provisional` to `quiet_kept`, not `allowed`.
 
 **The pauses test** (the story texts you; `pauses.ts`): with
 `PAUSES_ROLLOUT=test`, half of players (by a hash of their id, its own salt) get
