@@ -553,14 +553,24 @@ export async function generateTurn(
   const sender = idResolver(cast.characters.map((c) => c.id));
   let sent = '';
   let firstDraftAt: number | null = null;
-  const write = () => {
+  // The last draft each attempt sent, by attempt, and the attempt streamed
+  // last: when the beat kept is an earlier attempt (a reply asked for again
+  // and the second try rejected), the reader is shown its draft again, so the
+  // drafts since the last `restart` always belong to the beat in `done`.
+  const lastDraftOf = new WeakMap<object, BeatDraft>();
+  let streamedLast: object | null = null;
+  const restart = () => {
     if (sent) {
       sent = '';
       deps.onRestart?.();
     }
+  };
+  const write = async () => {
+    restart();
     const onDraft = deps.onDraft;
     if (!onDraft) return generator.run(spec, beatVars, options);
-    return generator.stream(spec, beatVars, {
+    let last: BeatDraft | null = null;
+    const result = await generator.stream(spec, beatVars, {
       ...options,
       onPartial: (partial) => {
         const draft = beatDraft(
@@ -572,18 +582,34 @@ export async function generateTurn(
         const key = JSON.stringify(draft);
         if (isEmptyDraft(draft) || key === sent) return;
         sent = key;
+        last = draft;
         firstDraftAt ??= Date.now();
         onDraft(draft);
       },
     });
+    if (last) lastDraftOf.set(result, last);
+    streamedLast = result;
+    return result;
+  };
+  /** Keeps an attempt that may not be the last one streamed: re-sends its draft if not. */
+  const keep = <T extends object>(attempt: T): T => {
+    if (!deps.onDraft || attempt === streamedLast) return attempt;
+    restart();
+    const draft = lastDraftOf.get(attempt);
+    if (draft) {
+      sent = JSON.stringify(draft);
+      deps.onDraft(draft);
+    }
+    streamedLast = attempt;
+    return attempt;
   };
 
   // Everything that could refuse or return early has: the model is asked now.
   deps.onGenerating?.();
-  let { value, meta } = await runOnceMore(write, deps.signal);
-  if (!turnIsUsable(value, phase)) {
-    ({ value, meta } = await write());
-    if (!turnIsUsable(value, phase)) {
+  let kept = await runOnceMore(write, deps.signal);
+  if (!turnIsUsable(kept.value, phase)) {
+    kept = await write();
+    if (!turnIsUsable(kept.value, phase)) {
       throw new GenerationUnusableError('The model broke the story-length rules twice');
     }
   }
@@ -591,15 +617,20 @@ export async function generateTurn(
   // conversation's app: asked once more if it isn't their messages at all,
   // and moved into that app if it's theirs in the other one.
   if (reply) {
-    if (!isReplyFrom(value, reply.fromCharacterId, sender)) {
+    if (!isReplyFrom(kept.value, reply.fromCharacterId, sender)) {
       const again = await write();
       if (
         turnIsUsable(again.value, phase) &&
         isReplyFrom(again.value, reply.fromCharacterId, sender)
       ) {
-        ({ value, meta } = again);
+        kept = again;
       }
     }
+  }
+  // Whichever attempt is kept, the reader's draft is its own (`keep`).
+  const { meta } = keep(kept);
+  let { value } = kept;
+  if (reply) {
     value = inReplyApp(value, reply.channel);
     // A follow-up: what went unanswered is put under the new messages by the
     // server, verbatim, never left to the model (morning-text.ts).
@@ -847,6 +878,10 @@ export async function generateTurn(
       },
     }
   );
+  // A race lost: another request saved its beat first, and that's the one
+  // returned. What this call streamed was never kept, so the reader is told to
+  // drop it; `done` brings the other beat.
+  if (wrote === null) restart();
   if (wrote !== null) {
     const written: { id: string; isEnding: boolean } = wrote;
     if (crossing && crossingLanded) {
