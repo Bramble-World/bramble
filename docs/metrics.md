@@ -493,6 +493,19 @@ the share sent 6+ hours off (it should fall to about none for `story_waiting`,
 and dropped because the player came back first sends nothing: the reply
 sweep's log counts `held`, `heldSent` and `heldSkipped`. No names or story text.
 
+**Who can be reached** (iOS, 2026-12-10). The app sets the person property
+`notification_permission` on the account: `allowed`, `provisional` (quiet:
+Notification Center only, asked for without a prompt as soon as there's an
+account), `denied`, `not_determined` (or `ephemeral`, never expected), on the
+first read each launch and whenever it changes; never for a guest, and not with
+usage data off or for an admin. Reachable = `allowed` or `provisional`; read
+`push_sent` opens by its value to see what quiet delivery is worth. The desk's
+ask (`notification_ask_shown` / `notification_ask_answered`) gained `from:
+reply_sent`, the phone put down after a text or DM reply, beside
+`episode_break`, `waiting_reply` and `ending`; it and the ChatGPT buttons still
+show iOS's full prompt to a `provisional` player, so `provisional` moving to
+`allowed` is their conversion.
+
 **The pauses test** (the story texts you; `pauses.ts`): with
 `PAUSES_ROLLOUT=test`, half of players (by a hash of their id, its own salt) get
 stories that pause for a reply in real time, and every admin does. Their
