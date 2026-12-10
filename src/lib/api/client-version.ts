@@ -183,6 +183,28 @@ export function clientShowsSeasonSwap(
   return client?.platform === 'ios' && client.build >= minBuild;
 }
 
+/**
+ * The first iPhone build that can type its own reply in a texts or DM thread
+ * (typed replies, iOS I1–I3): the compose bar, the care check for a reply
+ * that needs it, and the line for one that can't be sent. 58 is the next
+ * TestFlight build: the build number is the TestFlight workflow's run number,
+ * and 57 (2026-12-10) is the latest, so no build out now has any of it. An
+ * app that doesn't know `typable` ignores it, so this only says which apps
+ * are told they may type. Raise it, in the iOS PR, if a build goes out with
+ * the compose bar before the care check.
+ */
+export const MIN_IOS_BUILD_FOR_TYPED_REPLIES = 58;
+
+/**
+ * Whether the requesting app can type its own replies
+ * (`MIN_IOS_BUILD_FOR_TYPED_REPLIES`). Only part of who may: never a guest
+ * (`typable` in the API).
+ */
+export function clientTypesReplies(request: Request): boolean {
+  const client = parseClientHeader(request.headers.get(CLIENT_HEADER));
+  return client?.platform === 'ios' && client.build >= MIN_IOS_BUILD_FOR_TYPED_REPLIES;
+}
+
 export function clientShowsEndings(request: Request): boolean {
   return parseClientHeader(request.headers.get(CLIENT_HEADER))?.platform !== 'macos';
 }

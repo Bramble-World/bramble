@@ -65,6 +65,25 @@ product's central claim, not an implementation detail.
   is never logged, never in analytics, and never in an error's message or cause:
   the route's catch-all would send it to the logs and Sentry. `safety.ts` logs
   only the kind of failure. Stories written from answers must never quote them.
+- **A typed reply is checked before it is kept, and its words go nowhere but
+  OpenAI and `turn_choices.reply`.** `POST .../answer` with `text`
+  (`answerTypedTurn`) sends the words to OpenAI's moderation first, outside
+  any transaction; flagged (`care` or `blocked`) or not checked (an error, a
+  timeout), nothing is written: no row, no answer, no event with the words.
+  Passed, they are the turn's answer (`turn_choices.typed`) and reach the
+  story model only quoted on one line (`renderTypedReply`). The words are never
+  logged, never in analytics (`reply_typed`: outcome, a length bucket, the
+  surface type and the beat's order; `held` for care and blocked alike),
+  never in an error's message, `fields` or cause (a 400 says which rule, never
+  what was typed), and never in Redis: the throttle counts flags under the
+  player's id and nothing else. The log line for a flag is
+  `{"event":"reply_held","kind":…}` with no id. The consequence step is told
+  never to write a fact about the player (`player_canon`, `person_facts`)
+  that rests only on them (a prompt rule: **fails silently**), and nothing of
+  them crosses to the other side of a story for two (§3). Guests can't type.
+  `typed-replies.routes.integration.test.ts` scans every column of every table
+  and every log line for a sentinel after a care, a blocked and an unchecked
+  reply.
 - **A pool story goes to other players only once it is `ready`.** The writer
   (`pool.rewrite`) replaces identifying details and may decline; the check
   (`pool.check`) rejects any identifier or quote that survives, and anything
@@ -162,6 +181,12 @@ burden here.
 **Fails:** silently, every one. These produce plausible-looking rows that are
 wrong. The last is the most likely to bite, because it is the only one on the
 hot write path.
+
+A typed reply (`turn_choices.typed`) is a choice too, and keeps the last rule
+by construction: `answerTypedTurn` writes it for the turn it answers, under
+that session's lock, and answers with its id in the same transaction. It is
+never a choice offered: `choiceBelongsToTurn` skips typed rows, so its id is
+refused as a `choiceId` on any turn, its own included.
 
 Mitigation: do these writes through service functions that take the parent and
 derive the children, rather than accepting both ids from a caller.

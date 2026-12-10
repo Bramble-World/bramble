@@ -4,14 +4,21 @@ import { json } from '@/lib/api/respond';
 import { parseBody, uuidParam } from '@/lib/api/params';
 import { turnView } from '@/lib/api/views';
 import * as sessions from '@/lib/services/sessions/sessions.service';
-import { NotFoundError } from '@/lib/utils/errors';
-import { clientShowsPhoneApps } from '@/lib/api/client-version';
+import { NotFoundError, ValidationError } from '@/lib/utils/errors';
+import { clientShowsPhoneApps, clientTypesReplies } from '@/lib/api/client-version';
 
 type Params = { params: Promise<{ sessionId: string }> };
 
+/**
+ * Exactly one of `choiceId` (a choice offered) or `text` (the reader's own
+ * words, when the turn is `typable`). Checked by hand after the shape, so a
+ * mistake is reported on the field it is about; zod's messages for these
+ * never quote a value.
+ */
 const bodySchema = z.object({
   turnId: z.string().uuid(),
-  choiceId: z.string().uuid(),
+  choiceId: z.string().uuid().optional(),
+  text: z.string().optional(),
 });
 
 /**
@@ -30,6 +37,11 @@ const bodySchema = z.object({
  * Retrying is safe: `answerTurn` reconciles a repeat of the same choice into a
  * 200 rather than a 409, so a lost response cannot strand a client on an
  * operation that actually succeeded. A *different* choice is still a real 409.
+ *
+ * `text` instead of `choiceId` answers in the reader's own words (typed
+ * replies, `answerTypedTurn`): the one answer that waits on a call, to
+ * OpenAI's moderation (well under 3 s), and still no model call. The same
+ * words again are reconciled the same way.
  */
 export const POST = withUser(async (user, request, { params }: Params) => {
   const sessionId = uuidParam((await params).sessionId, 'sessionId');
@@ -39,8 +51,33 @@ export const POST = withUser(async (user, request, { params }: Params) => {
   // anything. `answerTurn` is itself userId-scoped, but the session in the URL
   // and the turn in the body are two separate claims and both have to hold.
   const session = await sessions.getSession(user.id, sessionId);
+  const client = {
+    phoneApps: clientShowsPhoneApps(request),
+    typing: !user.isGuest && clientTypesReplies(request),
+  };
 
-  const turn = await sessions.answerTurn(user.id, body.turnId, body.choiceId);
+  if ((body.choiceId === undefined) === (body.text === undefined)) {
+    const why = 'send exactly one of choiceId or text';
+    throw new ValidationError('That request body is not in the expected shape', {
+      choiceId: why,
+      text: why,
+    });
+  }
+
+  // The reader's own words: checked by moderation before anything is written
+  // (see `answerTypedTurn`). Never logged, here or anywhere after.
+  if (body.text !== undefined) {
+    const typed = await sessions.answerTypedTurn(
+      user.id,
+      session.id,
+      body.turnId,
+      body.text,
+      client
+    );
+    return json({ turn: turnView(typed, undefined, client) });
+  }
+
+  const turn = await sessions.answerTurn(user.id, body.turnId, body.choiceId!);
 
   // A turn that is real and the reader's, but in a different session than the
   // URL named. Same answer as "no such turn": the client's model of where it is
@@ -49,6 +86,6 @@ export const POST = withUser(async (user, request, { params }: Params) => {
   if (turn.sessionId !== session.id) throw new NotFoundError('Turn', body.turnId);
 
   return json({
-    turn: turnView(turn, undefined, { phoneApps: clientShowsPhoneApps(request) }),
+    turn: turnView(turn, undefined, client),
   });
 });

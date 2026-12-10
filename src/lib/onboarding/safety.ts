@@ -156,7 +156,7 @@ export function getSafetyCheck(): SafetyCheck {
 
 // ---------------------------------------------------------------------------
 // Typed replies: what a player types in a texts or DM thread instead of
-// picking a choice. Not wired to any route yet (typed replies B1).
+// picking a choice (`POST .../answer` with `text`, `answerTypedTurn`).
 // ---------------------------------------------------------------------------
 
 /**

@@ -1,34 +1,19 @@
-import { eq, max } from 'drizzle-orm';
 import { db } from '@/index';
-import { turnChoices } from '@/db/schema/tables';
 import { answerTurn } from '../sessions.service';
 import type { TurnWithChoices } from '../sessions.types';
-import { TYPED_REPLY_LABEL } from '../typed-reply';
+import { insertTypedChoice } from '../sessions.writer';
 
 /**
- * Answers a turn with a reply the reader typed, for tests: the typed row
- * (after the choices offered), then the usual answer to it. The route that
- * does this for real, with moderation and in one transaction, comes later;
- * until then this is the only writer of typed rows.
+ * Answers a turn with a reply the reader typed, for tests that are about what
+ * a typed reply does downstream (prompts, crossings): the typed row, then the
+ * usual answer to it, with no moderation and no check that the beat takes a
+ * typed reply. The route's own path is `answerTypedTurn`.
  */
 export async function answerTyped(
   userId: string,
   turnId: string,
   words: string
 ): Promise<TurnWithChoices> {
-  const [last] = await db
-    .select({ order: max(turnChoices.orderIndex) })
-    .from(turnChoices)
-    .where(eq(turnChoices.turnId, turnId));
-  const [row] = await db
-    .insert(turnChoices)
-    .values({
-      turnId,
-      label: TYPED_REPLY_LABEL,
-      reply: words,
-      typed: true,
-      orderIndex: (last?.order ?? -1) + 1,
-    })
-    .returning({ id: turnChoices.id });
-  return answerTurn(userId, turnId, row.id);
+  const choiceId = await insertTypedChoice(db, turnId, words);
+  return answerTurn(userId, turnId, choiceId);
 }

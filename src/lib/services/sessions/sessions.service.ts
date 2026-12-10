@@ -4,10 +4,17 @@ import {
   ConflictError,
   InternalServerError,
   NotFoundError,
+  ReplyFlaggedError,
+  ReplyNotTypableError,
   SetAsideLostError,
   StoryNotCurrentError,
+  UpstreamBusyError,
   ValidationError,
 } from '@/lib/utils/errors';
+import { getReplyCheck, type ReplyCheck } from '@/lib/onboarding/safety';
+import type { SurfaceKind } from '@/lib/surfaces';
+import { beatIsTypable, normaliseTypedReply, typedLengthBucket } from './typed-reply';
+import { assertUnderReplyFlagLimit, countReplyFlag } from './reply-flags';
 import * as storylineReader from '../storylines/storylines.reader';
 import * as timelineReader from '../timeline/timeline.reader';
 import * as reader from './sessions.reader';
@@ -373,16 +380,7 @@ export async function answerTurn(
       throw new NotFoundError('Turn', turnId);
     }
 
-    await writer.touchSession(tx, answered.sessionId);
-    // They're here, playing: a morning text set for them is dropped, due or
-    // not (morning-text.ts), and doesn't count toward the day's one. If the
-    // reply sweep is writing it now, its set-aside of this beat fails on this
-    // answer (`SetAsideLostError`) and nothing is written.
-    await writer.dropMorningText(tx, answered.sessionId);
-    // Third write of the three that make up answering a turn (invariants.md §5).
-    // The beat the reader has just lived through becomes history for the next
-    // turn; skip it and the playthrough's view of its own story freezes.
-    await writer.advancePlayhead(tx, answered.sessionId);
+    await settleAnswer(tx, answered.sessionId);
 
     const turn = await reader.getTurn(tx, turnId);
     if (!turn) throw new NotFoundError('Turn', turnId);
@@ -408,17 +406,165 @@ export async function answerTurn(
       if (storylineId) await applyChoiceAct(tx, userId, turn, storylineId, choiceId);
     }
 
-    // The story pauses here: the next beat is someone replying later, in real
-    // time, so none is written until it's due (pauses.ts). Only on the answer
-    // that made the turn answered: a repeat of the same choice returned above.
-    const kind = turn.replyLater;
-    if (kind === 'soon' || kind === 'tonight' || kind === 'tomorrow') {
-      const due = await dueFor(tx, userId, kind);
-      await writer.setReplyDue(tx, answered.sessionId, due, kind);
-      await track(userId, { name: 'reply_paused', properties: { delay: kind } });
-    }
+    await pauseIfDue(tx, userId, answered.sessionId, turn);
     return turn;
   });
+}
+
+/**
+ * What answering a turn writes besides the answer, in its transaction: the
+ * session's idle clock, a morning text dropped, the playhead.
+ */
+async function settleAnswer(tx: Executor, sessionId: string): Promise<void> {
+  await writer.touchSession(tx, sessionId);
+  // They're here, playing: a morning text set for them is dropped, due or
+  // not (morning-text.ts), and doesn't count toward the day's one. If the
+  // reply sweep is writing it now, its set-aside of this beat fails on this
+  // answer (`SetAsideLostError`) and nothing is written.
+  await writer.dropMorningText(tx, sessionId);
+  // Third write of the three that make up answering a turn (invariants.md §5).
+  // The beat the reader has just lived through becomes history for the next
+  // turn; skip it and the playthrough's view of its own story freezes.
+  await writer.advancePlayhead(tx, sessionId);
+}
+
+/**
+ * The story pauses here: the next beat is someone replying later, in real
+ * time, so none is written until it's due (pauses.ts). Only on the answer
+ * that made the turn answered: a repeat of the same answer returns before it.
+ */
+async function pauseIfDue(
+  tx: Executor,
+  userId: string,
+  sessionId: string,
+  turn: TurnWithChoices
+): Promise<void> {
+  const kind = turn.replyLater;
+  if (kind === 'soon' || kind === 'tonight' || kind === 'tomorrow') {
+    const due = await dueFor(tx, userId, kind);
+    await writer.setReplyDue(tx, sessionId, due, kind);
+    await track(userId, { name: 'reply_paused', properties: { delay: kind } });
+  }
+}
+
+export type TypedAnswerOptions = {
+  /** The app shows phone apps (`ClientSurfaces.phoneApps`): a DM beat takes a typed reply. */
+  phoneApps: boolean;
+  /** An account on an app that can type (`ClientSurfaces.typing`). */
+  typing: boolean;
+  /** The reply check. The process's own (`getReplyCheck`) unless a test says. */
+  check?: ReplyCheck;
+};
+
+/**
+ * Answers a turn with the reader's own words instead of a choice offered
+ * (`POST .../answer` with `text`). The words are normalised (400 if they
+ * can't be sent), the beat checked (`typable`), then moderation runs, outside
+ * any transaction: flagged (`REPLY_FLAGGED`, `care` or `blocked`) or not
+ * checked (`UPSTREAM_BUSY`), nothing is written. Passed, one transaction
+ * locks the session, checks it all again, writes the reply as a choice of its
+ * own (`turn_choices.typed`) and answers the turn with it, exactly as a
+ * choice is answered (`answerTurn`) but with no act to apply.
+ *
+ * Self-reconciling like `answerTurn`: the same words again on a turn already
+ * answered with them return it (200), without moderating them again; anything
+ * else on an answered turn is a 409.
+ *
+ * The words are never logged, never put in an error or its cause, and never
+ * sent to analytics (`reply_typed` carries an outcome and a length bucket).
+ */
+export async function answerTypedTurn(
+  userId: string,
+  sessionId: string,
+  turnId: string,
+  rawText: string,
+  { phoneApps, typing, check = getReplyCheck() }: TypedAnswerOptions
+): Promise<TurnWithChoices> {
+  const text = normaliseTypedReply(rawText);
+
+  // Read once before moderating, so a beat that can't take the reply (or a
+  // retry of one already sent) costs no moderation call.
+  const before = await reader.getTurnForUser(db, userId, turnId);
+  // Another session's turn reads as no turn, as on the choice path.
+  if (!before || before.sessionId !== sessionId) throw new NotFoundError('Turn', turnId);
+  const told = (outcome: 'sent' | 'held' | 'unchecked' | 'not_typable') =>
+    track(userId, {
+      name: 'reply_typed',
+      properties: {
+        outcome,
+        length_bucket: typedLengthBucket(text),
+        surface: (before.surfaces[0]?.type ?? 'none') as SurfaceKind,
+        turn_order: before.turnOrder,
+      },
+    });
+  const refusal = typedRefusal(before, text, { phoneApps, typing });
+  if (refusal === 'same') return before;
+  if (refusal) {
+    if (refusal instanceof ReplyNotTypableError) await told('not_typable');
+    throw refusal;
+  }
+  if (await reader.isPutAway(db, { turnId })) throw new StoryNotCurrentError();
+
+  await assertUnderReplyFlagLimit(userId);
+  const verdict = await check(text);
+  if (verdict.verdict === 'care' || verdict.verdict === 'blocked') {
+    await countReplyFlag(userId);
+    // A count, for the logs: the kind only, never who or what.
+    console.log(JSON.stringify({ event: 'reply_held', kind: verdict.verdict }));
+    await told('held');
+    throw new ReplyFlaggedError(verdict.verdict);
+  }
+  if (verdict.verdict === 'unchecked') {
+    await told('unchecked');
+    throw new UpstreamBusyError(verdict.retryAfter);
+  }
+
+  const answered = await db.transaction(async (tx) => {
+    // The session first, as `answerTurn` and the consequence step take it.
+    await writer.lockSessionOfTurn(tx, turnId);
+    if (await reader.isPutAway(tx, { turnId })) throw new StoryNotCurrentError();
+    // Again under the lock: it may have been answered, set aside or ended
+    // while the words were being checked.
+    const now = await reader.getTurnForUser(tx, userId, turnId);
+    if (!now) throw new NotFoundError('Turn', turnId);
+    const late = typedRefusal(now, text, { phoneApps, typing });
+    if (late === 'same') return { turn: now, fresh: false };
+    if (late) throw late;
+
+    const choiceId = await writer.insertTypedChoice(tx, turnId, text);
+    const recorded = await writer.answerTurnGuarded(tx, userId, turnId, choiceId);
+    // Can't happen under the lock with the checks above; refused rather than
+    // leaving a typed row that answers nothing.
+    if (!recorded) throw new ConflictError('This turn has already been answered');
+    await settleAnswer(tx, recorded.sessionId);
+    const turn = await reader.getTurn(tx, turnId);
+    if (!turn) throw new NotFoundError('Turn', turnId);
+    await pauseIfDue(tx, userId, recorded.sessionId, turn);
+    return { turn, fresh: true };
+  });
+
+  if (answered.fresh) await told('sent');
+  return answered.turn;
+}
+
+/**
+ * Why this turn can't be answered with these words now, or `same` when it
+ * already was (a retry), or null when it can.
+ */
+function typedRefusal(
+  turn: TurnWithChoices,
+  text: string,
+  { phoneApps, typing }: { phoneApps: boolean; typing: boolean }
+): 'same' | ConflictError | ReplyNotTypableError | null {
+  if (turn.selectedChoiceId !== null) {
+    const chosen = turn.choices.find((choice) => choice.id === turn.selectedChoiceId);
+    if (chosen?.typed && chosen.reply === text) return 'same';
+    return new ConflictError('This turn has already been answered');
+  }
+  // Set aside for a reply that came due while the reader was away (pauses.ts).
+  if (turn.setAsideAt) return new ConflictError('This beat was set aside for a reply');
+  if (!typing || !beatIsTypable(turn, { phoneApps })) return new ReplyNotTypableError();
+  return null;
 }
 
 /**

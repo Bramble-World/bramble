@@ -1,5 +1,5 @@
 import * as Sentry from '@sentry/nextjs';
-import { AppError, ValidationError } from './errors';
+import { AppError, ReplyFlaggedError, ValidationError } from './errors';
 
 /**
  * Anything that knows how long the caller should wait.
@@ -32,6 +32,7 @@ export function handleError(error: unknown): Response {
         message: error.message,
         ...(error instanceof ValidationError && error.fields ? { fields: error.fields } : {}),
         ...(retryAfter !== undefined ? { retryAfter } : {}),
+        ...(error instanceof ReplyFlaggedError ? { flag: error.flag } : {}),
       },
     };
 

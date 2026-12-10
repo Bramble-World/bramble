@@ -3,7 +3,11 @@ import { withUser } from '@/lib/api/with-user';
 import { json } from '@/lib/api/respond';
 import { parseOptionalBody, uuidParam } from '@/lib/api/params';
 import { sessionResponse } from '@/lib/api/session-response';
-import { clientShowsPhoneApps, clientShowsSeasonSwap } from '@/lib/api/client-version';
+import {
+  clientShowsPhoneApps,
+  clientShowsSeasonSwap,
+  clientTypesReplies,
+} from '@/lib/api/client-version';
 import * as sessions from '@/lib/services/sessions/sessions.service';
 
 type Params = { params: Promise<{ storylineId: string }> };
@@ -56,6 +60,7 @@ export const POST = withUser(async (user, request, { params }: Params) => {
       session: await sessionResponse(user, session.id, {
         phoneApps: clientShowsPhoneApps(request),
         seasonSwap: clientShowsSeasonSwap(request),
+        typing: !user.isGuest && clientTypesReplies(request),
       }),
     },
     { status: 201 }

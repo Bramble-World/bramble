@@ -360,6 +360,52 @@ describe('views', () => {
       ],
       surfaces: [],
       episode: null,
+      typable: null,
+    });
+  });
+
+  describe('typable', () => {
+    const typing = { phoneApps: true, typing: true };
+
+    it('is the limit on an open beat of texts, for a reader who may type', () => {
+      expect(turnView(phoneTurn, undefined, typing).typable).toStrictEqual({ maxLength: 280 });
+    });
+
+    it('is null for a guest or an app that cannot type', () => {
+      expect(turnView(phoneTurn).typable).toBeNull();
+      expect(turnView(phoneTurn, undefined, { phoneApps: true }).typable).toBeNull();
+      expect(turnView(phoneTurn, undefined, { phoneApps: true, typing: false }).typable).toBeNull();
+    });
+
+    it('is on a DM beat only for an app that shows phone apps', () => {
+      expect(turnView(dmTurn, undefined, typing).typable).not.toBeNull();
+      expect(turnView(dmTurn, undefined, { phoneApps: false, typing: true }).typable).toBeNull();
+    });
+
+    it('is null without texts, on an ending, or once answered', () => {
+      expect(turnView(turn, undefined, typing).typable).toBeNull();
+      expect(turnView({ ...phoneTurn, isEnding: true }, undefined, typing).typable).toBeNull();
+      expect(
+        answeredTurnView({ ...phoneTurn, selectedChoiceId: 'c1' }, typing).turn.typable
+      ).toBeNull();
+    });
+
+    it('is null when no choice sends words, or one acts in an app', () => {
+      const noWords = phoneTurn.choices.map((c) => ({ ...c, reply: null }));
+      expect(turnView({ ...phoneTurn, choices: noWords }, undefined, typing).typable).toBeNull();
+      const acts = [
+        ...phoneTurn.choices,
+        {
+          id: 'c9',
+          turnId: 't2',
+          label: 'Pay her back',
+          description: null,
+          reply: null,
+          act: { type: 'bank_pay' as const, surface: 0 },
+          orderIndex: 2,
+        },
+      ];
+      expect(turnView({ ...phoneTurn, choices: acts }, undefined, typing).typable).toBeNull();
     });
   });
 
