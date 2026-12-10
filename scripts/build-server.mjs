@@ -33,6 +33,7 @@ const ENTRIES = {
   'src/scripts/send-test-push.ts': `${OUT}/scripts/send-test-push.js`,
   'src/scripts/review-reports.ts': `${OUT}/scripts/review-reports.js`,
   'src/scripts/show-life.ts': `${OUT}/scripts/show-life.js`,
+  'src/scripts/reset-play.ts': `${OUT}/scripts/reset-play.js`,
   'src/scripts/judge-current-casts.ts': `${OUT}/scripts/judge-current-casts.js`,
   'src/scripts/judge-story-cards.ts': `${OUT}/scripts/judge-story-cards.js`,
   'src/scripts/judge-pool-audience.ts': `${OUT}/scripts/judge-pool-audience.js`,
