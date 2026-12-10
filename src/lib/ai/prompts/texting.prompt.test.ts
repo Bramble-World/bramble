@@ -297,8 +297,9 @@ describe('texting that sounds young and real', () => {
     expect(voice).toContain('a 15 year old, a senior and a junior in college each text');
     expect(voice).toContain('Read their age from what they are to you');
     expect(voice).toContain(
-      '- Adults (parents, teachers, bosses) text like adults: capitals, full\n  sentences, the wrong emoji, "Love, Mom". Keep that contrast; it is funny.'
+      '- Adults (parents, teachers, bosses) text like adults: capitals, full\n  sentences, the wrong emoji, signing their name. Keep the contrast, but\n  adults are people, not a running joke.'
     );
+    expect(voice).not.toContain('Love, Mom');
     expect(voice).toContain('like an adult if they are one.');
   });
 
@@ -306,12 +307,33 @@ describe('texting that sounds young and real', () => {
     expect(voice).toContain('Read their gender from their pronouns, else their name and');
     expect(voice).toContain('never as\n  a costume');
     expect(voice).toContain('a nonbinary person');
-    expect(voice).toContain('Personality wins: a quiet girl, a guy who sends paragraphs.');
+    expect(voice).toContain('Personality wins, and plenty of people break the pattern');
+    expect(voice).toContain('Never give everyone of one gender\n  the same habits.');
+    // Slang comes only from a profile, so the gender line names none.
+    const gender = voice.slice(
+      voice.indexOf('- Gender shapes'),
+      voice.indexOf('- Texts are messy')
+    );
+    expect(gender).not.toMatch(/"bro"|"girl"|"dude"/);
+  });
+
+  it('keeps anyone romantic 16 to 22, never 14 or 15 and never an adult', () => {
+    expect(voice).toContain(
+      "- Anyone romantic (a crush, an ex, someone you're seeing or talking to) is\n  about your age, never younger than 16 and never an adult. The 14 and 15\n  year olds are siblings, cousins and younger friends."
+    );
+    expect(rules).toContain(
+      "- Anyone romantic (a crush, an ex, someone you're seeing or talking to) is\n  about your age, 16 to 22: never younger than 16 and never an adult. 14 and\n  15 are for siblings, cousins and younger friends."
+    );
+    // Said before the age bands, so the bands are read with it.
+    expect(rules.indexOf('Anyone romantic')).toBeLessThan(rules.indexOf('Around 14 or 15:'));
   });
 
   it('asks for mess, specifics and subtext, with a few real exchanges as register', () => {
     expect(voice).toContain('- Texts are messy, not tidy: a typo left in');
     expect(voice).toContain('"k."');
+    expect(voice).toContain(
+      'At\n  most one of these per person per beat; most texts are just texts.'
+    );
     expect(voice).toContain('- Specifics over feelings');
     expect(voice).toContain('nobody texts "I feel hurt"');
     expect(voice).toContain('People talk past each other');
@@ -325,8 +347,27 @@ describe('texting that sounds young and real', () => {
     expect(examples).toHaveLength(4);
     const text = VOICE.slice(from).join('\n');
     expect(text).toContain('- a mom:');
-    // Safe for a 16 year old, and nothing a reader sees has a dash.
-    expect(text).not.toMatch(/[–—]|drunk|high|vape|weed|sex|hook ?up|fuck/i);
+    expect(text).toContain('"this is so embarrassing lol"');
+    // No real app's feature ("story"), and nothing about mental health.
+    expect(text).not.toMatch(/story|not ok/);
+  });
+
+  it('keeps every new line safe for a 16 year old, and free of dashes', () => {
+    // Every line this change added to VOICE, and all of TEXTING_RULES.
+    const added = VOICE.slice(
+      VOICE.findIndex((l) => l.startsWith('- Texts sound like real Americans')),
+      VOICE.findIndex((l) => l.startsWith('- Each person texts the way'))
+    );
+    const examples = VOICE.slice(VOICE.findIndex((l) => l.startsWith('Exchanges that sound real')));
+    expect(added.length).toBeGreaterThan(10);
+    for (const text of [added.join('\n'), examples.join('\n'), rules]) {
+      expect(text).not.toMatch(/[–—]/);
+      expect(text).not.toMatch(/drunk|\bhigh\b|vape|weed|\bsex\b|sexy|hook ?up|fuck|\bkill/i);
+    }
+    // "wait" is no habit any more, and "Love, Mom" is said once at most.
+    expect(added.join('\n')).not.toContain('"wait"');
+    expect(rules.match(/Love, Mom/g) ?? []).toHaveLength(1);
+    expect(rules).not.toMatch(/"wait"|wait no/);
   });
 
   it('keeps the safety lines, the swearing limit, no dashes and the profile winning', () => {
@@ -368,13 +409,12 @@ describe('texting that sounds young and real', () => {
     expect(rules).toContain('Around 16 to 18:');
     expect(rules).toContain('Around 19 to 22,');
     expect(rules).toContain('text like American\n  adults, never like teens');
-    expect(rules).toContain('The contrast is part of the comedy.');
+    expect(rules).toContain('adults are people, not a running joke');
+    expect(rules).not.toContain('comedy');
     expect(rules).toContain('Their gender comes from their pronouns');
     expect(rules).toContain('"they" can mean nonbinary or only that nobody said');
     expect(rules).toContain('never as a costume');
-    expect(rules).toContain(
-      'a girl who never uses\n  emoji and a guy who sends paragraphs are both real'
-    );
+    expect(rules).toContain('Never give everyone of one gender the same\n  habits.');
     expect(rules).toContain('typos they never fix, double texting');
     expect(rules).toContain('no drinking or drugs as fun');
     expect(rules).not.toMatch(/[–—]/);

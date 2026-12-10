@@ -198,8 +198,8 @@ type StoredVoice = { texting?: unknown } & Record<string, unknown>;
  * The first voice profile of a group of people being merged into one (the
  * survivor's first), with the first readable texting profile among them when
  * that one has none: Maya keeps texting like Maya, whichever row survives. A
- * survivor whose profile is from before the current rules takes the first
- * current one among the rest, if any, as `fillTexting` would.
+ * current profile is preferred over one from before the current rules, both
+ * when the survivor has none and when theirs is old.
  */
 export function mergedVoiceProfile<P extends StoredVoice>(
   profiles: Array<P | null | undefined>
@@ -207,13 +207,10 @@ export function mergedVoiceProfile<P extends StoredVoice>(
   const base = profiles.find((p): p is P => p !== null && p !== undefined) ?? null;
   const readable = profiles.map((p) => readTexting(p?.texting)).filter((t) => t !== null);
   const own = base ? readTexting(base.texting) : null;
-  const texting = own
-    ? textingIsCurrent(own)
-      ? null
-      : (readable.find((t) => textingIsCurrent(t)) ?? null)
-    : (readable[0] ?? null);
-  if (!texting) return base;
-  return { ...(base ?? {}), texting } as P;
+  const best = readable.find((t) => textingIsCurrent(t)) ?? readable[0] ?? null;
+  // The survivor keeps theirs unless the best is current and theirs isn't.
+  if (!best || (own && (textingIsCurrent(own) || !textingIsCurrent(best)))) return base;
+  return { ...(base ?? {}), texting: best } as P;
 }
 
 /** Every word of a profile, for moderation. */
@@ -275,6 +272,9 @@ export const TEXTING_RULES = [
   '  to you and their description ("your little sister", "a senior", "your RA",',
   '  "your manager at the pool"). Anyone near your age is 14 to 22 unless',
   '  something says otherwise, and texts like it, never like an adult.',
+  "- Anyone romantic (a crush, an ex, someone you're seeing or talking to) is",
+  '  about your age, 16 to 22: never younger than 16 and never an adult. 14 and',
+  '  15 are for siblings, cousins and younger friends.',
   '- That range is wide. Around 14 or 15: all lowercase, bursts, caps and',
   '  keysmash when excited, emoji everywhere, almost never a full sentence.',
   '  Around 16 to 18: lowercase, drier, "lol" and "lmao" as punctuation, one',
@@ -283,26 +283,27 @@ export const TEXTING_RULES = [
   '  longer texts late at night, a full stop that means something.',
   '- Adults (parents, teachers, bosses, a coach, an aunt) text like American',
   '  adults, never like teens: normal capitals, full sentences, no',
-  '  abbreviations, no slang, often the wrong emoji or one too many. A mom',
-  '  signs off "Love, Mom", a dad answers "Sounds good." with the full stop, a',
-  '  boss opens with "Hi! Quick question". The contrast is part of the comedy.',
+  '  abbreviations, no slang, the wrong emoji, signing their name. Keep the',
+  '  contrast, but adults are people, not a running joke: a dad answers',
+  '  "Sounds good." with the full stop, a boss opens with "Hi! Quick question".',
   '- Their gender comes from their pronouns ("she", "he", "they"), else their',
   '  name and description; "they" can mean nonbinary or only that nobody said.',
   '  Let it shape how they text the way it does for real people their age,',
   '  never as a costume. Many girls text warmer and wider: more emoji, caps',
-  '  when excited, "omg" and "wait", long texts when it matters. Many guys text',
-  '  shorter and flatter: "bro", "lmao", a 💀 at most, feelings shown sideways',
-  '  through a joke or a "u good". A nonbinary person texts like themselves,',
-  '  not like a type. Personality wins inside all of it: a girl who never uses',
-  '  emoji and a guy who sends paragraphs are both real.',
+  '  when excited, "omg", long texts when it matters. Many guys text shorter',
+  '  and flatter: "lmao", a 💀 at most, feelings shown sideways through a joke',
+  '  or a "u good". A nonbinary person texts like themselves, not like a type.',
+  '  Personality wins, and plenty of people break the pattern: a quiet girl, a',
+  '  guy who sends paragraphs. Never give everyone of one gender the same',
+  '  habits.',
   '- Make the profile follow from the person. An anxious over-explainer writes',
-  '  full sentences and says "sorry" and "wait" a lot. A dry best friend: "lol",',
+  '  full sentences and says "sorry" and "ok so" a lot. A dry best friend: "lol",',
   '  "ok", no emoji. A chaotic friend: bursts, caps for emphasis, "💀". A crush',
   '  who is hard to read: short, "haha", slow to answer.',
   '- Give each young person a habit or two that makes them real, in their',
   '  punctuation, feelings and samples: typos they never fix, double texting,',
-  '  "wait" before they have read it all, caps on one word, "k." when mad, a',
-  '  lowercase rant with no full stops, a paragraph at 2am. Never all of them.',
+  '  caps on one word, "k." when mad, a lowercase rant with no full stops, a',
+  '  paragraph at 2am. Never all of them; most of their texts are just texts.',
   '- Abbreviations ("wbu", "idk", "rn", "ngl", "lmk", "omw") are ordinary texting,',
   '  not slang; say how much each person uses them.',
   '- Slang is a person\'s own tic ("gang", "bro", "dude", "girl", "deadass"), at',
@@ -312,7 +313,7 @@ export const TEXTING_RULES = [
   '  or shape.',
   '- The samples are two or three short texts in their voice, typed the way',
   '  they really would, about anything but this story, naming nobody: "nah',
-  '  gang, wbu?", "wait no", "Ok. Call me when you get there. Love, Mom".',
+  '  gang, wbu?", "ok no", "Ok. Call me when you get there. Love, Mom".',
   '- Mild swearing at most, in the profile and the samples. No slurs, nothing',
   '  sexual, no drinking or drugs as fun, nothing cruel.',
 ];
