@@ -213,6 +213,41 @@ describe('templates and texting', () => {
   });
 });
 
+describe('the seeds, revised to the current rules', () => {
+  const sides = [
+    ...Object.entries(SEED_STORIES).map(([slug, story]) => [slug, story] as const),
+    ...Object.entries(DUET_PREMISES).flatMap(([slug, p]) => [
+      [`${slug} a`, p.a] as const,
+      [`${slug} b`, p.b] as const,
+    ]),
+  ];
+  const adult = /\b(mom|dad|manager|teacher|boss|aunt|coach)\b/i;
+
+  it('carry the current version on every profile', () => {
+    for (const [, side] of sides) {
+      for (const member of side.cast) expect(member.texting.version).toBe(TEXTING_VERSION);
+    }
+  });
+
+  it('have young girls texting young: lowercase, and nobody but adults in normal capitals', () => {
+    for (const [slug, side] of sides) {
+      for (const member of side.cast) {
+        if (adult.test(member.relationshipType)) continue;
+        // Marcus, the polished student council president, is the one teen
+        // whose personality is the capitals.
+        if (member.name === 'Marcus') continue;
+        expect([slug, member.name, member.texting.case]).not.toContain('normal capitals');
+      }
+    }
+  });
+
+  it('sign off "Love, Mom" once at most, and lean on "wait" nowhere', () => {
+    const all = JSON.stringify(sides.map(([, side]) => side.cast.map((m) => m.texting)));
+    expect(all.match(/Love, Mom/g) ?? []).toHaveLength(1);
+    expect(all).not.toMatch(/\bwait\b/i);
+  });
+});
+
 describe('merging two of the same person', () => {
   it('keeps a texting profile whichever row survives, and never replaces the survivor’s', () => {
     expect(mergedVoiceProfile([{ tone: 'dry' }, { texting: DRY }])).toEqual({
@@ -260,7 +295,7 @@ describe('which rules a profile was written to', () => {
     expect(renderTexting(current)).toEqual(renderTexting(DRY));
   });
 
-  it('gives a merged person a current profile over their own old one, never an old over theirs', () => {
+  it('gives a merged person a current profile over an old one, never an old over theirs', () => {
     const current = { ...HYPE, version: TEXTING_VERSION };
     expect(mergedVoiceProfile([{ tone: 'dry', texting: DRY }, { texting: current }])).toEqual({
       tone: 'dry',
@@ -269,5 +304,16 @@ describe('which rules a profile was written to', () => {
     expect(mergedVoiceProfile([{ texting: current }, { texting: DRY }])).toEqual({
       texting: current,
     });
+    // A survivor with none takes a current one over an old one listed first.
+    expect(mergedVoiceProfile([{ tone: 'warm' }, { texting: DRY }, { texting: current }])).toEqual({
+      tone: 'warm',
+      texting: current,
+    });
+    // With only old ones, the first; the survivor's own old one stays.
+    expect(mergedVoiceProfile([{ tone: 'warm' }, { texting: DRY }, { texting: MOM }])).toEqual({
+      tone: 'warm',
+      texting: DRY,
+    });
+    expect(mergedVoiceProfile([{ texting: MOM }, { texting: DRY }])).toEqual({ texting: MOM });
   });
 });
