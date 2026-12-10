@@ -9,6 +9,7 @@ import {
   users,
 } from '@/db/schema/tables';
 import {
+  CANON_FACTS,
   canonAfter,
   EMPTY_CANON,
   isEmptyCanon,
@@ -16,6 +17,7 @@ import {
   originsAfter,
   realLifeOverwrites,
   settledByRealLife,
+  type CanonFact,
   type CanonOrigins,
   type ProposedCanon,
   type ReaderCanon,
@@ -200,23 +202,27 @@ export async function recordCanon(
     const { canon: current, origins } = await storedCanon(input.userId, tx);
     const proposed = await ownPeopleOnly(tx, input.userId, input.proposed);
     const storylineId = input.storylineId ?? null;
-    const realLife =
-      storylineId !== null && (await fromRealLife(tx, input.userId, storylineId))
-        ? realLifeOverwrites(origins, storylineId)
-        : [];
+    const isRealLife = storylineId !== null && (await fromRealLife(tx, input.userId, storylineId));
+    const realLife = isRealLife ? realLifeOverwrites(origins, storylineId!) : [];
     const next = canonAfter(current, proposed, {
       castPersonIds: input.castPersonIds,
       realLife,
+      realLifeKnown: isRealLife ? await realLifeFacts(tx, input.userId, origins) : [],
     });
     // What the player's real life settled, even where the canon already said
     // the same: from now on it's that story's, so a story from real life is told it.
     const settled = settledByRealLife(proposed, realLife);
     const after = next ?? current;
     const nextOrigins = originsAfter(current, after, origins, storylineId, settled);
+    const householdOrigin = (o: CanonOrigins, personId: string) => o.household[personId] ?? null;
+    const movesHouseholdOrigin = after.household.some(
+      (m) => householdOrigin(nextOrigins, m.personId) !== householdOrigin(origins, m.personId)
+    );
     const movesOrigin =
       nextOrigins.loveLife !== origins.loveLife ||
       nextOrigins.home !== origins.home ||
-      nextOrigins.schoolOrWork !== origins.schoolOrWork;
+      nextOrigins.schoolOrWork !== origins.schoolOrWork ||
+      movesHouseholdOrigin;
     // Nothing new: no row is made (most decisions establish nothing).
     if (!next && !input.backfilled && !movesOrigin) return false;
     await tx
@@ -243,9 +249,11 @@ export async function recordCanon(
       })
       .where(eq(playerCanon.userId, input.userId));
 
-    if (next) {
+    // Who lives with them, and where each came from: written whenever either
+    // changes, so a real-life story restating the same household takes it over.
+    {
       const before = new Map(current.household.map((m) => [m.personId, m.role]));
-      const kept = new Set(next.household.map((m) => m.personId));
+      const kept = new Set(after.household.map((m) => m.personId));
       const gone = [...before.keys()].filter((id) => !kept.has(id));
       if (gone.length) {
         await tx
@@ -257,11 +265,11 @@ export async function recordCanon(
             )
           );
       }
-      for (const member of next.household) {
-        const origin = nextOrigins.household[member.personId] ?? null;
+      for (const member of after.household) {
+        const origin = householdOrigin(nextOrigins, member.personId);
         if (
           before.get(member.personId) === member.role &&
-          (origins.household[member.personId] ?? null) === origin
+          householdOrigin(origins, member.personId) === origin
         ) {
           continue;
         }
@@ -316,6 +324,34 @@ export async function forgetCanonFrom(
   await tx
     .delete(playerCanonHousehold)
     .where(and(eq(playerCanonHousehold.userId, userId), from(playerCanonHousehold.storylineId)));
+}
+
+/** The facts whose origin is one of the player's stories from real life (`origin: chatgpt`). */
+async function realLifeFacts(
+  tx: Executor,
+  userId: string,
+  origins: CanonOrigins
+): Promise<CanonFact[]> {
+  const ids = [
+    ...new Set(CANON_FACTS.map((fact) => origins[fact]).filter((id): id is string => id !== null)),
+  ];
+  if (!ids.length) return [];
+  const real = new Set(
+    (
+      await tx
+        .select({ id: storylines.id })
+        .from(storylines)
+        .innerJoin(storyTemplates, eq(storyTemplates.id, storylines.templateId))
+        .where(
+          and(
+            eq(storylines.userId, userId),
+            inArray(storylines.id, ids),
+            eq(storyTemplates.origin, 'chatgpt')
+          )
+        )
+    ).map((r) => r.id)
+  );
+  return CANON_FACTS.filter((fact) => origins[fact] !== null && real.has(origins[fact]!));
 }
 
 /** Whether a story of the player's was made from what ChatGPT sent (`personal.rewrite`). */

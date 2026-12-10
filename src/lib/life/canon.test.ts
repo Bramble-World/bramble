@@ -314,6 +314,46 @@ describe('a story from real life', () => {
   });
 });
 
+describe('a story from real life after another one', () => {
+  const real: ProposedCanon = { ...nothing, source: 'story' };
+  const known_: { realLife: typeof CANON_FACTS; realLifeKnown: typeof CANON_FACTS } = {
+    realLife: CANON_FACTS,
+    realLifeKnown: CANON_FACTS,
+  };
+
+  it('keeps who they live with when it restates the home and names nobody', () => {
+    expect(canonAfter(known, { ...real, home: known.home }, known_)).toBeNull();
+    // From fiction, nobody is kept: they would be told to a story from real life.
+    expect(canonAfter(known, { ...real, home: known.home }, { realLife: CANON_FACTS })).toEqual({
+      ...known,
+      household: [],
+    });
+  });
+
+  it('keeps the home real life set when it names only who they live with', () => {
+    expect(
+      canonAfter(known, { ...real, household: [{ personId: 'sam', role: 'roommate' }] }, known_)
+    ).toEqual({ ...known, household: [{ personId: 'sam', role: 'roommate' }] });
+  });
+
+  it('keeps the partner real life named when it says "together" without one', () => {
+    const together: ProposedCanon = { ...real, relationship: 'together', partnerPersonId: null };
+    expect(canonAfter(known, together, known_)).toBeNull();
+    // A partner from fiction is never kept for it.
+    expect(canonAfter(known, together, { realLife: CANON_FACTS })).toEqual({
+      ...known,
+      partnerPersonId: null,
+    });
+  });
+
+  it('replaces what it says differently', () => {
+    expect(canonAfter(known, { ...real, schoolOrWork: 'college sophomore' }, known_)).toEqual({
+      ...known,
+      schoolOrWork: 'college sophomore',
+    });
+  });
+});
+
 describe('where each fact came from', () => {
   const origins: CanonOrigins = {
     loveLife: 'first',

@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { db } from '@/index';
 import {
   characters as charactersTable,
@@ -30,7 +32,7 @@ import { forgetCanonFrom, readerCanon, recordCanon, storedCanon } from './canon.
 import type { ChatGPTContext } from '@/lib/chatgpt/context';
 import { storyTemplateSchema } from '@/lib/pool/template';
 import { createGuestStory } from '../onboarding/onboarding.service';
-import { requestStory } from '../chatgpt/chatgpt.service';
+import { deleteStory, requestStory } from '../chatgpt/chatgpt.service';
 import { claimNextTemplate } from '../pool/pool.writer';
 import { runTemplate } from '../pool/pool.job';
 import { instantiateTemplate } from '../pool/next.service';
@@ -774,6 +776,111 @@ describe("stories from the player's real life (ChatGPT)", () => {
     expect(second.writer.prompt).toContain('- Love life: single.');
     expect(second.writer.prompt).toContain('- School or work: shifts at a boba place.');
     for (const fact of FIRST_STORY_FACTS) expect(second.writer.prompt).not.toContain(fact);
+  });
+
+  it('tells a story from real life only who real life put at home; deleting it forgets them', async () => {
+    const maya = admin.mayaPersonId;
+    const dana = admin.danaPersonId;
+    // From no recorded story: never told to a story from real life.
+    await recordCanon({
+      userId: admin.userId,
+      proposed: {
+        ...NOTHING,
+        source: 'choice',
+        home: 'lives with mom',
+        household: [{ personId: dana, role: 'mom' }],
+      },
+    });
+    expect(await readerCanon(admin.userId, { forRealLife: true })).toBeNull();
+
+    // A story from real life restates the same home and the same mom: nothing
+    // changes but where they came from, the household included.
+    const [template] = await db
+      .insert(storyTemplates)
+      .values({ origin: 'chatgpt', userId: admin.userId, status: 'declined', reason: 'too_thin' })
+      .returning({ id: storyTemplates.id });
+    const own = await storylines.createStoryline(admin.userId, {
+      title: 'dinner at home',
+      sourceSurface: 'imessage',
+    });
+    await db
+      .update(storylinesTable)
+      .set({ templateId: template.id })
+      .where(eq(storylinesTable.id, own.id));
+    expect(
+      await recordCanon({
+        userId: admin.userId,
+        storylineId: own.id,
+        proposed: {
+          ...NOTHING,
+          home: 'lives with mom',
+          household: [{ personId: dana, role: 'mom' }],
+        },
+      })
+    ).toBe(false);
+    expect(await canonRow(admin.userId)).toMatchObject({ homeStorylineId: own.id });
+    const household = () =>
+      db
+        .select({
+          personId: playerCanonHousehold.personId,
+          storylineId: playerCanonHousehold.storylineId,
+        })
+        .from(playerCanonHousehold)
+        .where(eq(playerCanonHousehold.userId, admin.userId));
+    expect(await household()).toEqual([{ personId: dana, storylineId: own.id }]);
+
+    // Someone moves in from fiction: told to pool stories, never to real life.
+    await recordCanon({
+      userId: admin.userId,
+      proposed: { ...NOTHING, source: 'choice', household: [{ personId: maya, role: 'roommate' }] },
+    });
+    expect((await readerCanon(admin.userId))!.household.map((m) => m.name)).toEqual([
+      'Dana',
+      'Maya',
+    ]);
+    expect(await readerCanon(admin.userId, { forRealLife: true })).toMatchObject({
+      home: 'lives with mom',
+      household: [{ personId: dana, name: 'Dana', role: 'mom' }],
+    });
+
+    // Deleting the story takes what it set, rather than leaving it with no story.
+    expect(await deleteStory(admin.userId, template.id)).toBe(true);
+    expect(await canonRow(admin.userId)).toMatchObject({ home: null, homeStorylineId: null });
+    expect(await household()).toEqual([{ personId: maya, storylineId: null }]);
+    await db.delete(storyTemplates).where(eq(storyTemplates.id, template.id));
+  });
+
+  it("the migration's data step keeps a love life's story only where that story has the partner", async () => {
+    const migration = readFileSync(
+      join(process.cwd(), 'src/db/drizzle/20261210215801_player_canon_origins/migration.sql'),
+      'utf8'
+    );
+    const update = migration
+      .split('--> statement-breakpoint')
+      .map((part) => part.replace(/^--.*$/gm, '').trim())
+      .find((part) => part.startsWith('UPDATE "player_canon"'))!;
+    const riley = await persons.createPerson(player.userId, { name: 'Riley' });
+    // Maya is in that story's cast; Riley, a later pool partner, never was.
+    await db.insert(playerCanon).values([
+      {
+        userId: admin.userId,
+        relationship: 'together',
+        partnerPersonId: admin.mayaPersonId,
+        loveLifeStorylineId: admin.storylineId,
+      },
+      {
+        userId: player.userId,
+        relationship: 'together',
+        partnerPersonId: riley.id,
+        loveLifeStorylineId: player.storylineId,
+      },
+    ]);
+    await db.execute(sql.raw(update));
+    expect(await canonRow(admin.userId)).toMatchObject({ loveLifeStorylineId: admin.storylineId });
+    expect(await canonRow(player.userId)).toMatchObject({
+      partnerPersonId: riley.id,
+      loveLifeStorylineId: null,
+    });
   });
 
   it('forgets what a replaced first story said, and nothing from real life', async () => {

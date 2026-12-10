@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, sql } from 'drizzle-orm';
 import { MORNING_KIND } from '../generation/morning-text';
 import { db } from '@/index';
 import {
@@ -1237,10 +1237,23 @@ async function startAtBreak(
     // their own story (morning-text.ts). A real pause's reply stays on the shelf.
     await sessionWriter.dropMorningText(tx, sessionId);
     // A first story replaced for good takes what it said about the reader
-    // with it (and, from before facts said which story set them, everything
-    // unknown: a player still in their first story has no other).
+    // with it; and, when it's the only story they've played, the facts no
+    // story was recorded for (from before facts said which story set them).
+    // Never for an account a guest's first story merged into: its own facts
+    // from before may be from real life.
     if (position.season.kind === 'first' && locked) {
-      await forgetCanonFrom(tx, userId, locked.storylineId, { orUnknown: true });
+      const [other] = await tx
+        .select({ id: storylineSessions.id })
+        .from(storylineSessions)
+        .where(
+          and(
+            eq(storylineSessions.userId, userId),
+            ne(storylineSessions.id, sessionId),
+            ne(storylineSessions.id, copied.sessionId)
+          )
+        )
+        .limit(1);
+      await forgetCanonFrom(tx, userId, locked.storylineId, { orUnknown: !other });
     }
     // At most `MAX_SHELVED` on the shelf: shelving another drops the oldest.
     if (position.season.kind === 'pool') {

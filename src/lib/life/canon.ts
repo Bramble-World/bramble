@@ -87,6 +87,12 @@ export type ProposalContext = {
    * about them overwrites, once each, whatever its source.
    */
   realLife?: readonly CanonFact[];
+  /**
+   * The facts an earlier story from the player's real life set (their origin
+   * is one): a real-life story never wipes them by leaving them out, only
+   * replaces what it actually says differently.
+   */
+  realLifeKnown?: readonly CanonFact[];
 };
 
 /**
@@ -265,7 +271,11 @@ function sameHome(a: string | null, b: string | null): boolean {
  *   yet that it speaks to is overwritten, whatever `source`: the love life
  *   (relationship and partner); home, with the household given (a household
  *   without a home replaces who they live with and leaves home unknown, as the
- *   old phrase may name someone else); school or work.
+ *   old phrase may name someone else); school or work. What an earlier
+ *   real-life story set (`realLifeKnown`) is never wiped by being left out:
+ *   the same home with nobody named keeps who they live with, a household
+ *   without a home keeps its home, and "together" without a partner the story
+ *   could name keeps the partner.
  * - A partner is only kept with `seeing_someone` or `together`, and never the
  *   reader's own person. Someone at home in a romantic role ("girlfriend",
  *   "crush") only when they are the partner.
@@ -275,7 +285,7 @@ export function canonAfter(
   proposed: ProposedCanon,
   context: ProposalContext = {}
 ): StoredCanon | null {
-  const { selfPersonId, castPersonIds, realLife = [] } = context;
+  const { selfPersonId, castPersonIds, realLife = [], realLifeKnown = [] } = context;
   const now = current ?? EMPTY_CANON;
   const next: StoredCanon = { ...now, household: [...now.household] };
   const home = cleanCanonPhrase(proposed.home);
@@ -290,8 +300,13 @@ export function canonAfter(
   if (proposed.relationship) {
     const withSomeone = isWithSomeone(proposed.relationship);
     if (realLife.includes('loveLife')) {
+      // With someone it couldn't name: a partner real life already named stays.
+      const keptPartner =
+        realLifeKnown.includes('loveLife') && isWithSomeone(now.relationship)
+          ? now.partnerPersonId
+          : null;
       next.relationship = proposed.relationship;
-      next.partnerPersonId = withSomeone ? partner : null;
+      next.partnerPersonId = withSomeone ? (partner ?? keptPartner) : null;
     } else if (fills) {
       if (now.relationship === null) {
         next.relationship = proposed.relationship;
@@ -320,9 +335,19 @@ export function canonAfter(
 
   const movesHome = home !== null && !sameHome(home, now.home);
   if (realLife.includes('home') && (home !== null || household.length > 0)) {
-    // The player's real life: where and with whom they live is what it says.
-    next.home = home !== null && !movesHome ? now.home : home;
-    next.household = household;
+    // The player's real life: where and with whom they live is what it says,
+    // never wiping what an earlier story from real life set by leaving it out.
+    const known = realLifeKnown.includes('home');
+    if (home !== null && !movesHome) {
+      next.home = now.home;
+      next.household = household.length || !known ? household : now.household;
+    } else if (home !== null) {
+      next.home = home;
+      next.household = household;
+    } else {
+      next.home = known ? now.home : null;
+      next.household = household;
+    }
   } else if (home && movesHome && (!fills || now.home === null)) {
     next.home = home;
     next.household = household;

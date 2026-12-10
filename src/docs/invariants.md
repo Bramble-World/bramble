@@ -528,10 +528,14 @@ The rules are in `canonAfter` (pure and tested):
   (`readerCanon(…, { forRealLife: true })`: its premise in the pool job, and
   every beat, consequence and ending through `assembleStorylineContext`),
   never the first story's, a pool story's or the backfill's, which are
-  fiction about them. A first story replaced for good at its break
-  (`startAtBreak`) takes its facts with it (`forgetCanonFrom`), and with them
-  those no story is recorded for. **Fails:** loudly, in
-  `canon.integration.test.ts`.
+  fiction about them. A story from real life never wipes what an earlier one
+  set by leaving it out (the same home keeps its household, "together"
+  without a partner keeps the partner), only what it says differently. A
+  first story replaced for good at its break (`startAtBreak`) takes its facts
+  with it (`forgetCanonFrom`), and those no story is recorded for only when
+  it's the player's only story. Deleting a ChatGPT story (`deleteStory`)
+  takes the facts it set. **Fails:** loudly, in `canon.integration.test.ts`
+  and `first-story-replaced.integration.test.ts`.
 - A decision restating the same home leaves the household; a full household
   keeps its newest; nobody lives with the reader in a romantic role but the
   partner.
