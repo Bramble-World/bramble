@@ -188,7 +188,7 @@ describe('people without a profile, after a beat', () => {
     const first = await advanceSession(userId, sessionId, { generator: fake, later });
     // The beat was written without a profile, and none was asked for yet.
     expect(textingCalls()).toHaveLength(0);
-    expect(fake.calls.at(-1)?.prompt).not.toContain('Sounds like:');
+    expect(fake.calls.at(-1)?.prompt).not.toContain('Sounds like');
     for (const work of queued.splice(0)) await work();
     expect(textingCalls()).toHaveLength(1);
     const cast = (await castOf(storylineId)).filter((c) => c.name !== 'You');
@@ -201,8 +201,8 @@ describe('people without a profile, after a beat', () => {
     for (const work of queued.splice(0)) await work();
     expect(textingCalls()).toHaveLength(1);
     const beat = fake.calls.filter((c) => c.promptName.startsWith('turn.')).at(-1);
-    expect(beat?.prompt).toContain('Sounds like:');
-    expect(beat?.system).not.toContain('Sounds like:');
+    expect(beat?.prompt).toContain('Sounds like (style only; never send these exact texts):');
+    expect(beat?.system).not.toContain('Sounds like');
   });
 
   it('is asked once for two beats racing, and never without somewhere to run after the beat', async () => {
@@ -257,7 +257,7 @@ describe('what the profile writer answers', () => {
   it('leaves out anyone its answer skips, and waits before asking for them again', async () => {
     const userId = await newUser('skipped');
     const { storylineId } = await copy(userId, withoutTexting(SEED_STORIES['decision-day']));
-    fake.register(textingPrompt, (vars) => ({
+    fake.register(textingPrompt, ({ vars }) => ({
       people: vars.people.slice(0, 1).map((p) => ({ id: p.id, texting: HYPE })),
     }));
     expect(await ensureTextingVoices(userId, storylineId, { generator: fake })).toBe(1);
