@@ -123,7 +123,7 @@ describe('the first story as a season', () => {
     expect(fifth).toMatchObject({ episode: 1, endsEpisode: true, isEnding: false });
     expect(fifth.episodeHook).toBeTruthy();
     // Episode 1's beats never hear the arc.
-    for (const call of fake.calls.filter((c) => c.promptName.startsWith('turn.'))) {
+    for (const call of fake.foregroundCalls.filter((c) => c.promptName.startsWith('turn.'))) {
       expect(call.prompt).not.toContain('goes on as a season');
     }
 
@@ -137,7 +137,7 @@ describe('the first story as a season', () => {
 
     const next = await advanceSession(player, sessionId, { generator: fake });
     expect(next).toMatchObject({ episode: 2, endsEpisode: false, isEnding: false });
-    const told = fake.calls.findLast((c) => c.promptName.startsWith('turn.'))!;
+    const told = fake.foregroundCalls.findLast((c) => c.promptName.startsWith('turn.'))!;
     expect(told.prompt).toContain('This beat opens episode 2, after a break.');
     expect(told.prompt).toContain(`It ended on: ${fifth.episodeHook}`);
     expect(told.prompt).toContain('goes on as a season');
@@ -187,7 +187,7 @@ describe("a first season's guest beats", () => {
     await play(player, sessionId); // beat 3, as a guest
     await asAccount(player); // signed up on the save sheet
     await play(player, sessionId); // beat 4, the call
-    return fake.calls
+    return fake.foregroundCalls
       .filter((c) => c.promptName.startsWith('turn.'))
       .map((c) => ({
         name: c.promptName,
@@ -299,7 +299,7 @@ describe("a claimed guest's pronouns", () => {
 
     await play(account.id, sessionId); // the scripted beat 1, written with the story
     await advanceSession(account.id, sessionId, { generator: fake });
-    const beat = fake.calls.findLast((c) => c.promptName.startsWith('turn.'))!;
+    const beat = fake.foregroundCalls.findLast((c) => c.promptName.startsWith('turn.'))!;
     expect(beat.prompt).toContain(`## The reader\n${renderReader('he')[1]}\n`);
   });
 });

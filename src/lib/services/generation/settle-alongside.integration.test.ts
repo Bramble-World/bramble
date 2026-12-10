@@ -348,7 +348,7 @@ describe('settling alongside the beat', () => {
     const next = await beat;
     await Promise.all(later.map((work) => work()));
     // The beat's prompt saw none of it, as when the settle came after.
-    const asked = fake.calls.filter((c) => c.promptName === 'turn.generate').at(-1)!;
+    const asked = fake.foregroundCalls.filter((c) => c.promptName === 'turn.generate').at(-1)!;
     expect(asked.prompt).not.toContain(marker);
     // Written after the beat.
     const [written] = await consequenceEvents(turn.id);
@@ -374,11 +374,13 @@ describe('settling alongside the beat', () => {
     await commitChoice(userId, first.id, first.choices[0].id);
     const second = await generateTurn(userId, session.id, { generator: fake });
     await commitChoice(userId, second.id, second.choices[0].id);
-    const before = fake.calls.length;
+    const before = fake.foregroundCalls.length;
 
     await advanceSession(userId, session.id, { generator: fake });
 
-    const settled = fake.calls.slice(before).filter((c) => c.promptName === 'consequence.commit');
+    const settled = fake.foregroundCalls
+      .slice(before)
+      .filter((c) => c.promptName === 'consequence.commit');
     expect(settled).toHaveLength(2);
     expect(await owedIn(session.id)).toStrictEqual([]);
     const [one] = await consequenceEvents(first.id);

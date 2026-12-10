@@ -241,9 +241,9 @@ describe('the audit (judge-pool-audience)', () => {
     expect(await templateRow(anyone)).toMatchObject({ status: 'ready', youPronouns: null });
     expect((await templateRow(anyone)).audienceCheckedAt).not.toBeNull();
 
-    const calls = fake.calls.length;
+    const calls = fake.foregroundCalls.length;
     expect(await judgePoolAudience({ generator: fake })).toMatchObject({ owed: 0, queued: 0 });
-    expect(fake.calls.length).toBe(calls);
+    expect(fake.foregroundCalls.length).toBe(calls);
   });
 
   it('honours --limit', async () => {
@@ -295,7 +295,7 @@ describe('the audit (judge-pool-audience)', () => {
     await onlyThese([row.id]);
 
     expect(await judgePoolAudience({ generator: fake })).toMatchObject({ unreadable: 1 });
-    expect(fake.calls).toHaveLength(0);
+    expect(fake.foregroundCalls).toHaveLength(0);
   });
 
   it("waits and tries again on the provider's 429s", async () => {
@@ -331,7 +331,7 @@ describe('the audit (judge-pool-audience)', () => {
     for (let i = 0; i < 12; i++) {
       fake.calls.length = 0;
       await judgePoolAudience({ generator: fake, dryRun: true, limit: 1 });
-      firsts.add((fake.calls[0].vars as { story: StoryTemplate }).story.title);
+      firsts.add((fake.foregroundCalls[0].vars as { story: StoryTemplate }).story.title);
     }
     expect(firsts.size).toBeGreaterThan(1);
     const rows = await db.select().from(storyTemplates).where(inArray(storyTemplates.id, ids));
@@ -426,7 +426,7 @@ describe('new stories in the pool job', () => {
     const [story] = await db.select().from(storyTemplates).where(eq(storyTemplates.userId, author));
     expect(story).toMatchObject({ status: 'ready', youPronouns: 'she' });
     expect(story.audienceCheckedAt).not.toBeNull();
-    expect(fake.calls.map((c) => c.promptName)).toContain('story.audience');
+    expect(fake.foregroundCalls.map((c) => c.promptName)).toContain('story.audience');
   });
 
   it('keeps adult life out of the pool, and nothing written with it', async () => {

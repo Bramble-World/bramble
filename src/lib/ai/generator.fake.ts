@@ -36,8 +36,21 @@ export interface FakeGenerator extends Generator {
   ): void;
   /** Every call made, in order — this is what tests assert the context against. */
   readonly calls: RecordedCall[];
+  /**
+   * Every call but the background work a beat may start after it's written
+   * (`BACKGROUND_PROMPTS`): what a test means by "the last call" or "no call".
+   * That work runs on `later` (the route's `after`), so it can land before or
+   * after any call the test is looking at.
+   */
+  readonly foregroundCalls: RecordedCall[];
   reset(): void;
 }
+
+/**
+ * Prompts a beat starts in the background, never in its own way: the texting
+ * profiles of people without one (`voice.texting`, texting-voices.service.ts).
+ */
+export const BACKGROUND_PROMPTS: ReadonlySet<string> = new Set(['voice.texting']);
 
 /**
  * A generator that never calls a model.
@@ -66,6 +79,10 @@ export function createFakeGenerator(): FakeGenerator {
 
   return {
     calls,
+
+    get foregroundCalls() {
+      return calls.filter((call) => !BACKGROUND_PROMPTS.has(call.promptName));
+    },
 
     register(spec, fixture) {
       fixtures.set(spec.name, fixture as AnyFixture);

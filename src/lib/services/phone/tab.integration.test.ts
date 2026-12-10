@@ -235,7 +235,8 @@ fake.register(turnPhoneAppsPrompt, ({ vars }) => {
   };
 });
 
-const lastPrompt = () => fake.calls.filter((c) => c.promptName.startsWith('turn.')).at(-1)!;
+const lastPrompt = () =>
+  fake.foregroundCalls.filter((c) => c.promptName.startsWith('turn.')).at(-1)!;
 
 type Choice = { id: string; label: string; act: { type: string; surface: number } | null };
 type TurnBody = {

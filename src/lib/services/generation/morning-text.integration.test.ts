@@ -591,7 +591,7 @@ describe('delivering a morning text', () => {
     expect((await energyFor(playerId)).remaining).toBe(1);
 
     // The writer was told plainly: Maya answers what they texted, first thing.
-    const told = fake.calls.filter((c) => c.promptName.startsWith('turn.')).at(-1);
+    const told = fake.foregroundCalls.filter((c) => c.promptName.startsWith('turn.')).at(-1);
     expect((told?.vars as { reply?: unknown }).reply).toMatchObject({
       fromCharacterId: mayaCharacterId,
       morning: 'reply',
@@ -704,7 +704,7 @@ describe('delivering a morning text', () => {
     expect((await energyFor(playerId)).remaining).toBe(before);
 
     // Maya, whose texts they left, texts again; told what it takes the place of.
-    const told = fake.calls.filter((c) => c.promptName.startsWith('turn.')).at(-1);
+    const told = fake.foregroundCalls.filter((c) => c.promptName.startsWith('turn.')).at(-1);
     expect((told?.vars as { reply?: unknown }).reply).toMatchObject({
       fromCharacterId: mayaCharacterId,
       morning: 'follow_up',
@@ -847,7 +847,7 @@ describe('delivering a morning text', () => {
     const turn = await advanceSession(playerId, session.id, { generator: fake });
     const [written] = await db.select().from(storyTurns).where(eq(storyTurns.id, turn.id));
     expect(written.free).toBe(false);
-    const told = fake.calls.filter((c) => c.promptName.startsWith('turn.')).at(-1);
+    const told = fake.foregroundCalls.filter((c) => c.promptName.startsWith('turn.')).at(-1);
     expect((told?.vars as { reply?: unknown }).reply).toBeUndefined();
     expect(tracked.some((e) => e.name === 'reply_landed')).toBe(false);
     expect(await sweepReplies({ generator: fake, now: AFTERNOON })).toMatchObject({ due: 0 });
@@ -877,7 +877,8 @@ describe('the player comes back first', () => {
     expect(row.replyDueKind).toBeNull();
     const [written] = await db.select().from(storyTurns).where(eq(storyTurns.id, turn.id));
     expect(written.free).toBe(false);
-    const vars = fake.calls.filter((c) => c.promptName.startsWith('turn.')).at(-1)?.vars as {
+    const vars = fake.foregroundCalls.filter((c) => c.promptName.startsWith('turn.')).at(-1)
+      ?.vars as {
       waitingOn?: unknown;
       reply?: unknown;
     };
