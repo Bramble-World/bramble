@@ -318,9 +318,12 @@ export default function Privacy() {
         data records only whether a reply was sent, held back by the check (without saying why),
         couldn&rsquo;t be checked or couldn&rsquo;t be sent in that scene, roughly how long it was
         (in bands, such as 21 to 80 characters), whether it was a text or a message, and which scene
-        of the story it was. Our server logs count flagged replies by reason, without saying whose,
-        and error and crash reports never carry your words. Deleting the story or your account
-        deletes your replies.
+        of the story it was. The app also records when you start writing a reply and, if you leave
+        it unsent, roughly how long it was (in the same bands) and whether you picked a reply
+        instead. What you write stays in the app until you send it, and it&rsquo;s gone once you
+        leave that scene. Our server logs count flagged replies by reason, without saying whose, and
+        error and crash reports never carry your words. Deleting the story or your account deletes
+        your replies.
       </p>
 
       <h3>Stories for two (iPhone)</h3>
