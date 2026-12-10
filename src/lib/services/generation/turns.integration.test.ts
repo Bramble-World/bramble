@@ -1104,7 +1104,7 @@ describe('surfaces', () => {
     await commitChoice(userId, turn.id, turn.choices[0].id);
 
     await generateConsequences(userId, turn.id, { generator: fake });
-    expect(fake.calls.at(-1)!.prompt).toContain('On your phone: Maya: "are you up"');
+    expect(fake.calls.at(-1)!.prompt).toContain('On your phone, Maya: "are you up"');
 
     await generateTurn(userId, session.id, { generator: fake });
     const next = fake.calls.at(-1)!;
@@ -1112,7 +1112,7 @@ describe('surfaces', () => {
     expect(next.prompt).toContain(
       '- Maya just texted you at 1:47. You read it with the sound off.'
     );
-    expect(next.prompt).toContain('  On your phone: Maya: "are you up"');
+    expect(next.prompt).toContain('  On your phone, Maya: "are you up"');
   });
 
   /** With MORE_SURFACES: an email from someone met, remembered like the texts. */
@@ -1168,7 +1168,7 @@ describe('surfaces', () => {
 
       await commitChoice(userId, turn.id, turn.choices[0].id);
       await generateConsequences(userId, turn.id, { generator: fake });
-      const line = 'In your inbox, from Maya: "about the key": i kept it on purpose.';
+      const line = 'In your inbox, from Maya, "about the key": i kept it on purpose.';
       expect(fake.calls.at(-1)!.prompt).toContain(line);
 
       await generateTurn(userId, session.id, { generator: fake, moreSurfaces: true });

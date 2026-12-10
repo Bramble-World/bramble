@@ -134,7 +134,7 @@ describe('the beat writer with life state', () => {
     expect(call.promptName).toBe('turn.generate');
     expect(call.prompt).toContain(SECTION);
     expect(call.prompt).toContain(
-      `- ${shortId(admin.mayaCharacterId)}: Maya, closeness high, trust low, tension middling`
+      `- ${shortId(admin.mayaCharacterId)} (Maya): closeness high, trust low, tension middling`
     );
     expect(call.prompt).toContain('now: still a bit hurt about the party');
     expect(call.prompt).toContain('remembers: you covered for her with her mom');

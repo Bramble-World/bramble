@@ -265,6 +265,17 @@ describe('the household holds together', () => {
     });
   });
 
+  it('a home saved with a dash is the same home written without one', () => {
+    const dashed: StoredCanon = { ...known, home: 'lives with mom — and her little brother' };
+    expect(
+      canonAfter(dashed, {
+        ...nothing,
+        source: 'choice',
+        home: 'lives with mom, and her little brother',
+      })
+    ).toBeNull();
+  });
+
   it('keeps nobody at home in a romantic role but the partner', () => {
     expect(
       canonAfter(known, {

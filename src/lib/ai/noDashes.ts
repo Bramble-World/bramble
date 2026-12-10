@@ -11,27 +11,45 @@
  * What it rewrites, in prose:
  * - an em dash (—, and the horizontal bar and two- and three-em dashes), an en
  *   dash with a space on each side, and a double hyphen standing alone;
- * - between clauses, or unspaced between words: ", ";
+ * - between clauses, or unspaced between words: ", " (a bare "," between two
+ *   words when the text has no room to spare);
  * - a pair around an aside: a comma each side, which is the same rule twice;
  * - at the end of the text, of a line, or before a closing quote or bracket:
- *   "..." (nothing after a full stop, a comma and the like);
- * - before a full stop, "?" or "!": "..." with the mark kept, one ellipsis;
+ *   "…" (nothing after a full stop, a comma and the like);
+ * - before a full stop, "?" or "!": "…", with "?" or "!" kept;
  * - before a comma, colon or semicolon, after an opening quote, or at the
  *   start of the text or a line: dropped;
  * - after a full stop, "?" or "!": dropped, and in text written in sentence
- *   case the next word starts with a capital.
+ *   case the next word starts with a capital;
+ * - a dash and nothing else: "…".
  * Then the commas and spaces it may have doubled are tidied (", ," and ",."
- * and the like). Ranges keep their en dash, and an em dash between numbers
- * becomes one: "3–4", "1998—2001" (now "1998–2001"), "9 pm – late".
- * Text with no dash is returned untouched.
+ * and the like). Ranges keep their en dash, and an em dash in one becomes
+ * one: "3–4", "1998–2001", "$1,000–$2,000", "9 pm – late", "mon – fri",
+ * "jan 5 – jan 9". Links are left as they are. Text with no dash is returned
+ * untouched. Only an unspaced dash can make a text longer, by one character;
+ * with `compact` it never is (see `Fit`).
  */
-export function noDashes(text: string): string {
+export function noDashes(text: string, { compact = false }: Fit = {}): string {
   if (!MAY_HAVE_DASH.test(text)) return text;
+  return clean(text, compact);
+}
+
+/**
+ * `compact`: never longer than the text, for a field that has to fit a limit
+ * it was already checked against. The only rewrite that can grow a text,
+ * "a—b" to "a, b", is then "a,b".
+ */
+export type Fit = { compact?: boolean };
+
+function clean(text: string, compact: boolean): string {
+  // Links are left alone, parked under placeholders while the rest is rewritten.
+  const links: string[] = [];
+  let out = text.replace(LINK, (link) => `${LINK_OPEN}${links.push(link) - 1}${LINK_CLOSE}`);
 
   // Ranges first, parked under a placeholder so nothing below touches them.
-  let out = text.replace(RANGE, (_match, left: string, before: string, after: string) => {
-    return `${left}${before}${RANGE_MARK}${after}`;
-  });
+  const range = (_match: string, left: string, before: string, after: string) =>
+    `${left}${before}${RANGE_MARK}${after}`;
+  out = out.replace(RANGE, range).replace(CALENDAR_RANGE, range);
 
   out = out
     // The other long dashes are em dashes.
@@ -43,12 +61,20 @@ export function noDashes(text: string): string {
     .replace(/(?<=[^\s-])--$/gm, EM);
 
   if (out.includes(EM)) {
+    const capitals = sentenceCase(text);
     out = out.replace(DASH_RUN, (match: string, offset: number, whole: string) =>
-      replacement(whole.slice(0, offset), whole.slice(offset + match.length), sentenceCase(text))
+      replacement(
+        whole.slice(0, offset),
+        whole.slice(offset + match.length),
+        capitals,
+        compact && match.length === 1
+      )
     );
     out = tidy(out);
   }
-  return out.replaceAll(RANGE_MARK, EN);
+  return out
+    .replaceAll(RANGE_MARK, EN)
+    .replace(LINK_MARK, (_m, index: string) => links[Number(index)]);
 }
 
 /**
@@ -58,8 +84,22 @@ export function noDashes(text: string): string {
  * value; the input is not changed. Used on every generated output and every
  * partial one, so a streamed draft says what the saved beat says.
  */
-export function withoutDashes<T>(value: T): T {
-  return walk(value, null) as T;
+export function withoutDashes<T>(value: T, fit: Fit = {}): T {
+  return walk(value, null, fit) as T;
+}
+
+/**
+ * `withoutDashes`, still satisfying `schema` when the model's answer did: a
+ * cleaned answer that no longer fits (an unspaced dash took a field one past
+ * its limit) is cleaned compactly instead, which never makes a field longer.
+ */
+export function withoutDashesFitting<T>(
+  value: T,
+  schema: { safeParse(v: unknown): { success: boolean } }
+): T {
+  const cleaned = withoutDashes(value);
+  if (schema.safeParse(cleaned).success) return cleaned;
+  return withoutDashes(value, { compact: true });
 }
 
 /**
@@ -93,12 +133,14 @@ export function keepsDashes(key: string): boolean {
   return KEPT_KEYS.has(key) || KEPT_SUFFIX.test(key);
 }
 
-function walk(value: unknown, key: string | null): unknown {
-  if (typeof value === 'string') return key !== null && keepsDashes(key) ? value : noDashes(value);
-  if (Array.isArray(value)) return value.map((item) => walk(item, key));
+function walk(value: unknown, key: string | null, fit: Fit): unknown {
+  if (typeof value === 'string') {
+    return key !== null && keepsDashes(key) ? value : noDashes(value, fit);
+  }
+  if (Array.isArray(value)) return value.map((item) => walk(item, key, fit));
   if (value && typeof value === 'object') {
     return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, walk(v, k)])
+      Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, walk(v, k, fit)])
     );
   }
   return value;
@@ -110,16 +152,38 @@ const EN = '\u2013';
 const RANGE_MARK = '\u0001';
 /** Marks where the next letter should be a capital. */
 const CAPITAL = '\u0002';
+/** Around a link's index while the rest is rewritten. */
+const LINK_OPEN = '\u0003';
+const LINK_CLOSE = '\u0004';
+const LINK = /\S*:\/\/\S*/g;
+const LINK_MARK = /\u0003(\d+)\u0004/g;
+/** What a dash that trails off becomes: one character, so nothing grows. */
+const TRAIL = '\u2026';
 
 const MAY_HAVE_DASH = /[\u2013\u2014\u2015\u2E3A\u2E3B]|--/;
 
 /**
- * A number, or a time ("9 pm", "9:30am"), then an en or em dash, then a
- * number or the open end of a time range ("late", "midnight"). At most one
- * space each side, kept as written.
+ * A number, a price or a time ("9 pm", "9:30am"), then an en or em dash, then
+ * a number, a price or the open end of a time range ("late", "midnight"). At
+ * most one space each side, kept as written: "3–4", "$1,000–$2,000",
+ * "9 pm – late".
  */
 const RANGE =
-  /(\d(?:\s?(?:am|pm|a\.m\.|p\.m\.))?)([ \t]?)[\u2013\u2014\u2015]([ \t]?)(?=\d|(?:late|midnight|noon|close)\b)/gi;
+  /(\d(?:\s?(?:am|pm|a\.m\.|p\.m\.))?)([ \t]?)[\u2013\u2014\u2015]([ \t]?)(?=\$?\d|(?:late|midnight|noon|close)\b)/gi;
+
+const DAYS =
+  'mon|monday|tue|tues|tuesday|wed|wednesday|thu|thur|thurs|thursday|fri|friday|sat|saturday|sun|sunday';
+const MONTHS =
+  'jan|january|feb|february|mar|march|apr|april|jun|june|jul|july|aug|august|sep|sept|september|oct|october|nov|november|dec|december';
+
+/**
+ * Days and months: "mon – fri", "jan 5 – jan 9", "june–august". ("may" only
+ * on the right, as on the left it is usually the verb.)
+ */
+const CALENDAR_RANGE = new RegExp(
+  `(\\b(?:${DAYS}|${MONTHS})\\.?(?:\\s\\d{1,2}(?:st|nd|rd|th)?)?)([ \\t]?)[\\u2013\\u2014\\u2015]([ \\t]?)(?=(?:${DAYS}|${MONTHS}|may)\\b)`,
+  'gi'
+);
 
 /** One dash, or several in a row, and the spaces around them. */
 const DASH_RUN = /[ \t]*\u2014(?:[ \t]*\u2014)*[ \t]*/g;
@@ -127,7 +191,13 @@ const DASH_RUN = /[ \t]*\u2014(?:[ \t]*\u2014)*[ \t]*/g;
 const OPENERS = new Set(['"', '\u201C', '\u2018', "'", '(', '[', '\u00AB']);
 const CLOSERS = new Set(['\u201D', '\u2019', ')', ']', '\u00BB']);
 
-function replacement(before: string, after: string, capitals: boolean): string {
+function replacement(
+  before: string,
+  after: string,
+  capitals: boolean,
+  /** Between two words with no room to spare: a comma alone. */
+  tight: boolean
+): string {
   const prev = before.at(-1) ?? '';
   const next = after[0] ?? '';
 
@@ -140,16 +210,18 @@ function replacement(before: string, after: string, capitals: boolean): string {
     // A straight quote right after the dash closes a quote; after a space it opens one.
     ((next === '"' || next === "'") && !/^["'][A-Za-z0-9]/.test(after));
 
+  // A dash and nothing else: the text trails off.
+  if (startsText && endsText) return TRAIL;
   if (startsText) return '';
-  if (endsText) return /[.!?\u2026,;:]$/.test(before) ? '' : '...';
+  if (endsText) return /[.!?\u2026,;:]$/.test(before) ? '' : TRAIL;
   if (next === '.' || next === '?' || next === '!') {
-    return /[.!?\u2026]$/.test(before) ? '' : '...';
+    return /[.!?\u2026]$/.test(before) ? '' : TRAIL;
   }
   if (next === ',' || next === ';' || next === ':') return '';
   // An ellipsis trails off; it doesn't end the sentence.
   if (/(?:\.\.|[,;:\u2026])$/.test(before)) return ' ';
   if (/[.!?]$/.test(before)) return capitals ? ` ${CAPITAL}` : ' ';
-  return ', ';
+  return tight ? ',' : ', ';
 }
 
 /** Whether the text is written in sentence case: its first letter a capital. */
@@ -161,14 +233,16 @@ function sentenceCase(text: string): boolean {
 function tidy(text: string): string {
   return (
     text
+      // Only where the capital is one letter too ("ß" is not), so nothing grows.
       .replace(new RegExp(`${CAPITAL}(\\p{Ll})`, 'gu'), (_m, letter: string) =>
-        letter.toUpperCase()
+        letter.toUpperCase().length === 1 ? letter.toUpperCase() : letter
       )
       .replaceAll(CAPITAL, '')
       // ", ," and ",." and the like: the stronger mark wins.
       .replace(/,(?:[ \t]*,)+/g, ',')
       .replace(/,[ \t]*(?=[.!?\u2026])/g, '')
       .replace(/\.{4,}/g, '...')
+      .replace(/\u2026\.+/g, TRAIL)
       // Spaces doubled inside a line, and any left at a line's end.
       .replace(/(\S)[ \t]{2,}/g, '$1 ')
       .replace(/[ \t]+$/gm, '')

@@ -289,7 +289,7 @@ describe('answering an email (post)', () => {
       turnOrder: 1,
       headline: 'Maya wrote you an email.',
       narrativeContent: 'You read it twice.',
-      surfaceLines: ['In your inbox, from Maya: "about the key": i kept it.'],
+      surfaceLines: ['In your inbox, from Maya, "about the key": i kept it.'],
       choices: [],
       selectedChoiceLabel: 'Write back',
       selectedChoiceReply: 'keep it. i mean that.',

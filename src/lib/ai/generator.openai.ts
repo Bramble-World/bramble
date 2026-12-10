@@ -26,7 +26,7 @@ import {
   RenderedPrompt,
   RunOptions,
 } from './prompt';
-import { withoutDashes } from './noDashes';
+import { withoutDashes, withoutDashesFitting } from './noDashes';
 import { promptShape, type PromptShape } from './prompt-shape';
 import { splitAt } from './prompts/cache';
 
@@ -120,8 +120,9 @@ export function createGenerator(resolveModel: (modelId: string) => LanguageModel
     };
     logGeneration(spec.stage, reasoningEffort, tier, meta, shape);
     // No dashes in anything the reader sees (noDashes.ts): here, where every
-    // output is parsed, so no writer can forget it.
-    return { value: withoutDashes(output), meta };
+    // output is parsed, so no writer can forget it. Still within the schema's
+    // limits, which the provider has already checked.
+    return { value: withoutDashesFitting(output, spec.schema), meta };
   }
 
   /**

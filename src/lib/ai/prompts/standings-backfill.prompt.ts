@@ -150,7 +150,7 @@ export const standingsBackfillPrompt: PromptSpec<StandingsBackfillVars, Standing
       '## Cast',
       ...cast.map(
         (person) =>
-          `- ${shortId(person.characterId)}: ${person.name}${person.toYou ? `: ${person.toYou}` : ''}`
+          `- ${shortId(person.characterId)} (${person.name})${person.toYou ? `: ${person.toYou}` : ''}`
       ),
       '',
       '## The playthrough',
@@ -167,7 +167,7 @@ export const standingsBackfillPrompt: PromptSpec<StandingsBackfillVars, Standing
       '## Record',
       ...people.map((person) =>
         [
-          `- ${shortId(person.characterId)}: ${person.name}, starts at ${describeStanding(person.standing)}`,
+          `- ${shortId(person.characterId)} (${person.name}): starts at ${describeStanding(person.standing)}`,
           ...(person.line ? [`  now: ${person.line}`] : []),
           ...(person.memory ? [`  remembers: ${person.memory}`] : []),
           ...(person.facts.length ? [`  knows: ${person.facts.join('; ')}`] : []),

@@ -127,7 +127,7 @@ describe('an email', () => {
   it('is remembered by later beats', () => {
     const [surface] = resolveSurfaces(surfacesFromModel(email(), cast), people);
     expect(surfaceHistoryLine(surface)).toBe(
-      'In your inbox, from study abroad office: "your housing in lisbon": we still need your answer by friday.'
+      'In your inbox, from study abroad office, "your housing in lisbon": we still need your answer by friday.'
     );
   });
 });
