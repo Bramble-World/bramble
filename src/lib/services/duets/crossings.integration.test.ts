@@ -398,6 +398,7 @@ describe('a crossing', () => {
           tripWhenLabel: null,
           narrative: 'You read it twice.',
           replyLater: 'none' as const,
+          blockedByCharacterId: null,
           choices: [
             { label: 'Answer', description: null, reply: null },
             { label: 'Wait', description: null, reply: null },

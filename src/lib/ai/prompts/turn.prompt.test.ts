@@ -366,6 +366,7 @@ describe('replies', () => {
       dateLabel: null,
       notifications: [],
       replyLater: 'none',
+      blockedByCharacterId: null,
     };
     const choice = { label: 'Text back: "tell me."', description: null };
 

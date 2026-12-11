@@ -92,6 +92,7 @@ const ORDER = [
   'narrative',
   'episodeHook',
   'replyLater',
+  'blockedByCharacterId',
   'choices',
 ] as const satisfies readonly (keyof TurnOutput)[];
 

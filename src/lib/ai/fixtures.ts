@@ -187,7 +187,10 @@ export function registerFixtures(fake: FakeGenerator): void {
   }
 
   function turnFixture({ vars, seed }: { vars: TurnVars; seed: number }) {
-    const others = vars.storyline.characters.filter((c) => !c.isSelf);
+    // Never from someone who blocked the reader, as the prompt says (blocks.ts).
+    const others = vars.storyline.characters.filter(
+      (c) => !c.isSelf && !vars.blockedBy?.includes(c.id)
+    );
     const other = others[seed % Math.max(others.length, 1)]?.name ?? 'they';
     const beat = vars.storyline.timeline.at(-1);
 
@@ -210,7 +213,8 @@ export function registerFixtures(fake: FakeGenerator): void {
 
     // Ends as soon as it may, so a test reaches an ending in the fewest beats
     // the closing window allows.
-    const isEnding = vars.phase !== 'open';
+    // An early ending too (`mayEndEarly`), for the same reason.
+    const isEnding = vars.phase !== 'open' || vars.mayEndEarly === true;
 
     return {
       isEnding,
@@ -241,6 +245,8 @@ export function registerFixtures(fake: FakeGenerator): void {
         .join(' '),
       // Pauses whenever it's allowed, so the reply-later path is exercised.
       replyLater: vars.pausesAllowed ? ('soon' as const) : ('none' as const),
+      // Nobody blocks the reader unless a test's own generator says so.
+      blockedByCharacterId: null,
       choices: [
         { label: 'Say the true thing', description: 'It will not be taken well.', reply: null },
         // A text back on a phone beat, so the reply path is played too.

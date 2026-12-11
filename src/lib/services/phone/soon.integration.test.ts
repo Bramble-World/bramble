@@ -207,6 +207,7 @@ fake.register(turnPhoneAppsPrompt, ({ vars }) => {
       ...NO_INVITE,
       narrative: 'You wait.',
       replyLater: 'none' as const,
+      blockedByCharacterId: null,
       choices: [
         { label: 'Wait', description: null, reply: null, act: 'none' },
         // An act on a beat with no invite is no act.
@@ -236,6 +237,7 @@ fake.register(turnPhoneAppsPrompt, ({ vars }) => {
     inviteGoingCharacterIds: [id('Nessa'), id('Michael')].flatMap((c) => (c ? [shortId(c)] : [])),
     narrative: 'You look at the date.',
     replyLater: 'none' as const,
+    blockedByCharacterId: null,
     choices: [
       { label: "I'm in", description: null, reply: null, act: 'calendar_accept' },
       { label: "Can't make it", description: null, reply: null, act: 'calendar_decline' },

@@ -109,13 +109,17 @@ function fingerprint(episode: boolean, kinds: readonly string[]): string {
  * checked identical to dev's), from after that, and again by its review
  * (2026-12-10: romantic roles 16 to 22, adults as people, no "bro" or "wait",
  * one mess habit per beat, safer examples; the system prompt only, prompt,
- * cache breaks and schema checked identical to dev's), from after that.
+ * cache breaks and schema checked identical to dev's), from after that. And
+ * all four by real reactions (2026-12-11: `REAL_REACTIONS`, `CHOICE_RULES` and
+ * the narrator's side in the system prompt, and `blockedByCharacterId` in the
+ * schema; this fixture's user prompt and cache breaks checked identical to
+ * dev's), from after that.
  */
 const BEFORE_TAB: Record<string, string> = {
-  'turn.generate': 'a2a1d33eff92bc8e371cb0737641a537ab925c823f371126f9bcd9fec3778d95',
-  'turn.generate.more_surfaces': 'f4323fb7ff0c98a916c7a6af3fc19b5c103ef80103fec43a0eb80de04200c2aa',
-  'turn.episode': 'b0c134cf07686143681b1ee8e689ede2b44831093897000720029775ca444f72',
-  'turn.episode.more_surfaces': 'f53b06db76a26b2433b7273fa6176990311b88b3a706493623ad9acb374184f7',
+  'turn.generate': 'fb42138749c90494d409e437c0c787905d6a69e3b38b697a9b202fe0acba58a1',
+  'turn.generate.more_surfaces': '1d69ec445feadb7dad0dc3231c4abf326cfa398b1f137e9fbfb0a40d9bd7e3dd',
+  'turn.episode': '5a539321b31d508cccbc28ce68e41835d398d55fa33a674c3f42d1f4bbead4d5',
+  'turn.episode.more_surfaces': 'a75a47c7bdf4fea1db45c44e0d534110d7aceec653f0faae9d54c92202709f46',
 };
 
 describe('every writer without phone apps', () => {

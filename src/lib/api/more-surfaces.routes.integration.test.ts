@@ -87,6 +87,7 @@ const shell = {
   isEnding: false,
   narrative: 'You read it twice and close the laptop halfway.',
   replyLater: 'none' as const,
+  blockedByCharacterId: null,
   choices: [
     { label: 'Answer it now', description: null, reply: null },
     { label: 'Leave it until morning', description: null, reply: null },

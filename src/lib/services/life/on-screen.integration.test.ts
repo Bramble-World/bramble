@@ -849,6 +849,7 @@ describe('drift (stage 2, unit 1)', () => {
         notifications: [{ senderCharacterId: shortId(maya.id), text: 'are you up' }],
         narrative: 'You read it twice.',
         replyLater: 'none' as const,
+        blockedByCharacterId: null,
         choices: [
           { label: 'Text back', description: null, reply: 'yeah' },
           { label: 'Leave it', description: null, reply: null },

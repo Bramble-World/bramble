@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  EARLY_ENDING_EARLIEST,
+  EARLY_ENDING_FALLOUT_BEATS,
+  mayEndEarly,
   beatEndsEpisode,
   beatsToEnding,
   cleanEpisodeHook,
@@ -174,5 +177,52 @@ describe('cleanEpisodeHook', () => {
     const hook = cleanEpisodeHook('word '.repeat(40));
     expect(hook!.length).toBeLessThanOrEqual(EPISODE_HOOK_MAX);
     expect(hook).toMatch(/word…$/);
+  });
+});
+
+describe('an early ending', () => {
+  const story = { firstStory: false, duet: false };
+
+  it('is never allowed without a block', () => {
+    for (const beat of [1, 6, 12, 15]) {
+      expect(mayEndEarly({ ...story, beat, blockedAt: [] })).toBe(false);
+    }
+  });
+
+  it('waits for the fallout to have its beats', () => {
+    expect(EARLY_ENDING_FALLOUT_BEATS).toBe(2);
+    // Blocked on beat 8: beats 9 and 10 are the fallout, and 11 may be the ending.
+    expect(mayEndEarly({ ...story, beat: 9, blockedAt: [8] })).toBe(false);
+    expect(mayEndEarly({ ...story, beat: 10, blockedAt: [8] })).toBe(false);
+    expect(mayEndEarly({ ...story, beat: 11, blockedAt: [8] })).toBe(true);
+    expect(mayEndEarly({ ...story, beat: 15, blockedAt: [8] })).toBe(true);
+  });
+
+  it('never ends a story in its first beats, however early the block', () => {
+    expect(EARLY_ENDING_EARLIEST).toBe(6);
+    expect(mayEndEarly({ ...story, beat: 4, blockedAt: [1] })).toBe(false);
+    expect(mayEndEarly({ ...story, beat: 5, blockedAt: [1] })).toBe(false);
+    expect(mayEndEarly({ ...story, beat: 6, blockedAt: [1] })).toBe(true);
+  });
+
+  it('counts from the first block when there are several', () => {
+    expect(mayEndEarly({ ...story, beat: 10, blockedAt: [7, 9] })).toBe(true);
+    expect(mayEndEarly({ ...story, beat: 10, blockedAt: [9, 7] })).toBe(true);
+    expect(mayEndEarly({ ...story, beat: 10, blockedAt: [9] })).toBe(false);
+  });
+
+  it('is never the first story or a story for two', () => {
+    const blocked = { beat: 12, blockedAt: [3] };
+    expect(mayEndEarly({ ...blocked, firstStory: true, duet: false })).toBe(false);
+    expect(mayEndEarly({ ...blocked, firstStory: false, duet: true })).toBe(false);
+    expect(mayEndEarly({ ...blocked, firstStory: false, duet: false })).toBe(true);
+  });
+
+  it("never ends an episode with it: the story's ending is not a break", () => {
+    const written = Array.from({ length: 5 }, () => ({ endsEpisode: false }));
+    // The sixth beat of an episode must end it, unless it ends the story.
+    expect(beatEndsEpisode(episodePlan(written), false)).toBe(true);
+    expect(beatEndsEpisode(episodePlan(written), false, true)).toBe(false);
+    expect(beatEndsEpisode(episodePlan(written), true, true)).toBe(false);
   });
 });
