@@ -61,6 +61,44 @@ export function storyPhase(beat: number, bounds: EndingBounds): StoryPhase {
 }
 
 /**
+ * Early endings (2026-12-11, the product owner's call: a story whose central
+ * relationship the reader has burned shouldn't pad out its length). The one
+ * signal the server has is a block (`story_turns.blocked_by_character_id`,
+ * blocks.ts): once someone has blocked the reader, the story may end before
+ * its closing window opens. The model decides whether that relationship was
+ * what the story is about, as it decides the moment inside the window; this
+ * only bounds it.
+ *
+ * Never the first story (it ends on its fixed beat, in onboarding), never a
+ * story for two (the other player's side goes on), and never before the
+ * fallout has had `EARLY_ENDING_FALLOUT_BEATS` beats or the story
+ * `EARLY_ENDING_EARLIEST`.
+ */
+export const EARLY_ENDING_FALLOUT_BEATS = 2;
+export const EARLY_ENDING_EARLIEST = 6;
+
+/**
+ * Whether the beat about to be written (`beat`, 1-based) may be the ending
+ * although the story's phase is still open. `blockedAt` holds the 1-based
+ * positions of the beats on which someone blocked the reader.
+ */
+export function mayEndEarly({
+  beat,
+  blockedAt,
+  firstStory,
+  duet,
+}: {
+  beat: number;
+  blockedAt: readonly number[];
+  firstStory: boolean;
+  duet: boolean;
+}): boolean {
+  if (firstStory || duet || blockedAt.length === 0) return false;
+  if (beat < EARLY_ENDING_EARLIEST) return false;
+  return beat - Math.min(...blockedAt) > EARLY_ENDING_FALLOUT_BEATS;
+}
+
+/**
  * For a story whose ending is a fixed beat, how many beats after this one it
  * comes, in the last `BUILD_UP_BEATS` before it: on a 10-beat first story, 5 on
  * beat 5 and 1 on beat 9. Null otherwise — a story with a window decides its own
@@ -189,10 +227,12 @@ export function episodicStoryPhase(plan: EpisodePlan): StoryPhase {
  * Whether the beat just written ends its episode: never before the episode's
  * window or in the last episode (whose end is the story's ending), as the model
  * says inside the window, and always on the window's last beat, whatever it
- * said, so an episode can't run on.
+ * said, so an episode can't run on. Never on the story's ending
+ * (`chk_story_turns_ends_episode`).
  */
-export function beatEndsEpisode(plan: EpisodePlan, modelSays: boolean): boolean {
-  if (plan.last || plan.phase === 'open') return false;
+export function beatEndsEpisode(plan: EpisodePlan, modelSays: boolean, isEnding = false): boolean {
+  // An early ending (`mayEndEarly`) ends the story, whatever episode it is in.
+  if (isEnding || plan.last || plan.phase === 'open') return false;
   return plan.phase === 'must_end' || modelSays;
 }
 

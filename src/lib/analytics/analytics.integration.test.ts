@@ -65,6 +65,7 @@ const beat = (over: Record<string, unknown> = {}) => ({
   notifications: [] as Array<{ senderCharacterId: string; text: string }>,
   narrative: 'You read it twice.',
   replyLater: 'none' as const,
+  blockedByCharacterId: null,
   choices: [
     { label: 'Answer it', description: null, reply: null },
     { label: 'Leave it', description: null, reply: null },

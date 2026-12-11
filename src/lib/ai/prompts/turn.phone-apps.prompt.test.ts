@@ -218,6 +218,7 @@ describe('the turn schemas', () => {
     notifications: [{ senderCharacterId: 'k1', text: 'saw your story' }],
     narrative: 'You stare at it.',
     replyLater: 'none',
+    blockedByCharacterId: null,
     choices: [
       { label: 'DM back', description: null, reply: 'lol thanks' },
       { label: 'Leave it on read', description: null, reply: null },

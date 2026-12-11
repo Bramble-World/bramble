@@ -213,6 +213,7 @@ describe('the beat writer with an email and a boarding pass', () => {
       'tripWhenLabel',
       'narrative',
       'replyLater',
+      'blockedByCharacterId',
       'choices',
     ]);
     expect(schema.shape.surfaceKind.options).toStrictEqual([...MORE]);

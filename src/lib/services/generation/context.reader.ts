@@ -304,6 +304,8 @@ export async function assembleSessionContext(
         : {}),
       endsEpisode: turn.endsEpisode,
       episodeHook: turn.episodeHook,
+      // Set only on a beat someone blocked the reader in (blocks.ts).
+      ...(turn.blockedByCharacterId ? { blockedByCharacterId: turn.blockedByCharacterId } : {}),
     })),
   };
 }

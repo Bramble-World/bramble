@@ -201,6 +201,7 @@ fake.register(turnPhoneAppsPrompt, ({ vars }) => {
     inviteGoingCharacterIds: [],
     narrative: 'You look at it for a long time.',
     replyLater: 'none' as const,
+    blockedByCharacterId: null,
     choices: [
       { label: 'DM her back', description: null, reply: dm.reply, act: 'none' as const },
       { label: 'Leave it on read', description: null, reply: null, act: 'none' as const },

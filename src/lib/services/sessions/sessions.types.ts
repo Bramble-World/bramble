@@ -94,6 +94,8 @@ export type NewTurn = {
   /** This beat ends its episode, on `episodeHook`. Never with `isEnding`. */
   endsEpisode?: boolean;
   episodeHook?: string | null;
+  /** Someone blocks the reader in this beat, for the rest of the story (blocks.ts): who. */
+  blockedByCharacterId?: string | null;
   narrativeContent: string;
   choices: NewChoice[];
   surfaces: NewTurnSurface[];

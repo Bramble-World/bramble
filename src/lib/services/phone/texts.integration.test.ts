@@ -165,6 +165,7 @@ fake.register(turnPrompt, ({ vars }) => {
     })),
     narrative: 'You look at it for a long time.',
     replyLater: 'none' as const,
+    blockedByCharacterId: null,
     choices: [
       { label: 'Text back', description: null, reply: next.reply },
       { label: 'Leave it', description: null, reply: null },

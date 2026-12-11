@@ -203,6 +203,7 @@ fake.register(turnMoreSurfacesPrompt, ({ vars }) => {
     emailBody: mail.body,
     narrative: 'You read it twice and close the laptop halfway.',
     replyLater: 'none' as const,
+    blockedByCharacterId: null,
     choices: [
       { label: 'Write back', description: null, reply: mail.reply },
       { label: 'Leave it until morning', description: null, reply: null },
