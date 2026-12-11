@@ -82,6 +82,7 @@ const episodeSchemaBefore = z.object({
       'With endsEpisode, the hook: one short lowercase line, under 60 characters, on what is left hanging. Null otherwise.'
     ),
   replyLater: turnOutputSchema.shape.replyLater,
+  blockedByCharacterId: turnOutputSchema.shape.blockedByCharacterId,
   choices: turnOutputSchema.shape.choices,
 });
 
@@ -168,6 +169,7 @@ describe('the writer for each combination of parts', () => {
       'narrative',
       'episodeHook',
       'replyLater',
+      'blockedByCharacterId',
       'choices',
     ]);
     expect(episodeMoreSurfacesTurnPrompt.schema).toBeDefined();
@@ -200,6 +202,7 @@ describe('the writer for each combination of parts', () => {
       narrative: 'You read it twice.',
       episodeHook: 'the room is not the only thing at stake.',
       replyLater: 'none',
+      blockedByCharacterId: null,
       choices: [
         { label: 'Answer', description: null, reply: null },
         { label: 'Wait', description: null, reply: null },

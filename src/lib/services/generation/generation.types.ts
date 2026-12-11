@@ -152,6 +152,8 @@ export type SessionContext = {
     endsEpisode?: boolean;
     /** The hook it ended on. */
     episodeHook?: string | null;
+    /** Someone blocked the reader in this beat, for the rest of the story (blocks.ts): who. Absent otherwise. */
+    blockedByCharacterId?: string;
   }>;
 };
 

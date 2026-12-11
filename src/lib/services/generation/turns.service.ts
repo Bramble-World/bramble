@@ -23,8 +23,10 @@ import {
   episodePlan,
   episodicStoryPhase,
   firstStoryGatesHold,
+  mayEndEarly,
   storyPhase,
 } from './story-phase';
+import { blockOf, blocksIn, writtenFromBlocked } from './blocks';
 import {
   consequencePrompt,
   duetConsequencePrompt,
@@ -372,6 +374,9 @@ export async function generateTurn(
       : toldEpisode
         ? episodicStoryPhase(toldEpisode)
         : storyPhase(beat, bounds);
+  // Who has blocked the reader in this playthrough, and on which beats
+  // (blocks.ts): they send nothing more, and the story may end early.
+  const blocks = blocksIn(sessionContext.turns, visible.characters);
   // The story goes on while someone hasn't replied (pauses.ts): is this beat
   // the reply (due, or brought forward at the story's last beat), or one
   // written during the wait? The story can't end while it's pending.
@@ -417,7 +422,16 @@ export async function generateTurn(
   // the beat is still written, free, as an ordinary one.
   const morningFrom =
     morning === 'write'
-      ? await morningSenderFor(db, sessionId, visible, session.storylineId).catch((error) => {
+      ? await morningSenderFor(
+          db,
+          sessionId,
+          // Never from someone who blocked the reader (blocks.ts).
+          {
+            ...visible,
+            characters: visible.characters.filter((c) => !blocks.characterIds.includes(c.id)),
+          },
+          session.storylineId
+        ).catch((error) => {
           console.warn(
             JSON.stringify({ event: 'morning_sender_failed', sessionId, ...failureFields(error) })
           );
@@ -459,7 +473,25 @@ export async function generateTurn(
     : origin === 'chatgpt'
       ? 'personal'
       : null;
+  // The model names senders by the short handle it was shown (short-ids.ts).
+  const sender = idResolver(cast.characters.map((c) => c.id));
   const you = await youRead;
+  // A story whose central relationship is burned may end before its closing
+  // window (story-phase.ts): never the first story, a story for two, a caller
+  // that writes no endings, or while a reply is owed.
+  const endsEarly =
+    phase === 'open' &&
+    deps.endings !== false &&
+    !replyPending &&
+    mayEndEarly({
+      beat,
+      blockedAt: blocks.beats,
+      firstStory: storyline.storyline.openingId !== null,
+      duet: duet !== null,
+    });
+  const usable = (output: TurnOutput) =>
+    turnIsUsable(output, phase, endsEarly) &&
+    !writtenFromBlocked(output, blocks.characterIds, sender);
   const vars = {
     storyline: cast,
     session: sessionContext,
@@ -475,6 +507,8 @@ export async function generateTurn(
     ...(toldEpisode ? { episode: toldEpisode } : {}),
     ...(arc ? { seasonArc: arc } : {}),
     ...(realPeople ? { realPeople } : {}),
+    ...(blocks.characterIds.length ? { blockedBy: blocks.characterIds } : {}),
+    ...(endsEarly ? { mayEndEarly: true } : {}),
     ...(crossing
       ? {
           crossing: {
@@ -549,8 +583,6 @@ export async function generateTurn(
   const clock = surfaceKinds.includes(CALENDAR_INVITE_TYPE)
     ? { now: new Date(), timeZone: await storedTimeZone(userId) }
     : undefined;
-  // The model names senders by the short handle it was shown (short-ids.ts).
-  const sender = idResolver(cast.characters.map((c) => c.id));
   let sent = '';
   let firstDraftAt: number | null = null;
   // The last draft each attempt sent, by attempt, and the attempt streamed
@@ -607,10 +639,12 @@ export async function generateTurn(
   // Everything that could refuse or return early has: the model is asked now.
   deps.onGenerating?.();
   let kept = await runOnceMore(write, deps.signal);
-  if (!turnIsUsable(kept.value, phase)) {
+  if (!usable(kept.value)) {
     kept = await write();
-    if (!turnIsUsable(kept.value, phase)) {
-      throw new GenerationUnusableError('The model broke the story-length rules twice');
+    if (!usable(kept.value)) {
+      throw new GenerationUnusableError(
+        'The model broke the story-length rules, or wrote someone who blocked the reader, twice'
+      );
     }
   }
   // A reply owed since a pause comes from the one who went quiet, in the
@@ -619,10 +653,7 @@ export async function generateTurn(
   if (reply) {
     if (!isReplyFrom(kept.value, reply.fromCharacterId, sender)) {
       const again = await write();
-      if (
-        turnIsUsable(again.value, phase) &&
-        isReplyFrom(again.value, reply.fromCharacterId, sender)
-      ) {
+      if (usable(again.value) && isReplyFrom(again.value, reply.fromCharacterId, sender)) {
         kept = again;
       }
     }
@@ -687,7 +718,12 @@ export async function generateTurn(
 
   // Whether this beat ends its episode: the model's call inside the window, and
   // always on its last beat (story-phase.ts).
-  const endsEpisode = episode ? beatEndsEpisode(episode, value.endsEpisode === true) : false;
+  const endsEpisode = episode
+    ? beatEndsEpisode(episode, value.endsEpisode === true, value.isEnding)
+    : false;
+  // Whether someone blocks the reader in this beat, for the rest of the story
+  // (blocks.ts): someone met, never the other player's character.
+  const blockedBy = blockOf(value, visible.characters, sender, duet?.partnerCharacterId ?? null);
 
   // Set when this call wrote the turn; acted on once it's saved, since
   // `onCreated` runs inside the transaction that writes it.
@@ -709,11 +745,14 @@ export async function generateTurn(
             episodeHook: endsEpisode ? cleanEpisodeHook(value.episodeHook) : null,
           }
         : {}),
+      ...(blockedBy ? { blockedByCharacterId: blockedBy } : {}),
       // Ignored unless a pause was allowed: the model is told, but the server decides.
       replyLater:
         mayPause &&
         !value.isEnding &&
         value.replyLater !== 'none' &&
+        // Someone who blocks the reader is not getting back to them.
+        blockedBy === null &&
         // A pause waits on the texts or DMs just answered (its reply comes in
         // the same app): never on an email or a pass.
         value.surfaceKind !== EMAIL_TYPE &&
@@ -863,12 +902,14 @@ export async function generateTurn(
           await track(userId, { name: 'guest_beat_played', properties: { n: guestBeat } });
         }
         wrote = { id: written.id, isEnding: written.isEnding };
-        if (written.isEnding && phase !== 'open') {
+        // An ending in the open phase is an early one (`endsEarly`), the only
+        // kind `usable` lets through.
+        if (written.isEnding && (phase !== 'open' || endsEarly)) {
           await track(userId, {
             name: 'story_ended',
             properties: {
               turns: written.turnOrder,
-              phase,
+              phase: phase === 'open' ? 'early' : phase,
               origin,
               ...firstStory,
               ...(firstSeason ? { first_season: true } : {}),

@@ -48,7 +48,9 @@ export const endingOutputSchema = z.object({
     .string()
     .min(1)
     .max(320)
-    .describe('Exactly two sentences, lowercase, to "you": how it ended and what it cost or gave.'),
+    .describe(
+      'Exactly two sentences, lowercase, to "you": how it ended, then what you are left with. Something that happened, never a lesson or a verdict on you.'
+    ),
   keyChoices: z
     .array(
       z.object({
@@ -111,7 +113,13 @@ export const endingPrompt: PromptSpec<EndingVars, EndingOutput> = {
       '  and nothing after the last beat happened.',
       '- Write to the reader as "you", lowercase, plainly. No moral, no "and so".',
       '- The title names this ending, not the story: what it came to.',
-      '- Two sentences for the summary: how it ended, then what it cost or gave.',
+      '- Two sentences for the summary: how it ended, then what the reader is left',
+      '  with, as something that happened: who is still talking to them, what is',
+      '  still on their phone, where they are now.',
+      "- Tell it from the reader's side, the way they would tell a friend. Never a",
+      '  lesson, a verdict on them, what they should have done or what it all',
+      '  meant. A messy story gets a messy ending, said plainly, with nothing',
+      '  learned.',
       "- Key choices: the three of the reader's own choices that most decided the",
       '  ending, by the number in its "### Beat N" heading, each re-worded as "you …"',
       '  ("you texted back at 1:48 am", not "Text back"). Only numbered beats have a',

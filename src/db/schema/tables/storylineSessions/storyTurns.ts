@@ -10,6 +10,7 @@ import {
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import { storylineSessions } from '../storylineSessions';
+import { characters } from '../characters';
 import { turnChoices } from './turnChoices';
 import { timestamps } from '../../../util/timestamps';
 import { integer, smallint, timestamp } from 'drizzle-orm/pg-core';
@@ -150,6 +151,18 @@ export const storyTurns = pgTable(
     endsEpisode: boolean('ends_episode').notNull().default(false),
     /** The hook it ends on, one short lowercase line, for the break. Null when none was written. */
     episodeHook: text('episode_hook'),
+
+    /**
+     * Someone blocks the reader in this beat, for the rest of the story
+     * (blocks.ts): which character. Every later beat of the playthrough is
+     * told so and never has them send anything, and the story may end early
+     * (`mayEndEarly`). What the story's writer said happened in the scene, like
+     * the beat's own text; never sent to an app. Null for nearly every beat.
+     */
+    blockedByCharacterId: uuid('blocked_by_character_id').references(
+      (): AnyPgColumn => characters.id,
+      { onDelete: 'set null' }
+    ),
 
     /**
      * A beat the reply sweep wrote (a pause's reply or a morning text) whose

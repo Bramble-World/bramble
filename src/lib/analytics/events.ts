@@ -271,8 +271,12 @@ export type AnalyticsEvent =
       properties: {
         /** How many beats the story took, the ending included. */
         turns: number;
-        /** Whether the model chose to end it, or the length cap made it. */
-        phase: 'closing' | 'must_end';
+        /**
+         * Whether the model chose to end it, or the length cap made it; `early`
+         * for one that ended before its closing window, after someone blocked
+         * the reader (`mayEndEarly`, story-phase.ts).
+         */
+        phase: 'closing' | 'must_end' | 'early';
         /** Where the story came from; `none` for one not from the pool. Never which one. */
         origin: 'seed' | 'reborn' | 'reddit' | 'chatgpt' | 'duet' | 'none';
         /** On the first story only: its length in the 5-or-10 test (story-phase.ts). */
