@@ -229,8 +229,13 @@ describe('real people in a beat', () => {
       expect(real.system).toBe(plain.system);
     }
     expect(plain.prompt).not.toContain('real people');
-    expect(REAL_PEOPLE.personal).toBe(
-      "The people in this story are real people from the reader's life: never give them invented sexual, criminal, violent or humiliating acts, cruelty toward the reader, or private or damaging secrets. Their mess is timing, misunderstandings, what's unsaid, and what you might do."
+    // Since 2026-12-11 a real person's own reaction to the reader is allowed
+    // (real-reactions.prompt.test.ts pins the words); the bans are kept.
+    expect(REAL_PEOPLE.personal).toContain(
+      'never give them invented sexual, criminal, violent or humiliating acts, cruelty toward the reader that they start, or private or damaging secrets.'
+    );
+    expect(REAL_PEOPLE.personal).toContain(
+      "Their mess is timing, misunderstandings, what's unsaid, and what you might do."
     );
     expect(REAL_PEOPLE.duet).toContain(
       'never write either of them betraying, exposing or humiliating the other.'

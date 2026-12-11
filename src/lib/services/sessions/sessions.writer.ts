@@ -75,6 +75,7 @@ export async function insertTurn(
       episode: turn.episode ?? null,
       endsEpisode: turn.endsEpisode ?? false,
       episodeHook: turn.endsEpisode ? (turn.episodeHook ?? null) : null,
+      blockedByCharacterId: turn.blockedByCharacterId ?? null,
     })
     .returning({ id: storyTurns.id });
 

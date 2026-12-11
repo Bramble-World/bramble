@@ -1207,7 +1207,11 @@ old turn shows every option as an action.
 **Stories end.** Each storyline has a soft length of about 20 beats. From four
 beats before it the model may end the story when it lands; four beats after it,
 it must. So a story is roughly 16–24 beats, and its ending is shaped by the
-choices made. **The first story** (the one begun from the 1:47 am phone) is
+choices made. **A story can end sooner** (since 2026-12-11): once someone in it
+has blocked the reader, it may end from its sixth beat on, two beats or more
+after the block, in any episode; never the first story or a story for two. The
+ending is an ordinary ending (`isEnding`, no choices), and clients need nothing
+new. **The first story** (the one begun from the 1:47 am phone) is
 shorter: **its ending is beat 5** (beat 1 being the scripted one), with the
 beats before it building to it: the first beat after signing up and the call is
 the ending. One written during the 5-or-10 test (2026-11-25 → 11-27) keeps its

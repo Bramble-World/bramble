@@ -64,32 +64,44 @@ import { unchangedFingerprints } from './__golden__/fingerprints';
  * copyable specifics) moved every `turn.*` pin again, in the system prompt only,
  * recomputed with the same file; user prompts, cache breaks and schemas checked
  * identical to dev's once more.
+ *
+ * Then real reactions (2026-12-11, the product owner's call: stories read as
+ * "goody-goody", reactions "robotic", the story "forced"): `REAL_REACTIONS` and
+ * `CHOICE_RULES` in the system prompt, the narrator on the reader's side in
+ * `VOICE`, a choice's description never a verdict, and `blockedByCharacterId`
+ * in every writer's schema, between `replyLater` and the choices, moved every
+ * `turn.*` pin, recomputed with the same file. Checked against dev's: the user
+ * prompt and cache breaks are identical for every writer in the open phase
+ * (plain, paused, a story for two); in the closing and last phases the user
+ * prompt gains the ending shape's lines on no verdict or lesson, with the same
+ * cache breaks. The consequence prompts are untouched, and their pins are as
+ * they were.
  */
 const BEFORE_SOON: Record<string, string> = {
-  'turn.generate:plain': '06b4f2a6a7f3200e',
-  'turn.generate:life': '7ccc2cc8efa4db45',
-  'turn.generate:paused': '6d53931437acc1e2',
-  'turn.generate:closing': '1f3183d4c95f4f64',
-  'turn.generate:crossing': '722e537211cdaa42',
-  'turn.generate:episode': 'ada022ea5e310163',
-  'turn.generate.more_surfaces:plain': 'bdfd1876c2c65472',
-  'turn.generate.more_surfaces:life': 'dcb62eb0e09c4065',
-  'turn.generate.more_surfaces:paused': '8c6d705c2a5da521',
-  'turn.generate.more_surfaces:closing': '4191ad1e966479d6',
-  'turn.generate.more_surfaces:crossing': 'ff657c37858c1cf9',
-  'turn.generate.more_surfaces:episode': '6c465c7e09cdc49a',
-  'turn.episode:plain': '3f1ab6b6ecdaea4a',
-  'turn.episode:life': 'a1642b4620f8a0f7',
-  'turn.episode:paused': '9c21557141a1abbf',
-  'turn.episode:closing': '28cf80744d86d58d',
-  'turn.episode:crossing': '0a959a6da8ff8677',
-  'turn.episode:episode': 'e00767f1b47fe7ea',
-  'turn.episode.more_surfaces:plain': '1b77c17537717785',
-  'turn.episode.more_surfaces:life': 'c7e40b77391cce19',
-  'turn.episode.more_surfaces:paused': '8072b01e88cc40f2',
-  'turn.episode.more_surfaces:closing': '54fcad74379bc752',
-  'turn.episode.more_surfaces:crossing': 'fec42cddfa75e35e',
-  'turn.episode.more_surfaces:episode': '8c7bba65b5f3236a',
+  'turn.generate:plain': 'e3af84468345e1b8',
+  'turn.generate:life': '4d3896c68804bd81',
+  'turn.generate:paused': '60427417203b7d6a',
+  'turn.generate:closing': '067eda5914302cb8',
+  'turn.generate:crossing': 'd47fe71da55b0cc9',
+  'turn.generate:episode': '1a1d7ab79a99bfcd',
+  'turn.generate.more_surfaces:plain': 'dc22dbccbb69b467',
+  'turn.generate.more_surfaces:life': '3a93356193a17888',
+  'turn.generate.more_surfaces:paused': '8875c0c00bd5abdd',
+  'turn.generate.more_surfaces:closing': 'ec8ab5afc70d5c52',
+  'turn.generate.more_surfaces:crossing': 'd84daccd192f2e83',
+  'turn.generate.more_surfaces:episode': 'ec9848cbdb4c1727',
+  'turn.episode:plain': '2ec5bcbf587dd431',
+  'turn.episode:life': '729475b5601228d9',
+  'turn.episode:paused': 'c7b2fc5884bdf71f',
+  'turn.episode:closing': '66b804769a36898f',
+  'turn.episode:crossing': '43da59deff82ed6c',
+  'turn.episode:episode': '030576140345070e',
+  'turn.episode.more_surfaces:plain': 'c7465910ed1828c1',
+  'turn.episode.more_surfaces:life': '9042742efc19b6f2',
+  'turn.episode.more_surfaces:paused': '9c89f9a368321e82',
+  'turn.episode.more_surfaces:closing': '5fbe0868178e7b24',
+  'turn.episode.more_surfaces:crossing': 'e909ce9c9990fb71',
+  'turn.episode.more_surfaces:episode': '317c2c2f25f7d89a',
   'consequence.commit:plain': '0b9fb64d6bc2dc1a',
   'consequence.commit:life': '0698425ea66defd6',
   'consequence.commit:lifeYou': '8e1693ecc43b8b2e',

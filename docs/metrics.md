@@ -120,7 +120,8 @@ Reading them:
 Every story ends somewhere around 16–24 beats (`storylines.target_beats`, 20 by
 default). The PostHog event is `story_ended` with `turns` (how many beats
 it took), `origin` (as below) and `phase`: `closing` when the model chose the moment, `must_end` when
-the cap forced it. A high share of `must_end` means the model is not finding
+the cap forced it, `early` when it ended before its closing window because someone in it had
+blocked the reader (since 2026-12-11; `turns` is then under 16). A high share of `must_end` means the model is not finding
 endings on its own and the closing instructions need work. **The first story
 is the exception**: it ends exactly on its `target_beats` by design
 (`storylines.opening_id` is set), so its `story_ended` is `phase: must_end` with
