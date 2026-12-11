@@ -217,6 +217,7 @@ fake.register(turnPhoneAppsPrompt, ({ vars }) => {
     inviteGoingCharacterIds: [],
     narrative: 'You look at it for a second.',
     replyLater: 'none' as const,
+    blockedByCharacterId: null,
     choices: [
       {
         label: 'Pay her back',

@@ -261,6 +261,7 @@ describe('a story told in episodes', () => {
       narrative: 'You wait for someone to say it.',
       episodeHook: null,
       replyLater: 'none' as const,
+      blockedByCharacterId: null,
       choices: [
         { label: 'Say it first', description: null, reply: null },
         { label: 'Wait', description: null, reply: null },
@@ -322,6 +323,7 @@ describe('a story in episodes, with more surfaces', () => {
     narrative: 'You read it with your coat still on.',
     episodeHook: endsEpisode ? 'the room was never the real question.' : null,
     replyLater: 'none' as const,
+    blockedByCharacterId: null,
     choices: [
       { label: 'Answer it', description: null, reply: null },
       { label: 'Leave it', description: null, reply: null },
