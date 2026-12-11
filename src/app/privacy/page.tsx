@@ -22,7 +22,9 @@ import { LEGAL_ENTITY, LegalPage, Mail } from '@/components/legal/legal-page';
  * or unchecked, never logged or in analytics, a count of flags for 10 minutes, kept out of what crosses
  * to the other side of a story for two, deleted with the story or account (safety.ts, typed-reply.ts,
  * reply-flags.ts, quote-guard.ts, typed-replies.routes.integration.test.ts, purge.integration.test.ts and
- * reset-play.integration.test.ts). The age question and the AI notice are the iPhone app's
+ * reset-play.integration.test.ts), and who blocked the reader in a story: kept on the beat it
+ * happened on, for that story only, never sent to an app or analytics, deleted with the story
+ * (blocks.ts, blocks.integration.test.ts). The age question and the AI notice are the iPhone app's
  * (Onboarding/BeforeYouStart). Change the
  * behaviour and this page has to change with it, in the same PR.
  */
@@ -33,7 +35,7 @@ export const metadata: Metadata = {
 
 export default function Privacy() {
   return (
-    <LegalPage title="Privacy Policy" effective="December 10, 2026">
+    <LegalPage title="Privacy Policy" effective="December 11, 2026">
       <p>
         Bramble turns conversations you choose, or on iPhone the people you name, into interactive
         stories you can play. That means handling some of the most personal data there is, so this
@@ -65,6 +67,11 @@ export default function Privacy() {
         <li>
           We keep the story: the characters, events and relationships an AI model wrote from your
           conversation, and the choices you make while playing.
+        </li>
+        <li>
+          When someone in a story blocks you, we keep that with the story, so they stay gone for the
+          rest of it. It is part of that story: deleted with it, never shared with anyone, and never
+          in our analytics.
         </li>
         <li>
           We keep how each person in your stories feels about you, what they know about you and how
