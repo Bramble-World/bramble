@@ -472,11 +472,13 @@ export default function Privacy() {
         random account ID, not your name or email, and never include your messages, the names of
         people in them, or your stories. Crash and error reports never include replies you type,
         even when saving one fails. On iPhone they start before you sign up, under your guest
-        account&rsquo;s random ID; for a guest, the server records which opening you saw, who the
-        person you named is to you (for example, an ex), whether you chose pronouns, and how many
-        scenes you played &mdash; never the name or the pronouns themselves. Turn them off in
-        Bramble&rsquo;s Settings, with &ldquo;Share anonymous usage data and crash reports&rdquo;;
-        that stops both the app and our server from sending them.
+        account&rsquo;s random ID. For an account, the app also notes whether notifications are
+        allowed, quiet (including kept quiet), turned off or not yet decided, and nothing else about
+        them; for a guest, the server records which opening you saw, who the person you named is to
+        you (for example, an ex), whether you chose pronouns, and how many scenes you played &mdash;
+        never the name or the pronouns themselves. Turn them off in Bramble&rsquo;s Settings, with
+        &ldquo;Share anonymous usage data and crash reports&rdquo;; that stops both the app and our
+        server from sending them.
       </p>
 
       <h3>Notifications</h3>
@@ -488,22 +490,26 @@ export default function Privacy() {
         of them in your device&rsquo;s Settings.
       </p>
       <p>
-        On iPhone, if you have an account and allow notifications, we can also send them from our
-        servers through Apple&rsquo;s push notification service. For that we store the push token
-        Apple gives your installation of the app, which build type issued it, your time zone and
-        when we last heard from the app, so we can reach you at a reasonable hour. We send them
-        around the time of day you usually play, which we work out from when you answered in your
-        stories over the last two weeks: times we already keep, nothing new is collected. Push
-        notifications say they&rsquo;re from Bramble and never name the people in your stories or
-        quote them. We delete the token when you sign out, when you delete your account, or when
-        Apple tells us it no longer works. We also record when we sent each one and what kind it
-        was: that your battery is back, or that your story is waiting (and which of two wordings it
-        used; one of them says how many new texts are waiting, never who sent them). When a story
-        you asked for in ChatGPT is ready, we send one notification saying so, and record only that
-        it was sent in our usage data, if you share it. Sometimes someone in a story replies later,
-        in real time: we store when that reply is due, write it then, and may send a notification
-        when it arrives, saying how many new texts are waiting and never who sent them. Turn them
-        off in Bramble&rsquo;s Settings or your device&rsquo;s Settings at any time.
+        On iPhone, once you have an account, the app asks iOS to deliver our notifications quietly:
+        they appear only in Notification Center, with no banner, sound or lock-screen alert, and iOS
+        doesn&rsquo;t ask you first; each one has iOS&rsquo;s own Keep and Turn Off buttons, and
+        Keep keeps them quiet. If you allow notifications when the app or iOS asks, they show as
+        usual. Either way, we can send them from our servers through Apple&rsquo;s push notification
+        service. For that we store the push token Apple gives your installation of the app, which
+        build type issued it, your time zone and when we last heard from the app, so we can reach
+        you at a reasonable hour. We send them around the time of day you usually play, which we
+        work out from when you answered in your stories over the last two weeks: times we already
+        keep, nothing new is collected. Push notifications say they&rsquo;re from Bramble and never
+        name the people in your stories or quote them. We delete the token when you sign out, when
+        you delete your account, or when Apple tells us it no longer works. We also record when we
+        sent each one and what kind it was: that your battery is back, or that your story is waiting
+        (and which of two wordings it used; one of them says how many new texts are waiting, never
+        who sent them). When a story you asked for in ChatGPT is ready, we send one notification
+        saying so, and record only that it was sent in our usage data, if you share it. Sometimes
+        someone in a story replies later, in real time: we store when that reply is due, write it
+        then, and may send a notification when it arrives, saying how many new texts are waiting and
+        never who sent them. Turn them off in Bramble&rsquo;s Settings or your device&rsquo;s
+        Settings at any time.
       </p>
 
       <h3>Updates and downloads</h3>
