@@ -589,6 +589,31 @@ of the players with a `morning_text_set`, how many have a
 `beat_played` the day after the set; split by `source`, `day` and `open_beat`. A pause's
 `reply_arrived` and `reply_landed` have no `source`. No names or story text.
 
+**Reach-outs** (2026-12-12, `reach-out.ts`; everyone, no switch, no A/B
+split): the morning text's path for every signed-up player, not only new
+ones. A player away from their current story is set a text from someone in
+their life on days 1, 3 and 7 away (local days, counted to the day it lands),
+then nothing until they've been back; at most one a local day, morning texts
+included, and never while a beat the server wrote is still unanswered.
+`morning_text_set` now also carries `reason` (`owed_reply`: the person they
+last texted back, or whose texts they left open; `drift`: the main-cast person
+who has drifted most; `unfinished`: a main-cast person things were left tense
+with, once it has cooled; `reconnect`: otherwise someone of their main cast;
+`first_text`: a new player with no main cast yet, the morning text as before)
+and `away_day` (1, 3 or 7), and its `day` is no longer capped at 6.
+`reply_arrived` and `reply_landed` (both with `source: morning`) carry the same
+`reason`, and so does `push_sent` with `kind: reply_arrived` when the
+notification announces the text ("you've got a reply in your story." or
+"you've got a new text in your story."; never a name), sent at once or held
+for the play window. A pause's reply has no `reason`. The fixed vocabulary is
+`REACH_OUT_REASONS`; never a name, a person or character id, or story text.
+Read it before and after (no test): next-day and day-7 returns in the go-to
+funnel, and the fast signals, `notification_opened` with `kind: reply_arrived`
+after a `push_sent` with a `reason`, and a `beat_played` within an hour of it;
+split by `reason` and `away_day`. The sweep's log counts are the morning
+text's (`morningSet_set`, `morningSet_noSender`, `morningSet_skipped`,
+`morningWritten`, `morningNotified`, `morningHeld`).
+
 ## Model calls, per stage (logs)
 
 Every successful model call logs one line, `{"event":"generation", ...}`, with

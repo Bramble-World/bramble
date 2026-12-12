@@ -79,7 +79,25 @@ const EVERY_EVENT: AnalyticsEvent[] = [
     },
   },
   { name: 'calendar_invite_answered', properties: { outcome: 'declined' } },
-  { name: 'morning_text_set', properties: { source: 'first_text', day: 0, open_beat: false } },
+  {
+    name: 'morning_text_set',
+    properties: {
+      source: 'first_text',
+      reason: 'drift',
+      away_day: 3,
+      day: 12,
+      open_beat: false,
+    },
+  },
+  {
+    name: 'push_sent',
+    properties: {
+      kind: 'reply_arrived',
+      window_known: true,
+      hours_from_window: 0,
+      reason: 'reconnect',
+    },
+  },
   {
     name: 'reply_typed',
     properties: {

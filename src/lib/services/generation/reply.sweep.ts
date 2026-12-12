@@ -24,10 +24,10 @@ import { contextAsOf } from './playhead';
 import {
   carriesMorningText,
   firstSurfaceOf,
-  morningSenderFor,
   morningTextMessage,
   MORNING_KIND,
 } from './morning-text';
+import { reachOutSenderFor, type ReachOutReason } from './reach-out';
 import { sendToUser } from '../push/push.service';
 import * as sessionReader from '../sessions/sessions.reader';
 import { energyFor } from '../sessions/energy.service';
@@ -63,7 +63,10 @@ const HELD_LIMIT = 100;
  * A morning text (morning-text.ts) is written here too, its own way
  * (`deliverMorningText`): free, but waiting while there's no battery,
  * setting aside a beat the player left open as a reply does, announced as
- * "you've got a reply" or "a new text" when that's what was written.
+ * "you've got a reply" or "a new text" when that's what was written. A
+ * reach-out (reach-out.ts) is the same thing for a player past their first
+ * week, and takes the same way: its `reason` (a code, never who) goes on
+ * `reply_arrived` and `push_sent`.
  */
 export async function sweepReplies(
   deps: { generator?: Generator; now?: Date; limit?: number } = {}
@@ -293,7 +296,7 @@ async function deliverMorningText(
 
     // Who it's meant to be from, as `generateTurn` works it out (the open
     // beat is still the latest until the text is saved in its place).
-    const sender = await intendedSender(reply.userId, reply.sessionId);
+    const sender = await intendedSender(reply.userId, reply.sessionId, now);
     const setAside = action === 'set_aside' && open ? open.id : null;
     let turn: TurnWithChoices;
     try {
@@ -323,6 +326,7 @@ async function deliverMorningText(
           delay: 'tomorrow',
           late_ms: now.getTime() - (reply.dueAt?.getTime() ?? now.getTime()),
           source: 'morning',
+          ...(sender ? { reason: sender.reason } : {}),
         },
       })
     );
@@ -337,7 +341,9 @@ async function deliverMorningText(
       clock,
       landed
         ? morningTextMessage(sender.source, surface?.type === DM_TYPE ? 'dms' : 'texts')
-        : replyArrivedMessage(turn)
+        : replyArrivedMessage(turn),
+      // Why they texted, only when the beat really is their text.
+      landed ? sender.reason : undefined
     );
     return [
       announced === 'sent' ? 'morningNotified' : 'morningWritten',
@@ -357,8 +363,8 @@ async function deliverMorningText(
   }
 }
 
-/** The morning text's sender (`morningSenderFor`), or null if it can't be read. */
-async function intendedSender(userId: string, sessionId: string) {
+/** The text's sender and why (`reachOutSenderFor`), or null if it can't be read. */
+async function intendedSender(userId: string, sessionId: string, now: Date) {
   try {
     const session = await sessionReader.getSession(userId, sessionId);
     if (!session) return null;
@@ -366,7 +372,7 @@ async function intendedSender(userId: string, sessionId: string) {
       await assembleStorylineContext(userId, session.storylineId),
       session.playheadOrder
     );
-    return await morningSenderFor(db, sessionId, visible, session.storylineId);
+    return await reachOutSenderFor(db, userId, sessionId, visible, session.storylineId, now);
   } catch {
     return null;
   }
@@ -410,14 +416,17 @@ export function replyArrivedMessage(turn: Pick<TurnWithChoices, 'surfaces'>): Pu
  * "2 new texts in your story." Once per reply, at a good moment for the
  * reader (`nextGoodMoment`: their play window, never 00:00–08:00): now, if
  * it is one (`sent`), otherwise held on the beat for a later run (`held`,
- * `sendHeldPushes`). Nothing with notifications off (`none`).
+ * `sendHeldPushes`). Nothing with notifications off (`none`). `reason`: why
+ * someone reached out (reach-out.ts), for `push_sent`; a held one keeps it
+ * with its wording.
  */
 async function announce(
   userId: string,
   pushEnabled: boolean,
   turn: TurnWithChoices,
   clock: () => Date,
-  message: PushMessage = replyArrivedMessage(turn)
+  message: PushMessage = replyArrivedMessage(turn),
+  reason?: ReachOutReason
 ): Promise<'sent' | 'held' | 'none'> {
   if (!pushEnabled || env.PUSH_ENABLED !== 'true' || !apnsConfigured()) return 'none';
 
@@ -428,11 +437,12 @@ async function announce(
   if (at.getTime() > now.getTime()) {
     await db
       .update(storyTurns)
-      .set({ pushHeldUntil: at, pushHeldMessage: message })
+      .set({ pushHeldUntil: at, pushHeldMessage: { ...message, ...(reason ? { reason } : {}) } })
       .where(eq(storyTurns.id, turn.id));
     return 'held';
   }
-  return (await sendReplyArrived(userId, turn.id, message, now, timeZone, window)) === 'sent'
+  return (await sendReplyArrived(userId, turn.id, message, now, timeZone, window, reason)) ===
+    'sent'
     ? 'sent'
     : 'none';
 }
@@ -448,7 +458,8 @@ async function sendReplyArrived(
   message: PushMessage,
   now: Date,
   timeZone: string,
-  window: PlayWindow | null
+  window: PlayWindow | null,
+  reason?: ReachOutReason
 ): Promise<'sent' | 'taken' | 'failed'> {
   const [claimed] = await db
     .insert(pushSends)
@@ -469,7 +480,11 @@ async function sendReplyArrived(
   await withIosClient(() =>
     track(userId, {
       name: 'push_sent',
-      properties: { kind: 'reply_arrived', ...windowProperties(now, timeZone, window) },
+      properties: {
+        kind: 'reply_arrived',
+        ...windowProperties(now, timeZone, window),
+        ...(reason ? { reason } : {}),
+      },
     })
   );
   return 'sent';
@@ -584,7 +599,8 @@ export async function sendHeldPushes(
         message,
         current,
         timeZone,
-        window
+        window,
+        message.reason
       );
       if (outcome === 'sent') result.heldSent += 1;
       else if (outcome === 'taken') result.heldSkipped += 1;

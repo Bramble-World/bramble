@@ -320,6 +320,20 @@ anyone, and says "a reply", "a new text" or (DMs) "a new message" only when the
 beat written opens with its sender's message. A dropped one clears
 `morningTextDueAt`, so only one that landed counts toward the day's one.
 
+**A reach-out** (reach-out.ts, since 2026-12-12) is a morning text for a
+player past their first week, and holds every rule above: the same stamp, the
+same lock, free, dropped when the player comes back first. Besides: it is set
+only on days 1, 3 and 7 away (`reachOutDay`, by local days where the player
+is), at most one landing a local day for morning texts and reach-outs together
+(`morningTextDueAt`), and never while a beat the reply sweep wrote is still
+open and unanswered. Only the main cast reaches out (`pickReachOut`), besides
+the conversation in hand; never someone who blocked the reader in the
+playthrough, never a story-for-two partner's character, never a guest's story.
+Its notification and its analytics carry a reason code (`REACH_OUT_REASONS`)
+and never a name, a person id or a character id. A beat the server writes on
+its own time shows the player's real local time (`lockScreenClock`), from
+their time zone as `timeZoneOf` reads it.
+
 **A held notification** (`storyTurns.pushHeldUntil`, `pushHeldMessage`;
 reply.sweep.ts, since 2026-12-08) is set only on a beat the reply sweep wrote (a
 pause's reply or a morning text) whose `reply_arrived` waits for the reader's

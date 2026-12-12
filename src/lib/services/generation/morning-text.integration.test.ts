@@ -272,7 +272,7 @@ describe('setting a morning text', () => {
     expect(row.replyDueAt!.getTime()).toBeGreaterThan(Date.now());
     expect(tracked).toContainEqual({
       name: 'morning_text_set',
-      properties: { source: 'reply', day: 0, open_beat: false },
+      properties: { source: 'reply', reason: 'owed_reply', away_day: 1, day: 0, open_beat: false },
     });
 
     // Never twice: it's owed, and once dropped, today's is spent.
@@ -377,7 +377,13 @@ describe('setting a morning text', () => {
     await sweepMorningTexts();
     expect(tracked).toContainEqual({
       name: 'morning_text_set',
-      properties: { source: 'first_text', day: 0, open_beat: false },
+      properties: {
+        source: 'first_text',
+        reason: 'first_text',
+        away_day: 1,
+        day: 0,
+        open_beat: false,
+      },
     });
   });
 
@@ -391,7 +397,13 @@ describe('setting a morning text', () => {
     expect(row.morningTextDueAt).toEqual(row.replyDueAt);
     expect(tracked).toContainEqual({
       name: 'morning_text_set',
-      properties: { source: 'follow_up', day: 0, open_beat: true },
+      properties: {
+        source: 'follow_up',
+        reason: 'owed_reply',
+        away_day: 1,
+        day: 0,
+        open_beat: true,
+      },
     });
     // The beat is still theirs to answer until the text is written.
     expect(await sessionReader.getOpenTurn(db, session.id)).not.toBeNull();
@@ -486,7 +498,13 @@ describe('setting a morning text', () => {
     expect(await sweepMorningTexts()).toMatchObject({ set: 1 });
     expect(tracked).toContainEqual({
       name: 'morning_text_set',
-      properties: { source: 'first_text', day: 0, open_beat: true },
+      properties: {
+        source: 'first_text',
+        reason: 'first_text',
+        away_day: 1,
+        day: 0,
+        open_beat: true,
+      },
     });
   });
 
@@ -515,9 +533,9 @@ describe('setting a morning text', () => {
     expect((await sessionRow(session.id)).replyDueKind).toBe('soon');
   });
 
-  it('nothing from day 7 on', async () => {
+  it('from day 7 on, nobody texts first without a main cast (reach-out.ts)', async () => {
     const session = await sessions.startSession(playerId, storylineId);
-    await answeredBeat(playerId, session.id, 'reply');
+    await answeredBeat(playerId, session.id, 'action');
     // Their first beat, in an older story, eight days ago.
     const old = await sessions.startSession(playerId, storylineId);
     const longAgo = new Date(Date.now() - 8 * DAY);
@@ -533,6 +551,7 @@ describe('setting a morning text', () => {
       .set({ lastActiveAt: longAgo, droppedAt: longAgo })
       .where(eq(storylineSessions.id, old.id));
 
+    // Maya's tier isn't judged yet: only a new player hears from her first.
     expect(await sweepMorningTexts()).toMatchObject({ set: 0 });
   });
 

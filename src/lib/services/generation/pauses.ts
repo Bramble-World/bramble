@@ -2,7 +2,13 @@ import { createHash } from 'node:crypto';
 import { and, desc, eq, gte, isNotNull, min } from 'drizzle-orm';
 import { db } from '@/index';
 import { env } from '@/env';
-import { pushDevices, storylineSessions, storyTurns, turnSurfaces } from '@/db/schema/tables';
+import {
+  pushDevices,
+  storylineSessions,
+  storyTurns,
+  turnSurfaces,
+  users,
+} from '@/db/schema/tables';
 import { DM_TYPE } from '@/lib/surfaces/dm.surface';
 import { IMESSAGE_TYPE } from '@/lib/surfaces/imessage.surface';
 import type { Executor } from '../executor';
@@ -291,15 +297,33 @@ export function usualHourOf(hours: number[]): number {
 
 // ── Reads ────────────────────────────────────────────────────────────────────
 
-/** The reader's time zone, from their most recently seen push device, or UTC without one. */
+/**
+ * The reader's time zone: the one the app last sent with a request
+ * (`users.time_zone`, time-zone.ts), else their most recently seen push
+ * device's, else UTC. One source for when replies, morning texts and
+ * reach-outs are due, when their notifications go (`pushTimingFor`), and the
+ * real time a server-written beat shows (stage 2: the reply sweep read the
+ * device's and the calendar the account's).
+ */
 export async function timeZoneOf(tx: Executor, userId: string): Promise<string> {
+  return (await knownTimeZoneOf(tx, userId)) ?? 'UTC';
+}
+
+/** `timeZoneOf`, or null when neither the account nor a device has said. */
+export async function knownTimeZoneOf(tx: Executor, userId: string): Promise<string | null> {
+  const [account] = await tx
+    .select({ timeZone: users.timeZone })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  if (account?.timeZone) return account.timeZone;
   const [device] = await tx
     .select({ timeZone: pushDevices.timeZone })
     .from(pushDevices)
     .where(eq(pushDevices.userId, userId))
     .orderBy(desc(pushDevices.lastSeenAt))
     .limit(1);
-  return device?.timeZone ?? 'UTC';
+  return device?.timeZone ?? null;
 }
 
 /** The local hours of the reader's beats over the last week. */

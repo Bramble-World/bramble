@@ -95,6 +95,14 @@ export type TurnVars = {
      */
     morning?: 'reply' | 'follow_up' | 'first_text';
     /**
+     * With `morning: 'first_text'` only: someone of the reader's main cast
+     * reaching out while they were away (reach-out.ts), and why. `drift`:
+     * they haven't seen each other in a while; `unfinished`: things were
+     * left tense, and have cooled; `reconnect`: just getting back in touch.
+     * Absent, the first text is written as it always was.
+     */
+    reachOut?: 'drift' | 'unfinished' | 'reconnect';
+    /**
      * `follow_up` only: what they sent that went unanswered, newest first,
      * repeated under the new messages (its beat is set aside, seen no more).
      */
@@ -1848,6 +1856,7 @@ function morningLines(
   const id = shortId(reply.fromCharacterId);
   if (reply.morning === 'follow_up')
     return [...followUpLines(name, id, reply, app), ...episodeLine(reply), ''];
+  if (reply.reachOut) return [...reachOutLines(name, id, reply, app), ...episodeLine(reply), ''];
   return [
     `## ${name} texts first thing`,
     'Time has passed since the reader last played. Someone in their life texts them first',
@@ -1870,6 +1879,50 @@ function morningLines(
       : []),
     ...episodeLine(reply),
     '',
+  ];
+}
+
+/**
+ * A reach-out (reach-out.ts): the reader has been away, and someone of their
+ * main cast texts them first. Why they text shapes what they say; whatever
+ * the reason, it is never guilt, and never says how long it has been.
+ */
+function reachOutLines(
+  name: string,
+  id: string,
+  reply: NonNullable<TurnVars['reply']>,
+  app: { words: string; kind: string }
+): string[] {
+  const why =
+    reply.reachOut === 'drift'
+      ? [
+          `${name} and the reader haven't really talked in a while, and ${name} has noticed.`,
+          `Something small made ${name} think of them, or ${name} just wants to know how they`,
+          'are: a thing they saw, a song, a memory, a plain "hey you".',
+        ]
+      : reply.reachOut === 'unfinished'
+        ? [
+            `Things between ${name} and the reader were left tense, and it has had time to`,
+            `cool. ${name} tests the water about what was left unsaid, the way they would:`,
+            'direct, awkward or sideways, but without picking the fight back up.',
+          ]
+        : [
+            `${name} is getting back in touch: something small and specific from their own day,`,
+            'a question, or something they want the reader in on.',
+          ];
+  return [
+    `## ${name} reaches out`,
+    `Time has passed since the reader last played, and ${name} [${id}] texts them first.`,
+    ...why,
+    `Open this beat with it, as ${app.words} from ${name}: surfaceKind ${app.kind}, every`,
+    `message from ${name}, in their own voice, and true to how they stand with the reader: a`,
+    'real person who chose to text, not a reminder. Warm or curious, never guilt: nothing',
+    'that blames the reader for being away, counts the days or asks why they went quiet.',
+    ...(reply.setAside
+      ? [
+          `It interrupts what the reader was in the middle of ("${reply.setAside}"), left unanswered.`,
+        ]
+      : []),
   ];
 }
 

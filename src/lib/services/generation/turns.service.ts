@@ -82,6 +82,7 @@ import { beatDraft, isEmptyDraft, type BeatDraft } from './beat-draft';
 import { idResolver } from '@/lib/ai/prompts/short-ids';
 import { withTicketPlans } from '@/lib/phone/soon/plans';
 import {
+  knownTimeZoneOf,
   beatsSincePause,
   pauseFactsFor,
   pausedConversation,
@@ -92,12 +93,9 @@ import {
   replyBlocks,
   replyIsDue,
 } from './pauses';
-import {
-  carriesMorningText,
-  morningOnRequest,
-  morningSenderFor,
-  withUnanswered,
-} from './morning-text';
+import { carriesMorningText, morningOnRequest, withUnanswered } from './morning-text';
+import { reachOutSenderFor, writtenReason } from './reach-out';
+import { lockScreenClock } from '@/lib/utils/local-time';
 import type { DeepPartial } from '@/lib/ai/prompt';
 import * as storylineReader from '../storylines/storylines.reader';
 import * as tab from '../phone/tab.service';
@@ -415,15 +413,17 @@ export async function generateTurn(
   // and the reply falls back to texts when DMs no longer reach the reader.
   const quiet =
     replyPending && morning !== 'write' ? await pausedConversation(db, sessionId) : null;
-  // A morning text is owed by whoever it's from (`morningSenderFor`): the
-  // person the reader texted back, the one whose texts they left open (the
-  // beat being set aside, still the latest until this is saved), or the
-  // first texter. If that can't be read
-  // the beat is still written, free, as an ordinary one.
+  // A morning text or a reach-out is owed by whoever it's from
+  // (`reachOutSenderFor`, reach-out.ts): the person the reader texted back,
+  // the one whose texts they left open (the beat being set aside, still the
+  // latest until this is saved), someone of their main cast reaching out, or
+  // a new player's first texter. If that can't be read the beat is still
+  // written, free, as an ordinary one.
   const morningFrom =
     morning === 'write'
-      ? await morningSenderFor(
+      ? await reachOutSenderFor(
           db,
+          userId,
           sessionId,
           // Never from someone who blocked the reader (blocks.ts).
           {
@@ -549,6 +549,10 @@ export async function generateTurn(
             : {}),
           ...(episode && episode.beat === 1 && episode.number > 1 ? { opensEpisode: true } : {}),
           ...(morningFrom ? { morning: morningFrom.source } : {}),
+          // Someone of their main cast reaching out: why, so it's written as that.
+          ...(writtenReason(morningFrom?.reason)
+            ? { reachOut: writtenReason(morningFrom?.reason) }
+            : {}),
           // What went unanswered, repeated under the follow-up: its beat is set aside.
           ...(morningFrom?.unanswered?.length ? { unanswered: morningFrom.unanswered } : {}),
         }
@@ -679,6 +683,18 @@ export async function generateTurn(
         ),
       };
     }
+  }
+
+  // A beat the server writes on its own time (a reply the sweep writes, a
+  // morning text, a reach-out) shows the real time where the player is
+  // (stage 2, the product owner's call 2026-12-08), not a clock the model
+  // made up: it arrives now. Without a known time zone, the model's stands.
+  if (
+    (deps.dueReply === true || morning === 'write') &&
+    (value.surfaceKind === IMESSAGE_TYPE || value.surfaceKind === DM_TYPE)
+  ) {
+    const zone = await knownTimeZoneOf(db, userId).catch(() => null);
+    if (zone) value = { ...value, ...lockScreenClock(new Date(), zone) };
   }
 
   // Senders are checked against the same cut the model was shown, so a text can
@@ -831,6 +847,7 @@ export async function generateTurn(
               // The beat they left open, set aside for it (as for a pause's reply).
               set_aside: settingAside !== null,
               source: 'morning',
+              ...(morningFrom ? { reason: morningFrom.reason } : {}),
             },
           });
         } else if (morning !== 'write' && replyNow && goesOn === 'on') {

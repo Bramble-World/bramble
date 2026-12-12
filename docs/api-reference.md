@@ -1595,6 +1595,18 @@ With the switch off, answering it sets the session's **`waiting`**:
   "1 new message in your story." rather than texts. To an app that can't show
   DMs, a DM beat (paused or the reply) arrives as texts, as everywhere.
 
+**Reach-outs (since 2026-12-12).** The morning text below is no longer only
+for a player's first week: any signed-up player away from their story may be
+texted first by someone in it, on days 1, 3 and 7 away, at most once a day and
+never a second while one is unanswered. Nothing changes for the app: it is the
+same server-written beat, free, with the same `reply_arrived` notification
+(never a name), and everything below holds. One thing to know: a beat the
+server writes on its own time (a due reply, a morning text, a reach-out)
+carries the real time and date where the player is in its surface's
+`clockTime` and `dateLabel` ("1:47", "Saturday, December 12"), from the time
+zone sent in `X-Bramble-Timezone` (else the push device's); every other beat
+keeps the story's own clock.
+
 **The morning text (since 2026-12-08).** A new player (their first week) who
 leaves a story for 45 minutes, between beats or with a beat open, may hear from
 it the next day, at most once a day: someone texts them (answering what they

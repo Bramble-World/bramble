@@ -72,3 +72,26 @@ export function localHoursOf(instants: ReadonlyArray<Date>, timeZone: string): n
   const format = new Intl.DateTimeFormat('en-US', { timeZone, hour: 'numeric', hourCycle: 'h23' });
   return instants.map((at) => Number(format.format(at)));
 }
+
+/**
+ * The lock screen's clock and date at `at` where the player is, as a beat's
+ * surface carries them: "1:47" (12-hour, no am or pm) and "Saturday, June
+ * 14". For a beat the server writes on its own time (a due reply, a morning
+ * text, a reach-out), which shows the real time it arrived.
+ */
+export function lockScreenClock(
+  at: Date,
+  timeZone: string
+): { clockTime: string; dateLabel: string } {
+  const { hour, minute } = localParts(at, timeZone);
+  const dateLabel = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+  }).format(at);
+  return {
+    clockTime: `${hour % 12 === 0 ? 12 : hour % 12}:${String(minute).padStart(2, '0')}`,
+    dateLabel,
+  };
+}

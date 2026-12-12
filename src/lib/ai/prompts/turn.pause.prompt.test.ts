@@ -166,3 +166,76 @@ describe('the morning text (morning-text.ts)', () => {
     expect(prompt).toContain('This text opens the new episode');
   });
 });
+
+describe('a reach-out (reach-out.ts)', () => {
+  const reachOut = (why: 'drift' | 'unfinished' | 'reconnect', more: object = {}) =>
+    render({
+      reply: {
+        channel: 'texts',
+        fromCharacterId: JORDAN,
+        morning: 'first_text',
+        reachOut: why,
+        ...more,
+      },
+    });
+
+  it('leaves the morning text’s first text exactly as it was', () => {
+    const prompt = render({
+      reply: { channel: 'texts', fromCharacterId: JORDAN, morning: 'first_text' },
+    });
+    expect(prompt).toContain('## Jordan texts first thing');
+    expect(prompt).not.toContain('reaches out');
+  });
+
+  it.each([
+    ['drift', "haven't really talked in a while"],
+    ['unfinished', 'left tense, and it has had time to'],
+    ['reconnect', 'is getting back in touch'],
+  ] as const)('%s: says why they text, as texts from them', (why, line) => {
+    const prompt = reachOut(why);
+    expect(prompt).toContain('## Jordan reaches out');
+    expect(prompt).toContain(line);
+    expect(prompt).toContain('surfaceKind imessage_notifications');
+    expect(prompt).not.toContain('## Jordan texts first thing');
+    expect(prompt).not.toContain("## Jordan's reply");
+  });
+
+  it('is never guilt, whatever the reason, and never counts the days', () => {
+    for (const why of ['drift', 'unfinished', 'reconnect'] as const) {
+      const prompt = reachOut(why);
+      expect(prompt).toContain('Warm or curious, never guilt');
+      expect(prompt).toContain('counts the days');
+      expect(prompt).not.toMatch(/\d+ days/);
+    }
+  });
+
+  it('says what it interrupts, and opens an episode at a break', () => {
+    const prompt = reachOut('drift', {
+      setAside: 'The party is winding down.',
+      opensEpisode: true,
+    });
+    expect(prompt).toContain('"The party is winding down."');
+    expect(prompt).toContain('This text opens the new episode');
+  });
+
+  it('leaves the system prompt, with its safety and real-people lines, as it is', () => {
+    const vars = {
+      storyline,
+      session,
+      beyondScript: false,
+      phase: 'open' as const,
+      beatsToEnding: null,
+    };
+    const plain = turnPrompt.render(vars);
+    const reaching = turnPrompt.render({
+      ...vars,
+      reply: {
+        channel: 'texts',
+        fromCharacterId: JORDAN,
+        morning: 'first_text',
+        reachOut: 'drift',
+      },
+    });
+    expect(reaching.system).toBe(plain.system);
+  });
+});

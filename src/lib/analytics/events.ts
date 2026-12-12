@@ -21,6 +21,7 @@ import type { SurfaceKind } from '@/lib/surfaces';
  * someone wrote, it does not belong here.
  */
 import type { PickReason } from '@/lib/life/storyteller';
+import type { ReachOutReason } from '@/lib/services/generation/reach-out';
 
 export type AnalyticsEvent =
   | {
@@ -157,25 +158,39 @@ export type AnalyticsEvent =
   | {
       /**
        * The reply sweep wrote a reply that was owed. `late_ms`: how long after
-       * it was due. `source: 'morning'` for a morning text (morning-text.ts),
-       * absent for a pause's reply.
+       * it was due. `source: 'morning'` for a morning text or a reach-out
+       * (morning-text.ts, reach-out.ts), absent for a pause's reply. `reason`:
+       * why they texted (`ReachOutReason`), a code and never who.
        */
       name: 'reply_arrived';
-      properties: { delay: 'soon' | 'tonight' | 'tomorrow'; late_ms: number; source?: 'morning' };
+      properties: {
+        delay: 'soon' | 'tonight' | 'tomorrow';
+        late_ms: number;
+        source?: 'morning';
+        reason?: ReachOutReason;
+      };
     }
   | {
       /**
-       * A morning text was set for a new player who left their story
-       * (morning-text.ts): someone texts them tomorrow. `source`: `reply`
-       * (the person they last texted back answers), `follow_up` (the person
-       * whose texts they left open texts again) or `first_text` (someone
-       * texts first). `day`: whole days since their first beat, 0 to 6.
-       * `open_beat`: they left a beat open, unanswered (set aside for the
-       * text when it's written), rather than between beats.
+       * A text from someone in their life was set for a player who left
+       * their story: a new player's morning text (morning-text.ts) or a
+       * reach-out (reach-out.ts). Someone texts them tomorrow. `source`:
+       * `reply` (the person they last texted back answers), `follow_up` (the
+       * person whose texts they left open texts again) or `first_text`
+       * (someone texts first). `reason`: why (`owed_reply` for the first two;
+       * `drift`, `unfinished` or `reconnect` for someone of their main cast;
+       * `first_text` for a new player with no main cast yet). `away_day`:
+       * which reach-out it is, day 1, 3 or 7 away. `day`: whole days since
+       * their first beat (0 to 6 until 2026-12-12, when it was only for a
+       * first week). `open_beat`: they left a beat open, unanswered (set
+       * aside for the text when it's written), rather than between beats.
+       * Never who.
        */
       name: 'morning_text_set';
       properties: {
         source: 'reply' | 'follow_up' | 'first_text';
+        reason: ReachOutReason;
+        away_day: 1 | 3 | 7;
         day: number;
         open_beat: boolean;
       };
@@ -193,8 +208,10 @@ export type AnalyticsEvent =
         delay: 'soon' | 'tonight' | 'tomorrow';
         beats_during_wait: number;
         set_aside: boolean;
-        /** `morning` for a morning text (morning-text.ts), absent for a pause's reply. */
+        /** `morning` for a morning text or a reach-out, absent for a pause's reply. */
         source?: 'morning';
+        /** Why they texted (reach-out.ts): a code, never who. With `source: morning` only. */
+        reason?: ReachOutReason;
       };
     }
   | {
@@ -504,6 +521,12 @@ export type AnalyticsEvent =
          * short way round the clock (0–12); null without a window.
          */
         hours_from_window?: number | null;
+        /**
+         * For a `reply_arrived` that announces a morning text or a reach-out:
+         * why someone texted (reach-out.ts). A code, never who. Absent for a
+         * pause's reply and every other kind.
+         */
+        reason?: ReachOutReason;
       };
     };
 
@@ -564,6 +587,7 @@ export const ALLOWED_PROPERTY_KEYS = [
   'people',
   'day',
   'open_beat',
+  'away_day',
   'window_known',
   'hours_from_window',
   'length_bucket',

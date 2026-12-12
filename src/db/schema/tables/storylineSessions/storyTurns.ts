@@ -186,6 +186,11 @@ export const storyTurns = pgTable(
       body: string;
       /** Already sent once and nothing arrived: not tried again after this. */
       retried?: boolean;
+      /**
+       * Why someone reached out (reach-out.ts): a code for `push_sent`, never
+       * who. Absent for a pause's reply.
+       */
+      reason?: 'owed_reply' | 'drift' | 'unfinished' | 'reconnect' | 'first_text';
     }>(),
 
     ...timestamps,

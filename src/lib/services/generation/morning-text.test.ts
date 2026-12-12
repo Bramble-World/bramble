@@ -39,6 +39,7 @@ const facts = (change: Partial<MorningFacts> = {}): MorningFacts => ({
   sinceFirstBeatMs: 2 * HOUR,
   lastMorningDueAt: null,
   dueAt: TOMORROW,
+  awayDay: 1,
   timeZone: NY,
   now: NOW,
   ...change,
@@ -53,9 +54,15 @@ describe('who gets a morning text', () => {
     expect(morningTextAllowed(facts({ latestBeat: 'open' }))).toBe(true);
   });
 
-  it('on their sixth day too, and the first day', () => {
-    expect(morningTextAllowed(facts({ sinceFirstBeatMs: 7 * DAY - 1 }))).toBe(true);
+  it('on their first day, their sixth, and long after their first week (a reach-out)', () => {
     expect(morningTextAllowed(facts({ sinceFirstBeatMs: 0 }))).toBe(true);
+    expect(morningTextAllowed(facts({ sinceFirstBeatMs: 7 * DAY - 1 }))).toBe(true);
+    expect(morningTextAllowed(facts({ sinceFirstBeatMs: 90 * DAY }))).toBe(true);
+  });
+
+  it('on days 1, 3 and 7 away', () => {
+    expect(morningTextAllowed(facts({ awayDay: 3 }))).toBe(true);
+    expect(morningTextAllowed(facts({ awayDay: 7 }))).toBe(true);
   });
 
   it.each([
@@ -76,7 +83,7 @@ describe('who gets a morning text', () => {
       { latestBeat: 'open' as const, lastActivityAt: new Date(NOW.getTime() - 44 * MINUTE) },
     ],
     ['away for less than 45 minutes', { lastActivityAt: new Date(NOW.getTime() - 44 * MINUTE) }],
-    ['from day 7 on', { sinceFirstBeatMs: 7 * DAY }],
+    ['on a day away no reach-out is due', { awayDay: null }],
     ['before any beat', { sinceFirstBeatMs: null }],
     [
       'twice landing on one local day',

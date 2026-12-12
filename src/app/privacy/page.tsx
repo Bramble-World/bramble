@@ -24,7 +24,9 @@ import { LEGAL_ENTITY, LegalPage, Mail } from '@/components/legal/legal-page';
  * reply-flags.ts, quote-guard.ts, typed-replies.routes.integration.test.ts, purge.integration.test.ts and
  * reset-play.integration.test.ts), and who blocked the reader in a story: kept on the beat it
  * happened on, for that story only, never sent to an app or analytics, deleted with the story
- * (blocks.ts, blocks.integration.test.ts). The age question and the AI notice are the iPhone app's
+ * (blocks.ts, blocks.integration.test.ts), and reach-outs: a text from someone in your story while
+ * you're away, on days 1, 3 and 7, from times and standings already kept, with a reason code and
+ * never a name in notifications or analytics (reach-out.ts, reach-out.integration.test.ts). The age question and the AI notice are the iPhone app's
  * (Onboarding/BeforeYouStart). Change the
  * behaviour and this page has to change with it, in the same PR.
  */
@@ -35,7 +37,7 @@ export const metadata: Metadata = {
 
 export default function Privacy() {
   return (
-    <LegalPage title="Privacy Policy" effective="December 11, 2026">
+    <LegalPage title="Privacy Policy" effective="December 12, 2026">
       <p>
         Bramble turns conversations you choose, or on iPhone the people you name, into interactive
         stories you can play. That means handling some of the most personal data there is, so this
@@ -517,6 +519,22 @@ export default function Privacy() {
         then, and may send a notification when it arrives, saying how many new texts are waiting and
         never who sent them. Turn them off in Bramble&rsquo;s Settings or your device&rsquo;s
         Settings at any time.
+      </p>
+      <p>
+        When you have an account and you&rsquo;ve been away from your story, someone in it may text
+        you first: the day after you leave, and again on the third and seventh day if you&rsquo;re
+        still away, never more than once a day and never while one of these texts is still waiting
+        for your answer. Our server writes that text as the next scene of your story, sending OpenAI
+        what it sends for any scene, and it costs no battery. To decide when, we use the times you
+        last answered or opened your story and your time zone; to decide who texts, we use how the
+        people in your story stand with you and how long it&rsquo;s been since you saw them in it.
+        All of that is already kept with your stories, and nothing new is collected. The text shows
+        the real time where you are. If your notifications are on we may send one saying a text or a
+        reply is waiting, never who it&rsquo;s from. Our usage data records that one was set and
+        that it arrived, which day away it was for (first, third or seventh), and why in one of five
+        fixed words (a reply you were owed, someone who had drifted, something left unfinished,
+        someone getting back in touch, or a first text), never who texted or what they said. Opening
+        your story before it arrives cancels it.
       </p>
 
       <h3>Updates and downloads</h3>

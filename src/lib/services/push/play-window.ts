@@ -1,6 +1,6 @@
 import { and, desc, eq, gte, isNotNull, lte } from 'drizzle-orm';
 import { db } from '@/index';
-import { pushDevices, storylineSessions, storyTurns } from '@/db/schema/tables';
+import { pushDevices, storylineSessions, storyTurns, users } from '@/db/schema/tables';
 import { localHoursOf } from '@/lib/utils/local-time';
 import type { Executor } from '../executor';
 import { hourCounts, playWindowOf, WINDOW_DAYS, type PlayWindow } from './push.policy';
@@ -52,9 +52,10 @@ export async function playWindowFor(
 }
 
 /**
- * The player's time zone (their most recently seen push device's, or UTC) and
- * play window: what every notification's timing needs. Never throws: with
- * neither readable, UTC and no window.
+ * The player's time zone (`timeZoneOf`, pauses.ts: the account's, else their
+ * most recently seen push device's, else UTC) and play window: what every
+ * notification's timing needs. Never throws: with neither readable, UTC and
+ * no window.
  */
 export async function pushTimingFor(
   userId: string,
@@ -62,13 +63,20 @@ export async function pushTimingFor(
 ): Promise<{ timeZone: string; window: PlayWindow | null }> {
   let timeZone = 'UTC';
   try {
-    const [device] = await db
-      .select({ timeZone: pushDevices.timeZone })
-      .from(pushDevices)
-      .where(eq(pushDevices.userId, userId))
-      .orderBy(desc(pushDevices.lastSeenAt))
+    const [account] = await db
+      .select({ timeZone: users.timeZone })
+      .from(users)
+      .where(eq(users.id, userId))
       .limit(1);
-    timeZone = device?.timeZone ?? 'UTC';
+    const [device] = account?.timeZone
+      ? []
+      : await db
+          .select({ timeZone: pushDevices.timeZone })
+          .from(pushDevices)
+          .where(eq(pushDevices.userId, userId))
+          .orderBy(desc(pushDevices.lastSeenAt))
+          .limit(1);
+    timeZone = account?.timeZone ?? device?.timeZone ?? 'UTC';
   } catch {
     return { timeZone, window: null };
   }

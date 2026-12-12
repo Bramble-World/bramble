@@ -1,12 +1,10 @@
 import { noDashes } from '@/lib/ai/noDashes';
-import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
-import { persons, storyTurns, turnChoices, turnSurfaces } from '@/db/schema/tables';
+import { and, desc, eq, isNull } from 'drizzle-orm';
+import { storyTurns, turnChoices, turnSurfaces } from '@/db/schema/tables';
 import { DM_TYPE } from '@/lib/surfaces/dm.surface';
 import { IMESSAGE_TYPE, MAX_NOTIFICATIONS } from '@/lib/surfaces/imessage.surface';
 import type { PushMessage } from '../push/push.types';
-import * as crossings from '../duets/crossings.service';
 import type { Executor } from '../executor';
-import type { StorylineContext } from './generation.types';
 import {
   localDate,
   pausedConversationOf,
@@ -37,7 +35,8 @@ import {
  * records when it lands, for the once-a-day rule. A player out of battery
  * gets it no sooner than their next point back (`morningDueAt`).
  *
- * Who texts (`morningSourceOf`, `firstTexterOf`): when the beat they last
+ * Who texts (`morningSourceOf`, `firstTexterOf`, and since reach-outs
+ * `reachOutSenderFor`, reach-out.ts): when the beat they last
  * answered was someone's texts or DMs and the choice they picked texted back
  * (it had a `reply`), that person replies, in the same app (`reply`). When
  * the beat left open is someone's texts or DMs, that person texts again, in
@@ -62,6 +61,13 @@ import {
  * came back on their own: it's dropped (`morningOnRequest`), and a real
  * pause's ways (`waitingOn`, the story going on around the wait, the 409)
  * never apply to it.
+ *
+ * Since reach-outs (reach-out.ts, stage 2 unit 2) this is the path every
+ * server-written text takes, for every signed-up player, not only new ones:
+ * the first week no longer decides whether one is set, only who may send it
+ * when the player has no main cast yet (`first_text`). When one is set is
+ * `reachOutDay` (days 1, 3 and 7 away), and who sends it `reachOutSenderFor`,
+ * which starts from this file's `reply` and `follow_up`.
  */
 
 export const MORNING_KIND = 'morning' as const;
@@ -71,7 +77,11 @@ const DAY_MS = 24 * 60 * MINUTE_MS;
 
 /** Away from the story this long, between beats, before a morning text is set. */
 export const MORNING_TEXT_AWAY_MS = 45 * MINUTE_MS;
-/** Only in a player's first week, from their earliest beat on any story. */
+/**
+ * A player's first week, from their earliest beat on any story: while it
+ * lasts, someone in their story may text first though no main cast has been
+ * judged yet (reach-out.ts).
+ */
 export const MORNING_TEXT_DAYS = 7;
 
 export type MorningSource = 'reply' | 'follow_up' | 'first_text';
@@ -109,11 +119,22 @@ export type MorningFacts = {
   lastMorningDueAt: Date | null;
   /** When this one would be due (`morningDueAt`). */
   dueAt: Date;
+  /**
+   * Which reach-out it would be (`reachOutDay`, reach-out.ts): day 1, 3 or 7
+   * away, or null when none is due on the day it would land.
+   */
+  awayDay: 1 | 3 | 7 | null;
   timeZone: string;
   now: Date;
 };
 
-/** Whether this player gets a morning text set now. Pure, so every rule is testable. */
+/**
+ * Whether this player gets a server-written text set now (a morning text, a
+ * reach-out): signed up, their story going, nothing owed, away 45 minutes,
+ * on a day one is due (`awayDay`), at most one landing a local day, and never
+ * while a beat the server wrote is still waiting unanswered
+ * (`openBeatFromSweep`). Pure, so every rule is testable.
+ */
 export function morningTextAllowed(facts: MorningFacts): boolean {
   if (facts.isGuest || !facts.storyOpen || facts.replyOwed || facts.latestBeat === null) {
     return false;
@@ -121,9 +142,8 @@ export function morningTextAllowed(facts: MorningFacts): boolean {
   if (facts.latestBeat === 'open' && (facts.answeredBeats < 1 || facts.openBeatFromSweep)) {
     return false;
   }
-  if (facts.sinceFirstBeatMs === null || facts.sinceFirstBeatMs >= MORNING_TEXT_DAYS * DAY_MS) {
-    return false;
-  }
+  // Never before a first beat; and only on days 1, 3 and 7 away (reach-out.ts).
+  if (facts.sinceFirstBeatMs === null || facts.awayDay === null) return false;
   if (facts.now.getTime() - facts.lastActivityAt.getTime() < MORNING_TEXT_AWAY_MS) return false;
   // At most one landing per local day: keyed on the day it lands, not the day
   // it's set, so a text set after midnight, or a day they came back to, never
@@ -372,64 +392,3 @@ export type MorningSender = {
    */
   unanswered?: string[];
 };
-
-/**
- * Who the morning text is from, in this story as the player has met it
- * (`visible`, `contextAsOf`): the person they texted back, the person whose
- * texts they left open, or the first texter. Null with nobody met to send
- * it. Never a story-for-two partner. The one place this is decided: the
- * sweep that sets it, the reply sweep announcing it and the beat that writes
- * it all ask here, and read the same latest beat (an open beat being set
- * aside is still the latest until the morning text is saved).
- */
-export async function morningSenderFor(
-  tx: Executor,
-  sessionId: string,
-  visible: Pick<StorylineContext, 'characters' | 'timeline'>,
-  storylineId: string
-): Promise<MorningSender | null> {
-  // A story for two: the other real player's character is only ever written
-  // by the crossings rules (crossings.service.ts), never as a morning text.
-  const partnerId = (await crossings.duetSideOf(tx, storylineId))?.partnerCharacterId ?? null;
-  const met = visible.characters.filter((c) => !c.isSelf && c.id !== partnerId);
-  const latest = await latestBeatOf(tx, sessionId);
-  const picked = morningSourceOf(latest);
-  if (picked.conversation && met.some((c) => c.id === picked.conversation.characterId)) {
-    return picked.source === 'follow_up'
-      ? {
-          source: picked.source,
-          conversation: picked.conversation,
-          unanswered: messagesFrom(latest?.surface, picked.conversation.characterId).slice(
-            0,
-            FOLLOW_UP_REPEATS
-          ),
-        }
-      : { source: picked.source, conversation: picked.conversation };
-  }
-  if (!met.length) return null;
-  const tiers = new Map(
-    (
-      await tx
-        .select({ id: persons.id, tier: persons.castTier })
-        .from(persons)
-        .where(
-          inArray(
-            persons.id,
-            met.map((c) => c.personId)
-          )
-        )
-    ).map((row) => [row.id, row.tier] as const)
-  );
-  const characterId = firstTexterOf(
-    met.map((c) => ({
-      characterId: c.id,
-      tier: tiers.get(c.personId) ?? null,
-      involvement: visible.timeline.filter((beat) => beat.participantCharacterIds.includes(c.id))
-        .length,
-      role: c.role,
-    }))
-  );
-  return characterId
-    ? { source: 'first_text', conversation: { channel: 'texts', characterId } }
-    : null;
-}
