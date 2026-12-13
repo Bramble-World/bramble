@@ -87,6 +87,8 @@ export type NewTurn = {
   free?: boolean;
   /** Written by the reply sweep: a pause's reply or a morning text (`storyTurns.writtenBySweep`). */
   writtenBySweep?: boolean;
+  /** A morning text or reach-out the reply sweep wrote (`storyTurns.reachOut`). */
+  reachOut?: boolean;
   /** The story pauses after this beat (pauses.ts). */
   replyLater?: 'soon' | 'tonight' | 'tomorrow';
   /** In an episodic playthrough, the episode this beat is in. */

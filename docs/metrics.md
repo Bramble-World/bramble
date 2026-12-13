@@ -594,7 +594,12 @@ split): the morning text's path for every signed-up player, not only new
 ones. A player away from their current story is set a text from someone in
 their life on days 1, 3 and 7 away (local days, counted to the day it lands),
 then nothing until they've been back; at most one a local day, morning texts
-included, and never while a beat the server wrote is still unanswered.
+included, and never more than one waiting: a day 3 or day 7 text takes the
+place of an earlier one the player hasn't been back to (no answer, read or app
+open since it was written), which is set aside, and is never set over one they
+have. `morning_text_set` carries `replaces` (`true` when it will take an
+earlier one's place; `open_beat` is then `false`), and the reply sweep counts
+`morningSetAside` for it, with `set_aside: true` on `reply_landed`.
 `morning_text_set` now also carries `reason` (`owed_reply`: the person they
 last texted back, or whose texts they left open; `drift`: the main-cast person
 who has drifted most; `unfinished`: a main-cast person things were left tense

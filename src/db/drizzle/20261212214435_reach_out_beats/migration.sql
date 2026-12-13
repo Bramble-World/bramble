@@ -1,0 +1,1 @@
+ALTER TABLE "story_turns" ADD COLUMN "reach_out" boolean DEFAULT false NOT NULL;

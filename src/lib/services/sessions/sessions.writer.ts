@@ -71,6 +71,7 @@ export async function insertTurn(
       isEnding: turn.isEnding ?? false,
       free: turn.free ?? false,
       writtenBySweep: turn.writtenBySweep ?? false,
+      reachOut: turn.reachOut ?? false,
       replyLater: turn.replyLater ?? null,
       episode: turn.episode ?? null,
       endsEpisode: turn.endsEpisode ?? false,

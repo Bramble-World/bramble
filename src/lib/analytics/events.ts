@@ -193,6 +193,8 @@ export type AnalyticsEvent =
         away_day: 1 | 3 | 7;
         day: number;
         open_beat: boolean;
+        /** It will take the place of an earlier reach-out the player never opened. */
+        replaces: boolean;
       };
     }
   | {
@@ -588,6 +590,7 @@ export const ALLOWED_PROPERTY_KEYS = [
   'day',
   'open_beat',
   'away_day',
+  'replaces',
   'window_known',
   'hours_from_window',
   'length_bucket',

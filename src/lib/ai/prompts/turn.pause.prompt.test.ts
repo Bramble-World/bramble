@@ -218,6 +218,29 @@ describe('a reach-out (reach-out.ts)', () => {
     expect(prompt).toContain('This text opens the new episode');
   });
 
+  it('the same person trying again: stands on its own, never repeats or mentions the first', () => {
+    const prompt = reachOut('reconnect', { again: { earlier: ['saw this and thought of you'] } });
+    expect(prompt).toContain('## Jordan reaches out');
+    expect(prompt).toContain('This is Jordan');
+    expect(prompt).toContain('trying again, a different way in');
+    expect(prompt).toContain('("saw this and thought of you")');
+    expect(prompt).toContain('never repeat the earlier message');
+    expect(prompt).toContain('never mention it or that it went unanswered');
+    expect(prompt).toContain('never guilt');
+    expect(prompt).not.toContain('It interrupts what the reader was in the middle of');
+  });
+
+  it('trying again is said for a reply and a first text too, and never without it', () => {
+    for (const morning of ['reply', 'first_text'] as const) {
+      const prompt = render({
+        reply: { channel: 'texts', fromCharacterId: JORDAN, morning, again: { earlier: [] } },
+      });
+      expect(prompt).toContain('trying again');
+      expect(prompt).toContain('tried the reader once already while they were away;');
+    }
+    expect(reachOut('drift')).not.toContain('trying again');
+  });
+
   it('leaves the system prompt, with its safety and real-people lines, as it is', () => {
     const vars = {
       storyline,

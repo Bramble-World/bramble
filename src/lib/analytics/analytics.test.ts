@@ -87,6 +87,7 @@ const EVERY_EVENT: AnalyticsEvent[] = [
       away_day: 3,
       day: 12,
       open_beat: false,
+      replaces: true,
     },
   },
   {

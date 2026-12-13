@@ -325,8 +325,15 @@ player past their first week, and holds every rule above: the same stamp, the
 same lock, free, dropped when the player comes back first. Besides: it is set
 only on days 1, 3 and 7 away (`reachOutDay`, by local days where the player
 is), at most one landing a local day for morning texts and reach-outs together
-(`morningTextDueAt`), and never while a beat the reply sweep wrote is still
-open and unanswered. Only the main cast reaches out (`pickReachOut`), besides
+(`morningTextDueAt`), and never with more than one beat waiting: over an open
+beat the reply sweep wrote, only when `mayReplace` holds (a `reach_out` beat,
+unanswered, not an ending, not in a story for two, and the reader not back
+since it was written: no answer, request, read or app open), in which case
+that beat is set aside in the transaction that saves the new one. A pause's
+reply, a beat the reader asked for, and any beat they've been back to are
+never set aside for a reach-out. A replaced text is in no history, context or
+thread, is never repeated in the new one, and its held notification is never
+sent. Only the main cast reaches out (`pickReachOut`), besides
 the conversation in hand; never someone who blocked the reader in the
 playthrough, never a story-for-two partner's character, never a guest's story.
 Its notification and its analytics carry a reason code (`REACH_OUT_REASONS`)

@@ -544,8 +544,13 @@ export async function generateTurn(
               ? ('dms' as const)
               : ('texts' as const),
           fromCharacterId: owed.characterId,
-          ...(settingAside
+          // What it interrupts; but an earlier reach-out it replaces was never
+          // seen, so it interrupts nothing: only the same person trying again.
+          ...(settingAside && !morningFrom?.replaces
             ? { setAside: settingAside.headline?.trim() || settingAside.narrativeContent }
+            : {}),
+          ...(morningFrom?.replaces?.samePerson
+            ? { again: { earlier: morningFrom.replaces.texts } }
             : {}),
           ...(episode && episode.beat === 1 && episode.number > 1 ? { opensEpisode: true } : {}),
           ...(morningFrom ? { morning: morningFrom.source } : {}),
@@ -754,6 +759,8 @@ export async function generateTurn(
       free,
       // The reply sweep's own beat: a pause's reply or a morning text.
       writtenBySweep: deps.dueReply === true,
+      // A morning text or reach-out, which a later one may replace unopened.
+      reachOut: deps.dueReply === true && morning === 'write',
       ...(episode
         ? {
             episode: episode.number,

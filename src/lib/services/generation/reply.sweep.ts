@@ -27,7 +27,7 @@ import {
   morningTextMessage,
   MORNING_KIND,
 } from './morning-text';
-import { reachOutSenderFor, type ReachOutReason } from './reach-out';
+import { mayReplaceBeat, reachOutSenderFor, type ReachOutReason } from './reach-out';
 import { sendToUser } from '../push/push.service';
 import * as sessionReader from '../sessions/sessions.reader';
 import { energyFor } from '../sessions/energy.service';
@@ -277,7 +277,7 @@ async function deliverMorningText(
     const open = await sessionReader.getOpenTurn(db, reply.sessionId);
     const [written] = open
       ? await db
-          .select({ at: storyTurns.createdAt })
+          .select({ at: storyTurns.createdAt, fromSweep: storyTurns.writtenBySweep })
           .from(storyTurns)
           .where(eq(storyTurns.id, open.id))
       : [];
@@ -289,6 +289,13 @@ async function deliverMorningText(
       goesOn: 'on',
     });
     if (action === 'wait') {
+      await dropMorningText(db, reply.sessionId);
+      return ['morningDropped', 'morningPresent'];
+    }
+    // The open beat is one the sweep wrote: only an earlier reach-out they
+    // still haven't been back to gives way to this one (`mayReplace`).
+    // Anything else they were shown stays, and this is dropped.
+    if (open && written?.fromSweep && !(await mayReplaceBeat(db, reply, open.id))) {
       await dropMorningText(db, reply.sessionId);
       return ['morningDropped', 'morningPresent'];
     }

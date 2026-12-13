@@ -27,7 +27,7 @@ import {
 } from './morning-text';
 import { dueFor, timeZoneOf } from './pauses';
 import { contextAsOf } from './playhead';
-import { REACH_OUT_DAYS, reachOutDay, reachOutSenderFor } from './reach-out';
+import { mayReplaceBeat, REACH_OUT_DAYS, reachOutDay, reachOutSenderFor } from './reach-out';
 
 /** At most this many players looked at a run. */
 const LIMIT = 200;
@@ -103,7 +103,9 @@ export async function sweepMorningTexts(
   // The cheap rule-outs here, so the batch is players who may qualify, the
   // most recently away first: nothing owed, away 45 minutes but not past the
   // last reach-out's day, a beat played (answered, or left open), no beat the
-  // server wrote still waiting unanswered, someone who could send it, and no
+  // server wrote still waiting unanswered (but an earlier reach-out they
+  // haven't been back to, which a later one replaces: `mayReplace`), someone
+  // who could send it, and no
   // text still to land (one already due later than now would land on or
   // after the day the next one could). The exact rules follow (`consider`).
   const rows = await db
@@ -124,7 +126,7 @@ export async function sweepMorningTexts(
         sql`(${current.lastSeenAt} is null or ${current.lastSeenAt} <= ${away})`,
         sql`greatest(${current.lastActiveAt}, coalesce(${current.lastSeenAt}, ${current.lastActiveAt})) >= ${gone}`,
         sql`exists (select 1 from ${storyTurns} where ${storyTurns.sessionId} = ${current.sessionId} and ${storyTurns.setAsideAt} is null)`,
-        sql`not exists (select 1 from ${storyTurns} where ${storyTurns.sessionId} = ${current.sessionId} and ${storyTurns.setAsideAt} is null and ${storyTurns.selectedChoiceId} is null and ${storyTurns.writtenBySweep})`,
+        sql`not exists (select 1 from ${storyTurns} where ${storyTurns.sessionId} = ${current.sessionId} and ${storyTurns.setAsideAt} is null and ${storyTurns.selectedChoiceId} is null and ${storyTurns.writtenBySweep} and (not ${storyTurns.reachOut} or ${storyTurns.createdAt} < greatest(${current.lastActiveAt}, coalesce(${current.lastSeenAt}, ${current.lastActiveAt}))))`,
         sql`not exists (select 1 from ${storylineSessions} mine where mine.user_id = ${current.userId} and mine.morning_text_due_at > ${now})`,
         sql`(${newPlayer} or ${mainCast} or ${conversation})`
       )
@@ -226,6 +228,12 @@ async function consider(
     )
   );
   const lastGivenAt = morning?.at ? new Date(morning.at) : null;
+  // An earlier reach-out still waiting, which they haven't been back to: the
+  // next one takes its place, so there's never more than one (`mayReplace`).
+  const replaces =
+    openTurnId !== null && latest?.writtenBySweep === true
+      ? await mayReplaceBeat(db, s, openTurnId)
+      : false;
   const awayDay = reachOutDay({ awaySince, dueAt, lastGivenAt, timeZone });
   const allowed = morningTextAllowed({
     isGuest: false,
@@ -233,9 +241,9 @@ async function consider(
     replyOwed: false,
     latestBeat: latest ? (openTurnId ? 'open' : 'answered') : null,
     answeredBeats: answered?.n ?? 0,
-    // A reply the sweep wrote (a pause's or a morning text), whatever became
-    // of its notification: never set aside for another.
-    openBeatFromSweep: openTurnId !== null && latest?.writtenBySweep === true,
+    // A beat the sweep wrote, whatever became of its notification, is never
+    // set aside for another: but an unopened reach-out, for the next one.
+    openBeatFromSweep: openTurnId !== null && latest?.writtenBySweep === true && !replaces,
     lastActivityAt: new Date(lastActivity),
     sinceFirstBeatMs: firstAt ? now.getTime() - firstAt.getTime() : null,
     lastMorningDueAt: lastGivenAt,
@@ -275,7 +283,8 @@ async function consider(
         reason: sender.reason,
         away_day: awayDay,
         day: dayOfPlay(now.getTime() - firstAt.getTime()),
-        open_beat: openTurnId !== null,
+        open_beat: openTurnId !== null && !replaces,
+        replaces,
       },
     })
   );

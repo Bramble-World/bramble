@@ -1,6 +1,13 @@
-import { and, eq, inArray, isNotNull, isNull, min } from 'drizzle-orm';
-import { persons, personStandings, storylineSessions, storyTurns } from '@/db/schema/tables';
+import { and, eq, inArray, isNotNull, isNull, max, min } from 'drizzle-orm';
+import {
+  persons,
+  personStandings,
+  pushDevices,
+  storylineSessions,
+  storyTurns,
+} from '@/db/schema/tables';
 import { localParts } from '@/lib/utils/local-time';
+import { SEEN_EVERY_MS } from '../sessions/sessions.writer';
 import * as crossings from '../duets/crossings.service';
 import type { Executor } from '../executor';
 import { driftedRows } from '../life/drift.service';
@@ -32,9 +39,10 @@ import {
  * the player has been back. A day is a local day where the player is, counted
  * from the day they were last here to the day the text would land (when they
  * usually play, `dueFor`). At most one a local day (`morningTextAllowed`),
- * and never while a beat the server wrote is still waiting unanswered
- * (`openBeatFromSweep`), so a player who never opens the app gets one text,
- * and the later days are for one that was answered, dropped or never landed.
+ * and never more than one waiting: a day 3 or day 7 text takes the place of
+ * an earlier one the player hasn't been back to (`mayReplace`: set aside,
+ * the new one written where it was), and is never set over one they have,
+ * nor over anything else the server wrote (`openBeatFromSweep`).
  *
  * **Who** (`reachOutSenderFor`), in order:
  *
@@ -123,6 +131,37 @@ export function reachOutDay(input: {
   return slot > given ? slot : null;
 }
 
+/**
+ * Whether a reach-out that has come round may take the place of an earlier
+ * text still waiting (it is set aside, and the new one written where it
+ * was, so there is never more than one). Only a morning text or reach-out
+ * the reply sweep wrote (`storyTurns.reachOut`: never a pause's reply, which
+ * the reader's own choice is owed, nor any beat they asked for), unanswered,
+ * not an ending, and not seen: the reader hasn't answered, asked for a beat,
+ * read the story or opened the app since it was written. A read is stamped
+ * at most once a minute (`SEEN_EVERY_MS`), so one stamped within a minute
+ * before the beat counts as after it. Never in a story for two, where the
+ * other player's side may hang on the beat. Pure.
+ */
+export function mayReplace(
+  beat: { reachOut: boolean; answered: boolean; isEnding: boolean; createdAt: Date },
+  facts: {
+    lastActiveAt: Date;
+    lastSeenAt: Date | null;
+    /** The latest any of their push devices was seen (the app opened), or null. */
+    deviceSeenAt: Date | null;
+    storyForTwo: boolean;
+  }
+): boolean {
+  if (!beat.reachOut || beat.answered || beat.isEnding || facts.storyForTwo) return false;
+  const written = beat.createdAt.getTime();
+  return (
+    facts.lastActiveAt.getTime() <= written &&
+    (facts.lastSeenAt?.getTime() ?? 0) <= written - SEEN_EVERY_MS &&
+    (facts.deviceSeenAt?.getTime() ?? 0) <= written
+  );
+}
+
 /** Someone in the story who might text first, as the pick reads them. */
 export type ReachOutCandidate = CastCandidate & {
   /** Closeness drift has taken since they were last seen (`driftedCloseness`); 0 when none. */
@@ -193,7 +232,59 @@ export function writtenReason(
 
 // ── Reads ────────────────────────────────────────────────────────────────────
 
-export type ReachOutSender = MorningSender & { reason: ReachOutReason };
+/**
+ * `mayReplace` for a beat of this playthrough, read now: the beat, when any
+ * of the player's devices last opened the app, and whether the story is one
+ * for two. False for a beat that isn't there.
+ */
+export async function mayReplaceBeat(
+  tx: Executor,
+  session: { userId: string; lastActiveAt: Date; lastSeenAt: Date | null },
+  turnId: string
+): Promise<boolean> {
+  const [beat] = await tx
+    .select({
+      reachOut: storyTurns.reachOut,
+      selectedChoiceId: storyTurns.selectedChoiceId,
+      setAsideAt: storyTurns.setAsideAt,
+      isEnding: storyTurns.isEnding,
+      createdAt: storyTurns.createdAt,
+      storylineId: storylineSessions.storylineId,
+    })
+    .from(storyTurns)
+    .innerJoin(storylineSessions, eq(storylineSessions.id, storyTurns.sessionId))
+    .where(and(eq(storyTurns.id, turnId), eq(storylineSessions.userId, session.userId)));
+  if (!beat || beat.setAsideAt) return false;
+  const [device] = await tx
+    .select({ at: max(pushDevices.lastSeenAt) })
+    .from(pushDevices)
+    .where(eq(pushDevices.userId, session.userId));
+  const duet = await crossings.duetSideOf(tx, beat.storylineId);
+  return mayReplace(
+    {
+      reachOut: beat.reachOut,
+      answered: beat.selectedChoiceId !== null,
+      isEnding: beat.isEnding,
+      createdAt: beat.createdAt,
+    },
+    {
+      lastActiveAt: session.lastActiveAt,
+      lastSeenAt: session.lastSeenAt,
+      deviceSeenAt: device?.at ? new Date(device.at) : null,
+      storyForTwo: duet !== null,
+    }
+  );
+}
+
+export type ReachOutSender = MorningSender & {
+  reason: ReachOutReason;
+  /**
+   * It takes the place of an earlier reach-out the reader never opened
+   * (`mayReplace`): what that one said, so this one says something else, and
+   * whether the same person sent it, who is then trying again.
+   */
+  replaces?: { samePerson: boolean; texts: string[] };
+};
 
 /**
  * Who the server-written text is from, in this story as the player has met
@@ -240,7 +331,25 @@ export async function reachOutSenderFor(
   );
 
   // 1. The conversation in hand: a reply owed, or texts they left unanswered.
-  const latest = await latestBeatOf(tx, sessionId);
+  // An earlier reach-out still open is the text this one replaces, not a
+  // conversation left open: who sends this one is chosen afresh, from the
+  // story as it stood before it (the callers decide whether it may be
+  // replaced, `mayReplace`; a text is only ever set over one that may).
+  const top = await latestBeatOf(tx, sessionId);
+  const earlier = top?.open && top.reachOut ? top : null;
+  const earlierFrom = earlier ? morningSourceOf(earlier).conversation?.characterId : undefined;
+  const replacing = (characterId: string) =>
+    earlier
+      ? {
+          replaces: {
+            samePerson: characterId === earlierFrom,
+            texts: earlierFrom
+              ? messagesFrom(earlier.surface, earlierFrom).slice(0, FOLLOW_UP_REPEATS)
+              : [],
+          },
+        }
+      : {};
+  const latest = earlier ? await latestBeatOf(tx, sessionId, earlier.id) : top;
   const picked = morningSourceOf(latest);
   if (picked.conversation && met.some((c) => c.id === picked.conversation.characterId)) {
     return picked.source === 'follow_up'
@@ -252,8 +361,14 @@ export async function reachOutSenderFor(
             0,
             FOLLOW_UP_REPEATS
           ),
+          ...replacing(picked.conversation.characterId),
         }
-      : { source: picked.source, reason: 'owed_reply', conversation: picked.conversation };
+      : {
+          source: picked.source,
+          reason: 'owed_reply',
+          conversation: picked.conversation,
+          ...replacing(picked.conversation.characterId),
+        };
   }
   if (!met.length) return null;
 
@@ -297,6 +412,7 @@ export async function reachOutSenderFor(
       source: 'first_text',
       reason: reaching.reason,
       conversation: { channel: 'texts', characterId: reaching.characterId },
+      ...replacing(reaching.characterId),
     };
   }
 
@@ -316,6 +432,7 @@ export async function reachOutSenderFor(
         source: 'first_text',
         reason: 'first_text',
         conversation: { channel: 'texts', characterId },
+        ...replacing(characterId),
       }
     : null;
 }

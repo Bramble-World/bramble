@@ -272,7 +272,14 @@ describe('setting a morning text', () => {
     expect(row.replyDueAt!.getTime()).toBeGreaterThan(Date.now());
     expect(tracked).toContainEqual({
       name: 'morning_text_set',
-      properties: { source: 'reply', reason: 'owed_reply', away_day: 1, day: 0, open_beat: false },
+      properties: {
+        source: 'reply',
+        reason: 'owed_reply',
+        away_day: 1,
+        day: 0,
+        open_beat: false,
+        replaces: false,
+      },
     });
 
     // Never twice: it's owed, and once dropped, today's is spent.
@@ -383,6 +390,7 @@ describe('setting a morning text', () => {
         away_day: 1,
         day: 0,
         open_beat: false,
+        replaces: false,
       },
     });
   });
@@ -403,6 +411,7 @@ describe('setting a morning text', () => {
         away_day: 1,
         day: 0,
         open_beat: true,
+        replaces: false,
       },
     });
     // The beat is still theirs to answer until the text is written.
@@ -504,6 +513,7 @@ describe('setting a morning text', () => {
         away_day: 1,
         day: 0,
         open_beat: true,
+        replaces: false,
       },
     });
   });

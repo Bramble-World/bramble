@@ -103,6 +103,13 @@ export type TurnVars = {
      */
     reachOut?: 'drift' | 'unfinished' | 'reconnect';
     /**
+     * A morning text or reach-out from someone whose earlier one the reader
+     * never opened, and which this one replaces (reach-out.ts): they are
+     * trying again. `earlier`: what that one said, never to be repeated or
+     * mentioned, as the reader will never see it.
+     */
+    again?: { earlier: string[] };
+    /**
      * `follow_up` only: what they sent that went unanswered, newest first,
      * repeated under the new messages (its beat is set aside, seen no more).
      */
@@ -1877,8 +1884,25 @@ function morningLines(
           `It interrupts what the reader was in the middle of ("${reply.setAside}"), left unanswered.`,
         ]
       : []),
+    ...againLines(name, reply),
     ...episodeLine(reply),
     '',
+  ];
+}
+
+/**
+ * The same person trying again (reach-out.ts): their earlier text was never
+ * opened and is gone, so this one stands on its own and says something else.
+ */
+function againLines(name: string, reply: NonNullable<TurnVars['reply']>): string[] {
+  if (!reply.again) return [];
+  const earlier = reply.again.earlier.map((text) => `"${text}"`).join(' ');
+  return [
+    `${name} tried the reader once already while they were away${earlier ? ` (${earlier})` : ''}; the`,
+    `reader never opened it, and it is gone: they will only ever see this one. This is ${name}`,
+    'trying again, a different way in. It stands on its own: never repeat the earlier message,',
+    'never mention it or that it went unanswered, and still warm or curious, never guilt, never',
+    'counting the days.',
   ];
 }
 
@@ -1923,6 +1947,7 @@ function reachOutLines(
           `It interrupts what the reader was in the middle of ("${reply.setAside}"), left unanswered.`,
         ]
       : []),
+    ...againLines(name, reply),
   ];
 }
 

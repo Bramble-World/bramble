@@ -1598,7 +1598,9 @@ With the switch off, answering it sets the session's **`waiting`**:
 **Reach-outs (since 2026-12-12).** The morning text below is no longer only
 for a player's first week: any signed-up player away from their story may be
 texted first by someone in it, on days 1, 3 and 7 away, at most once a day and
-never a second while one is unanswered. Nothing changes for the app: it is the
+never with two waiting: a later one replaces an earlier one the player hasn't
+opened the app since (the replaced beat leaves the session's open turn and is
+never in `history`; one the player has had the chance to see is never replaced). Nothing changes for the app: it is the
 same server-written beat, free, with the same `reply_arrived` notification
 (never a name), and everything below holds. One thing to know: a beat the
 server writes on its own time (a due reply, a morning text, a reach-out)

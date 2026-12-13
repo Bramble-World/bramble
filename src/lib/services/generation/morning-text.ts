@@ -1,5 +1,5 @@
 import { noDashes } from '@/lib/ai/noDashes';
-import { and, desc, eq, isNull } from 'drizzle-orm';
+import { and, desc, eq, isNull, ne } from 'drizzle-orm';
 import { storyTurns, turnChoices, turnSurfaces } from '@/db/schema/tables';
 import { DM_TYPE } from '@/lib/surfaces/dm.surface';
 import { IMESSAGE_TYPE, MAX_NOTIFICATIONS } from '@/lib/surfaces/imessage.surface';
@@ -105,7 +105,9 @@ export type MorningFacts = {
   /**
    * The open beat is one the reply sweep wrote (`writtenBySweep`: a pause's
    * reply, or a morning text), whether its notification was sent, held,
-   * dropped or never sent: never set aside for another.
+   * dropped or never sent: never set aside for another. False for an
+   * earlier reach-out the player hasn't been back to, which the next one
+   * replaces (`mayReplace`, reach-out.ts).
    */
   openBeatFromSweep: boolean;
   /** The latest of its last answer, its last read and its latest beat's writing. */
@@ -132,8 +134,8 @@ export type MorningFacts = {
  * Whether this player gets a server-written text set now (a morning text, a
  * reach-out): signed up, their story going, nothing owed, away 45 minutes,
  * on a day one is due (`awayDay`), at most one landing a local day, and never
- * while a beat the server wrote is still waiting unanswered
- * (`openBeatFromSweep`). Pure, so every rule is testable.
+ * over a beat the server wrote that is still waiting unanswered
+ * (`openBeatFromSweep`), except an unopened reach-out it replaces. Pure, so every rule is testable.
  */
 export function morningTextAllowed(facts: MorningFacts): boolean {
   if (facts.isGuest || !facts.storyOpen || facts.replyOwed || facts.latestBeat === null) {
@@ -194,7 +196,10 @@ export function morningOnRequest(input: {
  * open (unanswered), its first surface, and the reply the picked choice sent.
  */
 export type LatestBeat = {
+  id: string;
   open: boolean;
+  /** A morning text or reach-out the reply sweep wrote (`storyTurns.reachOut`). */
+  reachOut: boolean;
   surface: { type: string; payload: unknown } | undefined;
   /** The chosen choice's `reply` (what the player texted back), or null for an action or open. */
   chosenReply: string | null;
@@ -207,7 +212,7 @@ export type LatestBeat = {
  * person, in that app, texting again. Otherwise `first_text`.
  */
 export function morningSourceOf(
-  beat: LatestBeat | null
+  beat: Pick<LatestBeat, 'open' | 'surface' | 'chosenReply'> | null
 ):
   | { source: 'reply' | 'follow_up'; conversation: PausedConversation }
   | { source: 'first_text'; conversation: null } {
@@ -355,15 +360,27 @@ export async function firstSurfaceOf(
  * The newest beat of the playthrough (set-aside ones not counted), answered
  * or open; null before any. An ending is never open here: the story is over.
  */
-export async function latestBeatOf(tx: Executor, sessionId: string): Promise<LatestBeat | null> {
+export async function latestBeatOf(
+  tx: Executor,
+  sessionId: string,
+  /** A beat to read past: the unopened reach-out a newer one is replacing (reach-out.ts). */
+  exceptTurnId: string | null = null
+): Promise<LatestBeat | null> {
   const [latest] = await tx
     .select({
       id: storyTurns.id,
       selectedChoiceId: storyTurns.selectedChoiceId,
       isEnding: storyTurns.isEnding,
+      reachOut: storyTurns.reachOut,
     })
     .from(storyTurns)
-    .where(and(eq(storyTurns.sessionId, sessionId), isNull(storyTurns.setAsideAt)))
+    .where(
+      and(
+        eq(storyTurns.sessionId, sessionId),
+        isNull(storyTurns.setAsideAt),
+        ...(exceptTurnId ? [ne(storyTurns.id, exceptTurnId)] : [])
+      )
+    )
     .orderBy(desc(storyTurns.turnOrder))
     .limit(1);
   if (!latest || (latest.isEnding && !latest.selectedChoiceId)) return null;
@@ -380,7 +397,13 @@ export async function latestBeatOf(tx: Executor, sessionId: string): Promise<Lat
           .where(eq(turnChoices.id, selected))
       : Promise.resolve([]),
   ]);
-  return { open: selected === null, surface, chosenReply: choice?.reply ?? null };
+  return {
+    id: latest.id,
+    open: selected === null,
+    reachOut: latest.reachOut,
+    surface,
+    chosenReply: choice?.reply ?? null,
+  };
 }
 
 export type MorningSender = {

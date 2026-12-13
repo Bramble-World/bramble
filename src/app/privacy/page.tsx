@@ -523,18 +523,24 @@ export default function Privacy() {
       <p>
         When you have an account and you&rsquo;ve been away from your story, someone in it may text
         you first: the day after you leave, and again on the third and seventh day if you&rsquo;re
-        still away, never more than once a day and never while one of these texts is still waiting
-        for your answer. Our server writes that text as the next scene of your story, sending OpenAI
-        what it sends for any scene, and it costs no battery. To decide when, we use the times you
-        last answered or opened your story and your time zone; to decide who texts, we use how the
-        people in your story stand with you and how long it&rsquo;s been since you saw them in it.
-        All of that is already kept with your stories, and nothing new is collected. The text shows
-        the real time where you are. If your notifications are on we may send one saying a text or a
-        reply is waiting, never who it&rsquo;s from. Our usage data records that one was set and
-        that it arrived, which day away it was for (first, third or seventh), and why in one of five
-        fixed words (a reply you were owed, someone who had drifted, something left unfinished,
-        someone getting back in touch, or a first text), never who texted or what they said. Opening
-        your story before it arrives cancels it.
+        still away, never more than once a day, and then no more until you&rsquo;ve been back. Only
+        one of these texts ever waits for you: if you haven&rsquo;t opened Bramble since the last
+        one arrived, the newer text takes its place, and the one it replaced is no longer shown (we
+        keep it with your story, and delete it when your story or account is deleted). A text
+        you&rsquo;ve had the chance to see is never replaced. Our server writes each text as the
+        next scene of your story, sending OpenAI what it sends for any scene (and, when the same
+        person is texting again, the text being replaced, so they don&rsquo;t repeat it), and it
+        costs no battery. To decide when, we use the times you last answered or opened your story,
+        when the app was last opened on your devices, and your time zone; to decide who texts, we
+        use how the people in your story stand with you and how long it&rsquo;s been since you saw
+        them in it. All of that is already kept with your stories; the only new thing stored is a
+        mark on the scene saying it was one of these texts. The text shows the real time where you
+        are. If your notifications are on we may send one saying a text or a reply is waiting, never
+        who it&rsquo;s from. Our usage data records that one was set and that it arrived, which day
+        away it was for (first, third or seventh), whether it took the place of an earlier one, and
+        why in one of five fixed words (a reply you were owed, someone who had drifted, something
+        left unfinished, someone getting back in touch, or a first text), never who texted or what
+        they said. Opening your story before it arrives cancels it.
       </p>
 
       <h3>Updates and downloads</h3>

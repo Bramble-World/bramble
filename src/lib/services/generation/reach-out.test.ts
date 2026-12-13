@@ -7,6 +7,7 @@ vi.mock('@/env', () => ({ env: { PAUSES_ROLLOUT: 'admins' } }));
 const {
   COOL_OFF_DAYS,
   localDaysBetween,
+  mayReplace,
   pickReachOut,
   REACH_OUT_DAYS,
   REACH_OUT_REASONS,
@@ -233,5 +234,70 @@ describe('the real time on a server-written beat', () => {
   it('reads noon and midnight as 12', () => {
     expect(lockScreenClock(new Date('2026-12-12T17:05:00Z'), NY).clockTime).toBe('12:05');
     expect(lockScreenClock(new Date('2026-12-12T05:00:00Z'), NY).clockTime).toBe('12:00');
+  });
+});
+
+describe('whether a later reach-out may take an earlier one’s place', () => {
+  const written = new Date('2026-11-24T15:10:00Z');
+  const before = new Date('2026-11-23T20:00:00Z');
+  const after = new Date('2026-11-24T18:00:00Z');
+  const beat = (over: object = {}) => ({
+    reachOut: true,
+    answered: false,
+    isEnding: false,
+    createdAt: written,
+    ...over,
+  });
+  const facts = (over: object = {}) => ({
+    lastActiveAt: before,
+    lastSeenAt: before,
+    deviceSeenAt: before,
+    storyForTwo: false,
+    ...over,
+  });
+
+  it('a reach-out the server wrote, unanswered, that the player hasn’t been back to', () => {
+    expect(mayReplace(beat(), facts())).toBe(true);
+    expect(mayReplace(beat(), facts({ lastSeenAt: null, deviceSeenAt: null }))).toBe(true);
+  });
+
+  it.each([
+    ['a pause’s reply, or any beat that isn’t a reach-out', beat({ reachOut: false }), facts()],
+    ['one they answered', beat({ answered: true }), facts()],
+    ['an ending', beat({ isEnding: true }), facts()],
+    ['one they answered or asked for a beat after', beat(), facts({ lastActiveAt: after })],
+    ['one they read the story after', beat(), facts({ lastSeenAt: after })],
+    ['one they opened the app after', beat(), facts({ deviceSeenAt: after })],
+    ['anything in a story for two', beat(), facts({ storyForTwo: true })],
+  ])('never %s', (_name, b, f) => {
+    expect(mayReplace(b, f)).toBe(false);
+  });
+
+  it('counts a read stamped up to a minute before it as after it (reads are stamped once a minute)', () => {
+    const justBefore = new Date(written.getTime() - 30 * 1000);
+    expect(mayReplace(beat(), facts({ lastSeenAt: justBefore }))).toBe(false);
+    expect(mayReplace(beat(), facts({ lastSeenAt: new Date(written.getTime() - 61 * 1000) }))).toBe(
+      true
+    );
+  });
+});
+
+describe('the days, with an earlier reach-out still unopened', () => {
+  it('day 3 and day 7 are still due, each once, and nothing after', () => {
+    const awaySince = new Date('2026-11-23T20:00:00Z');
+    const zone = 'America/New_York';
+    const due = (d: number) => new Date(Date.UTC(2026, 10, 23 + d, 15, 10));
+    // Day 1's is waiting unopened.
+    expect(
+      reachOutDay({ awaySince, dueAt: due(2), lastGivenAt: due(1), timeZone: zone })
+    ).toBeNull();
+    expect(reachOutDay({ awaySince, dueAt: due(3), lastGivenAt: due(1), timeZone: zone })).toBe(3);
+    expect(
+      reachOutDay({ awaySince, dueAt: due(5), lastGivenAt: due(3), timeZone: zone })
+    ).toBeNull();
+    expect(reachOutDay({ awaySince, dueAt: due(7), lastGivenAt: due(3), timeZone: zone })).toBe(7);
+    expect(
+      reachOutDay({ awaySince, dueAt: due(8), lastGivenAt: due(7), timeZone: zone })
+    ).toBeNull();
   });
 });

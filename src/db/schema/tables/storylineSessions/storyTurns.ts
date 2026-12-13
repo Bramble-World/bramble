@@ -180,6 +180,15 @@ export const storyTurns = pgTable(
      * morning text never sets such a beat aside (morning-text.ts).
      */
     writtenBySweep: boolean('written_by_sweep').notNull().default(false),
+    /**
+     * A text the reply sweep wrote on its own time with nobody owing it from
+     * the reader's choice: a morning text or a reach-out (reach-out.ts), never
+     * a pause's reply. While it's unanswered and the reader hasn't been back
+     * since it was written, a later reach-out may take its place (it's set
+     * aside); nothing else the sweep wrote ever is. False on beats written
+     * before 2026-12-12, which are therefore never replaced.
+     */
+    reachOut: boolean('reach_out').notNull().default(false),
     pushHeldUntil: timestamp('push_held_until', { withTimezone: true }),
     pushHeldMessage: jsonb('push_held_message').$type<{
       title: string;
