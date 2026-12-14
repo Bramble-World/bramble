@@ -326,7 +326,13 @@ export async function knownTimeZoneOf(tx: Executor, userId: string): Promise<str
   return device?.timeZone ?? null;
 }
 
-/** The local hours of the reader's beats over the last week. */
+/**
+ * The local hours of the reader's beats over the last week: the ones they
+ * asked for. A beat the reply sweep wrote on its own time (a pause's reply, a
+ * morning text, a reach-out, standing or since replaced) says when the server
+ * wrote, not when they play, and would pull the next one toward itself. A
+ * beat of their own set aside later still counts: they were playing then.
+ */
 async function recentBeatHours(tx: Executor, userId: string, timeZone: string): Promise<number[]> {
   const rows = await tx
     .select({ at: storyTurns.createdAt })
@@ -335,6 +341,7 @@ async function recentBeatHours(tx: Executor, userId: string, timeZone: string): 
     .where(
       and(
         eq(storylineSessions.userId, userId),
+        eq(storyTurns.writtenBySweep, false),
         gte(storyTurns.createdAt, new Date(Date.now() - 7 * DAY_MS))
       )
     );

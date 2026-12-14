@@ -57,7 +57,8 @@ const timeline = await import('../timeline/timeline.service');
 const { sendHeldPushes, sweepReplies } = await import('./reply.sweep');
 const { sweepMorningTexts } = await import('./morning-text.sweep');
 const { MORNING_KIND } = await import('./morning-text');
-const { lockScreenClock } = await import('@/lib/utils/local-time');
+const { lockScreenClock, localHour } = await import('@/lib/utils/local-time');
+const { dueFor } = await import('./pauses');
 
 const PLAYER = 'user_reach_out_player';
 /** Wednesday 15:00 in New York: not in anyone's quiet hours. */
@@ -541,6 +542,51 @@ describe('when a reach-out is set', () => {
   });
 });
 
+describe('when they usually play', () => {
+  it('is read from the beats they asked for, never the ones the server wrote on its own time', async () => {
+    const session = await sessions.startSession(playerId, storylineId);
+    const today = new Date();
+    const at = (daysAgo: number, utcHour: number) =>
+      new Date(
+        Date.UTC(
+          today.getUTCFullYear(),
+          today.getUTCMonth(),
+          today.getUTCDate() - daysAgo,
+          utcHour,
+          10
+        )
+      );
+    // Three evenings of their own (set aside since, which changes nothing:
+    // they were playing then); five texts the reply sweep wrote at midday,
+    // four of them since set aside for the next.
+    const theirs = [1, 2, 3].map((d) => at(d, 0));
+    const servers = [1, 2, 3, 4, 5].map((d) => at(d, 17));
+    await db.insert(storyTurns).values([
+      ...theirs.map((createdAt, i) => ({
+        sessionId: session.id,
+        turnOrder: i + 1,
+        narrativeContent: 'Theirs.',
+        createdAt,
+        setAsideAt: createdAt,
+      })),
+      ...servers.map((createdAt, i) => ({
+        sessionId: session.id,
+        turnOrder: i + 10,
+        narrativeContent: 'The server’s.',
+        createdAt,
+        writtenBySweep: true,
+        reachOut: true,
+        setAsideAt: i < 4 ? createdAt : null,
+      })),
+    ]);
+
+    const zone = 'America/New_York';
+    const due = await dueFor(db, playerId, 'tomorrow');
+    expect(localHour(due, zone)).toBe(localHour(theirs[0], zone));
+    expect(localHour(due, zone)).not.toBe(localHour(servers[0], zone));
+  });
+});
+
 describe('a later reach-out replaces one never opened', () => {
   /**
    * Maya's day-1 reach-out, written and announced `ago` before the afternoon,
@@ -790,6 +836,203 @@ describe('a later reach-out replaces one never opened', () => {
     expect((await sessionReader.getOpenTurn(db, session.id))?.id).toBe(first.id);
     expect((await sessionRow(session.id)).replyDueAt).toBeNull();
     expect(apns.sendPush).not.toHaveBeenCalled();
+  });
+
+  /** The fake writer, doing `meanwhile` once, as its first beat is being written. */
+  function whileWriting(meanwhile: () => Promise<unknown>) {
+    let done = false;
+    return {
+      ...fake,
+      run: (async (spec, vars, opts) => {
+        if (!done && spec.name.startsWith('turn.')) {
+          done = true;
+          await meanwhile();
+        }
+        return fake.run(spec, vars, opts);
+      }) as typeof fake.run,
+    };
+  }
+
+  it.each([
+    [
+      'opened the app',
+      () =>
+        db
+          .update(pushDevices)
+          .set({ lastSeenAt: new Date() })
+          .where(eq(pushDevices.userId, playerId)),
+    ],
+    [
+      'read the story, and left again',
+      (sessionId: string) =>
+        db
+          .update(storylineSessions)
+          .set({ lastSeenAt: new Date(AFTERNOON.getTime() - DAY) })
+          .where(eq(storylineSessions.id, sessionId)),
+    ],
+  ])(
+    'they %s while the new one was being written: checked again under the lock, the earlier one stays',
+    async (_name, comeBack) => {
+      const { session, first } = await unopened();
+      expect(await sweepMorningTexts({ now: AFTERNOON })).toMatchObject({ set: 1 });
+      await bringDue(session.id);
+
+      const writer = whileWriting(() => comeBack(session.id));
+      expect(await sweepReplies({ generator: writer, now: AFTERNOON })).toMatchObject({
+        morningDropped: 1,
+        morningSetAsideLost: 1,
+        morningSetAside: 0,
+      });
+      const [kept] = await db.select().from(storyTurns).where(eq(storyTurns.id, first.id));
+      expect(kept.setAsideAt).toBeNull();
+      expect((await sessionReader.getOpenTurn(db, session.id))?.id).toBe(first.id);
+      expect(await beatsOf(session.id)).toHaveLength(2);
+      expect((await sessionRow(session.id)).replyDueAt).toBeNull();
+      expect(apns.sendPush).not.toHaveBeenCalled();
+    }
+  );
+
+  it('they came back and left during the run, after it read who was due: read again, the earlier one stays', async () => {
+    // Another story of theirs with a text due just before: written first in the run.
+    const other = await sessions.startSession(playerId, storylineId);
+    await answeredBeat(other.id, 'plain', 5 * DAY);
+    const { session, first } = await unopened();
+    expect(await sweepMorningTexts({ now: AFTERNOON })).toMatchObject({ set: 1 });
+    await bringDue(session.id);
+    await db
+      .update(storylineSessions)
+      .set({ replyDueAt: new Date(AFTERNOON.getTime() - 2 * MINUTE), replyDueKind: MORNING_KIND })
+      .where(eq(storylineSessions.id, other.id));
+
+    // While the other story's text is written, they read this one's reach-out
+    // and leave: a day ago by the stamps, long past the ten minutes.
+    const writer = whileWriting(() =>
+      db
+        .update(storylineSessions)
+        .set({ lastSeenAt: new Date(AFTERNOON.getTime() - DAY) })
+        .where(eq(storylineSessions.id, session.id))
+    );
+    expect(await sweepReplies({ generator: writer, now: AFTERNOON })).toMatchObject({
+      due: 2,
+      morningPresent: 1,
+      morningSetAside: 0,
+    });
+    const [kept] = await db.select().from(storyTurns).where(eq(storyTurns.id, first.id));
+    expect(kept.setAsideAt).toBeNull();
+    expect((await sessionReader.getOpenTurn(db, session.id))?.id).toBe(first.id);
+    expect((await sessionRow(session.id)).replyDueAt).toBeNull();
+  });
+
+  it('texts they saw are carried through every replacement: a follow-up, the one replacing it, and a third', async () => {
+    await tier(maya, 'main');
+    await tier(theo, 'main');
+    const SEEN = 'are we still on for friday';
+    const left = new Date(AFTERNOON.getTime() - 7 * DAY);
+    const session = await sessions.startSession(playerId, storylineId);
+    // They texted Maya back, then read Theo's texts and left them open.
+    await answeredBeat(session.id, 'reply');
+    const open = await sessions.openTurn(playerId, session.id, {
+      headline: 'Theo wants an answer.',
+      narrativeContent: 'Your phone lights up again.',
+      choices: [{ label: 'Text back', reply: 'yes' }, { label: 'Ignore it' }],
+      surfaces: textsFrom(theo, SEEN),
+    });
+    await leftBefore(session.id, 7 * DAY);
+    await db.update(pushDevices).set({ lastSeenAt: left }).where(eq(pushDevices.userId, playerId));
+
+    /** Sets the text a day before `at`, writes it at `at`, and returns what the writer was told. */
+    async function lands(at: Date) {
+      tracked.length = 0;
+      expect(await sweepMorningTexts({ now: new Date(at.getTime() - 20 * HOUR) })).toMatchObject({
+        set: 1,
+      });
+      const set = setEvent() as { source: string; reason: string; replaces?: boolean };
+      await bringDue(session.id, at);
+      expect(await sweepReplies({ generator: fake, now: at })).toMatchObject({
+        morningSetAside: 1,
+      });
+      const turn = (await sessionReader.getOpenTurn(db, session.id))!;
+      // Written when it was due, not by this test's clock.
+      await db.update(storyTurns).set({ createdAt: at }).where(eq(storyTurns.id, turn.id));
+      await db
+        .update(storylineSessions)
+        .set({ morningTextDueAt: at })
+        .where(eq(storylineSessions.id, session.id));
+      const told = fake.foregroundCalls.filter((c) => c.promptName.startsWith('turn.')).at(-1)!;
+      const surface = turn.surfaces[0] as {
+        notifications: Array<{ sender: { name: string }; text: string }>;
+      };
+      return {
+        set,
+        turn,
+        texts: surface.notifications.map((n) => n.text),
+        from: surface.notifications.map((n) => n.sender.name),
+        prompt: told.prompt,
+        reply: (told.vars as { reply: Record<string, unknown> }).reply,
+      };
+    }
+
+    // Day 1: Theo texts again, what they left unanswered under it.
+    const one = await lands(new Date(left.getTime() + DAY));
+    expect(one.set).toMatchObject({ source: 'follow_up', replaces: false });
+    expect(one.texts).toEqual(['you there?', SEEN]);
+    expect(one.reply.again).toBeUndefined();
+
+    // Days 3 and 7: each takes the last one's place, and still carries it.
+    for (const day of [3, 7]) {
+      const next = await lands(new Date(left.getTime() + day * DAY));
+      expect(next.set).toMatchObject({ source: 'follow_up', reason: 'owed_reply', replaces: true });
+      expect(next.reply).toMatchObject({
+        fromCharacterId: theo.characterId,
+        morning: 'follow_up',
+        unanswered: [SEEN],
+        // Only what they never opened is called that: never the texts they saw.
+        again: { earlier: ['you there?'] },
+      });
+      expect(next.texts).toEqual(['you there?', SEEN]);
+      expect(next.from).toEqual(['Theo', 'Theo']);
+      expect(next.prompt).toContain('never opened');
+      expect(next.prompt).toContain('went unanswered, newest first');
+    }
+
+    // One beat waiting; the beat they left and the two replaced are set aside.
+    const rows = await beatsOf(session.id);
+    expect(rows.filter((row) => row.setAsideAt)).toHaveLength(3);
+    expect(rows.filter((row) => !row.setAsideAt && !row.selectedChoiceId)).toHaveLength(1);
+    expect(rows.find((row) => row.id === open.id)?.setAsideAt).not.toBeNull();
+    const state = await sessions.sessionSnapshot(playerId, session.id);
+    expect(JSON.stringify(state.turn)).toContain(SEEN);
+  });
+
+  it('a beat that takes one’s place says so on its events, so it can be told from a first one', async () => {
+    const { session } = await unopened();
+    await sweepMorningTexts({ now: AFTERNOON });
+    await bringDue(session.id);
+    tracked.length = 0;
+    await sweepReplies({ generator: fake, now: AFTERNOON });
+
+    for (const name of ['beat_played', 'reply_landed', 'reply_arrived']) {
+      const events = tracked.filter((event) => event.name === name);
+      expect(events, name).toHaveLength(1);
+      expect(events[0].properties, name).toMatchObject({ replaces: true });
+    }
+    expect(JSON.stringify(tracked)).not.toContain('Maya');
+  });
+
+  it('a first one’s events carry no `replaces`', async () => {
+    await tier(maya, 'main');
+    const session = await sessions.startSession(playerId, storylineId);
+    await answeredBeat(session.id, 'plain');
+    await sweepMorningTexts({ now: AFTERNOON });
+    await bringDue(session.id);
+    tracked.length = 0;
+    await sweepReplies({ generator: fake, now: AFTERNOON });
+
+    for (const name of ['beat_played', 'reply_landed', 'reply_arrived']) {
+      const [event] = tracked.filter((e) => e.name === name);
+      expect(event, name).toBeDefined();
+      expect(event.properties, name).not.toHaveProperty('replaces');
+    }
   });
 
   it('a notification still held for the replaced one is never sent', async () => {

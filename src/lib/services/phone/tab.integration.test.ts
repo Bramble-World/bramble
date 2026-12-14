@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 
 /**
  * tab, the phone's bank (phone apps, phase 2), through the real handlers
@@ -683,6 +683,27 @@ describe('a ticket and its plan in soon', () => {
       .where(eq(storyTurns.sessionId, story.sessionId));
     expect(stored.length).toBeGreaterThan(0);
     expect(stored.every((row) => (row.payload as { planId?: unknown }).planId == null)).toBe(true);
+  });
+
+  it('never links a ticket on a beat that was set aside: it is in no history, and nobody’s', async () => {
+    const story = await seedStory(admin);
+    money = null;
+    await play(story);
+    const gig = day(12);
+    money = ticket(gig.label);
+    // The ticket's beat, left open and set aside for a text the server wrote.
+    const left = await writeBeat(story, NEW_APP);
+    await db.update(storyTurns).set({ setAsideAt: new Date() }).where(eq(storyTurns.id, left.id));
+    money = null;
+    const invite = await play(story);
+    await plan(story, invite.id, { date: gig.date, title: 'gig with nessa' });
+
+    const [stored] = await db
+      .select({ payload: turnSurfaces.payload })
+      .from(turnSurfaces)
+      .where(and(eq(turnSurfaces.turnId, left.id), eq(turnSurfaces.type, 'bank_transaction')));
+    expect(stored).toBeDefined();
+    expect((stored.payload as { planId?: unknown }).planId ?? null).toBeNull();
   });
 
   it('is null once the plan is gone, and goes with its story', async () => {

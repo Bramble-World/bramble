@@ -93,7 +93,7 @@ import {
   replyBlocks,
   replyIsDue,
 } from './pauses';
-import { carriesMorningText, morningOnRequest, withUnanswered } from './morning-text';
+import { isReachOut, carriesMorningText, morningOnRequest, withUnanswered } from './morning-text';
 import { reachOutSenderFor, writtenReason } from './reach-out';
 import { lockScreenClock } from '@/lib/utils/local-time';
 import type { DeepPartial } from '@/lib/ai/prompt';
@@ -260,6 +260,10 @@ export async function generateTurn(
   // Answered (or gone) since the sweep chose it: the reader's own request writes the reply.
   if (deps.setAside && !settingAside) throw new SetAsideLostError();
   if (open && !settingAside) return open;
+  // The beat it sets aside is an earlier morning text or reach-out, never
+  // opened (reach-out.ts): this one takes its place, and its events say so
+  // (`replaces`), since the earlier one recorded its own.
+  const takesPlace = settingAside ? await isReachOut(db, settingAside.id) : false;
 
   // A morning text (morning-text.ts): due, or the reply sweep writing it, this
   // beat is it; not yet, the reader came back on their own, and it's dropped:
@@ -840,6 +844,7 @@ export async function generateTurn(
             ...(episode ? { episode: episode.number } : {}),
             ...(await pausesArmProperty(userId)),
             ...(replyPending && !replyNow ? { reply_pending: true } : {}),
+            ...(takesPlace ? { replaces: true as const } : {}),
           },
         });
         // The reply landed, with the story having gone on around the wait.
@@ -855,6 +860,7 @@ export async function generateTurn(
               set_aside: settingAside !== null,
               source: 'morning',
               ...(morningFrom ? { reason: morningFrom.reason } : {}),
+              ...(takesPlace ? { replaces: true as const } : {}),
             },
           });
         } else if (morning !== 'write' && replyNow && goesOn === 'on') {
@@ -893,6 +899,7 @@ export async function generateTurn(
               beats: episode.beat,
               origin,
               ...(firstSeason ? { first_season: true } : {}),
+              ...(takesPlace ? { replaces: true as const } : {}),
             },
           });
         }

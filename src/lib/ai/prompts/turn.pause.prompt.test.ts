@@ -241,6 +241,38 @@ describe('a reach-out (reach-out.ts)', () => {
     expect(reachOut('drift')).not.toContain('trying again');
   });
 
+  it('a follow-up replacing an unopened try: follows up on what they saw, and only the try is called unopened', () => {
+    const prompt = render({
+      reply: {
+        channel: 'texts',
+        fromCharacterId: JORDAN,
+        morning: 'follow_up',
+        unanswered: ['where are you'],
+        again: { earlier: ['you there?'] },
+      },
+    });
+    expect(prompt).toContain('## Jordan texts again');
+    expect(prompt).toContain('- "where are you"');
+    expect(prompt).toContain(
+      'Jordan has also tried once since ("you there?"); the reader never opened that'
+    );
+    expect(prompt).toContain('this follows up only on what the reader saw');
+    // The texts they saw are never among the unopened ones.
+    const unopened = prompt.slice(prompt.indexOf('has also tried once since'));
+    expect(unopened.slice(0, unopened.indexOf('never opened'))).not.toContain('where are you');
+    // Without a try in between, nothing is said of one.
+    expect(
+      render({
+        reply: {
+          channel: 'texts',
+          fromCharacterId: JORDAN,
+          morning: 'follow_up',
+          unanswered: ['where are you'],
+        },
+      })
+    ).not.toContain('has also tried');
+  });
+
   it('leaves the system prompt, with its safety and real-people lines, as it is', () => {
     const vars = {
       storyline,

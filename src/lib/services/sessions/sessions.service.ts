@@ -28,6 +28,8 @@ import * as writer from './sessions.writer';
 import { Executor } from '../executor';
 import { NewTurn, PublicSession, TurnWithChoices } from './sessions.types';
 import { dueFor, sweepAction } from '../generation/pauses';
+import { MORNING_KIND } from '../generation/morning-text';
+import { mayReplaceBeat } from '../generation/reach-out';
 import { storylineSessions, storyTurns } from '@/db/schema/tables';
 import { and, eq } from 'drizzle-orm';
 import { track } from '@/lib/analytics/analytics';
@@ -287,12 +289,22 @@ export async function openTurn(
     // Nor may the reader have come back to it since the sweep read the session:
     // read again under the lock, by the same rule (`sweepAction`), so a beat
     // they're on now is never taken from them.
+    //
+    // A morning text or reach-out (`reachOut`) gives way only to the next one,
+    // and only while the reader still hasn't been back to it at all
+    // (`mayReplace`, reach-out.ts): decided here, from the session's stamps and
+    // their devices as they are now, not as the sweep read them when its run
+    // began or before the model call. Ten minutes away is not enough for one
+    // of these: a reader who opened the app, read it and left keeps it.
     if (deps.setAside) {
       const [here] = await tx
         .select({
+          userId: storylineSessions.userId,
           lastActiveAt: storylineSessions.lastActiveAt,
           lastSeenAt: storylineSessions.lastSeenAt,
+          replyDueKind: storylineSessions.replyDueKind,
           openTurnAt: storyTurns.createdAt,
+          reachOut: storyTurns.reachOut,
         })
         .from(storyTurns)
         .innerJoin(storylineSessions, eq(storylineSessions.id, storyTurns.sessionId))
@@ -300,7 +312,13 @@ export async function openTurn(
       const away =
         here !== undefined &&
         sweepAction({ ...here, now: new Date(), goesOn: 'on' }) === 'set_aside';
-      if (!away || (await writer.setTurnAside(tx, deps.setAside)) === 0) {
+      const replaceable =
+        here === undefined ||
+        !here.reachOut ||
+        // Still owed the text it gives way to: one another run has written
+        // since (its stamp cleared) is the newest, and stays.
+        (here.replyDueKind === MORNING_KIND && (await mayReplaceBeat(tx, here, deps.setAside)));
+      if (!away || !replaceable || (await writer.setTurnAside(tx, deps.setAside)) === 0) {
         throw new SetAsideLostError();
       }
     }

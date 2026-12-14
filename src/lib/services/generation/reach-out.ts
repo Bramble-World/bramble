@@ -6,6 +6,7 @@ import {
   storylineSessions,
   storyTurns,
 } from '@/db/schema/tables';
+import { noDashes } from '@/lib/ai/noDashes';
 import { localParts } from '@/lib/utils/local-time';
 import { SEEN_EVERY_MS } from '../sessions/sessions.writer';
 import * as crossings from '../duets/crossings.service';
@@ -16,6 +17,7 @@ import {
   firstTexterOf,
   FOLLOW_UP_REPEATS,
   latestBeatOf,
+  leftOpenUnder,
   messagesFrom,
   MORNING_TEXT_DAYS,
   morningSourceOf,
@@ -42,7 +44,11 @@ import {
  * and never more than one waiting: a day 3 or day 7 text takes the place of
  * an earlier one the player hasn't been back to (`mayReplace`: set aside,
  * the new one written where it was), and is never set over one they have,
- * nor over anything else the server wrote (`openBeatFromSweep`).
+ * nor over anything else the server wrote (`openBeatFromSweep`). Whether it
+ * may is asked when it's set, before it's written, and last under the
+ * session's lock when it's saved (`openTurn`), from the stamps as they are
+ * then. Texts the reader saw and left open, set aside for the first text of
+ * the absence, are carried under every one that follows (`leftOpenUnder`).
  *
  * **Who** (`reachOutSenderFor`), in order:
  *
@@ -87,6 +93,9 @@ export const UNFINISHED_TENSION = 60;
 export const COOL_OFF_DAYS = 3;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Texts compared as stored and as written: without dashes (noDashes.ts) or outer space. */
+const sameText = (text: string) => noDashes(text.trim());
 
 /** Whole local days from one instant's date to another's, where the player is. */
 export function localDaysBetween(from: Date, to: Date, timeZone: string): number {
@@ -281,7 +290,9 @@ export type ReachOutSender = MorningSender & {
   /**
    * It takes the place of an earlier reach-out the reader never opened
    * (`mayReplace`): what that one said, so this one says something else, and
-   * whether the same person sent it, who is then trying again.
+   * whether the same person sent it, who is then trying again. Only its own
+   * texts: what it carried from a beat the reader saw is `unanswered` again,
+   * never called unopened.
    */
   replaces?: { samePerson: boolean; texts: string[] };
 };
@@ -333,41 +344,59 @@ export async function reachOutSenderFor(
   // 1. The conversation in hand: a reply owed, or texts they left unanswered.
   // An earlier reach-out still open is the text this one replaces, not a
   // conversation left open: who sends this one is chosen afresh, from the
-  // story as it stood before it (the callers decide whether it may be
-  // replaced, `mayReplace`; a text is only ever set over one that may).
+  // story as the reader left it (the callers decide whether it may be
+  // replaced, `mayReplace`; a text is only ever set over one that may). As
+  // they left it: a beat they had open when the first text of this absence
+  // was written over it (`leftOpenUnder`) is still the conversation in hand,
+  // and what it said is carried under every text that takes another's place,
+  // since the beat itself is in no history and no thread.
   const top = await latestBeatOf(tx, sessionId);
   const earlier = top?.open && top.reachOut ? top : null;
+  const standing = earlier ? await latestBeatOf(tx, sessionId, earlier.id) : top;
+  const latest = earlier
+    ? ((await leftOpenUnder(tx, sessionId, standing?.turnOrder ?? null)) ?? standing)
+    : top;
+  const picked = morningSourceOf(latest);
+  const inHand =
+    picked.conversation && met.some((c) => c.id === picked.conversation.characterId)
+      ? picked
+      : null;
+  // What they left unanswered, from the beat they saw: repeated under this one.
+  const unanswered =
+    inHand?.source === 'follow_up'
+      ? messagesFrom(latest?.surface, inHand.conversation.characterId).slice(0, FOLLOW_UP_REPEATS)
+      : [];
   const earlierFrom = earlier ? morningSourceOf(earlier).conversation?.characterId : undefined;
+  // What the replaced text itself said: without anything it was carrying from
+  // a beat the reader saw, which was opened, and is carried again.
+  const seen = new Set(unanswered.map(sameText));
   const replacing = (characterId: string) =>
     earlier
       ? {
           replaces: {
             samePerson: characterId === earlierFrom,
             texts: earlierFrom
-              ? messagesFrom(earlier.surface, earlierFrom).slice(0, FOLLOW_UP_REPEATS)
+              ? messagesFrom(earlier.surface, earlierFrom)
+                  .filter((text) => !(characterId === earlierFrom && seen.has(sameText(text))))
+                  .slice(0, FOLLOW_UP_REPEATS)
               : [],
           },
         }
       : {};
-  const latest = earlier ? await latestBeatOf(tx, sessionId, earlier.id) : top;
-  const picked = morningSourceOf(latest);
-  if (picked.conversation && met.some((c) => c.id === picked.conversation.characterId)) {
-    return picked.source === 'follow_up'
+  if (inHand) {
+    return inHand.source === 'follow_up'
       ? {
-          source: picked.source,
+          source: inHand.source,
           reason: 'owed_reply',
-          conversation: picked.conversation,
-          unanswered: messagesFrom(latest?.surface, picked.conversation.characterId).slice(
-            0,
-            FOLLOW_UP_REPEATS
-          ),
-          ...replacing(picked.conversation.characterId),
+          conversation: inHand.conversation,
+          unanswered,
+          ...replacing(inHand.conversation.characterId),
         }
       : {
-          source: picked.source,
+          source: inHand.source,
           reason: 'owed_reply',
-          conversation: picked.conversation,
-          ...replacing(picked.conversation.characterId),
+          conversation: inHand.conversation,
+          ...replacing(inHand.conversation.characterId),
         };
   }
   if (!met.length) return null;

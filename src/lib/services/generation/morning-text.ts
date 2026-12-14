@@ -1,5 +1,5 @@
 import { noDashes } from '@/lib/ai/noDashes';
-import { and, desc, eq, isNull, ne } from 'drizzle-orm';
+import { and, desc, eq, gt, isNotNull, isNull, ne } from 'drizzle-orm';
 import { storyTurns, turnChoices, turnSurfaces } from '@/db/schema/tables';
 import { DM_TYPE } from '@/lib/surfaces/dm.surface';
 import { IMESSAGE_TYPE, MAX_NOTIFICATIONS } from '@/lib/surfaces/imessage.surface';
@@ -197,6 +197,7 @@ export function morningOnRequest(input: {
  */
 export type LatestBeat = {
   id: string;
+  turnOrder: number;
   open: boolean;
   /** A morning text or reach-out the reply sweep wrote (`storyTurns.reachOut`). */
   reachOut: boolean;
@@ -356,6 +357,15 @@ export async function firstSurfaceOf(
   return surface;
 }
 
+/** Whether a beat is a morning text or reach-out the reply sweep wrote (`storyTurns.reachOut`). */
+export async function isReachOut(tx: Executor, turnId: string): Promise<boolean> {
+  const [turn] = await tx
+    .select({ reachOut: storyTurns.reachOut })
+    .from(storyTurns)
+    .where(eq(storyTurns.id, turnId));
+  return turn?.reachOut === true;
+}
+
 /**
  * The newest beat of the playthrough (set-aside ones not counted), answered
  * or open; null before any. An ending is never open here: the story is over.
@@ -369,6 +379,7 @@ export async function latestBeatOf(
   const [latest] = await tx
     .select({
       id: storyTurns.id,
+      turnOrder: storyTurns.turnOrder,
       selectedChoiceId: storyTurns.selectedChoiceId,
       isEnding: storyTurns.isEnding,
       reachOut: storyTurns.reachOut,
@@ -399,10 +410,50 @@ export async function latestBeatOf(
   ]);
   return {
     id: latest.id,
+    turnOrder: latest.turnOrder,
     open: selected === null,
     reachOut: latest.reachOut,
     surface,
     chosenReply: choice?.reply ?? null,
+  };
+}
+
+/**
+ * The beat the reader left open, which the server's texts since were written
+ * over: the newest beat set aside after `afterOrder` (the playthrough's
+ * latest beat still standing, or null before any) that is no morning text or
+ * reach-out. They had it in front of them, so it is still the conversation
+ * in hand however many reach-outs have taken each other's place since
+ * (reach-out.ts): whoever sent it texts again, and what it said is carried
+ * under each one. Null when they left between beats.
+ */
+export async function leftOpenUnder(
+  tx: Executor,
+  sessionId: string,
+  afterOrder: number | null
+): Promise<LatestBeat | null> {
+  const [left] = await tx
+    .select({ id: storyTurns.id, turnOrder: storyTurns.turnOrder })
+    .from(storyTurns)
+    .where(
+      and(
+        eq(storyTurns.sessionId, sessionId),
+        isNotNull(storyTurns.setAsideAt),
+        isNull(storyTurns.selectedChoiceId),
+        eq(storyTurns.reachOut, false),
+        ...(afterOrder === null ? [] : [gt(storyTurns.turnOrder, afterOrder)])
+      )
+    )
+    .orderBy(desc(storyTurns.turnOrder))
+    .limit(1);
+  if (!left) return null;
+  return {
+    id: left.id,
+    turnOrder: left.turnOrder,
+    open: true,
+    reachOut: false,
+    surface: await firstSurfaceOf(tx, left.id),
+    chosenReply: null,
   };
 }
 
@@ -411,7 +462,9 @@ export type MorningSender = {
   conversation: PausedConversation;
   /**
    * `follow_up` only: what they sent that went unanswered, newest first, at
-   * most `FOLLOW_UP_REPEATS` of them (the beat it was on is set aside).
+   * most `FOLLOW_UP_REPEATS` of them (the beat it was on is set aside). From
+   * a beat the reader had in front of them, only: never an unopened
+   * reach-out's own texts.
    */
   unanswered?: string[];
 };

@@ -81,6 +81,13 @@ export type AnalyticsEvent =
         pauses_rule?: 'required';
         /** Written while a reply was pending and not yet due: the story going on around the wait (pauses.ts). */
         reply_pending?: true;
+        /**
+         * The beat took the place of an earlier morning text or reach-out the
+         * player never opened (reach-out.ts), which recorded its own
+         * `beat_played` when it was written: leave these out to count each
+         * text waiting for a player once. Absent otherwise.
+         */
+        replaces?: true;
       };
     }
   | {
@@ -168,6 +175,12 @@ export type AnalyticsEvent =
         late_ms: number;
         source?: 'morning';
         reason?: ReachOutReason;
+        /**
+         * The beat written took the place of an earlier morning text or
+         * reach-out the player never opened (reach-out.ts), which recorded
+         * its own `reply_arrived`. Absent otherwise.
+         */
+        replaces?: true;
       };
     }
   | {
@@ -214,6 +227,12 @@ export type AnalyticsEvent =
         source?: 'morning';
         /** Why they texted (reach-out.ts): a code, never who. With `source: morning` only. */
         reason?: ReachOutReason;
+        /**
+         * It took the place of an earlier morning text or reach-out the
+         * player never opened, which recorded its own `reply_landed` if it
+         * landed. Absent otherwise.
+         */
+        replaces?: true;
       };
     }
   | {
@@ -376,6 +395,12 @@ export type AnalyticsEvent =
         origin: 'seed' | 'reborn' | 'reddit' | 'chatgpt' | 'duet' | 'none';
         /** The first story told as a season (story-phase.ts); absent on every other story. */
         first_season?: true;
+        /**
+         * Its last beat took the place of an earlier morning text or
+         * reach-out the player never opened (reach-out.ts), which may have
+         * recorded the same episode's end itself. Absent otherwise.
+         */
+        replaces?: true;
       };
     }
   | {

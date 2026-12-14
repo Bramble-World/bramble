@@ -106,7 +106,9 @@ export type TurnVars = {
      * A morning text or reach-out from someone whose earlier one the reader
      * never opened, and which this one replaces (reach-out.ts): they are
      * trying again. `earlier`: what that one said, never to be repeated or
-     * mentioned, as the reader will never see it.
+     * mentioned, as the reader will never see it. Never a text the reader
+     * saw: what the earlier one carried from a beat they left open is
+     * `unanswered` again.
      */
     again?: { earlier: string[] };
     /**
@@ -1992,6 +1994,23 @@ function followUpLines(
           `message from ${name}, in their own voice, following up on what they sent and the`,
           'silence since.',
         ]),
+    ...triedSinceLines(name, reply),
+  ];
+}
+
+/**
+ * A follow-up taking the place of an earlier one the reader never opened
+ * (reach-out.ts): what they saw and left unanswered is still followed up on;
+ * the try in between is gone, and never repeated or mentioned.
+ */
+function triedSinceLines(name: string, reply: NonNullable<TurnVars['reply']>): string[] {
+  if (!reply.again) return [];
+  const earlier = reply.again.earlier.map((text) => `"${text}"`).join(' ');
+  return [
+    `${name} has also tried once since${earlier ? ` (${earlier})` : ''}; the reader never opened that`,
+    'one, and it is gone: they will never see it. Never repeat it, never mention it or that it',
+    'went unanswered: this follows up only on what the reader saw, a different way in, and',
+    'still never guilt, never counting the days.',
   ];
 }
 

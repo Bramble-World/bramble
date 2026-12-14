@@ -329,11 +329,22 @@ is), at most one landing a local day for morning texts and reach-outs together
 beat the reply sweep wrote, only when `mayReplace` holds (a `reach_out` beat,
 unanswered, not an ending, not in a story for two, and the reader not back
 since it was written: no answer, request, read or app open), in which case
-that beat is set aside in the transaction that saves the new one. A pause's
+that beat is set aside in the transaction that saves the new one. `mayReplace`
+is asked when the next one is set, again by the reply sweep before it writes
+(from the session as it is then, not as its run first read it), and last
+under the session's lock in the transaction that saves the new one
+(`openTurn`, from the session's stamps and the player's devices read there,
+and only while the text is still owed): that last answer decides, so a reader
+who came back at any point before the save keeps what they saw
+(`SetAsideLostError`, and the new one is dropped). A pause's
 reply, a beat the reader asked for, and any beat they've been back to are
 never set aside for a reach-out. A replaced text is in no history, context or
 thread, is never repeated in the new one, and its held notification is never
-sent. Only the main cast reaches out (`pickReachOut`), besides
+sent. What it was carrying from a beat the reader did see is not lost with
+it: texts they left open, set aside for the first text of the absence, are
+carried under every text that takes another's place (`leftOpenUnder`,
+`withUnanswered`), from the same sender, and the writer is never told they
+went unopened (`reply.again` holds only the replaced text's own). Only the main cast reaches out (`pickReachOut`), besides
 the conversation in hand; never someone who blocked the reader in the
 playthrough, never a story-for-two partner's character, never a guest's story.
 Its notification and its analytics carry a reason code (`REACH_OUT_REASONS`)

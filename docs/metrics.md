@@ -600,6 +600,19 @@ open since it was written), which is set aside, and is never set over one they
 have. `morning_text_set` carries `replaces` (`true` when it will take an
 earlier one's place; `open_beat` is then `false`), and the reply sweep counts
 `morningSetAside` for it, with `set_aside: true` on `reply_landed`.
+A beat that takes an earlier one's place is a second beat written for the same
+wait, and the one it replaced already recorded its own events when it was
+written (it can't be marked afterwards). So that nothing is counted twice
+without saying so, the replacement's `beat_played`, `reply_landed`,
+`reply_arrived` and, when it ends its episode, `episode_ended` carry
+`replaces: true` (absent on every other beat; a flag, never who or what): leave
+those out to count each text that waited for a player once per absence, or
+each episode's end once, and keep them to count what the server wrote. Nothing
+is suppressed: `push_sent` is a real notification each time and carries no
+flag, and `episode_started` was already not recorded for a beat that takes a
+set-aside beat's place. An episode's end recorded by a text later replaced by
+one that doesn't end the episode stays in the data; it's rare (a reach-out
+landing on its episode's last beats).
 `morning_text_set` now also carries `reason` (`owed_reply`: the person they
 last texted back, or whose texts they left open; `drift`: the main-cast person
 who has drifted most; `unfinished`: a main-cast person things were left tense

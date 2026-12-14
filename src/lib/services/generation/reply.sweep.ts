@@ -281,10 +281,21 @@ async function deliverMorningText(
           .from(storyTurns)
           .where(eq(storyTurns.id, open.id))
       : [];
+    // When they were last here, read now: the run's own read (`reply`) may be
+    // half an hour old by the time this row comes up, and a reader who came
+    // back, saw the beat and left since must keep it.
+    const [here] = await db
+      .select({
+        lastActiveAt: storylineSessions.lastActiveAt,
+        lastSeenAt: storylineSessions.lastSeenAt,
+      })
+      .from(storylineSessions)
+      .where(eq(storylineSessions.id, reply.sessionId));
+    const fresh = { ...reply, ...here };
     const action = sweepAction({
       openTurnAt: written?.at ?? null,
-      lastActiveAt: reply.lastActiveAt,
-      lastSeenAt: reply.lastSeenAt,
+      lastActiveAt: fresh.lastActiveAt,
+      lastSeenAt: fresh.lastSeenAt,
       now,
       goesOn: 'on',
     });
@@ -294,8 +305,11 @@ async function deliverMorningText(
     }
     // The open beat is one the sweep wrote: only an earlier reach-out they
     // still haven't been back to gives way to this one (`mayReplace`).
-    // Anything else they were shown stays, and this is dropped.
-    if (open && written?.fromSweep && !(await mayReplaceBeat(db, reply, open.id))) {
+    // Anything else they were shown stays, and this is dropped. Asked here so
+    // no beat is written for nothing, and again when the new one is saved,
+    // under the session's lock (`openTurn`), which is what decides.
+    const replaces = Boolean(open && written?.fromSweep);
+    if (open && replaces && !(await mayReplaceBeat(db, fresh, open.id))) {
       await dropMorningText(db, reply.sessionId);
       return ['morningDropped', 'morningPresent'];
     }
@@ -318,7 +332,8 @@ async function deliverMorningText(
         TURN_DEADLINE_MS
       );
     } catch (error) {
-      // They answered the open beat, or came back to it, meanwhile: rolled
+      // They answered the open beat, or came back to it, meanwhile (an
+      // earlier reach-out they have now opened the app on included): rolled
       // back, and dropped (their answer drops it too).
       if (error instanceof SetAsideLostError) {
         await dropMorningText(db, reply.sessionId);
@@ -334,6 +349,8 @@ async function deliverMorningText(
           late_ms: now.getTime() - (reply.dueAt?.getTime() ?? now.getTime()),
           source: 'morning',
           ...(sender ? { reason: sender.reason } : {}),
+          // It took the place of an earlier one never opened, which had its own.
+          ...(replaces ? { replaces: true as const } : {}),
         },
       })
     );

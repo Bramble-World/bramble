@@ -1,4 +1,4 @@
-import { and, asc, eq, ne, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, ne, sql } from 'drizzle-orm';
 import { failureCode } from '@/lib/life/shown';
 import { planPeople, plans, storyTurns, turnSurfaces } from '@/db/schema/tables';
 import type { NewTurnSurface } from '@/lib/surfaces';
@@ -227,7 +227,15 @@ async function linkTicketsNow(tx: Executor, userId: string, sessionId: string): 
     })
     .from(turnSurfaces)
     .innerJoin(storyTurns, eq(storyTurns.id, turnSurfaces.turnId))
-    .where(and(eq(storyTurns.sessionId, sessionId), eq(turnSurfaces.type, BANK_TYPE)))
+    // Never a beat set aside (pauses.ts, reach-out.ts): it's in no history
+    // and tab never shows it, so its ticket is nobody's to link.
+    .where(
+      and(
+        eq(storyTurns.sessionId, sessionId),
+        isNull(storyTurns.setAsideAt),
+        eq(turnSurfaces.type, BANK_TYPE)
+      )
+    )
     // In one order, so two transactions linking at once never deadlock.
     .orderBy(asc(turnSurfaces.id));
   const tickets = rows.flatMap((row) => {
