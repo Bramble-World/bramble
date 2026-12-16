@@ -2,8 +2,9 @@ import Image from 'next/image';
 import Link from 'next/link';
 
 /**
- * The frame both legal documents sit in: the logo home, a title, the date the
- * text took effect, and the document set as readable prose.
+ * The frame the legal documents and the support page sit in: the logo home, a
+ * title, the date the text took effect (legal documents only), and the document
+ * set as readable prose.
  */
 export const LEGAL_ENTITY = 'Bramble World, Inc.';
 export const LEGAL_CONTACT = 'great@brambleworld.com';
@@ -14,7 +15,7 @@ export function LegalPage({
   children,
 }: {
   title: string;
-  effective: string;
+  effective?: string;
   children: React.ReactNode;
 }) {
   return (
@@ -34,7 +35,7 @@ export function LegalPage({
 
       <article className="prose prose-neutral prose-headings:font-bold prose-a:text-black mx-auto mt-10 mb-16 w-full max-w-2xl">
         <h1>{title}</h1>
-        <p className="text-sm text-black/60">Effective {effective}</p>
+        {effective && <p className="text-sm text-black/60">Effective {effective}</p>}
         {children}
       </article>
 
@@ -43,10 +44,13 @@ export function LegalPage({
   );
 }
 
-/** Privacy and terms, for the foot of every public page. */
+/** Support, privacy and terms, for the foot of every public page. */
 export function LegalLinks() {
   return (
     <nav className="flex justify-center gap-6 pb-4 text-sm text-black/50">
+      <Link href="/support" className="hover:text-black">
+        support
+      </Link>
       <Link href="/privacy" className="hover:text-black">
         privacy
       </Link>

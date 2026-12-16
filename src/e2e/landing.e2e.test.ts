@@ -38,6 +38,17 @@ test('/ offers the iPhone beta', async ({ page }) => {
   await expect(page.getByText(/on TestFlight · iOS 18 or later/)).toBeVisible();
 });
 
+/** The App Store listing's support URL: it has to say how to reach us. */
+test('/support says how to reach us and is linked from the home page', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('link', { name: 'support', exact: true }).click();
+
+  await expect(page).toHaveURL('/support');
+  await expect(page.getByRole('heading', { level: 1, name: 'Support' })).toBeVisible();
+  await expect(page.locator('a[href^="mailto:"]').first()).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Deleting your account' })).toBeVisible();
+});
+
 test('/download, the link testers were given, lands on the home page', async ({ page }) => {
   await page.goto('/download');
 
