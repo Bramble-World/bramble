@@ -126,3 +126,11 @@ export function dateLabelOf(day: string): string {
   const weekday = WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
   return `${weekday}, ${MONTHS[m - 1]} ${d}`;
 }
+
+/**
+ * The day the character turns `age + 1`: the day the life started, that many
+ * years on (a 29 February start keeps its birthday on the 28th in other years).
+ */
+export function nextBirthday(startedOn: string, age: number): string {
+  return addMonths(startedOn, (age - START_AGE + 1) * 12);
+}

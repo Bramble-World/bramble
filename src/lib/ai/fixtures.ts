@@ -33,7 +33,7 @@ import {
   lifeStagePrompt,
   lifeTurnPrompt,
 } from './prompts/life-play.prompt';
-import { LIFE_KINDS, crisisBars } from '@/lib/life/play';
+import { LIFE_KINDS } from '@/lib/life/play';
 import { audiencePrompt } from './prompts/audience.prompt';
 import { relationshipKind } from '@/lib/life/standing';
 import { MAX_LINK_SITUATIONS, situationsPrompt } from './prompts/situations.prompt';
@@ -70,7 +70,8 @@ export function registerFixtures(fake: FakeGenerator): void {
     const asTexts = texter !== undefined && n % 2 === 1;
     const handle = texter ? shortId(texter.characterId) : null;
     return {
-      kind: crisisBars(vars.bars).length ? 'crisis' : LIFE_KINDS[(n - 1) % 4],
+      kind: vars.crisis.length ? 'crisis' : LIFE_KINDS[(n - 1) % 4],
+      revealsTwist: false,
       sinceAmount: first ? 0 : 2,
       sinceUnit: 'months' as const,
       headline: `${texter?.name ?? 'Someone'} wants an answer by tonight.`,
@@ -92,6 +93,7 @@ export function registerFixtures(fake: FakeGenerator): void {
           leansOn: 'reputation' as const,
           involvesCharacterId: handle,
           usesGift: false,
+          romance: 'none' as const,
         },
         {
           label: 'say no',
@@ -101,6 +103,7 @@ export function registerFixtures(fake: FakeGenerator): void {
           leansOn: null,
           involvesCharacterId: null,
           usesGift: false,
+          romance: 'none' as const,
         },
         {
           label: 'do it your way',
@@ -110,6 +113,7 @@ export function registerFixtures(fake: FakeGenerator): void {
           leansOn: 'money' as const,
           involvesCharacterId: null,
           usesGift: true,
+          romance: 'none' as const,
         },
       ],
     };
@@ -164,7 +168,6 @@ export function registerFixtures(fake: FakeGenerator): void {
         : [],
       facts:
         seed % 3 === 0 ? [`you made a call at ${vars.beat.age} that stuck (${seed % 997})`] : [],
-      into: 'unchanged' as const,
     };
   });
   // A finished stage of a life, summed up.

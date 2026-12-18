@@ -38,9 +38,11 @@ export const GET = withUser(async (user, request) => {
   const requested = Number(new URL(request.url).searchParams.get('limit'));
   const limit = Number.isFinite(requested) && requested > 0 ? requested : MAX_WORLD_EVENTS;
 
+  const playsLives = clientPlaysLives(request);
   const [world, current] = await Promise.all([
     getWorld(user.id, limit),
-    currentPlaythrough(user.id),
+    // A life is the current story only of an app that plays lives.
+    currentPlaythrough(user.id, { lives: playsLives }),
   ]);
   const weights = weightsFor(world.events);
   // The desk shows `current`: a due reply won't set aside a beat they're reading (pauses.ts).
@@ -67,8 +69,7 @@ export const GET = withUser(async (user, request) => {
   //
   // When that playthrough is a life (the life game) and the app plays lives,
   // `current.life` carries its clock. Never read for an older app.
-  const life =
-    current && clientPlaysLives(request) ? await lifeOf(user.id, current.sessionId) : null;
+  const life = current && playsLives ? await lifeOf(user.id, current.sessionId) : null;
   return json({
     events,
     truncated: world.truncated,

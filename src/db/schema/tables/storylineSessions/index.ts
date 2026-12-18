@@ -284,6 +284,18 @@ export const storylineSessions = pgTable(
      * then.
      */
     lifeInto: text('life_into'),
+    /**
+     * When the life's twist was revealed to the player: set with the beat the
+     * writer marked as the reveal (`revealsTwist`), once. Null until then,
+     * and while it is null nothing the life sends the app may give the twist
+     * away (`leaksTwist`).
+     */
+    twistRevealedAt: timestamp('twist_revealed_at', { withTimezone: true }),
+    /**
+     * Per empty bar, the beat (`turn_order`) its crisis was last announced on
+     * (`crisisDue`): a crisis is announced once per emptying, not every beat.
+     */
+    lifeCrises: jsonb('life_crises').$type<unknown>(),
 
     ...timestamps,
   },

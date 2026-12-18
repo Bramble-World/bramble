@@ -1,3 +1,4 @@
+import { assertSessionForClient } from '@/lib/api/life-gate';
 import { db } from '@/index';
 import { withUser } from '@/lib/api/with-user';
 import { dropMorningTextNotDue, markSeen } from '@/lib/services/sessions/sessions.writer';
@@ -29,6 +30,8 @@ type Params = { params: Promise<{ sessionId: string }> };
  */
 export const GET = withUser(async (user, request, { params }: Params) => {
   const sessionId = uuidParam((await params).sessionId, 'sessionId');
+  // A life is not there for an app that doesn't play lives (life-gate.ts).
+  await assertSessionForClient(request, sessionId);
   // Read now: a due reply won't set aside a beat they're reading (pauses.ts).
   await markSeen(db, user.id, sessionId);
   // Back before their morning text was due: dropped (morning-text.ts), as `/turn` does.

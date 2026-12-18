@@ -634,7 +634,11 @@ export async function lifeOf(userId: string, sessionId: string): Promise<Life | 
 }
 
 /** A life as it stands, with which way each bar's latest change in it went. */
-export type LifeNow = Life & { moved: Record<Bar, StatMoved> };
+export type LifeNow = Life & {
+  moved: Record<Bar, StatMoved>;
+  /** Whether the twist has been revealed in play (`twist_revealed_at`). */
+  twistRevealed: boolean;
+};
 
 /**
  * The life this player is in, as it stands now, or null when they are in
@@ -661,8 +665,13 @@ export async function lifeNow(userId: string): Promise<LifeNow | null> {
     .orderBy(desc(playerLifeChanges.createdAt), desc(playerLifeChanges.id))
     .limit(MOVED_LOOKBACK);
   const latest = (bar: Bar) => changes.find((change) => (change[bar] ?? 0) !== 0)?.[bar];
+  const [session] = await db
+    .select({ revealedAt: storylineSessions.twistRevealedAt })
+    .from(storylineSessions)
+    .where(eq(storylineSessions.id, going.sessionId));
   return {
     ...life,
+    twistRevealed: session?.revealedAt != null,
     moved: {
       happiness: statMoved(latest('happiness')),
       health: statMoved(latest('health')),

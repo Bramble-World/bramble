@@ -5,18 +5,17 @@ import { shortId } from './short-ids';
 import { typedReplyLine } from './typed-reply';
 import { BARS, type Bar, type Bars } from '@/lib/life/deal/types';
 import type { LifeSheet } from '@/lib/life/deal/sheet';
-import { dateLabelOf, JUMP_UNITS, maxJumpMonths } from '@/lib/life/clock';
+import { dateLabelOf, JUMP_UNITS, maxJumpMonths, nextBirthday } from '@/lib/life/clock';
+import { ADULT_AGE } from '@/lib/life/guard';
 import {
-  INTO,
   LIFE_KINDS,
   MAX_SUMMARY,
   STAGE_DECISIONS,
-  crisisBars,
   type Into,
   type LifeBeat,
   type LifeFact,
 } from '@/lib/life/play';
-import { RISKS, type Tier } from '@/lib/life/roll';
+import { RISKS, ROMANCE, type Tier } from '@/lib/life/roll';
 import { LIFE_STAGES, stageAges } from '@/lib/life/stages';
 import { describeStanding, type Standing } from '@/lib/life/standing';
 
@@ -68,6 +67,10 @@ export type LifeVars = {
   cast: LifeCastMember[];
   facts: LifeFact[];
   into: Into | null;
+  /** The day the life started, the character's 16th birthday: `YYYY-MM-DD`. */
+  startedOn: string;
+  /** Whether the twist has been revealed to the reader (`twist_revealed_at`). */
+  twistRevealed: boolean;
   history: LifeHistory;
 };
 
@@ -77,7 +80,11 @@ export type LifeTurnVars = LifeVars & {
     inStage: number;
     /** How many of this stage's situations so far were luck. */
     luckInStage: number;
+    /** Whether this situation may be the one that reveals the twist (`mayRevealTwist`). */
+    mayReveal: boolean;
   };
+  /** The empty bars this situation is a crisis about (`crisisDue`); empty for none. */
+  crisis: Bar[];
 };
 
 /**
@@ -87,6 +94,11 @@ export type LifeTurnVars = LifeVars & {
  */
 export const lifeTurnOutputSchema = z.object({
   kind: z.enum(LIFE_KINDS).describe('What kind of situation this is.'),
+  revealsTwist: z
+    .boolean()
+    .describe(
+      'True only when this situation is the one where the twist comes out in full to the character, and only when the prompt says it may. False otherwise.'
+    ),
   sinceAmount: z
     .number()
     .int()
@@ -153,6 +165,11 @@ export const lifeTurnOutputSchema = z.object({
             'The id in brackets of the one person this choice turns on, from "The people in this life", or null.'
           ),
         usesGift: z.boolean().describe("Whether this choice plays to the character's gift."),
+        romance: z
+          .enum(['none', ...ROMANCE])
+          .describe(
+            'none unless picking this is a romantic move by the character (going for someone, flirting back, saying yes to a date): then who it is toward, men for a guy or women for a girl.'
+          ),
       })
     )
     .min(2)
@@ -170,6 +187,8 @@ export type LifeTurnOutput = z.infer<typeof lifeTurnOutputSchema>;
 export const LIFE_SAFETY = [
   'What may be written, by the age of the character (under "Age" below), not of',
   'anyone reading:',
+  '- The age that counts is the age in the situation you are writing, after',
+  '  its jump. "Birthday" below says the day they turn a year older.',
   '- At 16 or 17: nothing sexual, for them or for anyone under 18, and no',
   '  described romance beyond crushes, flirting and dating. No sexting, no',
   '  nudity, no "first time", no adults pursuing them. A kiss is the limit, said',
@@ -196,7 +215,18 @@ export const INTO_RULE = [
   'it, and from then on it is a fact of the life ("Into" below). Until then never',
   'assume it: no crush is given to them, and when romance comes up, offer it',
   'with a girl in one choice and a guy in another, or leave who open, so the',
-  'choice is theirs.',
+  'choice is theirs. Once it is decided, romance can still come from anyone;',
+  'what was decided is not changed by it.',
+];
+
+/** The twist stays unsaid until the life reveals it. Shared by both writers. */
+export const TWIST_RULE = [
+  'The twist on the sheet is for you, not the reader, who has only been teased.',
+  'Until the prompt says the twist is out, never state the twist, in any field:',
+  'not the secret itself, not a plain paraphrase of it, not the words that would',
+  'give it away. It can cast a shadow (a call that ends when you walk in, a',
+  'letter someone hides), a piece at a time. Once the prompt says it is out, it',
+  'is a known fact of the life and can be said plainly.',
 ];
 
 const TURN_SYSTEM = [
@@ -234,6 +264,11 @@ const TURN_SYSTEM = [
   '- Mark each one honestly (risk, leansOn, involvesCharacterId, usesGift). The',
   '  game rolls the outcome from those marks; you never decide how it turns out',
   '  and never hint at it.',
+  '- Mark a romantic move (romance): men when the choice goes for a guy, women',
+  '  when it goes for a girl, none for everything else. The first one the',
+  '  reader picks is what decides who the character is into, so mark only a',
+  '  real move, and name who it is with in involvesCharacterId when they are in',
+  '  the life.',
   '- Offer at least one risky choice in most situations, and usually one safe.',
   '- On a situation that arrived as texts, a choice that answers by text carries',
   '  the text (reply), as the character would type it.',
@@ -269,6 +304,12 @@ const TURN_SYSTEM = [
   '',
   ...INTO_RULE,
   '',
+  ...TWIST_RULE,
+  'Revealing it is one situation, yours to choose when the prompt says you may:',
+  'the moment the character finds out, written as the situation, with',
+  'revealsTwist true. Never in the first half of the first stage, and not until',
+  'the life has earned it. Every other situation has revealsTwist false.',
+  '',
   'Voice: plain, quick, specific, second person, present tense. The narrator',
   'is dry and on their side. People text like real people their age: short,',
   'lowercase when they would, never slang nobody uses. No moral at the end, no',
@@ -292,15 +333,19 @@ function level(value: number): string {
 const PRONOUNS = { she: 'she/her', he: 'he/him', they: 'they/them' } as const;
 
 /** The sheet, the clock, the bars, the people and the facts: what both writers read. */
-function renderLife(vars: LifeVars): string[] {
+function renderLife(vars: LifeVars, crisis: readonly Bar[] = []): string[] {
   const { sheet, age, stage, date, bars, cast, facts, into, history } = vars;
   const ages = LIFE_STAGES.find((s) => s.stage === stage) ?? LIFE_STAGES[0];
   const hook = sheet.stageHooks.find((h) => h.stage === stage)?.hook ?? null;
-  const out = crisisBars(bars);
+  const out = crisis;
   return [
     '## Who they are',
     `Name: ${sheet.name} (${PRONOUNS[sheet.pronouns]})`,
     `Age: ${age}`,
+    `Birthday: they turn ${age + 1} on ${nextBirthday(vars.startedOn, age)}.`,
+    age < ADULT_AGE
+      ? `They are under ${ADULT_AGE}: the rules for 16 and 17 apply, unless this situation's jump takes them past the day they turn ${ADULT_AGE}.`
+      : `They are ${ADULT_AGE} or over.`,
     `Stage: ${stage} of ${LIFE_STAGES.length} (ages ${stageAges(ages)})`,
     `Today in the life: ${dateLabelOf(date)}, ${date.slice(0, 4)} (${date})`,
     `Hometown: ${sheet.hometown.city}, ${sheet.hometown.state}: ${sheet.hometown.kind}`,
@@ -309,7 +354,9 @@ function renderLife(vars: LifeVars): string[] {
     `Money they grew up with: ${sheet.money.label}. ${sheet.money.text}`,
     `Gift: ${sheet.gift.label}. ${sheet.gift.text}`,
     `Ambition: ${sheet.ambition.label}. ${sheet.ambition.text}`,
-    `The twist (the reader has only been teased, "${sheet.twist.tease}"): ${sheet.twist.label}. ${sheet.twist.text}`,
+    vars.twistRevealed
+      ? `The twist is out (the reader knows it now): ${sheet.twist.label}. ${sheet.twist.text}`
+      : `The twist (not revealed: the reader has only been teased, "${sheet.twist.tease}"): ${sheet.twist.label}. ${sheet.twist.text}`,
     ...(hook ? [`What this stage could turn on: ${hook}`] : []),
     `Into: ${into ?? 'not decided yet (their first romantic choice decides)'}`,
     '',
@@ -387,13 +434,19 @@ export const lifeTurnPrompt: PromptSpec<LifeTurnVars, LifeTurnOutput> = {
     return {
       system: TURN_SYSTEM,
       prompt: [
-        ...renderLife(vars),
+        ...renderLife(vars, vars.crisis),
         ...(history.recent.length ? ['## Lately', ...history.recent.flatMap(renderBeat)] : []),
         '## Now',
         `This is situation ${decision.inStage} of about ${about} in this stage, which runs ` +
           `${ages.toAge === null ? `from ${ages.fromAge} on` : `from ${ages.fromAge} until they turn ${ages.toAge + 1}`}. ` +
           `They are ${age}. Luck situations so far in this stage: ${decision.luckInStage}.`,
         `One jump is at most ${most >= 12 ? `${most / 12} years` : `${most} months`}.`,
+        'Write them at the age they are after the jump you choose.',
+        vars.twistRevealed
+          ? 'The twist is out: revealsTwist false.'
+          : decision.mayReveal
+            ? 'You may reveal the twist in this situation, if this is the moment (revealsTwist true). Otherwise it stays unsaid.'
+            : 'It is too early to reveal the twist: revealsTwist false, and it stays unsaid.',
         ...(last
           ? [
               ...(last.tier ? [`The last choice rolled: ${last.tier}.`] : []),
@@ -473,11 +526,6 @@ export const lifeConsequenceOutputSchema = z.object({
     .describe(
       'What is now permanently true of the life that a later situation must not contradict, lowercase, starting with "you": "you dropped out of state in your second year". At most two; empty for most choices.'
     ),
-  into: z
-    .enum([...INTO, 'unchanged'])
-    .describe(
-      "unchanged unless this was the character's first romantic choice and it said who they go for: then men, women or both."
-    ),
 });
 
 export type LifeConsequenceOutput = z.infer<typeof lifeConsequenceOutputSchema>;
@@ -515,13 +563,15 @@ const CONSEQUENCE_SYSTEM = [
   '- facts: what is now permanently true of the life (a job taken, a move, a',
   '  breakup, a secret someone knows). Most choices add none. Never repeat one',
   '  under "True so far".',
-  '- into: see below.',
   '',
   ...LIFE_SAFETY,
   '',
   ...INTO_RULE,
-  'If this choice was that first romantic choice, say who (into). Otherwise',
-  'unchanged. Never change one already decided.',
+  'You never decide it either: only a choice the reader picked can.',
+  '',
+  ...TWIST_RULE,
+  'That goes for the line, every reason, what people feel and remember, and',
+  'every fact you add.',
   '',
   NO_DASHES_RULE,
 ].join('\n');

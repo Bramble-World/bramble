@@ -8,6 +8,8 @@ import {
   readRoll,
   readStakes,
   rollOutcome,
+  rollTyped,
+  typedOdds,
   tiltOf,
   wireTier,
   type ChoiceStakes,
@@ -176,7 +178,7 @@ describe('what is stored and what is sent', () => {
     expect(readStakes({ risk: 'wild', leansOn: 'luck' })).toEqual(DEFAULT_STAKES);
     expect(
       readStakes({ risk: 'risky', leansOn: 'money', involves: 'abc', usesGift: true })
-    ).toEqual({ risk: 'risky', leansOn: 'money', involves: 'abc', usesGift: true });
+    ).toEqual({ risk: 'risky', leansOn: 'money', involves: 'abc', usesGift: true, romance: null });
   });
 
   it('reads no roll from anything that is not one', () => {
@@ -189,5 +191,79 @@ describe('what is stored and what is sent', () => {
     expect(wireTier('fine')).toBe('ordinary');
     expect(wireTier('bad')).toBe('bad');
     expect(wireTier('disaster')).toBe('bad');
+  });
+});
+
+describe('a typed reply', () => {
+  const bars = { happiness: 80, health: 80, money: 5, reputation: 80 };
+  const offered = [
+    {
+      stakes: { risk: 'safe', leansOn: null, involves: null, usesGift: true, romance: null },
+      closeness: null,
+    },
+    {
+      stakes: { risk: 'risky', leansOn: 'money', involves: 'c1', usesGift: true, romance: null },
+      closeness: 20,
+    },
+    {
+      stakes: {
+        risk: 'risky',
+        leansOn: 'reputation',
+        involves: null,
+        usesGift: false,
+        romance: null,
+      },
+      closeness: null,
+    },
+  ] as const;
+
+  it('rolls at the risk of the riskiest choice offered, never the ordinary odds', () => {
+    const typed = typedOdds(offered, bars);
+    expect(typed.risk).toBe('risky');
+    expect(typedOdds([offered[0]], bars).risk).toBe('safe');
+    // Nothing offered that can be read: the riskiest there is.
+    expect(typedOdds([], bars).risk).toBe('risky');
+  });
+
+  it('never gives better odds than the riskiest offered choice, and never the gift', () => {
+    const typed = typedOdds(offered, bars).odds;
+    for (const { stakes, closeness } of offered.filter((o) => o.stakes.risk === 'risky')) {
+      const picked = oddsFor(stakes, { bars, closeness });
+      const ungifted = oddsFor({ ...stakes, usesGift: false }, { bars, closeness });
+      expect(typed.great).toBeLessThanOrEqual(ungifted.great + 1e-12);
+      expect(typed.disaster).toBeGreaterThanOrEqual(ungifted.disaster - 1e-12);
+      expect(typed.bad + typed.disaster).toBeGreaterThanOrEqual(
+        ungifted.bad + ungifted.disaster - 1e-12
+      );
+      expect(typed.disaster).toBeGreaterThanOrEqual(
+        Math.min(picked.disaster, ungifted.disaster) - 1e-12
+      );
+    }
+    // And far from what an unmarked choice used to get.
+    const ordinary = oddsFor(DEFAULT_STAKES, { bars, closeness: null });
+    expect(typed.disaster).toBeGreaterThan(ordinary.disaster);
+  });
+
+  it('is rolled from a seed like any choice, and stored with the risk it was rolled at', () => {
+    const a = rollTyped(offered, bars, 42);
+    expect(rollTyped(offered, bars, 42)).toEqual(a);
+    expect(a.risk).toBe('risky');
+    const tiers = new Set(
+      Array.from({ length: 400 }, (_, seed) => rollTyped(offered, bars, seed).tier)
+    );
+    expect(tiers).toEqual(new Set(TIERS));
+  });
+});
+
+describe("a choice's romantic mark", () => {
+  it('is read with the stakes, and is none when stakes were stored without it', () => {
+    expect(
+      readStakes({ risk: 'safe', leansOn: null, involves: null, usesGift: false }).romance
+    ).toBeNull();
+    expect(
+      readStakes({ risk: 'safe', leansOn: null, involves: null, usesGift: false, romance: 'women' })
+        .romance
+    ).toBe('women');
+    expect(DEFAULT_STAKES.romance).toBeNull();
   });
 });

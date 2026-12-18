@@ -233,16 +233,58 @@ export async function answerTurnGuarded(
 export async function advanceLifeClock(
   tx: Executor,
   sessionId: string,
-  clock: { age: number; stage: number; date: string }
+  clock: {
+    age: number;
+    stage: number;
+    date: string;
+    /** This beat reveals the life's twist: stamped once, never moved. */
+    revealsTwist?: boolean;
+    /** The crisis record as of this beat (`crisisDue`). */
+    crises?: Record<string, number>;
+  }
 ): Promise<void> {
   await tx
     .update(storylineSessions)
-    .set({ age: clock.age, stage: clock.stage, lifeDate: clock.date })
+    .set({
+      age: clock.age,
+      stage: clock.stage,
+      lifeDate: clock.date,
+      ...(clock.crises ? { lifeCrises: clock.crises } : {}),
+      ...(clock.revealsTwist
+        ? { twistRevealedAt: sql`coalesce(${storylineSessions.twistRevealedAt}, now())` }
+        : {}),
+    })
     .where(
       and(
         eq(storylineSessions.id, sessionId),
         isNotNull(storylineSessions.lifeDate),
         lte(storylineSessions.lifeDate, clock.date)
+      )
+    );
+}
+
+/**
+ * Takes back an attempt at a turn's consequences that was cut short by the
+ * caller's own time limit, not by a failure: the count goes back down and the
+ * lease is given up, so a slow settle never uses up the turn's attempts.
+ */
+export async function forgiveConsequenceAttempt(
+  tx: Executor,
+  turnId: string,
+  /** The count before the try: nothing is taken back unless it went up since. */
+  attemptsBefore: number
+): Promise<void> {
+  await tx
+    .update(storyTurns)
+    .set({
+      consequenceAttempts: sql`greatest(${storyTurns.consequenceAttempts} - 1, 0)`,
+      consequencesStartedAt: null,
+    })
+    .where(
+      and(
+        eq(storyTurns.id, turnId),
+        isNull(storyTurns.consequencesGeneratedAt),
+        gt(storyTurns.consequenceAttempts, attemptsBefore)
       )
     );
 }

@@ -1,6 +1,7 @@
-import { and, eq, isNull, or } from 'drizzle-orm';
+import { and, eq, isNull, ne, or } from 'drizzle-orm';
 import {
   characters,
+  persons,
   personRelationships,
   personStandings,
   playerLife,
@@ -11,7 +12,8 @@ import {
 import { track } from '@/lib/analytics/analytics';
 import { newSeed } from '@/lib/life/deal/rng';
 import { readLifeSheet } from '@/lib/life/deal/sheet';
-import { readRoll, readStakes, rollOutcome, type StoredRoll } from '@/lib/life/roll';
+import { intoFromChoice } from '@/lib/life/guard';
+import { readRoll, readStakes, rollOutcome, rollTyped, type StoredRoll } from '@/lib/life/roll';
 import { baselineFor } from '@/lib/life/standing';
 import type { Executor } from '../executor';
 
@@ -28,6 +30,13 @@ import type { Executor } from '../executor';
  * one; everything else is the stored facts of the life at this moment: the
  * four bars, and how close the character is to whoever the choice involves.
  *
+ * A typed reply has no marks of its own and its words are never read for
+ * any: it is rolled as the riskiest choice the beat offered (`rollTyped`).
+ *
+ * The same answer is where who the character is into is decided
+ * (`decideInto`): by a picked choice the writer marked as a romantic move, the
+ * first time one is picked, and by nothing else.
+ *
  * Returns null for a turn that isn't a life's.
  */
 export async function rollForAnswer(
@@ -41,14 +50,13 @@ export async function rollForAnswer(
   if (turn.age === null || turn.age === undefined) return null;
 
   const [choice] = await tx
-    .select({ stakes: turnChoices.stakes, roll: turnChoices.roll })
+    .select({ stakes: turnChoices.stakes, roll: turnChoices.roll, typed: turnChoices.typed })
     .from(turnChoices)
     .where(and(eq(turnChoices.id, choiceId), eq(turnChoices.turnId, turn.id)));
   if (!choice) return null;
   const already = readRoll(choice.roll);
   if (already) return already;
 
-  // A typed reply has no marks: an ordinary choice (`DEFAULT_STAKES`).
   const stakes = readStakes(choice.stakes);
   const [life] = await tx
     .select({
@@ -65,19 +73,36 @@ export async function rollForAnswer(
   const sheet = life ? readLifeSheet(life.sheet) : null;
   if (!life || !sheet) return null;
 
-  const roll = rollOutcome(
-    stakes,
-    {
-      bars: {
-        happiness: life.happiness ?? sheet.bars.happiness,
-        health: life.health ?? sheet.bars.health,
-        money: life.money ?? sheet.bars.money,
-        reputation: life.reputation ?? sheet.bars.reputation,
-      },
-      closeness: stakes.involves ? await closenessTo(tx, userId, stakes.involves) : null,
-    },
-    seed
-  );
+  const bars = {
+    happiness: life.happiness ?? sheet.bars.happiness,
+    health: life.health ?? sheet.bars.health,
+    money: life.money ?? sheet.bars.money,
+    reputation: life.reputation ?? sheet.bars.reputation,
+  };
+  let roll: StoredRoll;
+  if (choice.typed) {
+    // Their own words: rolled as the riskiest thing the beat offered.
+    const offered = await tx
+      .select({ stakes: turnChoices.stakes })
+      .from(turnChoices)
+      .where(and(eq(turnChoices.turnId, turn.id), ne(turnChoices.id, choiceId)));
+    const marked = [];
+    for (const row of offered) {
+      if (row.stakes === null) continue;
+      const read = readStakes(row.stakes);
+      marked.push({
+        stakes: read,
+        closeness: read.involves ? await closenessTo(tx, userId, read.involves) : null,
+      });
+    }
+    roll = rollTyped(marked, bars, seed);
+  } else {
+    roll = rollOutcome(
+      stakes,
+      { bars, closeness: stakes.involves ? await closenessTo(tx, userId, stakes.involves) : null },
+      seed
+    );
+  }
 
   const written = await tx
     .update(turnChoices)
@@ -85,6 +110,11 @@ export async function rollForAnswer(
     .where(and(eq(turnChoices.id, choiceId), isNull(turnChoices.roll)))
     .returning({ id: turnChoices.id });
   if (written.length === 0) return null;
+
+  // Only a choice offered and marked: never a typed reply, whatever it says.
+  if (!choice.typed && stakes.romance) {
+    await decideInto(tx, turn.sessionId, stakes.romance, stakes.involves);
+  }
 
   // The tier and how it was rolled: never the choice, the situation or a name.
   await track(userId, {
@@ -128,4 +158,34 @@ async function closenessTo(
     )
     .limit(1);
   return baselineFor(pair?.relationshipType).closeness;
+}
+
+/**
+ * Decides who the character is into, from a picked choice marked as a
+ * romantic move: once, by the first such choice, in one guarded statement
+ * (`life_into IS NULL`). A later choice never changes it. When the choice is
+ * with someone in the life who is a she or a he, they decide it over the
+ * writer's mark (`intoFromChoice`).
+ */
+async function decideInto(
+  tx: Executor,
+  sessionId: string,
+  romance: string,
+  involves: string | null
+): Promise<void> {
+  let toward: string | null = null;
+  if (involves) {
+    const [person] = await tx
+      .select({ pronouns: persons.pronouns })
+      .from(characters)
+      .innerJoin(persons, eq(persons.id, characters.personId))
+      .where(eq(characters.id, involves));
+    toward = person?.pronouns ?? null;
+  }
+  const into = intoFromChoice(romance, toward);
+  if (!into) return;
+  await tx
+    .update(storylineSessions)
+    .set({ lifeInto: into })
+    .where(and(eq(storylineSessions.id, sessionId), isNull(storylineSessions.lifeInto)));
 }

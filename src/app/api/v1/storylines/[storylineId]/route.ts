@@ -1,3 +1,4 @@
+import { assertStorylineForClient } from '@/lib/api/life-gate';
 import { withUser } from '@/lib/api/with-user';
 import { json } from '@/lib/api/respond';
 import { uuidParam } from '@/lib/api/params';
@@ -25,8 +26,10 @@ type Params = { params: Promise<{ storylineId: string }> };
  * see the reader, as a 10-cell bar and a few words (life state). Never their
  * facts or the scales behind the bar.
  */
-export const GET = withUser(async (user, _request, { params }: Params) => {
+export const GET = withUser(async (user, request, { params }: Params) => {
   const storylineId = uuidParam((await params).storylineId, 'storylineId');
+  // A life is not there for an app that doesn't play lives (life-gate.ts).
+  await assertStorylineForClient(request, storylineId);
 
   // Throws NotFoundError for a storyline that is not this user's — 404, never
   // 403, so "not yours" and "no such thing" are the same answer.

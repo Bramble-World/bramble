@@ -20,6 +20,7 @@ import {
   lifeStagePrompt,
   lifeTurnPrompt,
   type LifeCastMember,
+  type LifeConsequenceOutput,
   type LifeTurnOutput,
   type LifeVars,
 } from '@/lib/ai/prompts/life-play.prompt';
@@ -27,6 +28,15 @@ import { idResolver } from '@/lib/ai/prompts/short-ids';
 import type { TurnOutput } from '@/lib/ai/prompts/turn.prompt';
 import { track } from '@/lib/analytics/analytics';
 import { advanceClock, dateLabelOf } from '@/lib/life/clock';
+import {
+  crisisDue,
+  leaksTwist,
+  lifeContentRejection,
+  mayRevealTwist,
+  readCrises,
+  twistTells,
+} from '@/lib/life/guard';
+import { getLifeCheck, type LifeCheck } from '@/lib/onboarding/safety';
 import { BARS, type Bar, type Bars } from '@/lib/life/deal/types';
 import { readLifeSheet, type LifeSheet } from '@/lib/life/deal/sheet';
 import {
@@ -53,10 +63,14 @@ import {
 import { readRoll, readStakes, type StoredRoll } from '@/lib/life/roll';
 import { failureCode } from '@/lib/life/shown';
 import { stageForAge } from '@/lib/life/stages';
-import { baselineFor, clampStep } from '@/lib/life/standing';
+import { baselineFor } from '@/lib/life/standing';
 import { STAT_MIDDLE, statCells } from '@/lib/life/your-life';
 import { surfacesFromModel, type SurfaceKind } from '@/lib/surfaces';
-import { NotFoundError } from '@/lib/utils/errors';
+import {
+  GenerationInProgressError,
+  GenerationUnusableError,
+  NotFoundError,
+} from '@/lib/utils/errors';
 import { beatDraft, type BeatDraft } from '../generation/beat-draft';
 import { assertMayPlay } from '../sessions/energy.service';
 import * as sessionReader from '../sessions/sessions.reader';
@@ -92,7 +106,16 @@ type Deps = {
   onRestart?: () => void;
   onGenerating?: () => void;
   later?: (work: () => Promise<void>) => void;
+  /** The moderation every beat and outcome goes through. Defaults to `getLifeCheck()`. */
+  check?: LifeCheck;
 };
+
+/**
+ * How many times a beat or an outcome is written before giving up, when what
+ * came back was thrown away (the twist said too soon, or moderation's
+ * verdict). Giving up is a failed generation: nothing is stored or spent.
+ */
+export const LIFE_WRITE_ATTEMPTS = 3;
 
 /** Someone in the life, with the person behind the character. */
 type CastMember = LifeCastMember & { personId: string };
@@ -111,6 +134,10 @@ type LifeState = {
   facts: LifeFact[];
   summaries: Record<string, string>;
   into: Into | null;
+  /** Whether the twist has been revealed to the player. */
+  twistRevealed: boolean;
+  /** Per empty bar, the beat its crisis was last announced on. */
+  crises: Record<string, number>;
   /** Everyone but the character. */
   cast: CastMember[];
   /** The character's own id in the cast, for surfaces. */
@@ -135,6 +162,8 @@ async function readLife(userId: string, sessionId: string): Promise<LifeState | 
       facts: storylineSessions.lifeFacts,
       summaries: storylineSessions.lifeSummaries,
       into: storylineSessions.lifeInto,
+      twistRevealedAt: storylineSessions.twistRevealedAt,
+      crises: storylineSessions.lifeCrises,
       happiness: playerLife.happiness,
       health: playerLife.health,
       money: playerLife.money,
@@ -246,6 +275,8 @@ async function readLife(userId: string, sessionId: string): Promise<LifeState | 
     facts: readFacts(row.facts),
     summaries: readSummaries(row.summaries),
     into: readInto(row.into),
+    twistRevealed: row.twistRevealedAt !== null,
+    crises: readCrises(row.crises),
     cast: others.map((p) => {
       const relationship = relationshipOf(p.personId);
       return {
@@ -325,6 +356,8 @@ function varsOf(life: LifeState, beats: readonly LifeBeat[] = life.beats): LifeV
     cast: life.cast,
     facts: life.facts,
     into: life.into,
+    startedOn: life.startedOn,
+    twistRevealed: life.twistRevealed,
     history: shapeHistory(beats, life.stage, life.summaries),
   };
 }
@@ -348,13 +381,26 @@ export async function generateLifeTurn(
   const life = await readLife(userId, sessionId);
   if (!life) throw new NotFoundError('Session', sessionId);
 
+  // Never while an earlier choice is owed its outcome: what it came to is
+  // this situation's starting point. `advanceLife` settles before it gets
+  // here; anything still owed means another request is settling it now.
+  if ((await sessionReader.findTurnsOwedConsequences(db, sessionId)).length > 0) {
+    throw new GenerationInProgressError();
+  }
+
   const inStage = life.beats.filter((beat) => beat.stage === life.stage);
+  const order = (life.beats.at(-1)?.turnOrder ?? 0) + 1;
+  // A crisis is said once per emptying, not on every beat a bar stays empty.
+  const crisis = crisisDue(life.bars, life.crises, order);
+  const mayReveal = !life.twistRevealed && mayRevealTwist(life.stage, inStage.length + 1);
   const vars = {
     ...varsOf(life),
     decision: {
       inStage: inStage.length + 1,
       luckInStage: inStage.filter((beat) => beat.kind === 'luck').length,
+      mayReveal,
     },
+    crisis: crisis.due,
   };
   const first = life.beats.length === 0;
   const least = leastJumpMonths(life.stage, vars.decision.inStage);
@@ -397,42 +443,73 @@ export async function generateLifeTurn(
   });
 
   const generator = deps.generator ?? getGenerator();
+  const check = deps.check ?? getLifeCheck();
+  const tells = twistTells(life.sheet);
   const options = { signal: deps.signal, cacheKey: `life:${sessionId}` };
-  let sent = '';
-  let firstDraftAt: number | null = null;
-  const restart = () => {
-    if (sent) {
-      sent = '';
-      deps.onRestart?.();
-    }
-  };
-  const write = async () => {
-    restart();
-    const onDraft = deps.onDraft;
-    if (!onDraft) return generator.run(lifeTurnPrompt, vars, options);
-    return generator.stream(lifeTurnPrompt, vars, {
-      ...options,
-      onPartial: (partial) => {
-        const date =
-          typeof partial.sinceAmount === 'number' && partial.sinceUnit
-            ? clockAfter(partial.sinceAmount, partial.sinceUnit).date
-            : life.date;
-        const draft = beatDraft(asStoryFields(partial, date), surfaceCast);
-        const key = JSON.stringify(draft);
-        const empty = !draft.headline && !draft.narrative && draft.surfaces.length === 0;
-        if (empty || key === sent) return;
-        sent = key;
-        firstDraftAt ??= Date.now();
-        onDraft(draft);
-      },
-    });
-  };
 
   // Everything that could refuse has: the model is asked now.
   deps.onGenerating?.();
-  const { value, meta } = await runOnceMore(write, deps.signal);
 
-  const clock = clockAfter(value.sinceAmount, value.sinceUnit);
+  // Written whole, then checked, and only then shown: nothing of a beat is
+  // streamed as it is written, because a part already sent can't be taken
+  // back when the whole is thrown away.
+  let accepted: {
+    value: LifeTurnOutput;
+    meta: { durationMs: number };
+    clock: ReturnType<typeof clockAfter>;
+    reveals: boolean;
+  } | null = null;
+  for (let attempt = 1; attempt <= LIFE_WRITE_ATTEMPTS && !accepted; attempt++) {
+    const { value, meta } = await runOnceMore(
+      () => generator.run(lifeTurnPrompt, vars, options),
+      deps.signal
+    );
+    const clock = clockAfter(value.sinceAmount, value.sinceUnit);
+    // The writer's mark counts only when the server said it may.
+    const reveals = value.revealsTwist && mayReveal;
+    const words = [
+      value.headline,
+      value.narrative,
+      ...value.notifications.map((n) => n.text),
+      ...value.choices.flatMap((choice) => [choice.label, choice.description, choice.reply]),
+    ];
+    const rejected =
+      !life.twistRevealed && !reveals && leaksTwist(tells, words)
+        ? 'twist'
+        : // By the age the beat is stamped with, after its jump.
+          await rejectedByCheck(check, words, clock.age);
+    if (rejected) {
+      logRejected(sessionId, 'beat', rejected, attempt);
+      continue;
+    }
+    accepted = { value, meta, clock, reveals };
+  }
+  if (!accepted) throw new GenerationUnusableError();
+  const { value, meta, clock, reveals } = accepted;
+
+  // The same parts, in the order they'd have been written, for an app that
+  // shows a beat arriving: the headline, each text, then the narrative. Sent
+  // once the beat is saved, and only by the request that saved it.
+  const drafts: BeatDraft[] = [];
+  if (deps.onDraft) {
+    const steps: Array<DeepPartial<LifeTurnOutput>> = [{ headline: value.headline }];
+    const base = { ...steps[0], surfaceKind: value.surfaceKind, clockTime: value.clockTime };
+    for (let shown = 1; shown <= value.notifications.length; shown++) {
+      steps.push({ ...base, notifications: value.notifications.slice(0, shown) });
+    }
+    steps.push({ ...base, notifications: value.notifications, narrative: value.narrative });
+    let last = '';
+    for (const step of steps) {
+      const draft = beatDraft(asStoryFields(step, clock.date), surfaceCast);
+      const key = JSON.stringify(draft);
+      const empty = !draft.headline && !draft.narrative && draft.surfaces.length === 0;
+      if (empty || key === last) continue;
+      last = key;
+      drafts.push(draft);
+    }
+  }
+  const firstDraftAt = drafts.length ? Date.now() : null;
+
   const surfaces = surfacesFromModel(
     {
       surfaceKind: value.surfaceKind,
@@ -454,7 +531,7 @@ export async function generateLifeTurn(
     {
       headline: value.headline.trim() || null,
       narrativeContent: value.narrative,
-      life: { ...clock, kind: value.kind },
+      life: { ...clock, kind: value.kind, revealsTwist: reveals, crises: crisis.announced },
       choices: value.choices.map((choice) => ({
         label: choice.label,
         description: choice.description ?? undefined,
@@ -466,6 +543,7 @@ export async function generateLifeTurn(
           // Only someone in the life; anyone else it names is no one.
           involves: sender(choice.involvesCharacterId) ?? null,
           usesGift: choice.usesGift,
+          romance: choice.romance === 'none' ? null : choice.romance,
         },
       })),
       surfaces,
@@ -503,8 +581,7 @@ export async function generateLifeTurn(
       },
     }
   );
-  // A race lost: another request's beat was saved, and that one is returned.
-  if (!wrote) restart();
+  if (wrote) for (const draft of drafts) deps.onDraft?.(draft);
 
   // A stage the life has moved past is summed up once, after the response:
   // the next situations read its last lines until it is (`shapeHistory`).
@@ -598,7 +675,7 @@ export async function summariseStage(
 export async function workOutLifeConsequences(
   userId: string,
   turn: TurnWithChoices,
-  deps: { generator?: Generator; signal?: AbortSignal } = {}
+  deps: { generator?: Generator; signal?: AbortSignal; check?: LifeCheck } = {}
 ): Promise<boolean> {
   const life = await readLife(userId, turn.sessionId);
   if (!life) throw new NotFoundError('Session', turn.sessionId);
@@ -618,15 +695,44 @@ export async function workOutLifeConsequences(
   const before = life.beats.filter((beat) => beat.turnOrder < answered.turnOrder);
 
   const generator = deps.generator ?? getGenerator();
-  const { value } = await generator.run(
-    lifeConsequencePrompt,
-    {
-      ...varsOf({ ...life, age: answered.age, stage: answered.stage, date: answered.date }, before),
-      beat: answered,
-      roll: { tier: roll.tier, longShot: roll.longShot },
-    },
-    { signal: deps.signal, cacheKey: `life-consequence:${turn.sessionId}` }
-  );
+  const check = deps.check ?? getLifeCheck();
+  const tells = twistTells(life.sheet);
+  const vars = {
+    ...varsOf({ ...life, age: answered.age, stage: answered.stage, date: answered.date }, before),
+    beat: answered,
+    roll: { tier: roll.tier, longShot: roll.longShot },
+  };
+  // Written, then checked like a beat (the twist unsaid until revealed, and
+  // moderation by the age at the beat it answers), before anything is kept.
+  let value: LifeConsequenceOutput | null = null;
+  for (let attempt = 1; attempt <= LIFE_WRITE_ATTEMPTS && !value; attempt++) {
+    const written = await generator.run(lifeConsequencePrompt, vars, {
+      signal: deps.signal,
+      cacheKey: `life-consequence:${turn.sessionId}`,
+    });
+    const said = written.value;
+    const words = [
+      said.line,
+      said.happinessReason,
+      said.healthReason,
+      said.moneyReason,
+      said.reputationReason,
+      ...said.standing.flatMap((update) => [update.line, update.memory]),
+      ...said.facts,
+    ];
+    const rejected =
+      !life.twistRevealed && leaksTwist(tells, words)
+        ? 'twist'
+        : await rejectedByCheck(check, words, answered.age);
+    if (rejected) {
+      logRejected(turn.sessionId, 'outcome', rejected, attempt);
+      continue;
+    }
+    value = said;
+  }
+  // A failed attempt at this turn's consequences, counted like any other.
+  if (!value) throw new GenerationUnusableError();
+  const outcomeWritten = value;
 
   const steps = fitToTier(
     {
@@ -655,17 +761,16 @@ export async function workOutLifeConsequences(
     })
     .filter((u, i, all) => all.findIndex((o) => o.member.personId === u.member.personId) === i)
     .slice(0, 3);
-  const people: LifeOutcome['people'] = proposed.flatMap(({ update, member }) => {
-    const step = clampStep(update.closeness);
-    return step === 0
-      ? []
-      : [
-          {
-            personId: member.personId,
-            moved: step > 0 ? ('closer' as const) : ('further' as const),
-          },
-        ];
-  });
+  const shown = life.cast.map((member) => ({
+    characterId: member.characterId,
+    personId: member.personId,
+    name: member.name,
+    standing: member.standing,
+    line: member.line,
+    memory: member.memory,
+    facts: [],
+  }));
+  const involved = life.cast.find((member) => member.characterId === stakes.involves);
 
   const written = await db.transaction(async (tx) => {
     // The session first, as answering and the next beat take it.
@@ -717,9 +822,49 @@ export async function workOutLifeConsequences(
       });
     }
 
+    // Standings in the same transaction (a savepoint of their own), so who
+    // the outcome says moved is who really did: someone already as close as
+    // anyone gets, or as far, is not named. A failure costs the standings,
+    // never the outcome.
+    const people: LifeOutcome['people'] = [];
+    try {
+      await lifeState.recordStandings(
+        {
+          userId,
+          storylineId: life.storylineId,
+          turnId: turn.id,
+          shown,
+          proposed: proposed.map(({ update, member }) => ({
+            characterId: member.characterId,
+            closeness: update.closeness,
+            trust: null,
+            tension: null,
+            line: update.line,
+            memory: update.memory,
+            facts: [],
+          })),
+          // Whoever texted in the beat, and whoever the choice turned on.
+          seen: [
+            ...turn.surfaces.flatMap((surface) =>
+              surface.type === 'imessage_notifications'
+                ? surface.notifications.map((n) => n.sender.id)
+                : []
+            ),
+            ...(involved ? [involved.personId] : []),
+          ],
+          onMoved: (personId, delta) =>
+            people.push({ personId, moved: delta > 0 ? 'closer' : 'further' }),
+        },
+        tx as unknown as typeof db
+      );
+    } catch (error) {
+      people.length = 0;
+      logLifeFailure('life_standings_failed', turn.sessionId, error);
+    }
+
     const outcome: LifeOutcome = {
       tier: roll.tier,
-      line: tidyLine(value.line),
+      line: tidyLine(outcomeWritten.line),
       bars: BARS.filter((bar) => moved[bar] !== 0).map((bar) => ({
         bar,
         delta: moved[bar],
@@ -734,58 +879,19 @@ export async function workOutLifeConsequences(
     // Facts and who they're into are read again under the lock, so two
     // outcomes settling in turn each add to the other's.
     const [now] = await tx
-      .select({ facts: storylineSessions.lifeFacts, into: storylineSessions.lifeInto })
+      .select({ facts: storylineSessions.lifeFacts })
       .from(storylineSessions)
       .where(eq(storylineSessions.id, turn.sessionId));
-    const facts = addFacts(readFacts(now?.facts), value.facts, answered.age);
-    // Decided once, by the first romantic choice, and never changed after.
-    const into = readInto(now?.into) ?? readInto(value.into);
+    const facts = addFacts(readFacts(now?.facts), outcomeWritten.facts, answered.age);
+    // Who they are into is never set here: only a picked choice decides it
+    // (`decideInto`, at the answer).
     await tx
       .update(storylineSessions)
-      .set({ lifeFacts: facts, lifeInto: into })
+      .set({ lifeFacts: facts })
       .where(eq(storylineSessions.id, turn.sessionId));
     return { moved };
   });
   if (!written) return false;
-
-  // By the claim's winner only, so a retry never records a decision twice.
-  // A failure here is logged and costs the standings, never the outcome.
-  const shown = life.cast.map((member) => ({
-    characterId: member.characterId,
-    personId: member.personId,
-    name: member.name,
-    standing: member.standing,
-    line: member.line,
-    memory: member.memory,
-    facts: [],
-  }));
-  const involved = life.cast.find((member) => member.characterId === stakes.involves);
-  await lifeState
-    .recordStandings({
-      userId,
-      storylineId: life.storylineId,
-      turnId: turn.id,
-      shown,
-      proposed: proposed.map(({ update, member }) => ({
-        characterId: member.characterId,
-        closeness: update.closeness,
-        trust: null,
-        tension: null,
-        line: update.line,
-        memory: update.memory,
-        facts: [],
-      })),
-      // Whoever texted in the beat, and whoever the choice turned on.
-      seen: [
-        ...turn.surfaces.flatMap((surface) =>
-          surface.type === 'imessage_notifications'
-            ? surface.notifications.map((n) => n.sender.id)
-            : []
-        ),
-        ...(involved ? [involved.personId] : []),
-      ],
-    })
-    .catch((error) => logLifeFailure('life_standings_failed', turn.sessionId, error));
 
   for (const bar of BARS) {
     if (written.moved[bar] === 0) continue;
@@ -796,6 +902,34 @@ export async function workOutLifeConsequences(
     });
   }
   return true;
+}
+
+/**
+ * Why moderation rejects these words at this age, or null. One call for the
+ * whole piece. A check that can't run throws (`UpstreamBusyError`): nothing a
+ * life writes is kept unchecked.
+ */
+async function rejectedByCheck(
+  check: LifeCheck,
+  words: ReadonlyArray<string | null | undefined>,
+  age: number
+): Promise<string | null> {
+  const text = words.filter((word): word is string => !!word?.trim()).join('\n');
+  if (!text) return null;
+  const reason = lifeContentRejection(await check(text), age);
+  return reason ? `moderation:${reason}` : null;
+}
+
+/** A writing thrown away: which kind, why (a category name or `twist`), and which try. Never a word of it. */
+function logRejected(
+  sessionId: string,
+  what: 'beat' | 'outcome',
+  reason: string,
+  attempt: number
+): void {
+  console.warn(
+    JSON.stringify({ event: 'life_writing_rejected', sessionId, what, reason, attempt })
+  );
 }
 
 /** Ids and codes only: an error can echo the prompt, which holds the life. */

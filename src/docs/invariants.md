@@ -531,6 +531,41 @@ waits on the outcome and adds `result` under the same two conditions;
 such a client. A story's turn has no `age`, so no story response changes for
 anyone (`life-play.routes.integration.test.ts` pins the old key lists).
 
+**A life does not exist for a client that doesn't play lives.** Every session
+route and both storyline routes start with `assertSessionForClient` /
+`assertStorylineForClient` (404 for a life when the client is below the gate,
+the Mac app, or says nothing of itself), and `/world` reads
+`currentPlaythrough` with `lives: false` for them. So an older build on the
+same account can never be sent, write or answer a life's beat, whose content
+rules are a life's, not a story's.
+
+**Nothing a life writes is stored or sent unchecked.** A beat and an outcome
+are each written whole, then run against the twist's tells (until
+`twist_revealed_at`) and through moderation read by the character's age at the
+beat after its jump (`lifeContentRejection`); only what passes reaches
+`openTurn` or the outcome's transaction, and a life's stream sends no draft
+before then. Moderation that can't run throws, and fails closed in production.
+
+**The twist is revealed once, by a beat the server allowed.** `revealsTwist`
+counts only where `mayRevealTwist` said it may; `twist_revealed_at` is set in
+that beat's transaction with `coalesce`, so it is never moved. Until it is set
+no stored or sent part of the life may match the twist's tells.
+
+**Who the character is into is decided by a picked choice, once.** Only
+`decideInto`, in the answer's transaction, writes `life_into`, from the mark
+on the choice that was picked, guarded by `life_into IS NULL`. No model output
+after the choice can set or change it, and a typed reply carries no mark.
+
+**A life's beat is never written while an earlier choice is owed.**
+`settleLifeOwed` settles oldest first and throws at the first it can't;
+`generateLifeTurn` refuses when `findTurnsOwedConsequences` is not empty. An
+abandoned outcome is not owed. A settle cut short by our own time limit gives
+its attempt back, so only real failures use up the five.
+
+**Typing never beats picking.** A typed reply in a life is rolled on
+`typedOdds`: the riskiest offered risk, the lowest tilt among those choices,
+no gift. Its words are never read to choose odds.
+
 **One roll per answered choice, made by the server.** `rollForAnswer` runs in
 the answer's transaction, after the answer is known to be the first, and its
 write is guarded by `roll IS NULL`; a repeated answer rolls nothing. The seed
@@ -548,9 +583,9 @@ drift, and a life never writes `mood`, `social` or `settled_at`.
 date, and `advanceLifeClock` updates the session only where the stored date is
 not later. Age is derived from `life_started_on`, never counted up.
 
-**The next situation is written after the last choice is settled.**
-`advanceLife` settles owed consequences first (waiting on a settle another
-request holds), then writes. Nothing else in a life runs on the real clock.
+**Nothing in a life runs on the real clock.** Its people never drift by real
+days: `driftPeople` gives anyone cast in a life no tier, structurally, not by
+their `castTier` happening to be null.
 
 **A dealt character's facts stay in the life.** `life_facts` and `life_into`
 are on the life's session, never in `player_canon`, so nothing a made-up

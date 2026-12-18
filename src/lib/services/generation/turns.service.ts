@@ -61,7 +61,12 @@ import { seenInBeat } from '@/lib/life/seen';
 import * as sessionWriter from '../sessions/sessions.writer';
 import { assertMayPlay } from '../sessions/energy.service';
 import { track } from '@/lib/analytics/analytics';
-import { ConflictError, GenerationUnusableError, StorylineNotReadyError } from '@/lib/utils/errors';
+import {
+  ConflictError,
+  GenerationInProgressError,
+  GenerationUnusableError,
+  StorylineNotReadyError,
+} from '@/lib/utils/errors';
 import { failureFields } from '@/lib/ai/failure';
 import { TURN_DEADLINE_MS, withDeadline } from '@/lib/ai/deadline';
 import {
@@ -1745,21 +1750,37 @@ function inReplyApp<T extends { surfaceKind?: string | null }>(
 export const LIFE_OUTCOME_DEADLINE_MS = 20_000;
 
 /**
+ * How long the next beat of a life gives to settling what is owed before it,
+ * and how it waits on a settle another request holds. An object so a test can
+ * shorten the waits; nothing else writes to it.
+ */
+export const lifeSettleTimes = {
+  /** The settle's own share of the turn's deadline: the beat keeps the rest. */
+  shareMs: 20_000,
+  /** How long to wait on a settle another request holds. */
+  waitMs: 15_000,
+  /** How often that wait looks again. */
+  pollMs: 250,
+};
+
+/**
  * The next beat of a life (the life game).
  *
  * A story writes its beat first and settles the last choice after or
  * alongside it. A life can't: what the choice came to (the bars it moved, the
- * line, a bar run out) is what the next situation is about, so whatever is
- * owed is settled first, then the situation is written.
+ * line, a bar run out) is what the next situation is about. So the rule is:
+ * **a life's beat is never written while an earlier choice is owed its
+ * outcome, neither settled nor abandoned** (`settleLifeOwed`, and
+ * `generateLifeTurn` checks again).
  *
  * Usually nothing is owed, because the answer settled it (`settleLifeAnswer`).
- * When that is still running, this waits for it rather than paying twice;
- * when it failed, this tries again. A settle that still can't be done is
- * logged and counted against the turn's budget, and never stops the beat: the
- * writer is told the roll either way.
+ * Otherwise it is settled here first, inside its own share of the turn's time
+ * (`lifeSettleTimes.shareMs`), so the beat always has the rest to be written
+ * in. What can't be settled now stops the request, with nothing written or
+ * spent: an error the app retries, until the outcome is in or its attempts
+ * are used up and it is abandoned, when the life goes on without it.
  *
- * An open beat is returned as it is, free. Otherwise the refusal comes before
- * anything is spent, as for a story: `generateLifeTurn` checks again.
+ * An open beat is returned as it is, free.
  */
 async function advanceLife(
   userId: string,
@@ -1774,34 +1795,87 @@ async function advanceLife(
   return generateTurn(userId, sessionId, { ...deps, waitStartedAt });
 }
 
-/** Settles a life's owed outcomes, oldest first, waiting on one another request holds. */
+/**
+ * Settles a life's owed outcomes, strictly oldest first, and returns only when
+ * none is left owed. Throws at the first it can't settle, and never goes on to
+ * a later one:
+ *
+ * - a failure with attempts left: that failure (the request fails, nothing is
+ *   written; the next request tries again). With none left the turn is
+ *   abandoned (`settleConsequences`) and the next is settled.
+ * - held by another request (the answer's own settle): waits for it, up to
+ *   `lifeSettleTimes.waitMs`, taking it over if it is given up; then
+ *   `GenerationInProgressError`, which says to come back in a moment.
+ * - still running when the settle's share of the time is up: the same error,
+ *   and the attempt is not counted (`forgiveConsequenceAttempt`): a deadline
+ *   of ours is not the outcome failing.
+ */
 async function settleLifeOwed(
   userId: string,
   sessionId: string,
   deps: GenerationDeps
 ): Promise<void> {
   const owed = await sessionReader.findTurnsOwedConsequences(db, sessionId);
+  const until = Date.now() + lifeSettleTimes.shareMs;
   for (const owedTurn of owed) {
-    const attempt = () =>
-      withDeadline(
-        (signal) => settleConsequences(userId, owedTurn.id, { generator: deps.generator, signal }),
-        LIFE_OUTCOME_DEADLINE_MS,
-        deps.signal
-      );
-    try {
-      if (await attempt()) continue;
-      // Another request holds it (the answer's own settle): wait for that one,
-      // and take it over if it gave up.
-      const until = Date.now() + LIFE_OUTCOME_DEADLINE_MS;
-      while (Date.now() < until && !deps.signal?.aborted) {
-        await new Promise((resolve) => setTimeout(resolve, 250));
-        if (await attempt()) break;
-      }
-    } catch (error) {
-      logLaterFailure(owedTurn.id, error);
-      return;
+    const waitUntil = Date.now() + lifeSettleTimes.waitMs;
+    for (;;) {
+      const left = until - Date.now();
+      if (left <= 0) throw new GenerationInProgressError();
+      const outcome = await settleInShare(userId, owedTurn.id, left, deps);
+      if (outcome === 'settled') break;
+      if (outcome === 'out_of_time') throw new GenerationInProgressError();
+      // Held by another request: look again shortly, for as long as the wait allows.
+      if (Date.now() >= waitUntil || deps.signal?.aborted) throw new GenerationInProgressError();
+      await new Promise((resolve) => setTimeout(resolve, lifeSettleTimes.pollMs));
     }
   }
+}
+
+/**
+ * One try at an owed outcome, given `ms`. `settled` when it is in or was
+ * abandoned; `held` when another request has it; `out_of_time` when this try
+ * was still running at `ms`, in which case its attempt is taken back. A real
+ * failure is thrown.
+ */
+async function settleInShare(
+  userId: string,
+  turnId: string,
+  ms: number,
+  deps: Pick<GenerationDeps, 'generator' | 'signal'>
+): Promise<'settled' | 'held' | 'out_of_time'> {
+  // Counted before, so only an attempt this try started is ever taken back.
+  const attemptsBefore = await sessionReader.consequenceAttempts(db, turnId);
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const cut = new AbortController();
+  const signal = deps.signal ? AbortSignal.any([cut.signal, deps.signal]) : cut.signal;
+  const work = settleConsequences(userId, turnId, { generator: deps.generator, signal }).then(
+    (done) => (done ? ('settled' as const) : ('held' as const))
+  );
+  const clock = new Promise<'out_of_time'>((resolve) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      cut.abort();
+      resolve('out_of_time');
+    }, ms);
+  });
+  try {
+    const outcome = await Promise.race([work, clock]);
+    if (outcome !== 'out_of_time') return outcome;
+  } catch (error) {
+    // Our own cut, surfacing as the call's failure: not the outcome failing.
+    if (!timedOut) throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+  // The work may still be running and may yet land (its claim is guarded);
+  // whatever it does, this try is not held against the turn. Its own late
+  // failure is swallowed here, having nobody left to tell.
+  work.catch(() => {});
+  if (await sessionReader.turnHasResolvedConsequences(db, turnId)) return 'settled';
+  await sessionWriter.forgiveConsequenceAttempt(db, turnId, attemptsBefore);
+  return 'out_of_time';
 }
 
 /**
@@ -1810,19 +1884,25 @@ async function settleLifeOwed(
  *
  * Never throws: the answer is already saved, and an outcome that can't be
  * written now is written before the next beat (`advanceLife`). Bounded by
- * `LIFE_OUTCOME_DEADLINE_MS`. True when the outcome is in.
+ * `LIFE_OUTCOME_DEADLINE_MS`, and a try cut short by that limit is not
+ * counted against the turn. A repeat of the answer that finds the first
+ * call's settle still running waits on it, within the same limit, so both
+ * return the one result. True when the outcome is in.
  */
 export async function settleLifeAnswer(
   userId: string,
   turnId: string,
   deps: Pick<GenerationDeps, 'generator' | 'signal'> = {}
 ): Promise<boolean> {
+  const until = Date.now() + LIFE_OUTCOME_DEADLINE_MS;
   try {
-    await withDeadline(
-      (signal) => settleConsequences(userId, turnId, { generator: deps.generator, signal }),
-      LIFE_OUTCOME_DEADLINE_MS,
-      deps.signal
-    );
+    for (;;) {
+      const left = until - Date.now();
+      if (left <= 0) break;
+      const outcome = await settleInShare(userId, turnId, left, deps);
+      if (outcome !== 'held' || deps.signal?.aborted) break;
+      await new Promise((resolve) => setTimeout(resolve, lifeSettleTimes.pollMs));
+    }
   } catch (error) {
     logLaterFailure(turnId, error);
   }

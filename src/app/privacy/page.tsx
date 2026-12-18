@@ -476,15 +476,17 @@ export default function Privacy() {
       <p>
         Playing that life works like playing a story: each situation is written by an AI model
         (OpenAI) from the made-up life, what has happened in it so far and the choices you made, and
-        the same is sent to work out what each choice led to. With each choice we keep how it turned
-        out (a roll of the dice on our side, and a short line about what happened), which of the
-        character&rsquo;s four scores moved, how the made-up people around them feel about them, the
-        character&rsquo;s age and the date in their life, and a few facts the life has settled about
-        the character (for example who they turned out to be into, from a choice you made). These
-        are facts about a made-up character, not about you; we don&rsquo;t treat them as anything
-        else and don&rsquo;t use them outside that life. Usage data records only that a situation
-        was played in a life, how a choice turned out (one of four words) and which score moved
-        which way, never a name, a place or a word of it.
+        the same is sent to work out what each choice led to. Everything written for a life is also
+        checked by OpenAI&rsquo;s moderation service before we keep or show it, by the
+        character&rsquo;s age. With each choice we keep how it turned out (a roll of the dice on our
+        side, and a short line about what happened), which of the character&rsquo;s four scores
+        moved, how the made-up people around them feel about them, the character&rsquo;s age and the
+        date in their life, and a few facts the life has settled about the character (for example
+        who they turned out to be into, from a choice you made). These are facts about a made-up
+        character, not about you; we don&rsquo;t treat them as anything else and don&rsquo;t use
+        them outside that life. Usage data records only that a situation was played in a life, how a
+        choice turned out (one of four words) and which score moved which way, never a name, a place
+        or a word of it.
       </p>
 
       <h3>Your time zone and your phone&rsquo;s calendar (iPhone)</h3>

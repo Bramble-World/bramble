@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  lifeConsequenceOutputSchema,
   lifeConsequencePrompt as lifeOutcomePrompt,
   lifeStagePrompt,
   lifeTurnOutputSchema,
@@ -66,8 +67,15 @@ function varsAfter(beats: LifeBeat[], age: number): LifeTurnVars {
       age: 16,
     })),
     into: null,
+    startedOn: '2027-03-04',
+    twistRevealed: false,
     history: shapeHistory(beats, stage.stage, summaries),
-    decision: { inStage: beats.filter((b) => b.stage === stage.stage).length + 1, luckInStage: 0 },
+    crisis: ['money'],
+    decision: {
+      inStage: beats.filter((b) => b.stage === stage.stage).length + 1,
+      luckInStage: 0,
+      mayReveal: false,
+    },
   };
 }
 
@@ -99,11 +107,10 @@ describe('the life writer', () => {
     expect(first.prompt).toMatch(/money: very low/);
     expect(first.prompt).not.toMatch(/money: 3\b/);
     expect(first.prompt).toMatch(/crisis/i);
-    const fine = lifeTurnPrompt.render({
-      ...varsAfter([], 16),
-      bars: { happiness: 50, health: 50, money: 50, reputation: 50 },
-    });
-    expect(fine.prompt).not.toMatch(/has run out/);
+    // Only when the server says one is due: an empty bar alone is not announced.
+    const quiet = lifeTurnPrompt.render({ ...varsAfter([], 16), crisis: [] });
+    expect(quiet.prompt).toMatch(/money: very low/);
+    expect(quiet.prompt).not.toMatch(/has run out/);
   });
 
   it('holds the rules of a life in its system prompt', () => {
@@ -142,6 +149,7 @@ describe('the life writer', () => {
     const shape = lifeTurnOutputSchema.shape;
     expect(Object.keys(shape)).toEqual([
       'kind',
+      'revealsTwist',
       'sinceAmount',
       'sinceUnit',
       'headline',
@@ -161,8 +169,47 @@ describe('the life writer', () => {
         'leansOn',
         'involvesCharacterId',
         'usesGift',
+        'romance',
       ])
     );
+  });
+
+  it('is told the birthday, and which rules apply at 17 and at 18', () => {
+    const at17 = lifeTurnPrompt.render({ ...varsAfter([], 17), date: '2029-01-10' });
+    expect(at17.prompt).toContain('Age: 17');
+    // Started 2027-03-04 at 16: 18 on 2029-03-04.
+    expect(at17.prompt).toMatch(/turn 18 on 2029-03-04/);
+    expect(at17.prompt).toMatch(/under 18/i);
+    expect(at17.prompt).toMatch(/after the jump/i);
+    const at18 = lifeTurnPrompt.render({ ...varsAfter([], 18), date: '2029-06-01' });
+    expect(at18.prompt).toContain('Age: 18');
+    expect(at18.prompt).toMatch(/turn 19 on 2030-03-04/);
+    expect(at18.prompt).not.toMatch(/under 18: the rules for 16 and 17/i);
+    expect(at18.prompt).toMatch(/18 or over/i);
+    // The rules themselves are the same words at every age.
+    expect(at18.system).toBe(at17.system);
+  });
+
+  it('is told whether the twist may be revealed yet, and marks the beat that does', () => {
+    const early = lifeTurnPrompt.render(varsAfter([], 16));
+    expect(early.prompt).toMatch(/too early to reveal the twist/i);
+    const ready = varsAfter([], 16);
+    const may = lifeTurnPrompt.render({
+      ...ready,
+      decision: { ...ready.decision, mayReveal: true },
+    });
+    expect(may.prompt).toMatch(/may reveal the twist/i);
+    expect(may.prompt).not.toMatch(/too early/i);
+    const out = lifeTurnPrompt.render({ ...ready, twistRevealed: true });
+    expect(out.prompt).toMatch(/the twist is out/i);
+    expect(out.prompt).not.toMatch(/may reveal the twist|too early/i);
+    expect(early.system).toMatch(/revealsTwist/);
+  });
+
+  it('has the writer mark a romantic move, which is what decides who they are into', () => {
+    expect(first.system).toMatch(/romance/);
+    const marks = lifeTurnOutputSchema.shape.choices.element.shape.romance.options;
+    expect(marks).toEqual(['none', 'men', 'women']);
   });
 
   it('stays the same size however long the life has run', () => {
@@ -207,6 +254,28 @@ describe('the outcome writer', () => {
   it('keeps the same age rules as the writer', () => {
     expect(rendered.system).toMatch(/nothing sexual/i);
     expect(rendered.system).toMatch(/first romantic choice/i);
+  });
+
+  it('cannot say who the character is into: only a chosen choice can', () => {
+    expect(Object.keys(lifeConsequenceOutputSchema.shape)).not.toContain('into');
+    expect(rendered.system).not.toMatch(/say who \(into\)/);
+  });
+
+  it('is told never to state the twist before the life has revealed it', () => {
+    expect(rendered.system).toMatch(/never state the twist/i);
+    expect(rendered.prompt).toMatch(/not revealed/i);
+    const out = lifeOutcomePrompt.render({
+      ...varsAfter([], 19),
+      twistRevealed: true,
+      beat: { ...beat(3, 19), picked: 'go anyway' },
+      roll: { tier: 'fine', longShot: false },
+    });
+    expect(out.prompt).toMatch(/the twist is out/i);
+    expect(out.prompt).not.toMatch(/not revealed/i);
+  });
+
+  it("is never told a crisis is due: that is the next situation's to write", () => {
+    expect(rendered.prompt).not.toMatch(/has run out/);
   });
 });
 

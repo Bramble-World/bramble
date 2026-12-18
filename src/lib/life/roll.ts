@@ -34,7 +34,17 @@ export type ChoiceStakes = {
   involves: string | null;
   /** Whether it plays to the character's gift. */
   usesGift: boolean;
+  /**
+   * Set when picking this is a romantic move by the character: who it is
+   * toward. The first such choice picked decides who they are into
+   * (`intoFromChoice`). Null for every other choice.
+   */
+  romance: Romance | null;
 };
+
+/** Who a romantic move is toward, as the writer marks it. */
+export const ROMANCE = ['men', 'women'] as const;
+export type Romance = (typeof ROMANCE)[number];
 
 /** A choice with nothing marked: a typed reply, or stakes that can't be read. */
 export const DEFAULT_STAKES: ChoiceStakes = {
@@ -42,6 +52,7 @@ export const DEFAULT_STAKES: ChoiceStakes = {
   leansOn: null,
   involves: null,
   usesGift: false,
+  romance: null,
 };
 
 const stakesSchema = z.object({
@@ -49,6 +60,8 @@ const stakesSchema = z.object({
   leansOn: z.enum(BARS).nullable(),
   involves: z.string().nullable(),
   usesGift: z.boolean(),
+  // Absent on stakes stored before it existed: no mark.
+  romance: z.enum(ROMANCE).nullable().default(null),
 });
 
 /** Stored stakes, or `DEFAULT_STAKES` when there are none or they can't be read. */
@@ -113,17 +126,44 @@ export function tiltOf(stakes: ChoiceStakes, facts: RollFacts): number {
   return Math.max(-1, Math.min(1, tilt)) + 0;
 }
 
-/** Each tier's chance for this choice, adding up to 1. Every tier stays possible. */
-export function oddsFor(stakes: ChoiceStakes, facts: RollFacts): Record<Tier, number> {
-  const tilt = tiltOf(stakes, facts);
-  const weights = TIERS.map(
-    (tier) => BASE_ODDS[stakes.risk][tier] * Math.exp(TILT_PUSH[tier] * tilt)
-  );
+/** Each tier's chance at this risk and tilt, adding up to 1. Every tier stays possible. */
+export function oddsAt(risk: Risk, tilt: number): Record<Tier, number> {
+  const weights = TIERS.map((tier) => BASE_ODDS[risk][tier] * Math.exp(TILT_PUSH[tier] * tilt));
   const total = weights.reduce((sum, w) => sum + w, 0);
   return Object.fromEntries(TIERS.map((tier, i) => [tier, weights[i] / total])) as Record<
     Tier,
     number
   >;
+}
+
+/** Each tier's chance for this choice, adding up to 1. Every tier stays possible. */
+export function oddsFor(stakes: ChoiceStakes, facts: RollFacts): Record<Tier, number> {
+  return oddsAt(stakes.risk, tiltOf(stakes, facts));
+}
+
+/** An offered choice's stakes, with the closeness to whoever it involves. */
+export type OfferedStakes = { stakes: ChoiceStakes; closeness: number | null };
+
+/**
+ * The odds a typed reply is rolled on. Their own words carry no marks, and
+ * what they typed is never read to find any (it is data, and reading it would
+ * let the words pick the odds). So typing is treated as the boldest thing on
+ * offer: the risk of the riskiest offered choice, at the lowest tilt any
+ * choice of that risk has, and never with the gift. Typing therefore never
+ * gives better odds than the riskiest choice they could have picked. With
+ * nothing offered that can be read, it is risky with nothing tilting it.
+ */
+export function typedOdds(
+  offered: readonly OfferedStakes[],
+  bars: Bars
+): { risk: Risk; tilt: number; odds: Record<Tier, number> } {
+  const risk =
+    [...RISKS].reverse().find((r) => offered.some((o) => o.stakes.risk === r)) ?? 'risky';
+  const tilts = offered
+    .filter((o) => o.stakes.risk === risk)
+    .map((o) => tiltOf({ ...o.stakes, usesGift: false }, { bars, closeness: o.closeness }));
+  const tilt = tilts.length ? Math.min(...tilts) : 0;
+  return { risk, tilt, odds: oddsAt(risk, tilt) };
 }
 
 /** A roll as stored with the choice it was made for. */
@@ -150,16 +190,26 @@ export function readRoll(value: unknown): StoredRoll | null {
   return parsed.success ? parsed.data : null;
 }
 
+/** The two draws every roll makes, in this order: the long shot, then the tier. */
+function draw(risk: Risk, odds: Record<Tier, number>, seed: number): StoredRoll {
+  const rng = createRng(seed);
+  const longShot = rng.next() < LONG_SHOT_CHANCE && risk === 'risky';
+  const tier = longShot ? 'great' : rng.weighted(TIERS, (t) => odds[t]);
+  return { tier, seed, risk, longShot };
+}
+
 /**
  * Rolls a choice's outcome from a seed. Two draws, always in this order: the
  * long shot (which only a risky choice can win), then the tier from the odds.
  */
 export function rollOutcome(stakes: ChoiceStakes, facts: RollFacts, seed: number): StoredRoll {
-  const rng = createRng(seed);
-  const longShot = rng.next() < LONG_SHOT_CHANCE && stakes.risk === 'risky';
-  const odds = oddsFor(stakes, facts);
-  const tier = longShot ? 'great' : rng.weighted(TIERS, (t) => odds[t]);
-  return { tier, seed, risk: stakes.risk, longShot };
+  return draw(stakes.risk, oddsFor(stakes, facts), seed);
+}
+
+/** Rolls a typed reply's outcome from a seed, on `typedOdds`. */
+export function rollTyped(offered: readonly OfferedStakes[], bars: Bars, seed: number): StoredRoll {
+  const { risk, odds } = typedOdds(offered, bars);
+  return draw(risk, odds, seed);
 }
 
 /** The tier as the app is told it: fine is ordinary, and a disaster is bad. */

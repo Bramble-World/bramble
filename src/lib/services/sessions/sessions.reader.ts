@@ -550,7 +550,15 @@ export async function lastPlayedByStoryline(
  * phone. `playthroughsForEvents` cannot answer it, because it only knows
  * sessions opened at a ranked beat, and an iPhone story is not one.
  */
-export async function currentPlaythrough(userId: string): Promise<{
+export async function currentPlaythrough(
+  userId: string,
+  /**
+   * `lives: false` for a client that doesn't play lives (the life game): a
+   * life is never its current story, so it falls to their latest story, or
+   * null. Every other caller reads whatever they are in.
+   */
+  { lives = true }: { lives?: boolean } = {}
+): Promise<{
   sessionId: string;
   storylineId: string;
   storylineTitle: string;
@@ -595,7 +603,8 @@ export async function currentPlaythrough(userId: string): Promise<{
       and(
         eq(storylineSessions.userId, userId),
         isNull(storylineSessions.shelvedAt),
-        isNull(storylineSessions.droppedAt)
+        isNull(storylineSessions.droppedAt),
+        lives ? undefined : isNull(storylineSessions.stage)
       )
     )
     .orderBy(desc(storylineSessions.lastActiveAt))

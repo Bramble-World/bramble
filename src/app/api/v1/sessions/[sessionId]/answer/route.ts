@@ -1,3 +1,4 @@
+import { assertSessionForClient } from '@/lib/api/life-gate';
 import { z } from 'zod';
 import { withUser } from '@/lib/api/with-user';
 import { json } from '@/lib/api/respond';
@@ -52,6 +53,8 @@ const bodySchema = z.object({
  */
 export const POST = withUser(async (user, request, { params }: Params) => {
   const sessionId = uuidParam((await params).sessionId, 'sessionId');
+  // A life is not there for an app that doesn't play lives (life-gate.ts).
+  await assertSessionForClient(request, sessionId);
   const body = await parseBody(request, bodySchema);
 
   // Proves the session is this reader's before the turn id is used for

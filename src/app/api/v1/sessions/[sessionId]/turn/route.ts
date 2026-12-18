@@ -1,3 +1,4 @@
+import { assertSessionForClient } from '@/lib/api/life-gate';
 import { dropMorningTextNotDue, markSeen } from '@/lib/services/sessions/sessions.writer';
 import { db } from '@/index';
 import { after } from 'next/server';
@@ -64,6 +65,8 @@ const bodySchema = z.object({
  */
 export const POST = withUser(async (user, request, { params }: Params) => {
   const sessionId = uuidParam((await params).sessionId, 'sessionId');
+  // A life is not there for an app that doesn't play lives (life-gate.ts).
+  await assertSessionForClient(request, sessionId);
   const { how } = await parseOptionalBody(request, bodySchema);
 
   // A server deadline we own, rather than undici's 300s ceiling — which is a

@@ -786,6 +786,12 @@ Playing a life (unit B2a):
 - **Do lives spiral?** `stat_moved` by `bar` and `direction` per person.
 - Never a name, a place, a line or a number of the life. The model calls are
   `generation` lines under `life.turn`, `life.consequence` and `life.stage`.
+- **How often is a life's writing thrown away?** The log line
+  `life_writing_rejected` (`sessionId`, `what`: `beat` or `outcome`, `reason`:
+  `twist` or `moderation:<category>`, `attempt` 1–3), not a PostHog event.
+  Watch `reason: twist` by attempt after the first real lives: a twist whose
+  tells are common words (the debt twist: "owes", "debt") can reject honest
+  beats about money until it is revealed.
 
 - **Start rate**: `life_started` over `life_dealt`, per person.
 - **Do people re-roll for rarity?** `life_started` by `rerolls_used`, and the

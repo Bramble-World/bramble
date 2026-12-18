@@ -1,3 +1,4 @@
+import { assertStorylineForClient } from '@/lib/api/life-gate';
 import { z } from 'zod';
 import { withUser } from '@/lib/api/with-user';
 import { json } from '@/lib/api/respond';
@@ -50,6 +51,8 @@ const bodySchema = z.object({
  */
 export const POST = withUser(async (user, request, { params }: Params) => {
   const storylineId = uuidParam((await params).storylineId, 'storylineId');
+  // A life is not there for an app that doesn't play lives (life-gate.ts).
+  await assertStorylineForClient(request, storylineId);
 
   const { mode = 'resume', fromEventId } = await parseOptionalBody(request, bodySchema);
 

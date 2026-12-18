@@ -360,7 +360,12 @@ export type LifeCharacterView = {
   hometown: { city: string; state: string };
   rarity: 'common' | 'rare' | 'legendary';
   ambition: LifeDealtView;
-  twist: { tease: string };
+  /**
+   * The tease, always; `revealed` once the life has played the beat where the
+   * twist comes out. Never the twist's own words: the player read them in
+   * that beat.
+   */
+  twist: { tease: string; revealed: boolean };
   bars: {
     happiness: LifeBarView;
     health: LifeBarView;

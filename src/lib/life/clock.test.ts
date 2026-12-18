@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { advanceClock, ageOn, dateLabelOf, maxJumpMonths, monthsBetween } from './clock';
+import {
+  advanceClock,
+  ageOn,
+  dateLabelOf,
+  maxJumpMonths,
+  monthsBetween,
+  nextBirthday,
+} from './clock';
 
 describe('age', () => {
   it('is 16 on the day the life starts and turns over on each birthday', () => {
@@ -85,5 +92,15 @@ describe('the date on the lock screen', () => {
   it("is the life's date in words", () => {
     expect(dateLabelOf('2027-03-04')).toBe('Thursday, March 4');
     expect(dateLabelOf('2031-12-25')).toBe('Thursday, December 25');
+  });
+});
+
+describe('the birthday', () => {
+  it('is the day the life started, each year, and is the day the age turns over', () => {
+    expect(nextBirthday('2026-12-18', 16)).toBe('2027-12-18');
+    expect(nextBirthday('2026-12-18', 17)).toBe('2028-12-18');
+    expect(ageOn('2026-12-18', '2028-12-17')).toBe(17);
+    expect(ageOn('2026-12-18', nextBirthday('2026-12-18', 17))).toBe(18);
+    expect(nextBirthday('2028-02-29', 16)).toBe('2029-02-28');
   });
 });

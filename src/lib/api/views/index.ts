@@ -1001,7 +1001,7 @@ export function lifeCharacterView(life: LifeNow): LifeCharacterView {
     rarity: life.sheet.rarity,
     ambition: { label: life.sheet.ambition.label, text: life.sheet.ambition.text },
     // Never the twist itself: the ingredient's hand-written tease.
-    twist: { tease: life.sheet.twist.tease },
+    twist: { tease: life.sheet.twist.tease, revealed: life.twistRevealed },
     bars: {
       happiness: bar('happiness'),
       health: bar('health'),

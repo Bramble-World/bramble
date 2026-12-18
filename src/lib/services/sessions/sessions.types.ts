@@ -117,7 +117,17 @@ export type NewTurn = {
    * life's clock. Written with the beat, and the session's clock moved to it
    * in the same transaction (`openTurn`).
    */
-  life?: { age: number; stage: number; date: string; jumpMonths: number; kind: string };
+  life?: {
+    age: number;
+    stage: number;
+    date: string;
+    jumpMonths: number;
+    kind: string;
+    /** This beat reveals the life's twist (`twist_revealed_at`). */
+    revealsTwist?: boolean;
+    /** The crisis record as of this beat (`life_crises`). */
+    crises?: Record<string, number>;
+  };
   narrativeContent: string;
   choices: NewChoice[];
   surfaces: NewTurnSurface[];

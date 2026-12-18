@@ -1121,6 +1121,13 @@ asking again for an open beat is free, and a guest gets three beats and then
 `MIN_IOS_BUILD_FOR_LIVES`, and only on a life.** A story's beats, and every
 response to an older build, are exactly what they were.
 
+**To any other client a life is not there.** An older iPhone build, the Mac
+app or a request with no `X-Bramble-Client`, on an account that is living a
+life: `/world`'s `current` leaves the life out (their latest story, or null),
+and `GET /sessions/{id}`, `POST .../turn`, `.../answer`, `.../next`,
+`.../report`, `GET /storylines/{id}` and `POST /storylines/{id}/sessions` on
+the life answer `404 NOT_FOUND`. Nothing is written for them.
+
 A life's beat is a `TurnView` with up to four more keys:
 
 ```json
@@ -1191,14 +1198,31 @@ A life's beat is a `TurnView` with up to four more keys:
 
 - This is the one answer that waits on a model call: the outcome is worked out
   before it responds, usually in a few seconds and never more than about 20.
-  Show the picked choice at once and the result when it arrives.
+  Show the picked choice at once and the result when it arrives. A double tap
+  or a retry while it is being worked out waits for the same result.
 - **`result` is null** when the outcome couldn't be written in time. The answer
   is saved all the same; ask for the next beat as usual, and its `result`
-  carries it (the server settles what's owed before writing the next
-  situation).
+  carries it. **The next beat is never written before the last choice's
+  outcome is in**: `POST .../turn` settles it first, and when it can't yet it
+  answers `409 GENERATION_IN_PROGRESS` (another request is working it out, or
+  it needs longer: retry after `retryAfter`) or a 5xx (it failed: retry).
+  Nothing is written or spent by either. After five failed attempts the
+  outcome is given up and the life goes on, that one beat without a `result`.
 - Sending the same answer again returns the same `result`. The roll behind it
   is made once, when the answer is first saved.
 - A typed reply (`text`) works as in a story and returns `result` the same way.
+  It is rolled as the riskiest of the choices the beat offered, so typing is
+  never a safer bet than picking, and what is typed never decides anything
+  about the character.
+- **A streamed beat** (`Accept: text/event-stream`) sends the same events, but
+  a life's beat is checked whole before any of it is sent, so the `draft`s
+  arrive together just before `done` instead of as the beat is written, and
+  there is never a `restart`.
+- A beat or an outcome that fails its checks (the twist said too soon, or
+  moderation by the character's age) is written again on the server, up to
+  three times, before anything is stored or sent; then the request fails like
+  any failed generation and costs nothing. `429 UPSTREAM_BUSY` when the
+  moderation check itself can't run.
 - **Never sent:** the roll, its odds, a choice's risk, a bar's number or step.
 
 Nothing of a story's real-time machinery happens in a life: no "replies
@@ -1224,7 +1248,7 @@ game's and is unchanged (null for a guest):
     "hometown": { "city": "Tulsa", "state": "Oklahoma" },
     "rarity": "rare",
     "ambition": { "label": "…", "text": "…" },
-    "twist": { "tease": "…" },
+    "twist": { "tease": "…", "revealed": false },
     "bars": {
       "happiness": { "cells": 6, "moved": "up" },
       "health": { "cells": 5, "moved": null },
@@ -1239,7 +1263,10 @@ game's and is unchanged (null for a guest):
   is as on the sheet.
 - A bar's `moved` is the latest change this life made to it, null before any.
   The bars don't drift: they change only by choices.
-- Never the twist itself or a stage's hook.
+- Never the twist itself or a stage's hook. `twist.revealed` turns true once
+  the life has played the beat where the twist comes out (the player read it
+  there); the tease stays, and the twist's own words are still never sent
+  here. Until then nothing the server sends for the life states the twist.
 
 **`GET /api/v1/world`'s `current`** gains `life` when the current playthrough
 is a life: `{ "age": 23, "stage": { "number": 2, "fromAge": 18, "toAge": 24 }, "date": "2034-03-02" }`.
