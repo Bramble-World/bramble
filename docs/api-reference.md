@@ -1014,7 +1014,7 @@ have (a repeat costs nothing and deals nothing).
         {
           "name": "June",
           "pronouns": "she",
-          "relationship": "grandmother",
+          "relationship": "grandma",
           "description": "One or two sentences."
         }
       ],

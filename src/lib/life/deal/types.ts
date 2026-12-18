@@ -51,6 +51,8 @@ export type Fit = {
   place?: readonly PlaceSize[];
   /** The family must have been here for years: not one that just arrived (`Family.newcomer`). */
   rooted?: true;
+  /** Places it must not be said of, by id, whatever their size. */
+  notPlace?: readonly string[];
   /** Family ids it contradicts. */
   notFamily?: readonly string[];
 };
@@ -72,6 +74,11 @@ export type Family = Ingredient & {
   label: string;
   /** The family members cast: what each is to the character, and their gender (null: drawn). */
   cast: readonly FamilyMember[];
+  /**
+   * The money backgrounds this home could have, by level. Absent: any. A
+   * single mom working two jobs is not well off; a TV host is not scraping by.
+   */
+  money?: readonly MoneyLevel[];
   /** The family only just came to this place, so nothing here goes back generations for them. */
   newcomer?: true;
 };
@@ -86,7 +93,11 @@ export type FamilyMember = {
   age: 'peer' | 'adult' | 'elder';
 };
 
-export type Money = Ingredient & { label: string };
+export const MONEY_LEVELS = ['poor', 'modest', 'comfortable', 'rich', 'fallen'] as const;
+/** How much money a background means. `fallen`: there was money, and it is gone. */
+export type MoneyLevel = (typeof MONEY_LEVELS)[number];
+
+export type Money = Ingredient & { label: string; level: MoneyLevel };
 export type Gift = Ingredient & { label: string };
 /** The scandal engine: what's waiting to come out. Never known in full at 16. */
 export type Twist = Ingredient & {
@@ -95,8 +106,8 @@ export type Twist = Ingredient & {
   needs?: Fit;
   /** What the player is shown in its place: one lowercase line that gives nothing away. */
   tease: string;
-  /** Lowercase words from the label that would give it away anywhere else on the sheet. */
-  tells: readonly string[];
+  /** How a writer would give it away in a part the player is shown: whole-word patterns. */
+  tells: readonly RegExp[];
 };
 /** What the ending judges the life against. */
 export type Ambition = Ingredient & { label: string; needs?: Fit };

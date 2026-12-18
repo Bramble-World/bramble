@@ -4,7 +4,10 @@ import { registerFixtures } from '../fixtures';
 import { STAGE_MODELS } from '../models';
 import { drawLife } from '@/lib/life/deal/draw';
 import { sheetFrom } from '@/lib/life/deal/sheet';
-import { lifeDealPrompt } from './life-deal.prompt';
+import { z } from 'zod';
+import { TWISTS } from '@/lib/life/deal/ingredients';
+import { saysTwist } from '@/lib/life/deal/sheet';
+import { lifeDealOutputSchema, lifeDealPrompt } from './life-deal.prompt';
 
 const a = drawLife(1);
 const b = drawLife(987654321);
@@ -19,7 +22,10 @@ describe('life.deal', () => {
   it('holds the content rules in the system prompt', () => {
     const { system } = lifeDealPrompt.render({ draw: a });
     expect(system).toContain('The character is 16');
-    expect(system).toMatch(/Nothing sexual or romantic/);
+    // No romance or attraction now, for anyone under 18; a hope for someday is allowed.
+    expect(system).toMatch(/No romance or attraction in the present/);
+    expect(system).toMatch(/hope for the future/);
+    expect(system).not.toMatch(/Nothing sexual or romantic for them/);
     // Who the character is into is the player's to decide: the sheet never says.
     expect(system).not.toMatch(/crush/i);
     expect(system).toMatch(/never say or hint who the character likes/i);
@@ -65,5 +71,29 @@ describe('life.deal', () => {
       expect(sheet.cast).toHaveLength(draw.cast.length);
     }
     expect(fake.calls.map((call) => call.promptName)).toEqual(Array(4).fill('life.deal'));
+  });
+
+  /**
+   * The title, the premise and the rest are shown to the player, so nothing
+   * the writer is told about how to write them may model giving a twist away:
+   * an example like "the pastor's kid with a secret twin" teaches exactly that.
+   */
+  it('gives no example or description that contains any twist', () => {
+    const schema = JSON.stringify(z.toJSONSchema(lifeDealOutputSchema));
+    expect(schema).toContain('"description"');
+    const { system } = lifeDealPrompt.render({ draw: a });
+    for (const twist of TWISTS) {
+      for (const [where, words] of [
+        ['schema', schema],
+        ['system', system],
+      ]) {
+        expect({ id: twist.id, where, said: saysTwist(twist.tells, words) }).toEqual({
+          id: twist.id,
+          where,
+          said: false,
+        });
+      }
+    }
+    expect(schema).toContain("the pastor's kid");
   });
 });

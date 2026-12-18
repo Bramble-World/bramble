@@ -4,6 +4,7 @@ import type { Money } from '../types';
 export const MONEY: readonly Money[] = [
   {
     id: 'scraping-by',
+    level: 'poor',
     rarity: 'common',
     weight: 2,
     label: 'scraping by: the lights have been cut off before',
@@ -11,6 +12,7 @@ export const MONEY: readonly Money[] = [
   },
   {
     id: 'paycheck-to-paycheck',
+    level: 'poor',
     rarity: 'common',
     weight: 4,
     label: 'paycheck to paycheck: fine until the car breaks down',
@@ -18,6 +20,7 @@ export const MONEY: readonly Money[] = [
   },
   {
     id: 'getting-by',
+    level: 'modest',
     rarity: 'common',
     weight: 4,
     label: 'getting by: nothing fancy, nothing missing',
@@ -25,6 +28,7 @@ export const MONEY: readonly Money[] = [
   },
   {
     id: 'comfortable',
+    level: 'comfortable',
     rarity: 'common',
     weight: 3,
     label: 'comfortable: a vacation most years and a college fund, in theory',
@@ -32,6 +36,7 @@ export const MONEY: readonly Money[] = [
   },
   {
     id: 'well-off',
+    level: 'rich',
     rarity: 'common',
     weight: 1,
     label: 'well off: a big house, a second car, the good cereal',
@@ -39,6 +44,7 @@ export const MONEY: readonly Money[] = [
   },
   {
     id: 'feast-or-famine',
+    level: 'modest',
     rarity: 'common',
     weight: 2,
     label: 'feast or famine: steak one month and cereal for dinner the next',
@@ -46,46 +52,69 @@ export const MONEY: readonly Money[] = [
   },
   {
     id: 'every-dollar-counted',
+    level: 'modest',
     rarity: 'common',
     weight: 2,
     label: 'careful money: there is enough because someone at home counts every dollar',
     bars: { money: 2 },
   },
   {
+    id: 'two-incomes',
+    level: 'comfortable',
+    rarity: 'common',
+    weight: 2,
+    label: 'two incomes and a mortgage: fine, as long as nobody stops working',
+    bars: { money: 6 },
+  },
+  {
     id: 'rich-and-cold',
+    level: 'rich',
     rarity: 'rare',
     label: 'rich and cold: everything you could want, in a house nobody talks in',
     bars: { money: 34, happiness: -16 },
   },
   {
     id: 'new-money',
+    level: 'rich',
     rarity: 'rare',
     label: 'new money: two years ago your family won big, and it still shows',
     bars: { money: 30, reputation: -5, happiness: 3 },
   },
   {
     id: 'old-name-no-cash',
+    level: 'fallen',
     rarity: 'rare',
     label: 'an old name and no cash: the big house is real, the money ran out years ago',
     bars: { money: -12, reputation: 14 },
   },
   {
     id: 'lost-it-all',
+    level: 'fallen',
     rarity: 'rare',
     label: 'used to be rich: it all went last year, and everyone at school knows',
     bars: { money: -22, reputation: -10, happiness: -4 },
   },
   {
     id: 'absurdly-rich',
+    level: 'rich',
     rarity: 'legendary',
     label: 'absurdly rich: a staff, a driver, a last name on buildings',
     bars: { money: 42, reputation: 10, happiness: -6 },
   },
   {
     id: 'locked-trust-fund',
+    level: 'poor',
     rarity: 'legendary',
     label:
       'a trust fund in your name that nobody can touch until you turn thirty, and a family with nothing until then',
     bars: { money: -10, reputation: 6 },
+  },
+  {
+    id: 'land-rich-cash-poor',
+    level: 'poor',
+    rarity: 'legendary',
+    label:
+      'land rich and cash poor: your family owns half a mountain it will never sell, and clips coupons',
+    bars: { money: -8, reputation: 5 },
   },
 ];

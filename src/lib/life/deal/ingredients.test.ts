@@ -192,4 +192,43 @@ describe('the ingredient lists', () => {
     expect(PEER_NAMES.female.length).toBeGreaterThanOrEqual(30);
     expect(PEER_NAMES.male.length).toBeGreaterThanOrEqual(30);
   });
+
+  it('call a town a town and a city a city: the size and the description agree', () => {
+    for (const place of WHERE) {
+      const says = (word: string) => new RegExp(`\\b${word}\\b`, 'i').test(place.kind);
+      if (place.size === 'town') expect([place.id, says('city')]).toEqual([place.id, false]);
+      if (place.size === 'city') {
+        expect([place.id, says('town') || says('suburb')]).toEqual([place.id, false]);
+      }
+      if (place.size === 'suburb') expect([place.id, says('suburb')]).toEqual([place.id, true]);
+    }
+  });
+
+  it('give every family money it could have, in every tier it can be dealt with', () => {
+    const levels = new Set(MONEY.map((m) => m.level));
+    expect(levels).toEqual(new Set(['poor', 'modest', 'comfortable', 'rich', 'fallen']));
+    for (const family of FAMILY) {
+      for (const level of family.money ?? []) expect(levels.has(level)).toBe(true);
+      // A life has one legendary and one rare ingredient at most, so a rare
+      // family is never dealt rare money, nor a legendary one legendary money.
+      for (const rarity of RARITIES.filter((r) => r === 'common' || r !== family.rarity)) {
+        const allowed = MONEY.filter(
+          (m) => m.rarity === rarity && (!family.money || family.money.includes(m.level))
+        );
+        expect({ family: family.id, rarity, any: allowed.length > 0 }).toEqual({
+          family: family.id,
+          rarity,
+          any: true,
+        });
+      }
+    }
+  });
+
+  it('word the one romantic ambition as a hope for someday, not something happening at 16', () => {
+    const love = AMBITIONS.find((a) => a.id === 'one-great-love')!;
+    expect(love.label).toMatch(/^someday\b/);
+    for (const ambition of AMBITIONS) {
+      expect(ambition.label).not.toMatch(/\b(crush|boyfriend|girlfriend|dating|in love with)\b/i);
+    }
+  });
 });

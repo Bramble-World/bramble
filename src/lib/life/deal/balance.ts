@@ -40,6 +40,7 @@ const CAPPED: Readonly<Record<string, number>> = {
   'old-name-no-cash': 60_00,
   'lost-it-all': 40_00,
   'locked-trust-fund': 25_00,
+  'land-rich-cash-poor': 45_00,
 };
 
 function dollarsAt(bar: number): number {

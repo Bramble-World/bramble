@@ -16,7 +16,7 @@ export const AMBITIONS: readonly Ambition[] = [
     label: 'be the first in your family to finish college',
   },
   { id: 'name-on-the-door', rarity: 'common', label: 'build something with your name on the door' },
-  { id: 'one-great-love', rarity: 'common', label: 'find one great love and keep it' },
+  { id: 'one-great-love', rarity: 'common', label: 'someday, find one great love and keep it' },
   { id: 'best-at-one-thing', rarity: 'common', label: 'be the best in the world at one thing' },
   { id: 'better-parent', rarity: 'common', label: 'be a better parent than the ones you got' },
   { id: 'clear-the-name', rarity: 'common', label: "clear your family's name" },

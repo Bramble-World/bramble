@@ -37,7 +37,12 @@ describe('startingBalanceCents', () => {
   });
 
   it('keeps an account empty where the money is not cash in hand, whatever the bar', () => {
-    for (const id of ['old-name-no-cash', 'lost-it-all', 'locked-trust-fund']) {
+    for (const id of [
+      'old-name-no-cash',
+      'lost-it-all',
+      'locked-trust-fund',
+      'land-rich-cash-poor',
+    ]) {
       expect(MONEY.some((m) => m.id === id)).toBe(true);
       expect(startingBalanceCents({ id }, 90)).toBeLessThanOrEqual(60_00);
     }

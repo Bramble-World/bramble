@@ -154,7 +154,7 @@ export const WHERE: readonly Where[] = [
     city: 'Bangor',
     state: 'ME',
     size: 'town',
-    kind: 'a cold little city at the edge of the woods',
+    kind: 'a snowy little town at the edge of the woods',
   },
   {
     id: 'tupelo-ms',

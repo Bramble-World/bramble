@@ -248,4 +248,43 @@ describe('drawLife', () => {
       expect(dealtIds(second).filter((id) => avoid.has(id))).toEqual([]);
     }
   });
+
+  /**
+   * By id, not by the rule under test: a home that is poor by its own words
+   * is never dealt comfortable or rich money, and a famous one never poor.
+   */
+  it('never deals money a family could not have', () => {
+    const POOR_HOMES = ['single-mom-two-jobs', 'foster-home', 'raised-by-sister', 'off-grid'];
+    const PLENTY = ['comfortable', 'well-off', 'rich-and-cold', 'new-money', 'absurdly-rich'];
+    const LITTLE = ['scraping-by', 'paycheck-to-paycheck', 'getting-by', 'feast-or-famine'];
+    const pairs = new Set(DRAWS.map((d) => `${d.family.id}+${d.money.id}`));
+    for (const draw of DRAWS) {
+      const pair = `${draw.family.id}+${draw.money.id}`;
+      if (POOR_HOMES.includes(draw.family.id))
+        expect([pair, PLENTY.includes(draw.money.id)]).toEqual([pair, false]);
+      if (draw.family.id === 'famous-mom')
+        expect([pair, LITTLE.includes(draw.money.id)]).toEqual([pair, false]);
+      if (draw.family.id === 'circus-family')
+        expect([pair, PLENTY.slice(1).includes(draw.money.id)]).toEqual([pair, false]);
+    }
+    // The draws looked at include these homes, and they still get more than one kind of money.
+    for (const home of [...POOR_HOMES, 'famous-mom']) {
+      expect([...pairs].filter((p) => p.startsWith(`${home}+`)).length).toBeGreaterThan(1);
+    }
+  });
+
+  it('keeps the oldest-families twist to towns it reads fairly on', () => {
+    const dealt = DRAWS.filter((d) => d.twist.id === 'town-founder-fraud');
+    expect(dealt.length).toBeGreaterThan(0);
+    for (const draw of dealt) {
+      expect(draw.where.size).toBe('town');
+      expect(['utqiagvik-ak', 'hilo-hi']).not.toContain(draw.where.id);
+    }
+    const founders = TWISTS.find((t) => t.id === 'town-founder-fraud')!.needs;
+    const rooted = FAMILY.find((f) => f.id === 'single-dad')!;
+    for (const id of ['utqiagvik-ak', 'hilo-hi']) {
+      expect([id, fits(founders, WHERE.find((w) => w.id === id)!, rooted)]).toEqual([id, false]);
+    }
+    expect(fits(founders, WHERE.find((w) => w.id === 'paducah-ky')!, rooted)).toBe(true);
+  });
 });

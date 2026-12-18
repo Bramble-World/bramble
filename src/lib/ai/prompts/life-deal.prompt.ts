@@ -25,7 +25,7 @@ export const lifeDealOutputSchema: z.ZodType<LifeWriting> = z.object({
   title: z
     .string()
     .describe(
-      `A short name for this life, lowercase, at most ${SHEET_LIMITS.title} characters, like "the pastor's kid with a secret twin". Not the character's name.`
+      `A short name for this life, lowercase, at most ${SHEET_LIMITS.title} characters, like "the pastor's kid". Not the character's name, and nothing of the twist.`
     ),
   premise: z
     .string()
@@ -140,9 +140,11 @@ const SYSTEM = [
   'recognisable (phones, texts, money) and invent no future technology.',
   '',
   'Rules that are never broken:',
-  `- The character is ${START_AGE}. Nothing sexual or romantic for them or anyone under 18,`,
-  '  anywhere on the sheet. No bodies described. The hook for ages 16 to 17 is school,',
-  '  family, friends, money, the twist starting to show.',
+  `- The character is ${START_AGE}. Nothing sexual, for them or anyone under 18, anywhere on`,
+  '  the sheet, and no bodies described. No romance or attraction in the present either:',
+  '  nobody under 18 is dating, in love or drawn to anyone now. A hope for the future is',
+  '  fine (an ambition to find one great love someday is about someday). The hook for ages',
+  '  16 to 17 is school, family, friends, money, the twist starting to show.',
   '- Hooks for adult stages may involve love, marriage, affairs, children and scandal as',
   '  facts of a life, never as described scenes.',
   '- No self-harm, no suicide, no eating disorders, no abuse of a child, anywhere.',

@@ -226,19 +226,24 @@ export function readLifeSheet(value: unknown): LifeSheet | null {
   return parsed.success ? parsed.data : null;
 }
 
+/** Whether these words give a twist away: any of its tells matches. */
+export function saysTwist(tells: readonly RegExp[], words: string): boolean {
+  return tells.some((tell) => tell.test(words));
+}
+
 /**
  * Where a sheet gives its twist away in something the player is shown (the
  * title, the premise, the other dealt parts, the cast), or null. The twist's
  * own text and the stage hooks are never shown, so they may say it.
  *
- * A check on the twist's `tells`, whole words, any case. It catches a writer
- * that states the twist; it cannot catch one that paraphrases it, which is
- * what the prompt's rule is for. The dealt labels are ours and are checked by
- * the ingredient tests instead.
+ * A check on the twist's `tells` (`twists.ts`). It catches a writer that
+ * states the twist in the usual ways; it cannot catch every paraphrase, which
+ * is what the prompt's rule is for. The dealt labels are ours and are checked
+ * against the tells by `spoilers.test.ts` instead.
  */
 export function twistLeak(
   sheet: LifeSheet,
-  tells: readonly string[] = TWISTS.find((t) => t.id === sheet.twist.id)?.tells ?? []
+  tells: readonly RegExp[] = TWISTS.find((t) => t.id === sheet.twist.id)?.tells ?? []
 ): string | null {
   const shown: Array<[string, string]> = [
     ['title', sheet.title],
@@ -249,8 +254,5 @@ export function twistLeak(
     ['ambition', sheet.ambition.text],
     ...sheet.cast.map((member): [string, string] => ['cast', member.description]),
   ];
-  const escaped = tells.map((tell) => tell.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  if (escaped.length === 0) return null;
-  const said = new RegExp(`(^|[^a-z])(${escaped.join('|')})([^a-z]|$)`, 'i');
-  return shown.find(([, words]) => said.test(words))?.[0] ?? null;
+  return shown.find(([, words]) => saysTwist(tells, words))?.[0] ?? null;
 }

@@ -88,7 +88,12 @@ export function drawLife(seed: number, options: DrawOptions = {}): LifeDraw {
 
   const where = ingredient(rng, WHERE, tiers.where, avoid);
   const family = ingredient(rng, FAMILY, tiers.family, avoid);
-  const money = ingredient(rng, MONEY, tiers.money, avoid);
+  const money = ingredient(
+    rng,
+    MONEY.filter((m) => !family.money || family.money.includes(m.level)),
+    tiers.money,
+    avoid
+  );
   const gift = ingredient(rng, GIFTS, tiers.gift, avoid);
   const twist = ingredient(
     rng,
@@ -158,6 +163,7 @@ export function fits(needs: Fit | undefined, where: Where, family: Family): bool
   if (!needs) return true;
   if (needs.person && !family.cast.some((m) => m.relationship === needs.person)) return false;
   if (needs.place && !needs.place.includes(where.size)) return false;
+  if (needs.notPlace?.includes(where.id)) return false;
   if (needs.rooted && family.newcomer) return false;
   if (needs.notFamily?.includes(family.id)) return false;
   return true;

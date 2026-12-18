@@ -19,6 +19,7 @@ export const FAMILY: readonly Family[] = [
   },
   {
     id: 'single-mom-two-jobs',
+    money: ['poor', 'modest', 'fallen'],
     rarity: 'common',
     label: 'a single mom working two jobs, and an older sister who half raised you',
     cast: [
@@ -39,6 +40,7 @@ export const FAMILY: readonly Family[] = [
   },
   {
     id: 'raised-by-grandma',
+    money: ['poor', 'modest', 'comfortable', 'fallen'],
     rarity: 'common',
     label: 'raised by your grandma, with an older brother who comes and goes',
     cast: [
@@ -153,6 +155,7 @@ export const FAMILY: readonly Family[] = [
   },
   {
     id: 'foster-home',
+    money: ['poor', 'modest'],
     newcomer: true,
     rarity: 'rare',
     label: 'your fourth foster home, and the first one that might stick',
@@ -164,6 +167,7 @@ export const FAMILY: readonly Family[] = [
   },
   {
     id: 'raised-by-sister',
+    money: ['poor', 'modest'],
     rarity: 'rare',
     label: 'raised by your older sister, who was nineteen when she got custody of you',
     cast: [{ relationship: 'older sister', gender: 'female', age: 'adult' }],
@@ -181,6 +185,7 @@ export const FAMILY: readonly Family[] = [
   },
   {
     id: 'off-grid',
+    money: ['poor', 'modest'],
     newcomer: true,
     rarity: 'rare',
     label:
@@ -193,6 +198,7 @@ export const FAMILY: readonly Family[] = [
   },
   {
     id: 'famous-mom',
+    money: ['comfortable', 'rich'],
     rarity: 'legendary',
     label:
       'your mom hosts a daytime TV show half the country watches, and you have been in the audience since you were three',
@@ -204,6 +210,7 @@ export const FAMILY: readonly Family[] = [
   },
   {
     id: 'circus-family',
+    money: ['poor', 'modest', 'comfortable', 'fallen'],
     newcomer: true,
     rarity: 'legendary',
     label: 'fourth generation of a travelling circus family that just parked the trailers for good',
