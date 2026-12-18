@@ -769,6 +769,24 @@ sheet. No shipped build can send them yet (`MIN_IOS_BUILD_FOR_LIVES`).
 | `life_rerolled` | A re-roll dealt a new life. `rarity` is the new life's; `rerolls_used` is 1 or 2      |
 | `life_started`  | The deal was started. `rarity` is the started life's; `rerolls_used` how many it took |
 
+Playing a life (unit B2a):
+
+| Event                 | Properties                                                                                 | When                                               |
+| --------------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------- |
+| `beat_played`         | as for a story, plus `life: true`                                                          | A situation in a life is written                   |
+| `life_outcome_rolled` | `tier` (`great`, `fine`, `bad`, `disaster`), `risk` (`safe`, `some`, `risky`), `long_shot` | A choice in a life is first saved, and rolled      |
+| `stat_moved`          | `bar` (`happiness`, `health`, `money`, `reputation`), `direction` (`up`, `down`)           | A choice's outcome moved a bar, once per bar moved |
+
+- `beat_played`, `guest_beat_played` and everything counted from them (DAU,
+  retention, the new-player funnel) count a life's beats as beats. Split by
+  `life` to tell the two games apart; it is absent on a story's beat.
+- **Is the roll fair?** `life_outcome_rolled` by `tier` within each `risk`
+  should sit near the base odds (safe 10/70/18/2, some 18/47/27/8, risky
+  22/28/32/18), pulled by how the character is doing.
+- **Do lives spiral?** `stat_moved` by `bar` and `direction` per person.
+- Never a name, a place, a line or a number of the life. The model calls are
+  `generation` lines under `life.turn`, `life.consequence` and `life.stage`.
+
 - **Start rate**: `life_started` over `life_dealt`, per person.
 - **Do people re-roll for rarity?** `life_started` by `rerolls_used`, and the
   share of `rarity` at start against at deal (74 / 21 / 5 is what the draw

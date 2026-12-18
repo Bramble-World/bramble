@@ -519,8 +519,46 @@ nothing else.
 
 **A life is only for builds that play lives.** Every life route starts with
 `assertClientPlaysLives`; anything else gets a 404. A life's session is never
-written as a story: `generateTurn` and `advanceSession` refuse it
-(`LIFE_NOT_PLAYABLE`) before the battery or a model is touched.
+written as a story: `generateTurn`, `advanceSession` and `workOutConsequences`
+hand it to the life's own pipeline (`play.service.ts`) before a story's prompt,
+pause, morning text, episode or canon is read.
+
+**A life's beat tells an older build nothing new.** `age`, `date`, `jump` and
+`result` are added by `turnView` only when the route says the client plays
+lives (`ClientSurfaces.lives`) and the turn has an `age`; `POST .../answer`
+waits on the outcome and adds `result` under the same two conditions;
+`character` on `/me/life` and `life` on `/world`'s `current` are read only for
+such a client. A story's turn has no `age`, so no story response changes for
+anyone (`life-play.routes.integration.test.ts` pins the old key lists).
+
+**One roll per answered choice, made by the server.** `rollForAnswer` runs in
+the answer's transaction, after the answer is known to be the first, and its
+write is guarded by `roll IS NULL`; a repeated answer rolls nothing. The seed
+is fresh randomness, stored with the tier. The model marks a choice's stakes
+before the choice and is told the tier after it: it never sets odds or a tier.
+
+**A life's bars move by at most five a beat, and agree with the roll.**
+`fitToTier` clamps what the model wrote to ±`MAX_STAT_STEP` and to the tier
+before anything is stored; the write is one transaction under the consequence
+claim, so it happens once. The stored `outcome` is the applied steps (after the
+0–100 clamp), so the result on the wire always matches the bars. The bars never
+drift, and a life never writes `mood`, `social` or `settled_at`.
+
+**A life's clock only moves forward.** `advanceClock` never returns an earlier
+date, and `advanceLifeClock` updates the session only where the stored date is
+not later. Age is derived from `life_started_on`, never counted up.
+
+**The next situation is written after the last choice is settled.**
+`advanceLife` settles owed consequences first (waiting on a settle another
+request holds), then writes. Nothing else in a life runs on the real clock.
+
+**A dealt character's facts stay in the life.** `life_facts` and `life_into`
+are on the life's session, never in `player_canon`, so nothing a made-up
+character did is read into the player's own stories.
+
+**Nothing of a life's words reaches analytics or logs.** `life_outcome_rolled`
+is a tier, a risk and a boolean; `stat_moved` a bar and a direction;
+`beat_played` gains `life: true`. Logs carry ids and codes.
 
 **A life's twist and its stage hooks never leave the server.** `lifeSheetView`
 sends `twist.tease` (hand-written per ingredient, containing none of the

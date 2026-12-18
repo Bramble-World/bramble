@@ -473,6 +473,19 @@ export default function Privacy() {
         or started, how rare it was and how many times you had asked for another, never a name, a
         place or a word of it. Deleting your account deletes it all.
       </p>
+      <p>
+        Playing that life works like playing a story: each situation is written by an AI model
+        (OpenAI) from the made-up life, what has happened in it so far and the choices you made, and
+        the same is sent to work out what each choice led to. With each choice we keep how it turned
+        out (a roll of the dice on our side, and a short line about what happened), which of the
+        character&rsquo;s four scores moved, how the made-up people around them feel about them, the
+        character&rsquo;s age and the date in their life, and a few facts the life has settled about
+        the character (for example who they turned out to be into, from a choice you made). These
+        are facts about a made-up character, not about you; we don&rsquo;t treat them as anything
+        else and don&rsquo;t use them outside that life. Usage data records only that a situation
+        was played in a life, how a choice turned out (one of four words) and which score moved
+        which way, never a name, a place or a word of it.
+      </p>
 
       <h3>Your time zone and your phone&rsquo;s calendar (iPhone)</h3>
       <p>
@@ -584,8 +597,9 @@ export default function Privacy() {
           before we kept those facts (titles, summaries and key choices), with the names of the
           people you met in them and what each is to you, to work them out; and, when you&rsquo;re
           dealt a life on iPhone, the made-up parts of that life we picked at random, to write them
-          up. Under OpenAI&rsquo;s terms for its API, it doesn&rsquo;t train its models on this
-          data; it may keep it for up to 30 days to detect abuse.
+          up, and, as you play it, what has happened in it and the choices you made, to write what
+          happens next. Under OpenAI&rsquo;s terms for its API, it doesn&rsquo;t train its models on
+          this data; it may keep it for up to 30 days to detect abuse.
         </li>
         <li>
           <strong>Clerk</strong>: sign-in and account security.

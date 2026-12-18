@@ -148,7 +148,6 @@ One envelope, every failure:
 | 409    | `LIFE_IN_PROGRESS`          | The life game: dealing or starting a life while one is in progress. Nothing written                                                                                                                                                                                                                                                                    |
 | 409    | `DEAL_CHANGED`              | The life game: starting or re-rolling a deal with a `rerollsLeft` that isn't the deal's now (a re-roll replaced the life shown). Nothing written; read the deal again                                                                                                                                                                                  |
 | 409    | `NO_REROLLS_LEFT`           | The life game: a third re-roll of one deal. Nothing written                                                                                                                                                                                                                                                                                            |
-| 409    | `LIFE_NOT_PLAYABLE`         | `POST .../turn` on a dealt life's session: its situations aren't written yet. Nothing written or spent                                                                                                                                                                                                                                                 |
 | 409    | `REPLY_PENDING`             | Someone in the story replies later and it isn't time yet (see "Replies later"; not sent while the story goes on around the wait, the default). Nothing written or spent. `Retry-After`                                                                                                                                                                 |
 | 409    | `NEXT_STORY_READY`          | `POST .../turn` at an episode break whose `episodeBreak.replaces` is true (the season swap): the reader's own story takes over here, start it with `POST .../next`. With `Retry-After` it's still being written (`nextStatus: preparing`): read the session again. Nothing written or spent. Only to builds `MIN_IOS_BUILD_FOR_SEASON_SWAP` and later. |
 | 409    | `REPLY_NOT_TYPABLE`         | `POST .../answer` with `text` on a beat whose `typable` is null. Nothing written. Pick a choice                                                                                                                                                                                                                                                        |
@@ -981,10 +980,9 @@ A guest may use all three (onboarding deals a life before sign-up), and the
 deal, the life and its bars move to the account at `POST /api/v1/guests/claim`.
 All three are free: no battery is spent.
 
-A life is a storyline and one long session. What is built so far is the deal
-and the start: **`POST .../turn` on a life's session answers `409
-LIFE_NOT_PLAYABLE`** until the life's own situations are written (the next
-unit). Nothing is written or spent by that refusal.
+A life is a storyline and one long session, played with the same routes as a
+story (`POST .../turn`, `POST .../answer`, `GET /sessions/{id}`): see "Playing
+a life" below for what its beats carry.
 
 ### `POST /api/v1/life/deal`
 
@@ -1109,6 +1107,144 @@ lost response is retried safely.
   again. So the life that starts is always the one the player saw.
 - **`409 LIFE_IN_PROGRESS`** when the player is already living another life.
   `404 NOT_FOUND` for a deal that isn't theirs.
+
+### Playing a life
+
+A started life is played beat by beat like a story: `POST
+/sessions/{sessionId}/turn` writes the next situation (streamed with `Accept:
+text/event-stream` like any beat), `POST .../answer` sends the choice. A beat
+costs battery exactly as a story's does, a failed generation costs nothing,
+asking again for an open beat is free, and a guest gets three beats and then
+`403 SIGNUP_REQUIRED`.
+
+**Everything below is sent only to a build at or above
+`MIN_IOS_BUILD_FOR_LIVES`, and only on a life.** A story's beats, and every
+response to an older build, are exactly what they were.
+
+A life's beat is a `TurnView` with up to four more keys:
+
+```json
+{
+  "turn": {
+    "id": "uuid",
+    "headline": "…",
+    "narrative": "…",
+    "isEnding": false,
+    "choices": [
+      {
+        "id": "uuid",
+        "label": "…",
+        "description": null,
+        "reply": null,
+        "act": null,
+        "typed": false
+      }
+    ],
+    "surfaces": [],
+    "episode": null,
+    "typable": null,
+    "age": 17,
+    "date": "2027-08-14",
+    "jump": { "months": 8 },
+    "result": {
+      "tier": "bad",
+      "line": "you got caught. everyone at school knows.",
+      "bars": [
+        { "bar": "reputation", "moved": "down", "reason": "rumor" },
+        { "bar": "happiness", "moved": "down" }
+      ],
+      "people": [
+        { "person": { "id": "uuid", "name": "Dana", "isSelf": false }, "moved": "further" }
+      ],
+      "empties": []
+    }
+  },
+  "energy": { "remaining": 12, "limit": 20, "resetsAt": "…", "fullAt": "…" }
+}
+```
+
+| Field    | Notes                                                                                                                                                                                                |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `age`    | The character's age when this situation happens. Its presence is what says "this beat is a life's"                                                                                                   |
+| `date`   | The date in the life, `YYYY-MM-DD`. Texts on the beat carry the same day as their `dateLabel`                                                                                                        |
+| `jump`   | Whole months since the beat before ("eight months later"; 12 or more reads as years). Absent on the first beat and when under a month passed                                                         |
+| `result` | What came of the choice answered just before this beat: the same object `POST .../answer` returned. Absent on the first beat, and in the rare case that choice's outcome could not be written at all |
+
+`result`:
+
+| Field     | Notes                                                                                                                                                            |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tier`    | `great`, `ordinary` or `bad`. The server rolls four tiers and sends three: a disaster is `bad`                                                                   |
+| `line`    | One short lowercase line: what happened. Null if none was written                                                                                                |
+| `bars`    | The bars that moved (`happiness`, `health`, `money`, `reputation`), each `up` or `down`, with a one-word lowercase `reason` when there is one. Never by how much |
+| `people`  | Who moved `closer` or `further`, as `PersonView`s                                                                                                                |
+| `empties` | Bars this choice took to zero cells. The next situation is a crisis about one of them                                                                            |
+
+**`POST .../answer` on a life** returns the result beside the turn:
+
+```json
+{
+  "turn": { "…": "the answered beat, as above" },
+  "result": { "tier": "great", "line": "…", "bars": [], "people": [], "empties": [] }
+}
+```
+
+- This is the one answer that waits on a model call: the outcome is worked out
+  before it responds, usually in a few seconds and never more than about 20.
+  Show the picked choice at once and the result when it arrives.
+- **`result` is null** when the outcome couldn't be written in time. The answer
+  is saved all the same; ask for the next beat as usual, and its `result`
+  carries it (the server settles what's owed before writing the next
+  situation).
+- Sending the same answer again returns the same `result`. The roll behind it
+  is made once, when the answer is first saved.
+- A typed reply (`text`) works as in a story and returns `result` the same way.
+- **Never sent:** the roll, its odds, a choice's risk, a bar's number or step.
+
+Nothing of a story's real-time machinery happens in a life: no "replies
+later" (`waiting` is always null), no morning text, no episodes (`episode` is
+null), no ending yet. Time is the life's own: each situation says how long
+after the last it happens, and the character's age follows the date.
+
+**`GET /api/v1/me/life`** gains a sibling key, `character`, while the player
+is in a life (a guest too; absent otherwise). `life` beside it is the story
+game's and is unchanged (null for a guest):
+
+```json
+{
+  "life": null,
+  "character": {
+    "sessionId": "uuid",
+    "storylineId": "uuid",
+    "name": "Maya",
+    "title": "the pastor's kid",
+    "age": 23,
+    "stage": { "number": 2, "fromAge": 18, "toAge": 24 },
+    "date": "2034-03-02",
+    "hometown": { "city": "Tulsa", "state": "Oklahoma" },
+    "rarity": "rare",
+    "ambition": { "label": "…", "text": "…" },
+    "twist": { "tease": "…" },
+    "bars": {
+      "happiness": { "cells": 6, "moved": "up" },
+      "health": { "cells": 5, "moved": null },
+      "money": { "cells": 3, "moved": "down" },
+      "reputation": { "cells": 7, "moved": null }
+    }
+  }
+}
+```
+
+- Enough for "you're 23, in tulsa." for a returning player. `hometown.state`
+  is as on the sheet.
+- A bar's `moved` is the latest change this life made to it, null before any.
+  The bars don't drift: they change only by choices.
+- Never the twist itself or a stage's hook.
+
+**`GET /api/v1/world`'s `current`** gains `life` when the current playthrough
+is a life: `{ "age": 23, "stage": { "number": 2, "fromAge": 18, "toAge": 24 }, "date": "2034-03-02" }`.
+The rest of `current` is as for a story (`storylineTitle` is the life's
+title), and the session it names is played as above.
 
 ---
 
@@ -2805,6 +2941,7 @@ Not oversights. Each is a field a client might expect and must not get.
 | `mood`, `social` as numbers                                                    | "Your life"'s hidden 0–100 scales. `GET /api/v1/me/life` gives each as 10 cells, a word from a fixed scale and which way it moved                                                                                                        |
 | The reader's canon (love life and partner, home and household, school or work) | Facts the model wrote from the player's stories so every later story fits them (`player_canon`). Read into prompts only; no route returns them yet. The iOS "your life" page could show them later                                       |
 | A life's twist (its label and text) and its stage hooks                        | The life game's spoilers: written for the writer, never for the player, who gets `twist.tease` and the stages' ages                                                                                                                      |
+| A life's roll, its odds, a choice's risk, a bar's step, life facts             | The life game's dice and bookkeeping. The app gets `result` (a tier in three words, directions, a line) and bars as cells                                                                                                                |
 | A life's bars as numbers, its ingredient ids, seed and opening balance         | The life game's hidden 0–100 bars (sent as 10 cells), and how a life was drawn. The balance is tab's to show                                                                                                                             |
 | `durationMinutes`, `coverImageUrl`, any progress denominator                   | No honest backing — a story's length is a soft budget the model may overrun, so "3 of 20" is both a lie and a spoiler                                                                                                                    |
 
