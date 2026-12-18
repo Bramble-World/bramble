@@ -8,6 +8,7 @@ import {
   personRelationships,
   persons,
   playerLife,
+  playerLifeChanges,
   storylineSessions,
   storylines,
   users,
@@ -27,7 +28,8 @@ import {
   type LifeSheet,
 } from '@/lib/life/deal/sheet';
 import { FIRST_STAGE, LIFE_DECISIONS, START_AGE } from '@/lib/life/stages';
-import { STAT_MIDDLE } from '@/lib/life/your-life';
+import { STAT_MIDDLE, statMoved, type StatMoved } from '@/lib/life/your-life';
+import type { Bar } from '@/lib/life/deal/types';
 import { getSafetyCheck, type SafetyCheck } from '@/lib/onboarding/safety';
 import {
   GenerationUnusableError,
@@ -544,7 +546,7 @@ async function writeLife(
   // The life clock: 16, the first stage, today.
   await tx
     .update(storylineSessions)
-    .set({ age: START_AGE, stage: FIRST_STAGE, lifeDate: today })
+    .set({ age: START_AGE, stage: FIRST_STAGE, lifeDate: today, lifeStartedOn: today })
     .where(eq(storylineSessions.id, session.id));
 
   await setStartingBars(tx, userId, sheet.bars);
@@ -630,3 +632,45 @@ export async function lifeOf(userId: string, sessionId: string): Promise<Life | 
     },
   };
 }
+
+/** A life as it stands, with which way each bar's latest change in it went. */
+export type LifeNow = Life & { moved: Record<Bar, StatMoved> };
+
+/**
+ * The life this player is in, as it stands now, or null when they are in
+ * none: what `GET /api/v1/me/life` and `/world` tell an app that plays lives.
+ * A guest's too. Each bar's `moved` is the latest change this life made to it
+ * (never by how much), null before any.
+ */
+export async function lifeNow(userId: string): Promise<LifeNow | null> {
+  const going = await lifeInProgress(userId);
+  if (!going) return null;
+  const life = await lifeOf(userId, going.sessionId);
+  if (!life) return null;
+  const changes = await db
+    .select({
+      happiness: playerLifeChanges.happinessDelta,
+      health: playerLifeChanges.healthDelta,
+      money: playerLifeChanges.moneyDelta,
+      reputation: playerLifeChanges.reputationDelta,
+    })
+    .from(playerLifeChanges)
+    .where(
+      and(eq(playerLifeChanges.userId, userId), eq(playerLifeChanges.sessionId, going.sessionId))
+    )
+    .orderBy(desc(playerLifeChanges.createdAt), desc(playerLifeChanges.id))
+    .limit(MOVED_LOOKBACK);
+  const latest = (bar: Bar) => changes.find((change) => (change[bar] ?? 0) !== 0)?.[bar];
+  return {
+    ...life,
+    moved: {
+      happiness: statMoved(latest('happiness')),
+      health: statMoved(latest('health')),
+      money: statMoved(latest('money')),
+      reputation: statMoved(latest('reputation')),
+    },
+  };
+}
+
+/** How many of a life's latest changes are read for which way a bar last moved. */
+const MOVED_LOOKBACK = 20;

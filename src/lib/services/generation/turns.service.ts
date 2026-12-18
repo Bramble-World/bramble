@@ -1,7 +1,6 @@
 import { db } from '@/index';
 import { env } from '@/env';
 import {
-  LifeNotPlayableError,
   NotFoundError,
   ReplyPendingError,
   SetAsideLostError,
@@ -9,6 +8,7 @@ import {
   ValidationError,
 } from '@/lib/utils/errors';
 import { Generator, getGenerator } from '@/lib/ai';
+import { runOnceMore } from '@/lib/ai/once-more';
 import { isLifeSession } from '../life/deal.service';
 import {
   turnIsUsable,
@@ -41,6 +41,7 @@ import {
 } from '@/lib/ai/prompts/consequence.prompt';
 import * as life from '../life/life.service';
 import * as yourLife from '../life/your-life.service';
+import * as lifePlay from '../life/play.service';
 import * as canon from '../life/canon.service';
 import type { ProposedCanon } from '@/lib/life/canon';
 import * as crossings from '../duets/crossings.service';
@@ -60,12 +61,7 @@ import { seenInBeat } from '@/lib/life/seen';
 import * as sessionWriter from '../sessions/sessions.writer';
 import { assertMayPlay } from '../sessions/energy.service';
 import { track } from '@/lib/analytics/analytics';
-import {
-  ConflictError,
-  GenerationFailedError,
-  GenerationUnusableError,
-  StorylineNotReadyError,
-} from '@/lib/utils/errors';
+import { ConflictError, GenerationUnusableError, StorylineNotReadyError } from '@/lib/utils/errors';
 import { failureFields } from '@/lib/ai/failure';
 import { TURN_DEADLINE_MS, withDeadline } from '@/lib/ai/deadline';
 import {
@@ -265,10 +261,11 @@ export async function generateTurn(
   if (deps.setAside && !settingAside) throw new SetAsideLostError();
   if (open && !settingAside) return open;
 
-  // A life (the life game) is never written as a story: its situations are
-  // their own writer, which isn't built yet. Refused here, before the battery
-  // is looked at or any model is asked, so nothing is written or spent.
-  if (await isLifeSession(sessionId)) throw new LifeNotPlayableError();
+  // A life (the life game) is never written as a story: its situations have
+  // their own writer (`generateLifeTurn`), which checks the battery or a
+  // guest's beat limit exactly as below. Handed over here, before anything of
+  // a story's is read: no pause, no morning text, no episode, no story canon.
+  if (await isLifeSession(sessionId)) return lifePlay.generateLifeTurn(userId, session, deps);
 
   // A morning text (morning-text.ts): due, or the reply sweep writing it, this
   // beat is it; not yet, the reader came back on their own, and it's dropped:
@@ -941,23 +938,6 @@ export async function generateTurn(
   return turn;
 }
 
-/**
- * One more try when the provider failed in a way that might not happen twice:
- * a server error, or no status at all (a dropped connection). Not a 4xx, which
- * would fail the same way again, nor once the caller has gone. A failed
- * generation costs the reader nothing, so the retry is ours to pay.
- */
-async function runOnceMore<T>(run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-  try {
-    return await run();
-  } catch (error) {
-    if (!(error instanceof GenerationFailedError) || signal?.aborted) throw error;
-    const { status } = failureFields(error.cause);
-    if (status !== undefined && status < 500) throw error;
-    return run();
-  }
-}
-
 async function endingOf(sessionId: string): Promise<TurnWithChoices> {
   const ending = await sessionReader.getEndingTurn(db, sessionId);
   // `ended_at` and the ending are written in one transaction.
@@ -1046,6 +1026,13 @@ async function workOutConsequences(
   // twice would buy nothing.
   if (!(await sessionWriter.startConsequenceAttempt(db, turnId))) {
     return { ...empty, busy: true };
+  }
+
+  // A life's choice (the life game): what it came to is the life's own step,
+  // under the same lease and claim. No timeline beats, no story canon.
+  if (await isLifeSession(turn.sessionId)) {
+    await lifePlay.workOutLifeConsequences(userId, turn, deps);
+    return empty;
   }
 
   // Deliberately the WHOLE timeline, unlike generateTurn. This stage is
@@ -1528,9 +1515,11 @@ export async function advanceSession(
   // are written when the account plays on, not paid for on a guest's behalf now.
   let isAdmin: boolean | null = null;
   const openNow = await sessionReader.getOpenTurn(db, sessionId);
-  // A life has no beat to write yet (`generateTurn` is the authority): refused
-  // here too, so it is the answer whatever the battery or a guest's limit says.
-  if (!openNow && (await isLifeSession(sessionId))) throw new LifeNotPlayableError();
+  // A life (the life game) settles what the last choice came to before its
+  // next situation is written, never after or alongside (`advanceLife`).
+  if (await isLifeSession(sessionId)) {
+    return advanceLife(userId, sessionId, openNow, deps, waitStartedAt);
+  }
   if (!openNow || (deps.dueReply && openNow.id === deps.setAside)) {
     // A morning text not yet due is dropped by the beat; one due is free (morning-text.ts).
     const morning = morningOnRequest({
@@ -1747,4 +1736,95 @@ function inReplyApp<T extends { surfaceKind?: string | null }>(
 ): T {
   if (value.surfaceKind !== IMESSAGE_TYPE && value.surfaceKind !== DM_TYPE) return value;
   return { ...value, surfaceKind: channel === 'dms' ? DM_TYPE : IMESSAGE_TYPE };
+}
+
+/**
+ * How long a request waits on a life's outcome: the answer that asks for it
+ * (`settleLifeAnswer`), and a next beat that finds it being worked out.
+ */
+export const LIFE_OUTCOME_DEADLINE_MS = 20_000;
+
+/**
+ * The next beat of a life (the life game).
+ *
+ * A story writes its beat first and settles the last choice after or
+ * alongside it. A life can't: what the choice came to (the bars it moved, the
+ * line, a bar run out) is what the next situation is about, so whatever is
+ * owed is settled first, then the situation is written.
+ *
+ * Usually nothing is owed, because the answer settled it (`settleLifeAnswer`).
+ * When that is still running, this waits for it rather than paying twice;
+ * when it failed, this tries again. A settle that still can't be done is
+ * logged and counted against the turn's budget, and never stops the beat: the
+ * writer is told the roll either way.
+ *
+ * An open beat is returned as it is, free. Otherwise the refusal comes before
+ * anything is spent, as for a story: `generateLifeTurn` checks again.
+ */
+async function advanceLife(
+  userId: string,
+  sessionId: string,
+  open: TurnWithChoices | null,
+  deps: AdvanceDeps,
+  waitStartedAt: number
+): Promise<TurnWithChoices> {
+  if (open) return open;
+  await assertMayPlay(userId);
+  await settleLifeOwed(userId, sessionId, deps);
+  return generateTurn(userId, sessionId, { ...deps, waitStartedAt });
+}
+
+/** Settles a life's owed outcomes, oldest first, waiting on one another request holds. */
+async function settleLifeOwed(
+  userId: string,
+  sessionId: string,
+  deps: GenerationDeps
+): Promise<void> {
+  const owed = await sessionReader.findTurnsOwedConsequences(db, sessionId);
+  for (const owedTurn of owed) {
+    const attempt = () =>
+      withDeadline(
+        (signal) => settleConsequences(userId, owedTurn.id, { generator: deps.generator, signal }),
+        LIFE_OUTCOME_DEADLINE_MS,
+        deps.signal
+      );
+    try {
+      if (await attempt()) continue;
+      // Another request holds it (the answer's own settle): wait for that one,
+      // and take it over if it gave up.
+      const until = Date.now() + LIFE_OUTCOME_DEADLINE_MS;
+      while (Date.now() < until && !deps.signal?.aborted) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        if (await attempt()) break;
+      }
+    } catch (error) {
+      logLaterFailure(owedTurn.id, error);
+      return;
+    }
+  }
+}
+
+/**
+ * Settles what a life's answer came to, while the reader waits on it
+ * (`POST .../answer`, the life game), so the app can show it at once.
+ *
+ * Never throws: the answer is already saved, and an outcome that can't be
+ * written now is written before the next beat (`advanceLife`). Bounded by
+ * `LIFE_OUTCOME_DEADLINE_MS`. True when the outcome is in.
+ */
+export async function settleLifeAnswer(
+  userId: string,
+  turnId: string,
+  deps: Pick<GenerationDeps, 'generator' | 'signal'> = {}
+): Promise<boolean> {
+  try {
+    await withDeadline(
+      (signal) => settleConsequences(userId, turnId, { generator: deps.generator, signal }),
+      LIFE_OUTCOME_DEADLINE_MS,
+      deps.signal
+    );
+  } catch (error) {
+    logLaterFailure(turnId, error);
+  }
+  return sessionReader.turnHasResolvedConsequences(db, turnId).catch(() => false);
 }

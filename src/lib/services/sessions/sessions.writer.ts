@@ -1,4 +1,17 @@
-import { and, eq, exists, gt, isNotNull, isNull, lt, max, notExists, or, sql } from 'drizzle-orm';
+import {
+  and,
+  eq,
+  exists,
+  gt,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  max,
+  notExists,
+  or,
+  sql,
+} from 'drizzle-orm';
 import {
   duetCrossings,
   events,
@@ -76,6 +89,11 @@ export async function insertTurn(
       endsEpisode: turn.endsEpisode ?? false,
       episodeHook: turn.endsEpisode ? (turn.episodeHook ?? null) : null,
       blockedByCharacterId: turn.blockedByCharacterId ?? null,
+      // A life's beat: when it happens in the life (the life game).
+      age: turn.life?.age ?? null,
+      lifeDate: turn.life?.date ?? null,
+      jumpMonths: turn.life?.jumpMonths ?? null,
+      lifeKind: turn.life?.kind ?? null,
     })
     .returning({ id: storyTurns.id });
 
@@ -89,6 +107,7 @@ export async function insertTurn(
         description: choice.description,
         reply: choice.reply,
         act: choice.act ?? null,
+        stakes: choice.stakes ?? null,
         orderIndex,
       }))
     );
@@ -205,6 +224,29 @@ export async function answerTurnGuarded(
  * session look idle while someone is mid-decision, so the summary recomputes
  * underneath them. invariants.md §5 names the second failure by name.
  */
+/**
+ * Moves a life's clock to the beat just written (the life game): the age,
+ * stage and date it is in the life now. In the transaction that writes the
+ * beat, so the clock and the latest beat never disagree. Only ever forward:
+ * the guard keeps a late writer from walking it back.
+ */
+export async function advanceLifeClock(
+  tx: Executor,
+  sessionId: string,
+  clock: { age: number; stage: number; date: string }
+): Promise<void> {
+  await tx
+    .update(storylineSessions)
+    .set({ age: clock.age, stage: clock.stage, lifeDate: clock.date })
+    .where(
+      and(
+        eq(storylineSessions.id, sessionId),
+        isNotNull(storylineSessions.lifeDate),
+        lte(storylineSessions.lifeDate, clock.date)
+      )
+    );
+}
+
 /**
  * Marks the playthrough as ended. Written in the transaction that writes its
  * ending turn, so an ended session always has one to show.

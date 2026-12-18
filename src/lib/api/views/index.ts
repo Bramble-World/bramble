@@ -5,7 +5,9 @@ import type { TurnWithChoices } from '@/lib/services/sessions/sessions.types';
 import type { BeatDraft } from '@/lib/services/generation/beat-draft';
 import { withoutPhoneApps, type ResolvedSurface } from '@/lib/surfaces';
 import type { LifeSheet } from '@/lib/life/deal/sheet';
-import type { Life, OpenDeal } from '@/lib/services/life/deal.service';
+import type { Life, LifeNow, OpenDeal } from '@/lib/services/life/deal.service';
+import type { LifeResult } from '@/lib/life/play';
+import { LIFE_STAGES } from '@/lib/life/stages';
 import { statCells } from '@/lib/life/your-life';
 import type { PublicImport } from '@/lib/services/imports/imports.types';
 import type { Energy } from '@/lib/services/sessions/energy.service';
@@ -55,6 +57,9 @@ import type {
   YourLifeView,
   EpisodeBreakView,
   EpisodeView,
+  LifeCharacterView,
+  LifeResultView,
+  LifeStageView,
 } from './views.types';
 import type { DmMessage, DmThread } from '@/lib/phone/dms';
 import type { PostEmail } from '@/lib/post/post';
@@ -229,6 +234,11 @@ export type ClientSurfaces = {
    * app that can (`clientTypesReplies`). Absent is no: `typable` is null.
    */
   typing?: boolean;
+  /**
+   * `clientPlaysLives`: a life's beat carries its age, date, jump and result.
+   * Absent is no: an older app is sent a life's beat as a plain beat.
+   */
+  lives?: boolean;
 };
 
 /**
@@ -280,6 +290,15 @@ export function turnView(
   // Only on the beat being shown, and only when the reader is covered: absent
   // is "not shown", `[]` is "nobody this beat".
   if (remembered) view.remembered = remembered.map(rememberedView);
+  // A life's beat (the life game), for an app that plays lives: when it
+  // happens, how long after the last, and what came of the choice before it.
+  // Never on a story's beat, and never to an older app.
+  if (client?.lives && typeof turn.age === 'number' && turn.lifeDate) {
+    view.age = turn.age;
+    view.date = turn.lifeDate;
+    if ((turn.jumpMonths ?? 0) >= 1) view.jump = { months: turn.jumpMonths! };
+    if (turn.result) view.result = lifeResultView(turn.result);
+  }
   return view;
   // No selectedChoiceId or respondedAt: an open turn has neither by definition,
   // and including them would invite null-branching on the client for a state
@@ -504,6 +523,11 @@ export function currentPlaythroughView(current: {
   /** The session's latest beat, when it can say the story is at a break. */
   latestTurn?: Parameters<typeof episodeBreakView>[0];
   resumedAt?: Date | null;
+  /**
+   * The life's clock, when the playthrough is a life and the app plays lives
+   * (the route decides): absent for every story and every older app.
+   */
+  life?: { age: number; stage: number; date: string } | null;
 }): CurrentPlaythroughView {
   const waiting = waitingView(current.replyDueAt, current.replyDueKind);
   return {
@@ -514,6 +538,15 @@ export function currentPlaythroughView(current: {
     lastActiveAt: current.lastActiveAt.toISOString(),
     waiting,
     episodeBreak: episodeBreakView(current.latestTurn, waiting, current.resumedAt ?? null),
+    ...(current.life
+      ? {
+          life: {
+            age: current.life.age,
+            stage: lifeStageView(current.life.stage),
+            date: current.life.date,
+          },
+        }
+      : {}),
   };
 }
 
@@ -930,4 +963,56 @@ export function dealtLifeView(life: Life): DealtLifeView {
     bars: lifeBarsView(life.bars),
     sheet: lifeSheetView(life.sheet),
   };
+}
+
+/** What a choice in a life came to: field by field, so no number rides along. */
+export function lifeResultView(result: LifeResult): LifeResultView {
+  return {
+    tier: result.tier,
+    line: result.line,
+    bars: result.bars.map((bar) => ({
+      bar: bar.bar,
+      moved: bar.moved,
+      ...(bar.reason ? { reason: bar.reason } : {}),
+    })),
+    people: result.people.map(({ person, moved }) => ({
+      person: { id: person.id, name: person.name, isSelf: person.isSelf },
+      moved,
+    })),
+    empties: [...result.empties],
+  };
+}
+
+/** The life a player is in (`GET /api/v1/me/life`'s `character`, `/world`'s `current.life`). */
+export function lifeCharacterView(life: LifeNow): LifeCharacterView {
+  const bar = (name: keyof LifeNow['bars']) => ({
+    cells: statCells(life.bars[name]),
+    moved: life.moved[name],
+  });
+  return {
+    sessionId: life.sessionId,
+    storylineId: life.storylineId,
+    name: life.sheet.name,
+    title: life.sheet.title,
+    age: life.age,
+    stage: lifeStageView(life.stage),
+    date: life.date,
+    hometown: { city: life.sheet.hometown.city, state: life.sheet.hometown.state },
+    rarity: life.sheet.rarity,
+    ambition: { label: life.sheet.ambition.label, text: life.sheet.ambition.text },
+    // Never the twist itself: the ingredient's hand-written tease.
+    twist: { tease: life.sheet.twist.tease },
+    bars: {
+      happiness: bar('happiness'),
+      health: bar('health'),
+      money: bar('money'),
+      reputation: bar('reputation'),
+    },
+  };
+}
+
+/** A life stage by number: which it is and the ages it covers. */
+export function lifeStageView(stage: number): LifeStageView {
+  const ages = LIFE_STAGES.find((s) => s.stage === stage) ?? LIFE_STAGES[0];
+  return { number: ages.stage, fromAge: ages.fromAge, toAge: ages.toAge };
 }

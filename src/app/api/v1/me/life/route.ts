@@ -1,6 +1,8 @@
 import { withUser } from '@/lib/api/with-user';
 import { json } from '@/lib/api/respond';
-import { yourLifeView } from '@/lib/api/views';
+import { lifeCharacterView, yourLifeView } from '@/lib/api/views';
+import { clientPlaysLives } from '@/lib/api/client-version';
+import { lifeNow } from '@/lib/services/life/deal.service';
 import { yourLife } from '@/lib/services/life/your-life.service';
 
 /**
@@ -13,7 +15,13 @@ import { yourLife } from '@/lib/services/life/your-life.service';
  * what the app already shows. Only ever the player's own: in a story for two,
  * never the other player's.
  */
-export const GET = withUser(async (user) => {
+export const GET = withUser(async (user, request) => {
   const life = await yourLife(user);
-  return json({ life: life ? yourLifeView(life) : null });
+  const body = { life: life ? yourLifeView(life) : null };
+  // The life the player is in (the life game), for an app that plays lives:
+  // beside `life`, which is the story game's and is sent exactly as it was.
+  // A guest's too. Absent for an older app and for a player in no life.
+  if (!clientPlaysLives(request)) return json(body);
+  const now = await lifeNow(user.id);
+  return json(now ? { ...body, character: lifeCharacterView(now) } : body);
 });

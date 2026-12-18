@@ -282,17 +282,6 @@ export class NoRerollsLeftError extends AppError {
   }
 }
 
-/**
- * The life game: a beat was asked for on a life. Life situations are not
- * written yet (they are the next backend unit), and a life is never written
- * as a story, so nothing is written or spent. No shipped app can reach this.
- */
-export class LifeNotPlayableError extends AppError {
-  constructor() {
-    super('Life situations are not available yet', 'LIFE_NOT_PLAYABLE', 409);
-  }
-}
-
 export class GenerationInProgressError extends AppError {
   constructor(public retryAfter = 2) {
     super('A turn is already being generated for this session', 'GENERATION_IN_PROGRESS', 409);

@@ -80,6 +80,8 @@ export type AnalyticsEvent =
         pauses_rule?: 'required';
         /** Written while a reply was pending and not yet due: the story going on around the wait (pauses.ts). */
         reply_pending?: true;
+        /** A life's beat (the life game), never a story's. Absent otherwise. */
+        life?: true;
       };
     }
   | {
@@ -283,6 +285,33 @@ export type AnalyticsEvent =
         /** How many re-rolls it took to get there: 0 to 2. */
         rerolls_used: number;
         guest: boolean;
+      };
+    }
+  | {
+      /**
+       * A choice in a life was rolled (the life game, `roll.ts`): once per
+       * answered choice, in the answer's transaction. The tier and how it was
+       * rolled only: never the choice, the situation or anyone's name.
+       */
+      name: 'life_outcome_rolled';
+      properties: {
+        tier: 'great' | 'fine' | 'bad' | 'disaster';
+        /** How risky the writer marked the choice. */
+        risk: 'safe' | 'some' | 'risky';
+        /** Whether it was a risky choice's long shot coming off. */
+        long_shot: boolean;
+      };
+    }
+  | {
+      /**
+       * One of a life's four bars moved with a choice's consequences: one
+       * event per bar that moved. Which bar and which way only: never by how
+       * much, and never why.
+       */
+      name: 'stat_moved';
+      properties: {
+        bar: 'happiness' | 'health' | 'money' | 'reputation';
+        direction: 'up' | 'down';
       };
     }
   | {
@@ -605,4 +634,10 @@ export const ALLOWED_PROPERTY_KEYS = [
   'rarity',
   'rerolls_used',
   'guest',
+  'life',
+  'tier',
+  'risk',
+  'long_shot',
+  'bar',
+  'direction',
 ] as const;

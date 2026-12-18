@@ -1,5 +1,7 @@
 import type { NewTurnSurface, ResolvedSurface } from '@/lib/surfaces';
 import type { ChoiceAct } from '@/lib/phone/acts';
+import type { LifeResult } from '@/lib/life/play';
+import type { ChoiceStakes } from '@/lib/life/roll';
 
 export type PublicSession = {
   id: string;
@@ -67,6 +69,20 @@ export type PublicTurn = {
   endsEpisode?: boolean;
   /** The hook it ends on, for the break. */
   episodeHook?: string | null;
+  /**
+   * A life's beat only (the life game): the character's age and the date in
+   * the life when it happens (`YYYY-MM-DD`), and the whole months since the
+   * beat before. Null or absent on every story's beat.
+   */
+  age?: number | null;
+  lifeDate?: string | null;
+  jumpMonths?: number | null;
+  /**
+   * A life's beat only: what came of the choice answered just before it, as
+   * the app is told (`lifeResult`). Set by the reader (`withLifeResults`);
+   * null on a life's first beat and until that choice's consequences are in.
+   */
+  result?: LifeResult | null;
 };
 
 /**
@@ -96,6 +112,12 @@ export type NewTurn = {
   episodeHook?: string | null;
   /** Someone blocks the reader in this beat, for the rest of the story (blocks.ts): who. */
   blockedByCharacterId?: string | null;
+  /**
+   * A life's beat (the life game): when it happens, and where that leaves the
+   * life's clock. Written with the beat, and the session's clock moved to it
+   * in the same transaction (`openTurn`).
+   */
+  life?: { age: number; stage: number; date: string; jumpMonths: number; kind: string };
   narrativeContent: string;
   choices: NewChoice[];
   surfaces: NewTurnSurface[];
@@ -109,4 +131,6 @@ export type NewChoice = {
   reply?: string;
   /** What picking it does in a phone app, by the position of its surface in `surfaces`. */
   act?: ChoiceAct;
+  /** A life's choice: what the writer marked it as, for the roll (`roll.ts`). */
+  stakes?: ChoiceStakes;
 };

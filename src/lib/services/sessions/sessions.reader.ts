@@ -32,6 +32,7 @@ import {
 import { Executor } from '../executor';
 import { readAct, type ChoiceAct } from '@/lib/phone/acts';
 import { PublicSession, TurnWithChoices } from './sessions.types';
+import { lifeResult, readOutcome } from '@/lib/life/play';
 
 /** How every turn read loads what travels with it. */
 const turnWith = {
@@ -59,7 +60,7 @@ export async function resolveTurnSurfaces<
       .where(inArray(persons.id, ids));
     for (const person of rows) people.set(person.id, person);
   }
-  return turns.map((turn) => {
+  const resolved = turns.map((turn) => {
     const { surfaces, indexOf } = resolveSurfacesIndexed(turn.surfaces, people);
     // A choice's act points at its surface by stored position: read it against
     // the surfaces that resolved, or not at all (`readAct`).
@@ -69,6 +70,72 @@ export async function resolveTurnSurfaces<
     }));
     return { ...turn, surfaces, ...(choices ? { choices } : {}) } as ResolvedTurn<T>;
   });
+  return withLifeResults(tx, resolved);
+}
+
+/**
+ * Gives each of a life's beats what came of the choice answered just before
+ * it (`PublicTurn.result`, the life game): that beat's stored outcome, as the
+ * app is told it. A story's turns are returned as they are, with no query:
+ * only a life's beat carries an `age`.
+ *
+ * Read from what is stored, so a beat read again says the same thing. Null on
+ * a life's first beat and until that choice's consequences are in.
+ */
+async function withLifeResults<T>(tx: Executor, turns: T[]): Promise<T[]> {
+  type LifeTurn = { sessionId: string; turnOrder: number; age: number };
+  const isLifeTurn = (turn: unknown): turn is LifeTurn =>
+    typeof (turn as LifeTurn).age === 'number' &&
+    typeof (turn as LifeTurn).sessionId === 'string' &&
+    typeof (turn as LifeTurn).turnOrder === 'number';
+  const lifeTurns = (turns as unknown[]).filter(isLifeTurn);
+  if (lifeTurns.length === 0) return turns;
+
+  const outcomes = await tx
+    .select({
+      sessionId: storyTurns.sessionId,
+      turnOrder: storyTurns.turnOrder,
+      outcome: storyTurns.outcome,
+    })
+    .from(storyTurns)
+    .where(
+      and(
+        inArray(storyTurns.sessionId, [...new Set(lifeTurns.map((turn) => turn.sessionId))]),
+        isNotNull(storyTurns.selectedChoiceId),
+        isNull(storyTurns.setAsideAt)
+      )
+    )
+    .orderBy(asc(storyTurns.turnOrder));
+  const read = outcomes.map((row) => ({ ...row, outcome: readOutcome(row.outcome) }));
+  const personIds = [
+    ...new Set(read.flatMap((row) => row.outcome?.people.map((p) => p.personId) ?? [])),
+  ];
+  const people = new Map<string, SurfacePerson>();
+  if (personIds.length) {
+    const rows = await tx
+      .select({ id: persons.id, name: persons.name, isSelf: persons.isSelf })
+      .from(persons)
+      .where(inArray(persons.id, personIds));
+    for (const person of rows) people.set(person.id, person);
+  }
+  return turns.map((turn) => {
+    if (!isLifeTurn(turn)) return turn;
+    // The answered beat just before this one, whatever it came to.
+    const { sessionId, turnOrder } = turn;
+    const before = read.findLast((row) => row.sessionId === sessionId && row.turnOrder < turnOrder);
+    return { ...turn, result: before?.outcome ? lifeResult(before.outcome, people) : null };
+  });
+}
+
+/** These turns, with what travels with them, oldest first. */
+export async function listTurns(tx: Executor, ids: readonly string[]): Promise<TurnWithChoices[]> {
+  if (ids.length === 0) return [];
+  const turns = await tx.query.storyTurns.findMany({
+    where: { id: { in: [...ids] } },
+    with: turnWith,
+    orderBy: { turnOrder: 'asc' },
+  });
+  return resolveTurnSurfaces(tx, turns);
 }
 
 /** A turn with its surfaces resolved and, when it has choices, their acts read. */

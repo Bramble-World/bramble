@@ -9,6 +9,7 @@ import {
   clientShowsPhoneApps,
   clientShowsSeasonSwap,
   readerTypesReplies,
+  clientPlaysLives,
 } from '@/lib/api/client-version';
 
 type Params = { params: Promise<{ sessionId: string }> };
@@ -40,6 +41,7 @@ export const GET = withUser(async (user, request, { params }: Params) => {
       phoneApps: clientShowsPhoneApps(request),
       seasonSwap: clientShowsSeasonSwap(request),
       typing: readerTypesReplies(user, request),
+      lives: clientPlaysLives(request),
     }),
   });
 });

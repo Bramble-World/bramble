@@ -7,6 +7,8 @@ import { MAX_WORLD_EVENTS } from '@/lib/services/world/world.types';
 import { currentPlaythroughView, worldEventView } from '@/lib/api/views';
 import { currentPlaythrough } from '@/lib/services/sessions/sessions.reader';
 import { readerEnergy } from '@/lib/api/energy';
+import { clientPlaysLives } from '@/lib/api/client-version';
+import { lifeOf } from '@/lib/services/life/deal.service';
 import type { WorldEventView } from '@/lib/api/views';
 
 /**
@@ -62,10 +64,21 @@ export const GET = withUser(async (user, request) => {
   //
   // `current` is the story the reader is in now, so the iPhone's desk can light
   // the phone for its waiting beat on any phone, after a reinstall too.
+  //
+  // When that playthrough is a life (the life game) and the app plays lives,
+  // `current.life` carries its clock. Never read for an older app.
+  const life =
+    current && clientPlaysLives(request) ? await lifeOf(user.id, current.sessionId) : null;
   return json({
     events,
     truncated: world.truncated,
-    current: current ? currentPlaythroughView(current) : null,
+    current: current
+      ? currentPlaythroughView(
+          life
+            ? { ...current, life: { age: life.age, stage: life.stage, date: life.date } }
+            : current
+        )
+      : null,
     energy: await readerEnergy(user),
   });
 });

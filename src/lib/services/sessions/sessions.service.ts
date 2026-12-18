@@ -31,6 +31,7 @@ import { dueFor, sweepAction } from '../generation/pauses';
 import { storylineSessions, storyTurns } from '@/db/schema/tables';
 import { and, eq } from 'drizzle-orm';
 import { track } from '@/lib/analytics/analytics';
+import { rollForAnswer } from '../life/roll.service';
 
 export const findIdleSessions = reader.findIdleSessions;
 export const listSessions = reader.listSessions;
@@ -311,6 +312,8 @@ export async function openTurn(
     const turnOrder = await reader.nextTurnOrder(tx, sessionId);
     const turnId = await writer.insertTurn(tx, sessionId, turnOrder, turn);
     if (turn.isEnding) await writer.markSessionEnded(tx, sessionId);
+    // A life's beat moves the life's clock with it (the life game).
+    if (turn.life) await writer.advanceLifeClock(tx, sessionId, turn.life);
     // A beat written is the reply that was owed, whoever wrote it: the reply
     // sweep, or the reader asking once it was due and before the sweep ran.
     if (!deps.keepsReplyDue) await writer.clearReplyDue(tx, sessionId);
@@ -390,6 +393,10 @@ export async function answerTurn(
 
     const turn = await reader.getTurn(tx, turnId);
     if (!turn) throw new NotFoundError('Turn', turnId);
+
+    // A life's choice is rolled as it's picked (the life game): once, here,
+    // on the answer that made the turn answered. Nothing for a story's turn.
+    await rollForAnswer(tx, userId, turn, choiceId);
 
     // A request in tab answered: the pick is what pays or declines it (tab's
     // history reads it back, `ledger.ts`), so there is nothing more to write.
@@ -547,6 +554,8 @@ export async function answerTypedTurn(
       await settleAnswer(tx, recorded.sessionId);
       const turn = await reader.getTurn(tx, turnId);
       if (!turn) throw new NotFoundError('Turn', turnId);
+      // In a life, their own words are rolled as an ordinary choice.
+      await rollForAnswer(tx, userId, turn, choiceId);
       await pauseIfDue(tx, userId, recorded.sessionId, turn);
       return { turn, fresh: true };
     });

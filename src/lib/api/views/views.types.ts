@@ -291,6 +291,82 @@ export type TurnView = {
    * that acts in an app. Always null in `history`.
    */
   typable: TypableView | null;
+  /**
+   * A life's beat only (the life game), and only for an app that plays lives
+   * (`MIN_IOS_BUILD_FOR_LIVES`); absent on every story's beat and for every
+   * older app. The character's age when this situation happens.
+   */
+  age?: number;
+  /** With `age`: the date it is in the life, `YYYY-MM-DD`. Show it on the lock screen. */
+  date?: string;
+  /**
+   * With `age`: time passed since the beat before, in whole months ("eight
+   * months later", "three years later"). Absent for the first beat and when
+   * less than a month passed.
+   */
+  jump?: { months: number };
+  /**
+   * With `age`: what came of the choice answered just before this beat. The
+   * same object `POST .../answer` returned for that choice. Absent on a
+   * life's first beat, and when that choice's outcome could not be written.
+   */
+  result?: LifeResultView;
+};
+
+/**
+ * What a choice in a life came to (the life game). Directions and words,
+ * never a number: the bars' values and steps stay on the server.
+ */
+export type LifeResultView = {
+  /** How it turned out. The server rolls four tiers and sends three: `fine` is `ordinary`, and a disaster is `bad`. */
+  tier: 'great' | 'ordinary' | 'bad';
+  /** What happened, one lowercase line. Null if none was written. */
+  line: string | null;
+  /** The bars that moved, and which way. `reason` is one lowercase word, when there is one. */
+  bars: Array<{
+    bar: 'happiness' | 'health' | 'money' | 'reputation';
+    moved: 'up' | 'down';
+    reason?: string;
+  }>;
+  /** Who moved closer or further. */
+  people: Array<{ person: PersonView; moved: 'closer' | 'further' }>;
+  /** Bars this choice took to no cells at all: the next situation is a crisis about one. */
+  empties: Array<'happiness' | 'health' | 'money' | 'reputation'>;
+};
+
+/** A life stage: which of the six, and the ages it covers (`toAge` null for the last). */
+export type LifeStageView = { number: number; fromAge: number; toAge: number | null };
+
+/** One of a life's four bars: its cells (0–10), and which way its latest change in this life moved it. */
+export type LifeBarView = { cells: number; moved: 'up' | 'down' | null };
+
+/**
+ * The life the player is in (`GET /api/v1/me/life`'s `character`), for an app
+ * that plays lives. Fiction: the dealt character, never the player's own
+ * details. Enough to say "you're 23, in tulsa." to a player coming back,
+ * guest or not. Never the twist itself, a stage's hook, or a bar's number.
+ */
+export type LifeCharacterView = {
+  sessionId: string;
+  storylineId: string;
+  /** The character's first name. */
+  name: string;
+  /** The life's short name, as on its card. */
+  title: string;
+  age: number;
+  stage: LifeStageView;
+  /** The date it is in the life, `YYYY-MM-DD`. */
+  date: string;
+  hometown: { city: string; state: string };
+  rarity: 'common' | 'rare' | 'legendary';
+  ambition: LifeDealtView;
+  twist: { tease: string };
+  bars: {
+    happiness: LifeBarView;
+    health: LifeBarView;
+    money: LifeBarView;
+    reputation: LifeBarView;
+  };
 };
 
 /** How a reader may type their own reply to a beat. See `TurnView.typable`. */
@@ -769,6 +845,12 @@ export type CurrentPlaythroughView = {
   waiting: WaitingView | null;
   /** Between two episodes; see `SessionView.episodeBreak`. */
   episodeBreak: EpisodeBreakView | null;
+  /**
+   * The playthrough is a life (the life game), for an app that plays lives:
+   * its clock. Absent for every story and every older app. Play it like any
+   * session: `POST /sessions/{sessionId}/turn`.
+   */
+  life?: { age: number; stage: LifeStageView; date: string };
 };
 
 /**
