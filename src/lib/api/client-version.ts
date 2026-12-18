@@ -1,5 +1,5 @@
 import { env } from '@/env';
-import { ClientTooOldError } from '@/lib/utils/errors';
+import { ClientTooOldError, NotFoundError } from '@/lib/utils/errors';
 
 /**
  * Which clients are served.
@@ -212,6 +212,36 @@ export function clientTypesReplies(request: Request): boolean {
  */
 export function readerTypesReplies(user: { isGuest: boolean }, request: Request): boolean {
   return !user.isGuest && clientTypesReplies(request);
+}
+
+/**
+ * The first iPhone build that plays lives (the life game: a dealt life in
+ * place of stories). **70 is a placeholder**: it is set to the real build
+ * number when the life-game TestFlight build is cut, in the PR that cuts it.
+ * The build number is the TestFlight workflow's run number and 61 is the
+ * latest out (2026-12-18), so no build on any phone is at or above it, and
+ * every build out now plays the story game exactly as before.
+ */
+export const MIN_IOS_BUILD_FOR_LIVES = 70;
+
+/**
+ * Whether the requesting app plays lives (`MIN_IOS_BUILD_FOR_LIVES`). By app
+ * build, not by a switch (the product owner's call, 2026-12-18): a request
+ * that doesn't say it is such an iPhone build, the web and curl included,
+ * doesn't.
+ */
+export function clientPlaysLives(request: Request): boolean {
+  const client = parseClientHeader(request.headers.get(CLIENT_HEADER));
+  return client?.platform === 'ios' && client.build >= MIN_IOS_BUILD_FOR_LIVES;
+}
+
+/**
+ * Refuses a life route to an app that doesn't play lives: 404 `NOT_FOUND`, as
+ * for anything that isn't there for the caller. To an older build the life
+ * routes don't exist, which is how it already treats them.
+ */
+export function assertClientPlaysLives(request: Request): void {
+  if (!clientPlaysLives(request)) throw new NotFoundError('Life');
 }
 
 export function clientShowsEndings(request: Request): boolean {

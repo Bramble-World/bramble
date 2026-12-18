@@ -594,6 +594,41 @@ describe('the backfill', () => {
     });
   });
 
+  it("treats a dealt life's row as stats never settled: nothing to read, and the backfill still sets them", async () => {
+    await finishedWithoutLine(admin);
+    // What starting a dealt life leaves for a player with no stats: the four
+    // bars, and placeholders where mood and social have to be.
+    await db.insert(playerLife).values({
+      userId: admin.userId,
+      mood: 50,
+      social: 50,
+      source: 'deal',
+      happiness: 61,
+      health: 40,
+      money: 12,
+      reputation: 73,
+    });
+    const service = await import('./your-life.service');
+    expect(await service.statsNow(admin.userId)).toBeNull();
+
+    const done = await backfillPlayer(admin.userId, { generator: fake });
+    expect(done).toEqual({ outcome: 'written', lines: 1, stats: true });
+    expect(await statsOf(admin.userId)).toMatchObject({
+      mood: 30,
+      social: 50,
+      source: 'backfill',
+      happiness: 61,
+      health: 40,
+      money: 12,
+      reputation: 73,
+    });
+    expect(await service.statsNow(admin.userId)).toMatchObject({ mood: 30 });
+    // And once: a second run is owed nothing.
+    expect(await backfillPlayer(admin.userId, { generator: fake })).toMatchObject({
+      outcome: 'skipped',
+    });
+  });
+
   it('leaves nothing behind when the call fails', async () => {
     await finishedWithoutLine(admin);
     fake.register(lifeBackfillPrompt, () => {

@@ -24,7 +24,10 @@ import { LEGAL_ENTITY, LegalPage, Mail } from '@/components/legal/legal-page';
  * reply-flags.ts, quote-guard.ts, typed-replies.routes.integration.test.ts, purge.integration.test.ts and
  * reset-play.integration.test.ts), and who blocked the reader in a story: kept on the beat it
  * happened on, for that story only, never sent to an app or analytics, deleted with the story
- * (blocks.ts, blocks.integration.test.ts). The age question and the AI notice are the iPhone app's
+ * (blocks.ts, blocks.integration.test.ts), and a dealt life: random parts from our own lists, only
+ * those sent to OpenAI, the sheet, re-rolls, age, four bars and opening balance kept, guests too,
+ * tier and counts only in analytics (src/lib/life/deal, deal.service.ts,
+ * life-deal.routes.integration.test.ts). The age question and the AI notice are the iPhone app's
  * (Onboarding/BeforeYouStart). Change the
  * behaviour and this page has to change with it, in the same PR.
  */
@@ -35,7 +38,7 @@ export const metadata: Metadata = {
 
 export default function Privacy() {
   return (
-    <LegalPage title="Privacy Policy" effective="December 11, 2026">
+    <LegalPage title="Privacy Policy" effective="December 18, 2026">
       <p>
         Bramble turns conversations you choose, or on iPhone the people you name, into interactive
         stories you can play. That means handling some of the most personal data there is, so this
@@ -442,14 +445,33 @@ export default function Privacy() {
       <h3>Your story phone&rsquo;s money (iPhone)</h3>
       <p>
         In some stories, the phone you play on has tab, a pretend bank app. It has an in-game
-        balance, which starts the same for everyone, and transactions the story writes: someone
-        paying you back, a request, something you bought in the story. None of it is real money, and
-        tab never asks for or holds any payment details. The balance and transactions are worked out
+        balance, which starts the same for everyone (or, in a life you were dealt, from that
+        life&rsquo;s made-up money background), and transactions the story writes: someone paying
+        you back, a request, something you bought in the story. None of it is real money, and tab
+        never asks for or holds any payment details. The balance and transactions are worked out
         from your stories and the choices you make in them, kept with them, and shown only to you:
         in a story for two, the other player never sees yours. Deleting a story deletes its
         transactions, and deleting your account deletes them all. Usage data about tab records only
         what kind of transaction a story wrote and whether you paid or declined a request, never an
         amount, a note or a name.
+      </p>
+
+      <h3>A life you&rsquo;re dealt (iPhone)</h3>
+      <p>
+        In a newer version of the iPhone app, Bramble deals you a made-up life to play: a character
+        with a first name, a gender and pronouns, a hometown (a real place in the United States,
+        used only as a setting), a family, a money background, something they&rsquo;re good at, a
+        secret in the family, something they want, and a few made-up people around them. None of it
+        is taken from you or from anything you&rsquo;ve told us: the parts are picked at random from
+        lists we wrote, and an AI model (OpenAI) writes them up. To do that we send OpenAI only
+        those random parts, never your name, your email or anything else about you. We keep the life
+        you&rsquo;re shown, how many times you asked for a different one (up to two), and, once you
+        start it, the character&rsquo;s age and four scores (happiness, health, money and
+        reputation) and their pretend bank balance, which change as you play. This works before you
+        sign up too, and is kept with your story in the same way; it moves to your account when you
+        sign up. It is shown only to you. Usage data records only that a life was dealt, dealt again
+        or started, how rare it was and how many times you had asked for another, never a name, a
+        place or a word of it. Deleting your account deletes it all.
       </p>
 
       <h3>Your time zone and your phone&rsquo;s calendar (iPhone)</h3>
@@ -560,9 +582,10 @@ export default function Privacy() {
           (who they&rsquo;re with, where they live, their school or work), whenever it writes for
           your stories, to keep them consistent, and, once, the ending pages of stories you finished
           before we kept those facts (titles, summaries and key choices), with the names of the
-          people you met in them and what each is to you, to work them out. Under OpenAI&rsquo;s
-          terms for its API, it doesn&rsquo;t train its models on this data; it may keep it for up
-          to 30 days to detect abuse.
+          people you met in them and what each is to you, to work them out; and, when you&rsquo;re
+          dealt a life on iPhone, the made-up parts of that life we picked at random, to write them
+          up. Under OpenAI&rsquo;s terms for its API, it doesn&rsquo;t train its models on this
+          data; it may keep it for up to 30 days to detect abuse.
         </li>
         <li>
           <strong>Clerk</strong>: sign-in and account security.

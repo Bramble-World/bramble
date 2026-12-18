@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, lte, ne } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, ne } from 'drizzle-orm';
 import { db } from '@/index';
 import {
   characters,
@@ -7,12 +7,14 @@ import {
   persons,
   plans,
   storylineSessions,
+  storylines,
   storyTurns,
   turnChoices,
   turnSurfaces,
 } from '@/db/schema/tables';
 import { firstName, names, unmetNames } from '@/lib/life/shown';
 import { phoneAppsCovers } from '@/lib/phone/rollout';
+import { readLifeSheet } from '@/lib/life/deal/sheet';
 import { tabLedger, type TabBeat, type TabEntry } from '@/lib/phone/tab/ledger';
 import { BANK_TYPE } from '@/lib/surfaces/bank.surface';
 import {
@@ -25,7 +27,8 @@ import type { PublicUser } from '../users/users.types';
 
 /**
  * tab, the phone's bank (`GET /api/v1/me/phone/tab`): the player's balance and
- * every transaction, across every story. Read-only, and worked out from the
+ * every transaction, across every story; or, while they are living a dealt
+ * life, that life's own account (`tabAccount`). Read-only, and worked out from the
  * story itself (`src/lib/phone/tab/ledger.ts`): the `bank_transaction`
  * surfaces on the player's beats, and the act of the choice they picked on
  * each. Nothing about money is stored twice.
@@ -65,8 +68,9 @@ function hasPhone(user: PublicUser): boolean {
 /** The balance and the newest activity. Empty for a guest or a player not covered. */
 export async function tabHistory(user: PublicUser): Promise<TabHistory> {
   if (!hasPhone(user)) return { balanceCents: null, activity: [], truncated: false };
-  const beats = await tabBeats(user.id);
-  const { balanceCents, entries } = tabLedger(beats);
+  const account = await tabAccount(user.id);
+  const beats = await tabBeats(user.id, account);
+  const { balanceCents, entries } = tabLedger(beats, account);
   const unmet = await unmetBySession(user.id, beats);
   const shown = entries.filter((entry) => namesNoOneUnmet(entry, unmet)).reverse();
   const activity = shown.slice(0, MAX_TAB_ACTIVITY);
@@ -104,7 +108,38 @@ async function plansById(
  * that offers tab). Whoever is asking already has the phone.
  */
 export async function tabBalanceCents(userId: string): Promise<number> {
-  return tabLedger(await tabBeats(userId)).balanceCents;
+  const account = await tabAccount(userId);
+  return tabLedger(await tabBeats(userId, account), account).balanceCents;
+}
+
+/**
+ * Which account tab is showing. While the player is living a dealt life (the
+ * life game) it is that life's own: only its beats, opening at what its sheet
+ * dealt. Otherwise the story game's: every beat that isn't a life's, opening
+ * at the ledger's usual balance. So a new life starts its bank again, a life
+ * never spends the story game's money, and nothing is stored or reset: the
+ * ledger is still only the beats, read one way.
+ */
+type TabAccount = { lifeStorylineId: string | null; openingCents?: number };
+
+async function tabAccount(userId: string): Promise<TabAccount> {
+  const [life] = await db
+    .select({ storylineId: storylines.id, sheet: storylines.lifeSheet })
+    .from(storylineSessions)
+    .innerJoin(storylines, eq(storylines.id, storylineSessions.storylineId))
+    .where(
+      and(
+        eq(storylineSessions.userId, userId),
+        isNotNull(storylines.lifeSheet),
+        isNull(storylineSessions.endedAt),
+        isNull(storylineSessions.droppedAt)
+      )
+    )
+    .orderBy(desc(storylineSessions.createdAt))
+    .limit(1);
+  const sheet = life ? readLifeSheet(life.sheet) : null;
+  if (!life || !sheet) return { lifeStorylineId: null };
+  return { lifeStorylineId: life.storylineId, openingCents: sheet.startingBalanceCents };
 }
 
 /** Whether none of an entry's words name someone unmet in its story (its own person is met). */
@@ -118,7 +153,7 @@ function namesNoOneUnmet(entry: TabEntry, unmetIn: ReadonlyMap<string, readonly 
 }
 
 /** The player's bank surfaces, oldest first, with what was picked on each beat. */
-async function tabBeats(userId: string): Promise<TabBeat[]> {
+async function tabBeats(userId: string, account: TabAccount): Promise<TabBeat[]> {
   const rows = await db
     .select({
       surfaceId: turnSurfaces.id,
@@ -137,12 +172,16 @@ async function tabBeats(userId: string): Promise<TabBeat[]> {
     .from(turnSurfaces)
     .innerJoin(storyTurns, eq(storyTurns.id, turnSurfaces.turnId))
     .innerJoin(storylineSessions, eq(storylineSessions.id, storyTurns.sessionId))
+    .innerJoin(storylines, eq(storylines.id, storylineSessions.storylineId))
     .leftJoin(turnChoices, eq(turnChoices.id, storyTurns.selectedChoiceId))
     .where(
       and(
         eq(storylineSessions.userId, userId),
         eq(turnSurfaces.type, BANK_TYPE),
-        isNull(storyTurns.setAsideAt)
+        isNull(storyTurns.setAsideAt),
+        account.lifeStorylineId
+          ? eq(storylines.id, account.lifeStorylineId)
+          : isNull(storylines.lifeSheet)
       )
     )
     .orderBy(asc(storyTurns.createdAt), asc(storyTurns.turnOrder), asc(turnSurfaces.position))

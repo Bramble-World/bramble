@@ -22,10 +22,14 @@ import {
   planPeople,
   playerCanon,
   playerCanonHousehold,
+  lifeDeals,
   storyTurns,
   turnChoices,
 } from '@/db/schema/tables';
 import { SEED_STORIES } from '@/lib/pool/seeds';
+import { drawLife } from '@/lib/life/deal/draw';
+import { fakeLifeWriting } from '@/lib/life/deal/fake';
+import { sheetFrom } from '@/lib/life/deal/sheet';
 import { instantiateTemplate } from '@/lib/services/pool/next.service';
 import { createFakeGenerator } from '@/lib/ai';
 import { registerFixtures } from '@/lib/ai/fixtures';
@@ -255,6 +259,23 @@ async function makeAccount(clerkId: string, email: string) {
     schoolOrWork: 'senior at westfield high',
   });
   await db.insert(playerCanonHousehold).values({ userId, personId: maya.id, role: 'girlfriend' });
+  // The life game: a dealt life they started (its sheet on the storyline, its
+  // clock on the session, its four bars), and another deal still on offer.
+  const draw = drawLife(20261218);
+  const sheet = sheetFrom(draw, fakeLifeWriting(draw));
+  await db
+    .update(storylineTable)
+    .set({ lifeSheet: sheet })
+    .where(eq(storylineTable.id, storyline.id));
+  await db
+    .update(storylineSessions)
+    .set({ age: 16, stage: 1, lifeDate: '2026-12-18' })
+    .where(eq(storylineSessions.id, session.id));
+  await db.update(playerLife).set(sheet.bars).where(eq(playerLife.userId, userId));
+  await db.insert(lifeDeals).values([
+    { userId, sheet, seed: draw.seed, startedAt: new Date(), storylineId: storyline.id },
+    { userId, sheet, seed: draw.seed, seen: [draw.name], rerollsUsed: 1 },
+  ]);
   // A story they reported.
   await db.insert(storyReports).values({ userId, storylineId: storyline.id, reason: 'harmful' });
 
