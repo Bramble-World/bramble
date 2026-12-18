@@ -249,6 +249,50 @@ export class ReplyLimitError extends AppError {
   }
 }
 
+/**
+ * The life game: the player already has a life in progress, so no other can be
+ * dealt or started. A life can't be abandoned midway for another (the product
+ * owner's call, 2026-12-18). 409: the request is fine, the player's state isn't.
+ */
+export class LifeInProgressError extends AppError {
+  constructor() {
+    super('You already have a life in progress', 'LIFE_IN_PROGRESS', 409);
+  }
+}
+
+/**
+ * The life game: the deal isn't the one the app was showing. A re-roll
+ * replaced the life on it since (another tap, another device), so starting it
+ * or re-rolling it again would act on a life the player hasn't seen. Nothing
+ * was written: read the deal again (`POST /api/v1/life/deal`) and show it.
+ */
+export class DealChangedError extends AppError {
+  constructor() {
+    super('This deal has changed since it was shown', 'DEAL_CHANGED', 409);
+  }
+}
+
+/**
+ * The life game: this deal has used its re-rolls (`REROLLS_PER_DEAL`). Start
+ * the life on offer. Nothing was dealt or written.
+ */
+export class NoRerollsLeftError extends AppError {
+  constructor() {
+    super('This deal has no re-rolls left', 'NO_REROLLS_LEFT', 409);
+  }
+}
+
+/**
+ * The life game: a beat was asked for on a life. Life situations are not
+ * written yet (they are the next backend unit), and a life is never written
+ * as a story, so nothing is written or spent. No shipped app can reach this.
+ */
+export class LifeNotPlayableError extends AppError {
+  constructor() {
+    super('Life situations are not available yet', 'LIFE_NOT_PLAYABLE', 409);
+  }
+}
+
 export class GenerationInProgressError extends AppError {
   constructor(public retryAfter = 2) {
     super('A turn is already being generated for this session', 'GENERATION_IN_PROGRESS', 409);

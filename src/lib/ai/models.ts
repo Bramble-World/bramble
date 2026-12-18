@@ -39,7 +39,8 @@ export type StageName =
   | 'card'
   | 'audience'
   | 'audienceFlex'
-  | 'voice';
+  | 'voice'
+  | 'deal';
 
 export type StageModel = {
   model: string;
@@ -106,4 +107,8 @@ export const STAGE_MODELS: Record<StageName, StageModel> = {
   // (`voice.texting`): a few labels and samples, after a beat or in the
   // backfill, so nobody waits on it. Flex, half the price.
   voice: { model: DEFAULT_MODEL, reasoningEffort: 'low', flex: { withinMs: 60_000 } },
+  // Writing a dealt life's sheet around its draw (`life.deal`). The player is
+  // on the reveal screen waiting for it, so the normal tier, never flex, and
+  // low effort like a beat: the draw has already decided the facts.
+  deal: { model: DEFAULT_MODEL, reasoningEffort: 'low' },
 };

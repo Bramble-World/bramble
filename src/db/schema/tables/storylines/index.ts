@@ -1,4 +1,5 @@
-import { pgTable, uuid, text, timestamp, index, pgEnum, integer } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, text, timestamp, index, pgEnum, integer, jsonb } from 'drizzle-orm/pg-core';
+import type { LifeSheet } from '@/lib/life/deal/sheet';
 import { timestamps } from '../../../util/timestamps';
 import { users } from '../users';
 import { storyTemplates } from '../storyTemplates';
@@ -77,6 +78,16 @@ export const storylines = pgTable(
 
     /** One side of a story for two (`duets`), when it is one. Null otherwise. */
     duetId: uuid('duet_id').references((): AnyPgColumn => duets.id, { onDelete: 'set null' }),
+
+    /**
+     * The life sheet this storyline was dealt (the life game,
+     * `src/lib/life/deal/sheet.ts`): the character, their background, cast,
+     * starting bars and a hook per life stage. **A storyline with a sheet is a
+     * life**; null on every story. Copied from the deal when the life starts
+     * and never rewritten. Read through `readLifeSheet`, so a sheet this build
+     * can't read is treated as unreadable, never thrown.
+     */
+    lifeSheet: jsonb('life_sheet').$type<LifeSheet>(),
 
     ...timestamps,
   },

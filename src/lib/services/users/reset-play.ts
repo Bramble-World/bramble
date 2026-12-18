@@ -92,6 +92,8 @@ export const RESET_STEPS: readonly Step[] = [
   { table: 'plans', where: own('plans') },
   { table: 'story_reports', where: own('story_reports') },
   { table: 'story_recasts', where: own('story_recasts') },
+  // The life game: a dealt life not started, or the record of one that was.
+  { table: 'life_deals', where: own('life_deals') },
   { table: 'life_story_lines', where: own('life_story_lines') },
   { table: 'player_life_changes', where: own('player_life_changes') },
   { table: 'player_life', where: own('player_life') },

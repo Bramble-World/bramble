@@ -27,8 +27,11 @@ import { storyTurns } from '../storylineSessions/storyTurns';
  * alone (invariants.md §3) and never reaches analytics or another player.
  */
 
-/** Who wrote a row: a decision, the ending step, or the one-off backfill. */
-export const lifeSourceEnum = pgEnum('life_source', ['consequence', 'ending', 'backfill']);
+/**
+ * Who wrote a row: a decision, the ending step, the one-off backfill, or a
+ * dealt life starting (`deal`: the four bars set from its sheet).
+ */
+export const lifeSourceEnum = pgEnum('life_source', ['consequence', 'ending', 'backfill', 'deal']);
 
 /**
  * One row per player: their mood and social standing, each 0–100, as of
@@ -45,6 +48,16 @@ export const playerLife = pgTable(
 
     mood: smallint().notNull(),
     social: smallint().notNull(),
+    /**
+     * The life game's four bars, each 0–100: set from the dealt sheet when a
+     * life starts (`startLife`), and null for a player who has never started
+     * one. They never drift. `mood` and `social` above are the story game's
+     * and are left as they are for the builds that still play it.
+     */
+    happiness: smallint(),
+    health: smallint(),
+    money: smallint(),
+    reputation: smallint(),
     /** When `mood` and `social` were last set: drift is measured from here. */
     settledAt: timestamp('settled_at', { withTimezone: true }).notNull().defaultNow(),
     /** Who set them last: a decision (`consequence`) or the one-off backfill. */
@@ -56,6 +69,10 @@ export const playerLife = pgTable(
     uniqueIndex('idx_player_life_user').on(table.userId),
     check('chk_player_life_mood', sql`${table.mood} BETWEEN 0 AND 100`),
     check('chk_player_life_social', sql`${table.social} BETWEEN 0 AND 100`),
+    check('chk_player_life_happiness', sql`${table.happiness} BETWEEN 0 AND 100`),
+    check('chk_player_life_health', sql`${table.health} BETWEEN 0 AND 100`),
+    check('chk_player_life_money', sql`${table.money} BETWEEN 0 AND 100`),
+    check('chk_player_life_reputation', sql`${table.reputation} BETWEEN 0 AND 100`),
   ]
 );
 
@@ -82,6 +99,16 @@ export const playerLifeChanges = pgTable(
     socialDelta: smallint('social_delta').notNull(),
     moodAfter: smallint('mood_after').notNull(),
     socialAfter: smallint('social_after').notNull(),
+
+    /**
+     * What a decision moved each of a life's four bars by (the life game).
+     * Null on every change a story made, and on a bar a decision left alone.
+     * Nothing writes them yet: life situations are unit B2.
+     */
+    happinessDelta: smallint('happiness_delta'),
+    healthDelta: smallint('health_delta'),
+    moneyDelta: smallint('money_delta'),
+    reputationDelta: smallint('reputation_delta'),
 
     ...timestamps,
   },

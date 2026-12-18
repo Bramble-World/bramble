@@ -13,14 +13,21 @@ import { storedActSchema } from '../acts';
  * twice, and deleting a story (or the account) takes its money with it,
  * through the cascades every beat already has.
  *
- * The balance starts at `STARTING_BALANCE_CENTS` and never goes below $0:
+ * One ledger per account (`tab.service.ts` picks which beats are whose): the
+ * story game's, every story the player has played, opening at
+ * `STARTING_BALANCE_CENTS`; and each dealt life's own (the life game), that
+ * life's beats alone, opening at what its sheet dealt
+ * (`LifeSheet.startingBalanceCents`, `openingCents` here). So a new life
+ * starts its bank again without touching anything stored.
+ *
+ * The balance never goes below $0:
  * whatever the reader pays is written no bigger than the balance
  * (`fitToBalance`), and the fold here clamps again, so two stories written at
  * once, or a story deleted from under later spending, still never take it
  * below $0.
  */
 
-/** Every player starts with this, once: a plausible, fixed balance of about $240. */
+/** The story game's account starts with this, once: a plausible, fixed balance of about $240. */
 export const STARTING_BALANCE_CENTS = 24_160;
 
 /** One bank surface as read, with the beat it was on and what was picked there. */
@@ -85,7 +92,10 @@ function paidBy(pickedAct: unknown, position: number): boolean {
  * order (a request when it was paid, anything else when it arrived), and a
  * debit takes at most what the balance holds.
  */
-export function tabLedger(beats: readonly TabBeat[]): {
+export function tabLedger(
+  beats: readonly TabBeat[],
+  { openingCents = STARTING_BALANCE_CENTS }: { openingCents?: number } = {}
+): {
   balanceCents: number;
   entries: TabEntry[];
 } {
@@ -136,7 +146,7 @@ export function tabLedger(beats: readonly TabBeat[]): {
         a.i - b.i
     );
 
-  let balance = STARTING_BALANCE_CENTS;
+  let balance = Math.max(0, openingCents);
   for (const { entry } of moves) {
     if (entry.kind === 'received') {
       entry.changeCents = entry.amountCents;

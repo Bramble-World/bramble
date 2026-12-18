@@ -56,6 +56,17 @@ describe('the tab ledger', () => {
     expect(STARTING_BALANCE_CENTS).toBeLessThan(25_000);
   });
 
+  it("opens a dealt life's account at what its sheet dealt, never below $0", () => {
+    expect(tabLedger([], { openingCents: 412 }).balanceCents).toBe(412);
+    expect(tabLedger([], { openingCents: -500 }).balanceCents).toBe(0);
+    const { balanceCents, entries } = tabLedger([beat('purchase', 1000), beat('received', 300)], {
+      openingCents: 412,
+    });
+    // The purchase takes only what a broke life has; what comes in still counts.
+    expect(entries.map((e) => e.changeCents)).toEqual([-412, 300]);
+    expect(balanceCents).toBe(300);
+  });
+
   it('moves money in and out, newest last', () => {
     const { balanceCents, entries } = tabLedger([
       beat('received', 2000),

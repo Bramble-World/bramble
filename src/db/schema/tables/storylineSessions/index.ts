@@ -1,6 +1,7 @@
 import {
   boolean,
   check,
+  date,
   index,
   integer,
   jsonb,
@@ -248,9 +249,26 @@ export const storylineSessions = pgTable(
      */
     droppedAt: timestamp('dropped_at', { withTimezone: true }),
 
+    /**
+     * The life clock (the life game): set together when a life starts, and
+     * null on every story's playthrough. `age` is the character's age now
+     * (16 at the start), `stage` the life stage it falls in (1–6,
+     * `src/lib/life/stages.ts`), and `lifeDate` the date it is in the life,
+     * which starts on the real day the life was started and runs forward with
+     * the life, not with the calendar. A session with a `stage` is a life's.
+     */
+    age: smallint(),
+    stage: smallint(),
+    lifeDate: date('life_date'),
+
     ...timestamps,
   },
   (table) => [
+    // The life clock is all there or not there at all.
+    check(
+      'chk_storyline_sessions_life_clock',
+      sql`(${table.age} IS NULL AND ${table.stage} IS NULL AND ${table.lifeDate} IS NULL) OR (${table.age} >= 16 AND ${table.stage} BETWEEN 1 AND 6 AND ${table.lifeDate} IS NOT NULL)`
+    ),
     check(
       'storyline_sessions_shelved_not_ended',
       sql`${table.shelvedAt} IS NULL OR ${table.endedAt} IS NULL`

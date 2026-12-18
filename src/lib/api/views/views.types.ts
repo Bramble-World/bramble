@@ -982,3 +982,81 @@ export type YourLifeView = {
     endedAt: string;
   }>;
 };
+
+/**
+ * A life's four bars as cells, each a whole number 0–10. Never the 0–100
+ * numbers behind them.
+ */
+export type LifeBarsView = {
+  happiness: number;
+  health: number;
+  money: number;
+  reputation: number;
+};
+
+/** One dealt part of a life: the ingredient's own words, and how this life tells it. */
+export type LifeDealtView = { label: string; text: string };
+
+/**
+ * A dealt life's sheet (the life game). Fiction: a dealt character, never the
+ * player's own details. **No spoilers:** the twist is sent only as `tease`,
+ * and the life stages without what is waiting in them.
+ */
+export type LifeSheetView = {
+  /** The character's first name. */
+  name: string;
+  gender: 'female' | 'male' | 'nonbinary';
+  pronouns: 'she' | 'he' | 'they';
+  /** All three are sent; the app may show `legendary` with the rare card. */
+  rarity: 'common' | 'rare' | 'legendary';
+  /** A short lowercase name for this life. */
+  title: string;
+  /** Who the character is at 16, two or three sentences. Never gives the twist away. */
+  premise: string;
+  /** A real place in the United States. `state` is its two-letter code. */
+  hometown: { city: string; state: string };
+  family: LifeDealtView;
+  money: LifeDealtView;
+  gift: LifeDealtView;
+  /**
+   * What's waiting to come out, as one hand-written line that gives nothing
+   * away ("something about your dad. you'll find out."). Never the twist.
+   */
+  twist: { tease: string };
+  ambition: LifeDealtView;
+  /** Five or six people (four at the least). */
+  cast: Array<{
+    name: string;
+    pronouns: 'she' | 'he' | 'they';
+    /** What they are to the character: "mom", "best friend", "classmate", "rival". */
+    relationship: string;
+    description: string;
+  }>;
+  /** Where the four bars start. */
+  bars: LifeBarsView;
+  /** The six life stages, first to last. `toAge` is null for the last. */
+  stages: Array<{ stage: number; fromAge: number; toAge: number | null }>;
+};
+
+/** `POST /api/v1/life/deal` and `.../reroll`'s `deal`: the life on offer. */
+export type LifeDealView = {
+  id: string;
+  sheet: LifeSheetView;
+  /** How many re-rolls this deal has left: 2, 1 or 0. */
+  rerollsLeft: number;
+};
+
+/** `POST /api/v1/life/deal/start`'s `life`: the life just started. */
+export type DealtLifeView = {
+  storylineId: string;
+  sessionId: string;
+  /** The character's age now: 16 at the start. */
+  age: number;
+  /** The life stage, 1–6. */
+  stage: number;
+  /** The date it is in the life, `YYYY-MM-DD`: the real day it started, at the start. */
+  date: string;
+  /** The bars as they stand now. */
+  bars: LifeBarsView;
+  sheet: LifeSheetView;
+};

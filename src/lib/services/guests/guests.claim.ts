@@ -26,6 +26,7 @@ import {
   playerLifeChanges,
   plans,
   lifeStoryLines,
+  lifeDeals,
 } from '@/db/schema/tables';
 import { ConflictError, ForbiddenError, UnauthorizedError } from '@/lib/utils/errors';
 import { track, trackAlias } from '@/lib/analytics/analytics';
@@ -34,6 +35,7 @@ import { ClerkIdentity } from '../users/users.identity';
 import { Executor } from '../executor';
 import { lockPlayerLife } from '../life/your-life.service';
 import { lockPlayerCanon } from '../life/canon.service';
+import { lifeInProgress, lockPlayer } from '../life/deal.service';
 import { mergePeopleQuietly } from '../life/merge-people.service';
 import { promoteFirstStoryCast } from '../life/cast.service';
 import { makeRoomForGuestAnswers } from '../onboarding/reborn-answers.service';
@@ -90,6 +92,9 @@ export const USER_OWNED_TABLES = [
   // The reader's canon: moves into an account without one (`makeRoomForGuestCanon`).
   playerCanon,
   playerCanonHousehold,
+  // A dealt life not started yet, or the record of one that was (the life
+  // game): onboarding deals one before sign-up (`makeRoomForGuestLifeGame`).
+  lifeDeals,
 ] as const;
 
 export type ClaimMethod = 'apple' | 'passkey' | 'email';
@@ -275,15 +280,85 @@ async function becomeAccount(
  * player). Holds the account's "your life" lock until the claim commits, so a
  * decision settling for the account meanwhile can't create its row between
  * this check and the move (`lockPlayerLife`).
+ *
+ * `carryBars`: the guest's life is the one the account goes on living (the
+ * account had none of its own), so its four bars go onto the account's row
+ * before the guest's is dropped. The account's mood and social stay its own.
  */
-async function makeRoomForGuestLife(tx: Executor, guestId: string, accountId: string) {
+async function makeRoomForGuestLife(
+  tx: Executor,
+  guestId: string,
+  accountId: string,
+  carryBars: boolean
+) {
   await lockPlayerLife(tx, accountId);
   const [account] = await tx
     .select({ id: playerLife.id })
     .from(playerLife)
     .where(eq(playerLife.userId, accountId))
     .limit(1);
-  if (account) await tx.delete(playerLife).where(eq(playerLife.userId, guestId));
+  if (!account) return;
+  if (carryBars) {
+    const [guest] = await tx
+      .select({
+        happiness: playerLife.happiness,
+        health: playerLife.health,
+        money: playerLife.money,
+        reputation: playerLife.reputation,
+      })
+      .from(playerLife)
+      .where(eq(playerLife.userId, guestId))
+      .limit(1);
+    if (guest) await tx.update(playerLife).set(guest).where(eq(playerLife.id, account.id));
+  }
+  await tx.delete(playerLife).where(eq(playerLife.userId, guestId));
+}
+
+/**
+ * The life game, when a guest's play moves into an account that exists: a
+ * player lives one life at a time and holds one open deal.
+ *
+ * - **The account is living a life:** it keeps it, the longer one. A life the
+ *   guest started is put away (`dropped_at`: never current, never played on,
+ *   kept like any story that was replaced), and a deal the guest hadn't
+ *   started is deleted.
+ * - **The account isn't:** the guest's life, if they started one, becomes the
+ *   account's, with its bars (`carryBars`); and the deal on the phone in hand
+ *   is the one kept, so an open deal the account had is deleted for the
+ *   guest's, or because a life is now in progress.
+ *
+ * Returns whether the guest's bars are the ones to keep.
+ */
+async function makeRoomForGuestLifeGame(
+  tx: Executor,
+  guestId: string,
+  accountId: string
+): Promise<{ carryBars: boolean }> {
+  const openDeal = (userId: string) =>
+    and(eq(lifeDeals.userId, userId), isNull(lifeDeals.startedAt));
+  const [accountLife, guestLife] = [
+    await lifeInProgress(accountId, tx),
+    await lifeInProgress(guestId, tx),
+  ];
+
+  if (accountLife) {
+    if (guestLife) {
+      await tx
+        .update(storylineSessions)
+        .set({ droppedAt: new Date() })
+        .where(eq(storylineSessions.id, guestLife.sessionId));
+    }
+    await tx.delete(lifeDeals).where(openDeal(guestId));
+    return { carryBars: false };
+  }
+
+  const [guestDeal] = await tx
+    .select({ id: lifeDeals.id })
+    .from(lifeDeals)
+    .where(openDeal(guestId))
+    .limit(1);
+  if (guestLife || guestDeal) await tx.delete(lifeDeals).where(openDeal(accountId));
+  return { carryBars: guestLife !== null };
 }
 
 /**
@@ -315,6 +390,12 @@ async function makeRoomForGuestCanon(tx: Executor, guestId: string, accountId: s
 async function mergeInto(guestId: string, accountId: string): Promise<void> {
   await db.transaction(async (tx) => {
     await lockLiveGuest(tx, guestId);
+    // Then the account, the lock its own dealing and starting take
+    // (`lockPlayer`): without it, the account being dealt or starting a life
+    // while this runs could leave two lives in progress, or two open deals.
+    // Always the guest's row first and the account's second; nothing else
+    // holds one while waiting for the other, so this can't deadlock.
+    await lockPlayer(tx, accountId);
 
     const selfOf = async (userId: string) =>
       (
@@ -347,7 +428,10 @@ async function mergeInto(guestId: string, accountId: string): Promise<void> {
 
     // One "your life" per player: an account that already has one keeps its
     // own, the longer life; the guest's moves only into an account without.
-    await makeRoomForGuestLife(tx, guestId, accountId);
+    // The life game first: which life and which deal are kept decides whose
+    // four bars are.
+    const { carryBars } = await makeRoomForGuestLifeGame(tx, guestId, accountId);
+    await makeRoomForGuestLife(tx, guestId, accountId, carryBars);
 
     // One canon per player, the same way: an account that already has one
     // keeps its own, the longer life; the guest's moves only into one without.
