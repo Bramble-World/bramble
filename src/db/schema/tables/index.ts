@@ -46,3 +46,4 @@ export { storyRecasts, recastStatusEnum, recastReasonEnum } from './storyRecasts
 export { playerLife, playerLifeChanges, lifeStoryLines, lifeSourceEnum } from './playerLife';
 export { plans, planPeople, planSourceEnum, planStatusEnum } from './plans';
 export { playerCanon, playerCanonHousehold, canonRelationshipEnum } from './playerCanon';
+export { lifeDeals } from './lifeDeals';

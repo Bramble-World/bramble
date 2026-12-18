@@ -250,6 +250,41 @@ export type AnalyticsEvent =
           | 'found_the_photo';
       };
     }
+  /*
+   * The life game (unit B1): a life is dealt, re-rolled and started. The tier
+   * and counts only: never the character's name, the town, or a word of the sheet.
+   */
+  | {
+      name: 'life_dealt';
+      properties: {
+        /** The dealt life's rarity tier. An enum. */
+        rarity: 'common' | 'rare' | 'legendary';
+        /** Re-rolls used on this deal so far: 0 when it's first dealt. */
+        rerolls_used: number;
+        /** Whether it was dealt before signing up. */
+        guest: boolean;
+      };
+    }
+  | {
+      name: 'life_rerolled';
+      properties: {
+        /** The tier of the life the re-roll dealt. */
+        rarity: 'common' | 'rare' | 'legendary';
+        /** Re-rolls used on this deal, this one included: 1 or 2. */
+        rerolls_used: number;
+        guest: boolean;
+      };
+    }
+  | {
+      name: 'life_started';
+      properties: {
+        /** The tier of the life that was started. */
+        rarity: 'common' | 'rare' | 'legendary';
+        /** How many re-rolls it took to get there: 0 to 2. */
+        rerolls_used: number;
+        guest: boolean;
+      };
+    }
   | {
       name: 'guest_beat_played';
       properties: {
@@ -567,4 +602,7 @@ export const ALLOWED_PROPERTY_KEYS = [
   'window_known',
   'hours_from_window',
   'length_bucket',
+  'rarity',
+  'rerolls_used',
+  'guest',
 ] as const;

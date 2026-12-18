@@ -757,6 +757,27 @@ Questions it answers:
 
 Which pronouns people choose is deliberately not counted.
 
+## The life game: dealing a life (PostHog and logs)
+
+Three server events, each with `rarity` (`common`, `rare`, `legendary`),
+`rerolls_used` (0, 1 or 2) and `guest`. Never a name, a place or a word of the
+sheet. No shipped build can send them yet (`MIN_IOS_BUILD_FOR_LIVES`).
+
+| Event           | When                                                                                  |
+| --------------- | ------------------------------------------------------------------------------------- |
+| `life_dealt`    | A new deal was made (not when an open deal is read again). `rerolls_used` is 0        |
+| `life_rerolled` | A re-roll dealt a new life. `rarity` is the new life's; `rerolls_used` is 1 or 2      |
+| `life_started`  | The deal was started. `rarity` is the started life's; `rerolls_used` how many it took |
+
+- **Start rate**: `life_started` over `life_dealt`, per person.
+- **Do people re-roll for rarity?** `life_started` by `rerolls_used`, and the
+  share of `rarity` at start against at deal (74 / 21 / 5 is what the draw
+  gives).
+- The model call is a `generation` line under the prompt name `life.deal`. A
+  writing that didn't cover the draw, or that the safety check flagged, logs
+  `life_deal_unusable` with `attempt` and `reason` only. An open deal that
+  couldn't be read and was replaced logs `life_deal_unreadable` with its id.
+
 ## What is deliberately not here
 
 **Cost, stored.** The token counts are logged per call (above) but not kept

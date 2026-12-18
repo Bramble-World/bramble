@@ -1,4 +1,4 @@
-import { and, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { db } from '@/index';
 import { env } from '@/env';
 import {
@@ -84,11 +84,17 @@ export function coveredByYourLife(
 
 type StoredStats = LifeStats & { settledAt: Date };
 
+/**
+ * The stored scales, or null when none were ever settled: no row, or a row a
+ * dealt life made for its four bars (`source: 'deal'`, `setStartingBars`),
+ * whose mood and social are only placeholders. Such a player reads exactly as
+ * one with no row, and is still owed the backfill's starting point.
+ */
 async function storedStats(userId: string, executor: Executor = db): Promise<StoredStats | null> {
   const [row] = await executor
     .select({ mood: playerLife.mood, social: playerLife.social, settledAt: playerLife.settledAt })
     .from(playerLife)
-    .where(eq(playerLife.userId, userId))
+    .where(and(eq(playerLife.userId, userId), ne(playerLife.source, 'deal')))
     .limit(1);
   return row ?? null;
 }

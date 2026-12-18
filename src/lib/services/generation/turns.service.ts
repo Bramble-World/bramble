@@ -1,6 +1,7 @@
 import { db } from '@/index';
 import { env } from '@/env';
 import {
+  LifeNotPlayableError,
   NotFoundError,
   ReplyPendingError,
   SetAsideLostError,
@@ -8,6 +9,7 @@ import {
   ValidationError,
 } from '@/lib/utils/errors';
 import { Generator, getGenerator } from '@/lib/ai';
+import { isLifeSession } from '../life/deal.service';
 import {
   turnIsUsable,
   turnPromptFor,
@@ -262,6 +264,11 @@ export async function generateTurn(
   // Answered (or gone) since the sweep chose it: the reader's own request writes the reply.
   if (deps.setAside && !settingAside) throw new SetAsideLostError();
   if (open && !settingAside) return open;
+
+  // A life (the life game) is never written as a story: its situations are
+  // their own writer, which isn't built yet. Refused here, before the battery
+  // is looked at or any model is asked, so nothing is written or spent.
+  if (await isLifeSession(sessionId)) throw new LifeNotPlayableError();
 
   // A morning text (morning-text.ts): due, or the reply sweep writing it, this
   // beat is it; not yet, the reader came back on their own, and it's dropped:
@@ -1521,6 +1528,9 @@ export async function advanceSession(
   // are written when the account plays on, not paid for on a guest's behalf now.
   let isAdmin: boolean | null = null;
   const openNow = await sessionReader.getOpenTurn(db, sessionId);
+  // A life has no beat to write yet (`generateTurn` is the authority): refused
+  // here too, so it is the answer whatever the battery or a guest's limit says.
+  if (!openNow && (await isLifeSession(sessionId))) throw new LifeNotPlayableError();
   if (!openNow || (deps.dueReply && openNow.id === deps.setAside)) {
     // A morning text not yet due is dropped by the beat; one due is free (morning-text.ts).
     const morning = morningOnRequest({

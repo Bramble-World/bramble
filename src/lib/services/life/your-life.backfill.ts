@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNotNull } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm';
 import { db } from '@/index';
 import {
   characters,
@@ -69,7 +69,13 @@ async function candidates(rollout?: LifeScreenRollout, lifeState?: LifeStateRoll
 /** What one player is owed, or null when they're owed nothing. */
 export async function owedFor(userId: string): Promise<Owed | null> {
   const [stats, sessions] = await Promise.all([
-    db.select({ id: playerLife.id }).from(playerLife).where(eq(playerLife.userId, userId)).limit(1),
+    // A row a dealt life made for its four bars (`source: 'deal'`) has no
+    // mood or social of its own yet: the starting point is still owed.
+    db
+      .select({ id: playerLife.id })
+      .from(playerLife)
+      .where(and(eq(playerLife.userId, userId), ne(playerLife.source, 'deal')))
+      .limit(1),
     db
       .select({
         sessionId: storylineSessions.id,
@@ -201,7 +207,17 @@ export async function backfillPlayer(
         social: startingValue(value.social, SOCIAL_WORDS),
         source: 'backfill',
       })
-      .onConflictDoNothing({ target: playerLife.userId })
+      // Over nothing but a dealt life's placeholders: its four bars stay.
+      .onConflictDoUpdate({
+        target: playerLife.userId,
+        set: {
+          mood: startingValue(value.mood, MOOD_WORDS),
+          social: startingValue(value.social, SOCIAL_WORDS),
+          source: 'backfill',
+          settledAt: sql`now()`,
+        },
+        setWhere: eq(playerLife.source, 'deal'),
+      })
       .returning({ id: playerLife.id });
     const set = stats.length > 0;
     return {
