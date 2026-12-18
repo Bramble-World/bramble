@@ -145,6 +145,9 @@ One envelope, every failure:
 | 409    | `STORYLINE_NOT_READY`       | Storyline is not `ready` to play                                                                                                                                                                                                                                                                                                                       |
 | 409    | `IMPORT_LIMIT_REACHED`      | All three conversation slots are spent                                                                                                                                                                                                                                                                                                                 |
 | 409    | `GENERATION_IN_PROGRESS`    | Another generation holds this session                                                                                                                                                                                                                                                                                                                  |
+| 409    | `LIFE_IN_PROGRESS`          | The life game: dealing or starting a life while one is in progress. Nothing written                                                                                                                                                                                                                                                                    |
+| 409    | `NO_REROLLS_LEFT`           | The life game: a third re-roll of one deal. Nothing written                                                                                                                                                                                                                                                                                            |
+| 409    | `LIFE_NOT_PLAYABLE`         | `POST .../turn` on a dealt life's session: its situations aren't written yet. Nothing written or spent                                                                                                                                                                                                                                                 |
 | 409    | `REPLY_PENDING`             | Someone in the story replies later and it isn't time yet (see "Replies later"; not sent while the story goes on around the wait, the default). Nothing written or spent. `Retry-After`                                                                                                                                                                 |
 | 409    | `NEXT_STORY_READY`          | `POST .../turn` at an episode break whose `episodeBreak.replaces` is true (the season swap): the reader's own story takes over here, start it with `POST .../next`. With `Retry-After` it's still being written (`nextStatus: preparing`): read the session again. Nothing written or spent. Only to builds `MIN_IOS_BUILD_FOR_SEASON_SWAP` and later. |
 | 409    | `REPLY_NOT_TYPABLE`         | `POST .../answer` with `text` on a beat whose `typable` is null. Nothing written. Pick a choice                                                                                                                                                                                                                                                        |
@@ -960,6 +963,128 @@ how it went for them.
 - The scales drift back toward the middle over real time, so `cells` and
   `word` can change between reads with nothing played.
 - **Never returned:** the 0–100 numbers behind the cells.
+
+---
+
+## The life game: a dealt life
+
+**Not played by any shipped build.** Three routes that deal a random life,
+deal it again (twice at most) and start it. They answer only an iPhone build at
+or above `MIN_IOS_BUILD_FOR_LIVES` (`src/lib/api/client-version.ts`; 70 for
+now, set to the real number when the life-game TestFlight build is cut). Any
+other caller, an older iPhone build or a request with no `X-Bramble-Client`,
+gets **`404 NOT_FOUND`**, as if the routes weren't there; nothing else an older
+build is sent changes.
+
+A guest may use all three (onboarding deals a life before sign-up), and the
+deal, the life and its bars move to the account at `POST /api/v1/guests/claim`.
+All three are free: no battery is spent.
+
+A life is a storyline and one long session. What is built so far is the deal
+and the start: **`POST .../turn` on a life's session answers `409
+LIFE_NOT_PLAYABLE`** until the life's own situations are written (the next
+unit). Nothing is written or spent by that refusal.
+
+### `POST /api/v1/life/deal`
+
+The life on offer: the player's open deal, dealt now if they have none. No
+body. **201** when a life was just dealt, **200** with the deal they already
+have (a repeat costs nothing and deals nothing).
+
+```json
+{
+  "deal": {
+    "id": "uuid",
+    "rerollsLeft": 2,
+    "sheet": {
+      "name": "Wren",
+      "gender": "female",
+      "pronouns": "she",
+      "rarity": "rare",
+      "title": "the pastor's kid",
+      "premise": "Two or three sentences, in the second person.",
+      "hometown": { "city": "Tulsa", "state": "OK" },
+      "family": { "label": "raised by your grandmother", "text": "How this life tells it." },
+      "money": { "label": "rich and cold: …", "text": "…" },
+      "gift": { "label": "…", "text": "…" },
+      "twist": { "label": "…", "text": "…" },
+      "ambition": { "label": "…", "text": "…" },
+      "cast": [
+        {
+          "name": "June",
+          "pronouns": "she",
+          "relationship": "grandmother",
+          "description": "One or two sentences."
+        }
+      ],
+      "bars": { "happiness": 3, "health": 5, "money": 8, "reputation": 6 },
+      "stages": [
+        { "stage": 1, "fromAge": 16, "toAge": 17, "hook": "…" },
+        { "stage": 6, "fromAge": 65, "toAge": null, "hook": "…" }
+      ]
+    }
+  }
+}
+```
+
+| Field         | What it is                                                                                                                                                                                                  |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rerollsLeft` | 2, 1 or 0                                                                                                                                                                                                   |
+| `rarity`      | `common`, `rare` or `legendary`: the tier of the rarest thing dealt                                                                                                                                         |
+| `gender`      | `female`, `male` or `nonbinary`; `pronouns` is `she`, `he` or `they`. The dealt character's, not the player's own                                                                                           |
+| `hometown`    | A real place in the United States; `state` is its two-letter code                                                                                                                                           |
+| `family` …    | Each dealt part: `label`, the ingredient in our own words, and `text`, how this life tells it                                                                                                               |
+| `cast`        | 4 to 6 people: the family at home, then a `best friend`, a `crush` and a `rival`. `relationship` is free text, lowercase                                                                                    |
+| `bars`        | Where the four bars start, each as **cells 0–10**. The 0–100 numbers behind them are never returned                                                                                                         |
+| `stages`      | Always six, first to last: one hook for each life stage (16–17, 18–24, 25–34, 35–49, 50–64, 65+; `toAge` is null for the last). The whole sheet is sent; what the reveal shows of it is the client's design |
+
+- Dealing takes one model call (a few seconds). It can fail with the
+  generation codes (`GENERATION_UNUSABLE`, `GENERATION_TIMEOUT`,
+  `UPSTREAM_BUSY`); nothing is kept then, and asking again deals another.
+- **`409 LIFE_IN_PROGRESS`** while the player is living a life.
+
+### `POST /api/v1/life/deal/reroll`
+
+Deals the open deal again: a new life under the same `id`, with one re-roll
+fewer. No body. Returns `{ "deal": … }` as above. Nothing a deal has already
+shown (its hometown, family, money, gift, twist, ambition or name) is dealt
+again in that deal.
+
+- **`409 NO_REROLLS_LEFT`** after two. The deal on offer is unchanged.
+- `404 NOT_FOUND` with no open deal: ask for one first.
+
+### `POST /api/v1/life/deal/start`
+
+Starts the dealt life. Body: `{ "dealId": "uuid" }`, the deal on screen.
+**201**; **200** with the same life if this deal was already started, so a
+lost response is retried safely.
+
+```json
+{
+  "session": { "id": "uuid", "state": "awaiting_turn", "turn": null },
+  "life": {
+    "storylineId": "uuid",
+    "sessionId": "uuid",
+    "age": 16,
+    "stage": 1,
+    "date": "2026-12-18",
+    "bars": { "happiness": 3, "health": 5, "money": 8, "reputation": 6 },
+    "sheet": {}
+  }
+}
+```
+
+- `session` is the same `SessionView` starting any playthrough returns, with
+  no beat yet.
+- `life.date` is the date it is in the life: the real day it started where the
+  player is (`X-Bramble-Timezone`, else the account's stored zone, else UTC).
+  `life.bars` are the bars now, as cells; `life.sheet` is the sheet above.
+- Starting sets the player's four bars from the sheet, and opens the life's
+  own account in tab (`GET /api/v1/me/phone/tab`) with a balance that follows
+  the money dealt: while a life is in progress tab shows that life's account
+  alone, and the story game's account is as it was when the life is over.
+- **`409 LIFE_IN_PROGRESS`** when the player is already living another life.
+  `404 NOT_FOUND` for a deal that isn't theirs.
 
 ---
 
@@ -2655,6 +2780,7 @@ Not oversights. Each is a field a client might expect and must not get.
 | `closeness`, `trust`, `tension`, a person's facts                              | Life state's hidden scales and what a person knows about the reader. The screen gets closeness only, as a 10-cell bar (`standing.cells`) and which way it moved (`moved`), and never the facts                                           |
 | `mood`, `social` as numbers                                                    | "Your life"'s hidden 0–100 scales. `GET /api/v1/me/life` gives each as 10 cells, a word from a fixed scale and which way it moved                                                                                                        |
 | The reader's canon (love life and partner, home and household, school or work) | Facts the model wrote from the player's stories so every later story fits them (`player_canon`). Read into prompts only; no route returns them yet. The iOS "your life" page could show them later                                       |
+| A life's bars as numbers, its ingredient ids, seed and opening balance         | The life game's hidden 0–100 bars (sent as 10 cells), and how a life was drawn. The balance is tab's to show                                                                                                                             |
 | `durationMinutes`, `coverImageUrl`, any progress denominator                   | No honest backing — a story's length is a soft budget the model may overrun, so "3 of 20" is both a lie and a spoiler                                                                                                                    |
 
 A unit test stringifies every view and asserts none of these appear, so adding a

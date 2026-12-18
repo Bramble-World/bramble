@@ -481,6 +481,36 @@ words that name nobody they haven't met. Trust, tension, the 0–100 numbers and
 facts never reach a response (the views test forbids the keys). A failure
 reading it is logged and the field left off, so it never costs a response.
 
+**A dealt life is fiction, drawn by us (the life game).** A life's facts come
+from `drawLife` over our own ingredient lists; the one model call
+(`life.deal`) is sent only the draw and writes only wording, and `sheetFrom`
+never takes a fact from the model. Nothing about the player (name, email,
+their stories) is in that prompt. The ingredient lists hold the content rules
+(the character is 16 at the start: nothing sexual about them or anyone under
+18, no self-harm or eating disorders, invented employers, brands and people;
+`ingredients.test.ts`), the prompt repeats them, and the written sheet passes
+the moderation check before it is stored. A hometown is always in the United
+States. Analytics for it (`life_dealt`, `life_rerolled`, `life_started`) carry
+the tier, the re-roll count and whether a guest, never a name, a place or a
+word of the sheet; logs carry ids and reasons only.
+
+**A player lives one life and holds one open deal.** `lifeInProgress` (a
+session on a storyline with a `life_sheet`, not ended, not dropped) is checked
+under the player's row lock by dealing and starting, `idx_life_deals_open`
+allows one unstarted deal per user, and a re-roll is a guarded update on
+`rerolls_used` (`chk_life_deals_rerolls`, 0–2), so two taps use one. The guest
+claim keeps both true when two users become one (`makeRoomForGuestLifeGame`).
+
+**A life is only for builds that play lives.** Every life route starts with
+`assertClientPlaysLives`; anything else gets a 404. A life's session is never
+written as a story: `generateTurn` and `advanceSession` refuse it
+(`LIFE_NOT_PLAYABLE`) before the battery or a model is touched.
+
+**A life's bars leave the server as cells.** `lifeBarsView` sends 0–10; the
+0–100 numbers, ingredient ids, the seed and the opening balance are not in any
+view. The balance is shown by tab alone, which reads a life's own account
+while one is in progress (`tabAccount`).
+
 **"Your life" never costs a story anything.** `player_life`,
 `player_life_changes` and `life_story_lines` (the player's own mood and social
 standing, and a line per finished story) are written only for players
