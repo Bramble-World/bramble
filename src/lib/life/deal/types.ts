@@ -93,6 +93,10 @@ export type Twist = Ingredient & {
   label: string;
   /** What it needs of the family and the place dealt with it. Absent: fits any. */
   needs?: Fit;
+  /** What the player is shown in its place: one lowercase line that gives nothing away. */
+  tease: string;
+  /** Lowercase words from the label that would give it away anywhere else on the sheet. */
+  tells: readonly string[];
 };
 /** What the ending judges the life against. */
 export type Ambition = Ingredient & { label: string; needs?: Fit };
@@ -102,7 +106,7 @@ export type DrawnCastMember = {
   name: string;
   gender: Gender;
   pronouns: Pronouns;
-  /** What they are to the character: "mom", "older brother", "best friend", "crush", "rival". */
+  /** What they are to the character: "mom", "older brother", "best friend", "classmate", "rival". */
   relationship: string;
 };
 

@@ -41,7 +41,7 @@ const CAST_LINES: Record<string, string> = {
   mom: 'notices everything you hope she will miss',
   dad: 'says less than he knows',
   'best friend': 'has covered for you more than once',
-  crush: 'has no idea, or pretends not to',
+  classmate: 'sits two rows over in most of your classes',
   rival: 'has wanted to beat you at something since sixth grade',
   grandma: 'runs the house from one chair',
 };

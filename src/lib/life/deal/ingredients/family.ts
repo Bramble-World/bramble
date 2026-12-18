@@ -1,9 +1,10 @@
 import type { Family } from '../types';
 
 /**
- * Who's at home. Each sets one to three family members in the starting cast;
- * a best friend, a crush and a rival are added to every life (`draw.ts`), so
- * a cast is four to six people.
+ * Who's at home. Each puts one or two of the family in the starting cast (the
+ * adults who raise you first; a sibling the label mentions may only be in the
+ * writing). A best friend, two classmates and a rival are added to every life
+ * (`draw.ts`), so a cast is five or six people.
  */
 export const FAMILY: readonly Family[] = [
   {
@@ -13,7 +14,6 @@ export const FAMILY: readonly Family[] = [
     cast: [
       { relationship: 'mom', gender: 'female', age: 'adult' },
       { relationship: 'dad', gender: 'male', age: 'adult' },
-      { relationship: 'little brother', gender: 'male', age: 'peer' },
     ],
     bars: { happiness: 6 },
   },
@@ -54,7 +54,6 @@ export const FAMILY: readonly Family[] = [
     cast: [
       { relationship: 'mom', gender: 'female', age: 'adult' },
       { relationship: 'stepdad', gender: 'male', age: 'adult' },
-      { relationship: 'stepsister', gender: 'female', age: 'peer' },
     ],
     bars: { happiness: -5 },
   },
@@ -76,7 +75,6 @@ export const FAMILY: readonly Family[] = [
     cast: [
       { relationship: 'dad', gender: 'male', age: 'adult' },
       { relationship: 'pop', gender: 'male', age: 'adult' },
-      { relationship: 'little brother', gender: 'male', age: 'peer' },
     ],
     bars: { happiness: 4 },
   },
@@ -97,7 +95,6 @@ export const FAMILY: readonly Family[] = [
     cast: [
       { relationship: 'mom', gender: 'female', age: 'adult' },
       { relationship: 'dad', gender: 'male', age: 'adult' },
-      { relationship: 'older sister', gender: 'female', age: 'peer' },
     ],
     bars: { money: -6, happiness: 4 },
   },
@@ -119,7 +116,6 @@ export const FAMILY: readonly Family[] = [
     cast: [
       { relationship: 'dad', gender: 'male', age: 'adult' },
       { relationship: 'mom', gender: 'female', age: 'adult' },
-      { relationship: 'little sister', gender: 'female', age: 'peer' },
     ],
     bars: { reputation: -4, health: 4 },
   },
@@ -141,7 +137,6 @@ export const FAMILY: readonly Family[] = [
     cast: [
       { relationship: 'dad', gender: 'male', age: 'adult' },
       { relationship: 'mom', gender: 'female', age: 'adult' },
-      { relationship: 'little sister', gender: 'female', age: 'peer' },
     ],
     bars: { reputation: 8, happiness: -3 },
   },
@@ -153,7 +148,6 @@ export const FAMILY: readonly Family[] = [
     cast: [
       { relationship: 'aunt', gender: 'female', age: 'adult' },
       { relationship: 'uncle', gender: 'male', age: 'adult' },
-      { relationship: 'cousin', gender: null, age: 'peer' },
     ],
     bars: { happiness: -4 },
   },
@@ -182,7 +176,6 @@ export const FAMILY: readonly Family[] = [
     cast: [
       { relationship: 'mom', gender: 'female', age: 'adult' },
       { relationship: 'dad', gender: 'male', age: 'adult' },
-      { relationship: 'older brother', gender: 'male', age: 'peer' },
     ],
     bars: { reputation: -6, money: 4 },
   },
@@ -206,7 +199,6 @@ export const FAMILY: readonly Family[] = [
     cast: [
       { relationship: 'mom', gender: 'female', age: 'adult' },
       { relationship: 'dad', gender: 'male', age: 'adult' },
-      { relationship: 'little brother', gender: 'male', age: 'peer' },
     ],
     bars: { reputation: 18, money: 12, happiness: -6 },
   },
@@ -218,7 +210,6 @@ export const FAMILY: readonly Family[] = [
     cast: [
       { relationship: 'dad', gender: 'male', age: 'adult' },
       { relationship: 'grandma', gender: 'female', age: 'elder' },
-      { relationship: 'older sister', gender: 'female', age: 'peer' },
     ],
     bars: { health: 10, reputation: -4, money: -4 },
   },

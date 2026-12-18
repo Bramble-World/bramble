@@ -108,16 +108,38 @@ describe('drawLife', () => {
     for (const draw of dealt) expect(draw.bars.money).toBeGreaterThan(draw.bars.happiness);
   });
 
-  it('deals a cast of four to six: the family, a best friend, a crush and a rival', () => {
+  it('deals a cast of four to six: the family, a best friend, two classmates and a rival', () => {
     for (const draw of DRAWS) {
       expect(draw.cast.length).toBeGreaterThanOrEqual(CAST_MIN);
       expect(draw.cast.length).toBeLessThanOrEqual(CAST_MAX);
       const relationships = draw.cast.map((m) => m.relationship);
-      expect(relationships.slice(-3)).toEqual(['best friend', 'crush', 'rival']);
-      expect(relationships.slice(0, -3)).toEqual(draw.family.cast.map((m) => m.relationship));
+      expect(relationships.slice(-4)).toEqual(['best friend', 'classmate', 'classmate', 'rival']);
+      expect(relationships.slice(0, -4)).toEqual(draw.family.cast.map((m) => m.relationship));
       // Nobody shares a name, with each other or with the character.
       const names = [draw.name, ...draw.cast.map((m) => m.name)];
       expect(new Set(names).size).toBe(names.length);
+    }
+    expect(CAST_MIN).toBe(4);
+    expect(CAST_MAX).toBe(6);
+  });
+
+  /**
+   * Who the character is into is the player's to decide, by their first
+   * romantic choice in the life (B2). The deal only puts two people at school
+   * they could fall for, a girl and a boy, whoever the character is.
+   */
+  it('deals no crush and no orientation: two classmates, one of each gender, for every character', () => {
+    const order = new Set<string>();
+    for (const draw of DRAWS) {
+      expect(draw.cast.map((m) => m.relationship)).not.toContain('crush');
+      const classmates = draw.cast.filter((m) => m.relationship === 'classmate');
+      expect(classmates.map((m) => m.gender).sort()).toEqual(['female', 'male']);
+      order.add(`${draw.gender}:${classmates[0].gender}`);
+    }
+    // Which of the two comes first owes nothing to the character's own gender.
+    for (const gender of ['female', 'male', 'nonbinary']) {
+      expect(order.has(`${gender}:female`)).toBe(true);
+      expect(order.has(`${gender}:male`)).toBe(true);
     }
   });
 

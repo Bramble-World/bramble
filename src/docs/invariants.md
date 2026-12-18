@@ -522,6 +522,20 @@ nothing else.
 written as a story: `generateTurn` and `advanceSession` refuse it
 (`LIFE_NOT_PLAYABLE`) before the battery or a model is touched.
 
+**A life's twist and its stage hooks never leave the server.** `lifeSheetView`
+sends `twist.tease` (hand-written per ingredient, containing none of the
+twist's `tells`: `spoilers.test.ts`) and the stages' numbers and ages. The
+label, the text and every hook stay on the stored sheet for the writer. The
+shown parts of a sheet (title, premise, the other dealt parts, the cast) are
+checked for the twist's `tells` before a sheet is kept (`twistLeak`); that
+catches a writer that states the twist, not one that paraphrases it, which is
+the prompt's rule to hold.
+
+**A sheet deals no orientation.** No one in the cast is a crush, the two
+classmates are one of each gender for every character, and neither the draw
+nor the prompt says who the character likes. That is set by the player's first
+romantic choice (B2).
+
 **A life's bars leave the server as cells.** `lifeBarsView` sends 0–10; the
 0–100 numbers, ingredient ids, the seed and the opening balance are not in any
 view. The balance is shown by tab alone, which reads a life's own account

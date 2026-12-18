@@ -67,10 +67,11 @@ export const DEAL_DEADLINE_MS = 45_000;
 
 /**
  * How many draws one deal may write before giving up: a writing that doesn't
- * cover its draw, or that the safety check flags, is dealt again from a new
- * seed once.
+ * cover its draw, gives its twist away where the player would read it, or
+ * that the safety check flags, is thrown away and another life is drawn from
+ * a new seed.
  */
-export const DEAL_ATTEMPTS = 2;
+export const DEAL_ATTEMPTS = 3;
 
 export type DealDeps = {
   generator?: Generator;

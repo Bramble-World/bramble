@@ -19,7 +19,12 @@ describe('life.deal', () => {
   it('holds the content rules in the system prompt', () => {
     const { system } = lifeDealPrompt.render({ draw: a });
     expect(system).toContain('The character is 16');
-    expect(system).toMatch(/Nothing sexual or romantic beyond a crush/);
+    expect(system).toMatch(/Nothing sexual or romantic/);
+    // Who the character is into is the player's to decide: the sheet never says.
+    expect(system).not.toMatch(/crush/i);
+    expect(system).toMatch(/never say or hint who the character likes/i);
+    // The twist stays in the twist and the hooks: the rest is shown to the player.
+    expect(system).toMatch(/only in "twist" and "stageHooks"/);
     expect(system).toMatch(/under 18/);
     expect(system).toMatch(/No self-harm, no suicide, no eating disorders/);
     expect(system).toMatch(/Never\s+name or point at a real person/);

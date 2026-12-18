@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { LIFE_STAGES } from '../stages';
 import { CAST_MAX, CAST_MIN } from './draw';
+import { TWISTS } from './ingredients';
 import { BARS, GENDERS, RARITIES, type LifeDraw } from './types';
 
 /**
@@ -63,8 +64,12 @@ export const lifeSheetSchema = z.object({
   family: dealtSchema,
   money: dealtSchema,
   gift: dealtSchema,
-  /** The scandal engine: what's waiting to come out. */
-  twist: dealtSchema,
+  /**
+   * The scandal engine: what's waiting to come out. For the writer only: the
+   * player is shown `tease`, the ingredient's hand-written line, and never
+   * the label or the text (`lifeSheetView`).
+   */
+  twist: dealtSchema.extend({ tease: text(SHEET_LIMITS.line) }),
   /** What the ending judges the life against. */
   ambition: dealtSchema,
   cast: z
@@ -119,7 +124,7 @@ export type LifeWriting = {
 
 /** Why a writing can't be made into a sheet. A code, never the text. */
 export class SheetUnusableError extends Error {
-  constructor(public reason: 'cast_count' | 'hook_count' | 'empty' | 'invalid') {
+  constructor(public reason: 'cast_count' | 'hook_count' | 'empty' | 'invalid' | 'twist_leak') {
     super(`The written life sheet is unusable: ${reason}`);
     this.name = 'SheetUnusableError';
   }
@@ -140,7 +145,8 @@ export function tidy(value: string, max: number): string {
  * rename the character, move the town or change a bar.
  *
  * Throws `SheetUnusableError` when the writing doesn't cover the draw (the
- * wrong number of cast members or hooks, or an empty part).
+ * wrong number of cast members or hooks, or an empty part), or gives the
+ * twist away where the player would read it (`twistLeak`).
  */
 export function sheetFrom(draw: LifeDraw, writing: LifeWriting): LifeSheet {
   if (writing.cast.length !== draw.cast.length) throw new SheetUnusableError('cast_count');
@@ -170,7 +176,7 @@ export function sheetFrom(draw: LifeDraw, writing: LifeWriting): LifeSheet {
     family: dealt(draw.family, writing.family),
     money: dealt(draw.money, writing.money),
     gift: dealt(draw.gift, writing.gift),
-    twist: dealt(draw.twist, writing.twist),
+    twist: { ...dealt(draw.twist, writing.twist), tease: draw.twist.tease },
     ambition: dealt(draw.ambition, writing.ambition),
     cast: draw.cast.map((member, i) => ({
       name: member.name,
@@ -193,6 +199,9 @@ export function sheetFrom(draw: LifeDraw, writing: LifeWriting): LifeSheet {
     const empty = parsed.error.issues.some((issue) => issue.code === 'too_small');
     throw new SheetUnusableError(empty ? 'empty' : 'invalid');
   }
+  // The twist is the writer's: a writing that gives it away in a part the
+  // player is shown is thrown away, and another life is dealt.
+  if (twistLeak(parsed.data, draw.twist.tells)) throw new SheetUnusableError('twist_leak');
   return parsed.data;
 }
 
@@ -215,4 +224,33 @@ export function sheetText(sheet: LifeSheet): string {
 export function readLifeSheet(value: unknown): LifeSheet | null {
   const parsed = lifeSheetSchema.safeParse(value);
   return parsed.success ? parsed.data : null;
+}
+
+/**
+ * Where a sheet gives its twist away in something the player is shown (the
+ * title, the premise, the other dealt parts, the cast), or null. The twist's
+ * own text and the stage hooks are never shown, so they may say it.
+ *
+ * A check on the twist's `tells`, whole words, any case. It catches a writer
+ * that states the twist; it cannot catch one that paraphrases it, which is
+ * what the prompt's rule is for. The dealt labels are ours and are checked by
+ * the ingredient tests instead.
+ */
+export function twistLeak(
+  sheet: LifeSheet,
+  tells: readonly string[] = TWISTS.find((t) => t.id === sheet.twist.id)?.tells ?? []
+): string | null {
+  const shown: Array<[string, string]> = [
+    ['title', sheet.title],
+    ['premise', sheet.premise],
+    ['family', sheet.family.text],
+    ['money', sheet.money.text],
+    ['gift', sheet.gift.text],
+    ['ambition', sheet.ambition.text],
+    ...sheet.cast.map((member): [string, string] => ['cast', member.description]),
+  ];
+  const escaped = tells.map((tell) => tell.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  if (escaped.length === 0) return null;
+  const said = new RegExp(`(^|[^a-z])(${escaped.join('|')})([^a-z]|$)`, 'i');
+  return shown.find(([, words]) => said.test(words))?.[0] ?? null;
 }

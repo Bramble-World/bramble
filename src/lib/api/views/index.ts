@@ -878,8 +878,9 @@ export function lifeBarsView(bars: LifeSheet['bars']): LifeBarsView {
 }
 
 /**
- * A dealt life's sheet. Field by field: ingredient ids and the 0–100 starting
- * bars stay on the server.
+ * A dealt life's sheet. Field by field: ingredient ids, the 0–100 starting
+ * bars, the twist (its label and its text) and every stage hook stay on the
+ * server. The player is shown a tease in the twist's place.
  */
 export function lifeSheetView(sheet: LifeSheet): LifeSheetView {
   const dealt = (part: { label: string; text: string }) => ({ label: part.label, text: part.text });
@@ -894,7 +895,8 @@ export function lifeSheetView(sheet: LifeSheet): LifeSheetView {
     family: dealt(sheet.family),
     money: dealt(sheet.money),
     gift: dealt(sheet.gift),
-    twist: dealt(sheet.twist),
+    // Never the twist itself: the ingredient's hand-written tease.
+    twist: { tease: sheet.twist.tease },
     ambition: dealt(sheet.ambition),
     cast: sheet.cast.map((member) => ({
       name: member.name,
@@ -903,11 +905,11 @@ export function lifeSheetView(sheet: LifeSheet): LifeSheetView {
       description: member.description,
     })),
     bars: lifeBarsView(sheet.bars),
+    // The stages a life runs through, never what is waiting in them.
     stages: sheet.stageHooks.map((stage) => ({
       stage: stage.stage,
       fromAge: stage.fromAge,
       toAge: stage.toAge,
-      hook: stage.hook,
     })),
   };
 }

@@ -46,7 +46,7 @@ export const START_MIDDLE = 50;
 /** How far luck alone moves each starting bar, either way. */
 export const START_JITTER = 4;
 
-/** How many people a life starts with (the family dealt, plus a best friend, a crush and a rival). */
+/** How many people a life starts with (the family dealt, plus a best friend, two classmates and a rival). */
 export const CAST_MIN = 4;
 export const CAST_MAX = 6;
 
@@ -106,7 +106,7 @@ export function drawLife(seed: number, options: DrawOptions = {}): LifeDraw {
   const cast = [
     ...family.cast.map((member) => familyMember(rng, member, used)),
     peer(rng, 'best friend', anyGender(rng), used),
-    peer(rng, 'crush', crushGender(rng, gender), used),
+    ...classmates(rng, used),
     peer(rng, 'rival', anyGender(rng), used),
   ];
 
@@ -254,13 +254,12 @@ function anyGender(rng: Rng): Gender {
 }
 
 /**
- * Who the character has a crush on at 16 is dealt like everything else:
- * usually the other of the two most common genders, sometimes not.
+ * Two people at school the character could fall for, a girl and a boy, in
+ * either order, for every character alike. Nothing is dealt about who the
+ * character likes: no crush and no orientation. That is the player's to
+ * decide, by their first romantic choice in the life (B2).
  */
-export const SAME_GENDER_CRUSH_CHANCE = 0.15;
-
-function crushGender(rng: Rng, gender: Gender): Gender {
-  if (gender === 'nonbinary') return rng.pick(['female', 'male'] as const);
-  const other = gender === 'female' ? 'male' : 'female';
-  return rng.next() < SAME_GENDER_CRUSH_CHANCE ? gender : other;
+function classmates(rng: Rng, used: Set<string>): DrawnCastMember[] {
+  const genders: Gender[] = rng.next() < 0.5 ? ['female', 'male'] : ['male', 'female'];
+  return genders.map((gender) => peer(rng, 'classmate', gender, used));
 }

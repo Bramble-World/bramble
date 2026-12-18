@@ -1008,7 +1008,7 @@ have (a repeat costs nothing and deals nothing).
       "family": { "label": "raised by your grandmother", "text": "How this life tells it." },
       "money": { "label": "rich and cold: …", "text": "…" },
       "gift": { "label": "…", "text": "…" },
-      "twist": { "label": "…", "text": "…" },
+      "twist": { "tease": "something about your dad. you'll find out." },
       "ambition": { "label": "…", "text": "…" },
       "cast": [
         {
@@ -1020,25 +1020,31 @@ have (a repeat costs nothing and deals nothing).
       ],
       "bars": { "happiness": 3, "health": 5, "money": 8, "reputation": 6 },
       "stages": [
-        { "stage": 1, "fromAge": 16, "toAge": 17, "hook": "…" },
-        { "stage": 6, "fromAge": 65, "toAge": null, "hook": "…" }
+        { "stage": 1, "fromAge": 16, "toAge": 17 },
+        { "stage": 6, "fromAge": 65, "toAge": null }
       ]
     }
   }
 }
 ```
 
-| Field         | What it is                                                                                                                                                                                                  |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rerollsLeft` | 2, 1 or 0                                                                                                                                                                                                   |
-| `rarity`      | `common`, `rare` or `legendary`: the tier of the rarest thing dealt                                                                                                                                         |
-| `gender`      | `female`, `male` or `nonbinary`; `pronouns` is `she`, `he` or `they`. The dealt character's, not the player's own                                                                                           |
-| `hometown`    | A real place in the United States; `state` is its two-letter code                                                                                                                                           |
-| `family` …    | Each dealt part: `label`, the ingredient in our own words, and `text`, how this life tells it                                                                                                               |
-| `cast`        | 4 to 6 people: the family at home, then a `best friend`, a `crush` and a `rival`. `relationship` is free text, lowercase                                                                                    |
-| `bars`        | Where the four bars start, each as **cells 0–10**. The 0–100 numbers behind them are never returned                                                                                                         |
-| `stages`      | Always six, first to last: one hook for each life stage (16–17, 18–24, 25–34, 35–49, 50–64, 65+; `toAge` is null for the last). The whole sheet is sent; what the reveal shows of it is the client's design |
+| Field         | What it is                                                                                                                                                                                                                                       |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `rerollsLeft` | 2, 1 or 0                                                                                                                                                                                                                                        |
+| `rarity`      | `common`, `rare` or `legendary`: the tier of the rarest thing dealt. All three are sent; the app may show `legendary` with the rare card                                                                                                         |
+| `gender`      | `female`, `male` or `nonbinary`; `pronouns` is `she`, `he` or `they`. The dealt character's, not the player's own                                                                                                                                |
+| `hometown`    | A real place in the United States; `state` is its two-letter code                                                                                                                                                                                |
+| `family` …    | `family`, `money`, `gift` and `ambition`: `label`, the ingredient in our own words, and `text`, how this life tells it                                                                                                                           |
+| `twist`       | **Only `tease`**: one hand-written lowercase line for what is waiting to come out, which gives nothing away. The twist itself is never sent, in this field or any other                                                                          |
+| `cast`        | 5 or 6 people (never fewer than 4): one or two of the family, then a `best friend`, two `classmate`s (one of each gender) and a `rival`. `relationship` is free text, lowercase. Nobody is a crush: the sheet never says who the character likes |
+| `bars`        | Where the four bars start, each as **cells 0–10**. The 0–100 numbers behind them are never returned                                                                                                                                              |
+| `stages`      | Always six, first to last: the life stages as a number and an age range (16–17, 18–24, 25–34, 35–49, 50–64, 65+; `toAge` is null for the last). What is waiting in each is never sent                                                            |
 
+- **No spoilers.** The full twist and a hook for every stage are written with
+  the sheet and kept on the server for the writer. `title`, `premise`, the
+  other parts and the cast are written as the character knows their life at
+  16, and a sheet that names its twist in any of them is thrown away and dealt
+  again before it is kept.
 - Dealing takes one model call (a few seconds). It can fail with the
   generation codes (`GENERATION_UNUSABLE`, `GENERATION_TIMEOUT`,
   `UPSTREAM_BUSY`); nothing is kept then, and asking again deals another.
@@ -2798,6 +2804,7 @@ Not oversights. Each is a field a client might expect and must not get.
 | `closeness`, `trust`, `tension`, a person's facts                              | Life state's hidden scales and what a person knows about the reader. The screen gets closeness only, as a 10-cell bar (`standing.cells`) and which way it moved (`moved`), and never the facts                                           |
 | `mood`, `social` as numbers                                                    | "Your life"'s hidden 0–100 scales. `GET /api/v1/me/life` gives each as 10 cells, a word from a fixed scale and which way it moved                                                                                                        |
 | The reader's canon (love life and partner, home and household, school or work) | Facts the model wrote from the player's stories so every later story fits them (`player_canon`). Read into prompts only; no route returns them yet. The iOS "your life" page could show them later                                       |
+| A life's twist (its label and text) and its stage hooks                        | The life game's spoilers: written for the writer, never for the player, who gets `twist.tease` and the stages' ages                                                                                                                      |
 | A life's bars as numbers, its ingredient ids, seed and opening balance         | The life game's hidden 0–100 bars (sent as 10 cells), and how a life was drawn. The balance is tab's to show                                                                                                                             |
 | `durationMinutes`, `coverImageUrl`, any progress denominator                   | No honest backing — a story's length is a soft budget the model may overrun, so "3 of 20" is both a lie and a spoiler                                                                                                                    |
 

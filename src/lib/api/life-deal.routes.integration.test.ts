@@ -64,7 +64,8 @@ const { lifeSheetSchema, REROLLS_PER_DEAL } = await import('@/lib/life/deal/shee
 const { LIFE_DECISIONS } = await import('@/lib/life/stages');
 const { ALLOWED_PROPERTY_KEYS } = await import('@/lib/analytics/events');
 const { MIN_IOS_BUILD_FOR_LIVES } = await import('@/lib/api/client-version');
-const { lifeInProgress, lockPlayer } = await import('@/lib/services/life/deal.service');
+const { lifeInProgress, lockPlayer, DEAL_ATTEMPTS } =
+  await import('@/lib/services/life/deal.service');
 const { statsNow } = await import('@/lib/services/life/your-life.service');
 const { localDate } = await import('@/lib/utils/local-time');
 const { tabBalanceCents } = await import('@/lib/services/phone/tab.service');
@@ -254,7 +255,11 @@ describe('POST /api/v1/life/deal', () => {
       expect(cells).toBeGreaterThanOrEqual(0);
       expect(cells).toBeLessThanOrEqual(10);
     }
-    expect(sheet.twist).toEqual({ label: expect.any(String), text: expect.any(String) });
+    // No spoilers: a tease in the twist's place, and no stage hook.
+    expect(sheet.twist).toEqual({ tease: expect.any(String) });
+    for (const stage of sheet.stages) {
+      expect(Object.keys(stage).sort()).toEqual(['fromAge', 'stage', 'toAge']);
+    }
 
     // Stored as a valid sheet, with the draw's seed, on the one open deal.
     const [row] = await dealsOf(accountA);
@@ -262,6 +267,18 @@ describe('POST /api/v1/life/deal', () => {
     expect(lifeSheetSchema.safeParse(row.sheet).success).toBe(true);
     expect(row).toMatchObject({ rerollsUsed: 0, startedAt: null, storylineId: null });
     expect(row.seen).toContain(sheet.name);
+
+    // The stored sheet has the twist and the hooks, for the writer; the response has neither.
+    const kept = lifeSheetSchema.parse(row.sheet);
+    const sent = JSON.stringify(body);
+    expect(kept.twist.tease).toBe(sheet.twist.tease);
+    expect(sent).not.toContain(kept.twist.label);
+    expect(sent).not.toContain(kept.twist.text);
+    for (const { hook } of kept.stageHooks) expect(sent).not.toContain(hook);
+    // Nobody is dealt as a crush: two classmates, one of each gender.
+    const relationships = kept.cast.map((m) => m.relationship);
+    expect(relationships).not.toContain('crush');
+    expect(relationships.filter((r) => r === 'classmate')).toHaveLength(2);
 
     // One model call, and nothing of the player's in it.
     const calls = getFakeGenerator().calls;
@@ -295,8 +312,8 @@ describe('POST /api/v1/life/deal', () => {
     const res = await deal();
     expect(res.status).toBe(500);
     expect((await res.json()).error.code).toBe('GENERATION_UNUSABLE');
-    // Dealt again once from a new seed, then given up on.
-    expect(getFakeGenerator().calls).toHaveLength(2);
+    // Dealt again from a new seed each time, then given up on.
+    expect(getFakeGenerator().calls).toHaveLength(DEAL_ATTEMPTS);
     expect(await dealsOf(accountA)).toHaveLength(0);
     expect(captured).toHaveLength(0);
   });
@@ -369,6 +386,11 @@ describe('POST /api/v1/life/deal/start', () => {
     expect(res.status).toBe(201);
     const body = await res.json();
     expect(Object.keys(body).sort()).toEqual(['life', 'session']);
+    // Starting a life reveals no more of it than the deal did.
+    const secret = lifeSheetSchema.parse((await dealsOf(accountA))[0].sheet);
+    expect(JSON.stringify(body)).not.toContain(secret.twist.label);
+    expect(JSON.stringify(body)).not.toContain(secret.twist.text);
+    for (const { hook } of secret.stageHooks) expect(JSON.stringify(body)).not.toContain(hook);
 
     // The session, as starting any playthrough returns it: nothing written yet.
     expect(body.session).toMatchObject({

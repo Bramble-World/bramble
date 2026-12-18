@@ -82,10 +82,10 @@ describe('the ingredient lists', () => {
     }
   });
 
-  it('give every family one to three people at home, so a cast is four to six', () => {
+  it('give every family one or two people in the cast, so a cast is four to six', () => {
     for (const family of FAMILY) {
       expect(family.cast.length).toBeGreaterThanOrEqual(1);
-      expect(family.cast.length).toBeLessThanOrEqual(3);
+      expect(family.cast.length).toBeLessThanOrEqual(2);
       const relationships = family.cast.map((m) => m.relationship);
       expect(new Set(relationships).size).toBe(relationships.length);
     }

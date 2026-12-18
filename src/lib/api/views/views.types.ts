@@ -999,38 +999,43 @@ export type LifeDealtView = { label: string; text: string };
 
 /**
  * A dealt life's sheet (the life game). Fiction: a dealt character, never the
- * player's own details. The whole sheet is sent for now; what the reveal
- * shows of it (the twist and the later hooks above all) is the design's call.
+ * player's own details. **No spoilers:** the twist is sent only as `tease`,
+ * and the life stages without what is waiting in them.
  */
 export type LifeSheetView = {
   /** The character's first name. */
   name: string;
   gender: 'female' | 'male' | 'nonbinary';
   pronouns: 'she' | 'he' | 'they';
+  /** All three are sent; the app may show `legendary` with the rare card. */
   rarity: 'common' | 'rare' | 'legendary';
   /** A short lowercase name for this life. */
   title: string;
-  /** Who the character is at 16, two or three sentences. */
+  /** Who the character is at 16, two or three sentences. Never gives the twist away. */
   premise: string;
   /** A real place in the United States. `state` is its two-letter code. */
   hometown: { city: string; state: string };
   family: LifeDealtView;
   money: LifeDealtView;
   gift: LifeDealtView;
-  twist: LifeDealtView;
+  /**
+   * What's waiting to come out, as one hand-written line that gives nothing
+   * away ("something about your dad. you'll find out."). Never the twist.
+   */
+  twist: { tease: string };
   ambition: LifeDealtView;
-  /** Four to six people. */
+  /** Five or six people (four at the least). */
   cast: Array<{
     name: string;
     pronouns: 'she' | 'he' | 'they';
-    /** What they are to the character: "mom", "best friend", "crush", "rival". */
+    /** What they are to the character: "mom", "best friend", "classmate", "rival". */
     relationship: string;
     description: string;
   }>;
   /** Where the four bars start. */
   bars: LifeBarsView;
-  /** One hook per life stage, first to last. `toAge` is null for the last. */
-  stages: Array<{ stage: number; fromAge: number; toAge: number | null; hook: string }>;
+  /** The six life stages, first to last. `toAge` is null for the last. */
+  stages: Array<{ stage: number; fromAge: number; toAge: number | null }>;
 };
 
 /** `POST /api/v1/life/deal` and `.../reroll`'s `deal`: the life on offer. */
