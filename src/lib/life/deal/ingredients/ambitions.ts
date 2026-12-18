@@ -2,7 +2,7 @@ import type { Ambition } from '../types';
 
 /** What this character wants out of life. The ending judges the life against it (B3). */
 export const AMBITIONS: readonly Ambition[] = [
-  { id: 'get-out', rarity: 'common', label: 'get out of this town and never look back' },
+  { id: 'get-out', rarity: 'common', label: 'get out of your hometown and never look back' },
   { id: 'get-rich', rarity: 'common', label: 'end up richer than everyone who looked down on you' },
   { id: 'be-famous', rarity: 'common', label: 'be famous for something you are actually proud of' },
   {
@@ -21,7 +21,12 @@ export const AMBITIONS: readonly Ambition[] = [
   { id: 'better-parent', rarity: 'common', label: 'be a better parent than the ones you got' },
   { id: 'clear-the-name', rarity: 'common', label: "clear your family's name" },
   { id: 'see-the-world', rarity: 'common', label: 'live in five countries before you turn forty' },
-  { id: 'run-this-town', rarity: 'common', label: 'run this town someday' },
+  {
+    id: 'run-this-town',
+    rarity: 'common',
+    needs: { place: ['town'] },
+    label: 'run this town someday',
+  },
   {
     id: 'never-worry-about-money',
     rarity: 'common',

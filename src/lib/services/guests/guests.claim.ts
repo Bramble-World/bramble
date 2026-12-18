@@ -35,7 +35,7 @@ import { ClerkIdentity } from '../users/users.identity';
 import { Executor } from '../executor';
 import { lockPlayerLife } from '../life/your-life.service';
 import { lockPlayerCanon } from '../life/canon.service';
-import { lifeInProgress } from '../life/deal.service';
+import { lifeInProgress, lockPlayer } from '../life/deal.service';
 import { mergePeopleQuietly } from '../life/merge-people.service';
 import { promoteFirstStoryCast } from '../life/cast.service';
 import { makeRoomForGuestAnswers } from '../onboarding/reborn-answers.service';
@@ -390,6 +390,12 @@ async function makeRoomForGuestCanon(tx: Executor, guestId: string, accountId: s
 async function mergeInto(guestId: string, accountId: string): Promise<void> {
   await db.transaction(async (tx) => {
     await lockLiveGuest(tx, guestId);
+    // Then the account, the lock its own dealing and starting take
+    // (`lockPlayer`): without it, the account being dealt or starting a life
+    // while this runs could leave two lives in progress, or two open deals.
+    // Always the guest's row first and the account's second; nothing else
+    // holds one while waiting for the other, so this can't deadlock.
+    await lockPlayer(tx, accountId);
 
     const selfOf = async (userId: string) =>
       (

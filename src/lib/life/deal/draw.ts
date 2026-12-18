@@ -19,12 +19,13 @@ import {
   type DrawnCastMember,
   type Family,
   type FamilyMember,
+  type Fit,
   type Gender,
   type Ingredient,
   type LifeDraw,
   type Pronouns,
   type Rarity,
-  type Twist,
+  type Where,
 } from './types';
 
 /**
@@ -91,11 +92,16 @@ export function drawLife(seed: number, options: DrawOptions = {}): LifeDraw {
   const gift = ingredient(rng, GIFTS, tiers.gift, avoid);
   const twist = ingredient(
     rng,
-    TWISTS.filter((t) => twistFits(t, family)),
+    TWISTS.filter((t) => fits(t.needs, where, family)),
     tiers.twist,
     avoid
   );
-  const ambition = ingredient(rng, AMBITIONS, 'common', avoid);
+  const ambition = ingredient(
+    rng,
+    AMBITIONS.filter((a) => fits(a.needs, where, family)),
+    'common',
+    avoid
+  );
 
   const cast = [
     ...family.cast.map((member) => familyMember(rng, member, used)),
@@ -142,9 +148,19 @@ export function dealtIds(draw: LifeDraw): string[] {
   ];
 }
 
-/** A twist about someone ("your dad…") needs them in the family dealt with it. */
-export function twistFits(twist: Twist, family: Family): boolean {
-  return !twist.needs || family.cast.some((m) => m.relationship.includes(twist.needs as string));
+/**
+ * Whether an ingredient makes sense with the place and family dealt with it:
+ * a twist about "your dad" needs a dad at home (exactly that relationship: a
+ * stepdad is not a dad), one about "this town" needs a town, and one about a
+ * family's long history here needs a family that didn't just arrive.
+ */
+export function fits(needs: Fit | undefined, where: Where, family: Family): boolean {
+  if (!needs) return true;
+  if (needs.person && !family.cast.some((m) => m.relationship === needs.person)) return false;
+  if (needs.place && !needs.place.includes(where.size)) return false;
+  if (needs.rooted && family.newcomer) return false;
+  if (needs.notFamily?.includes(family.id)) return false;
+  return true;
 }
 
 /**

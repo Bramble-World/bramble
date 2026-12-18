@@ -10,8 +10,8 @@ import {
   TWISTS,
   WHERE,
 } from './ingredients';
-import { twistFits } from './draw';
-import { BARS, RARITIES, type Ingredient } from './types';
+import { fits } from './draw';
+import { BARS, PLACE_SIZES, RARITIES, type Ingredient } from './types';
 
 /** The fifty states and the District of Columbia: a life is set in the United States only. */
 const US_STATES = new Set(
@@ -91,15 +91,64 @@ describe('the ingredient lists', () => {
     }
   });
 
-  it('have a family for every twist that is about someone, and plenty that fit any family', () => {
-    for (const twist of TWISTS) {
-      expect(FAMILY.some((family) => twistFits(twist, family))).toBe(true);
-    }
-    // Every family can be dealt a twist in every tier.
-    for (const family of FAMILY) {
-      for (const rarity of RARITIES) {
-        expect(TWISTS.some((t) => t.rarity === rarity && twistFits(t, family))).toBe(true);
+  it('have a twist and an ambition for every place and family, in every tier', () => {
+    for (const where of WHERE) {
+      for (const family of FAMILY) {
+        for (const rarity of RARITIES) {
+          const dealable = TWISTS.filter(
+            (t) => t.rarity === rarity && fits(t.needs, where, family)
+          );
+          // Two at least, so a re-roll has another to deal.
+          expect(dealable.length).toBeGreaterThan(1);
+        }
+        expect(AMBITIONS.filter((a) => fits(a.needs, where, family)).length).toBeGreaterThan(10);
       }
+    }
+    // And every twist and ambition can be dealt somewhere.
+    for (const item of [...TWISTS, ...AMBITIONS]) {
+      expect(WHERE.some((w) => FAMILY.some((f) => fits(item.needs, w, f)))).toBe(true);
+    }
+  });
+
+  it('name only people a family has, and families that exist, in what a twist needs', () => {
+    const relationships = new Set(FAMILY.flatMap((f) => f.cast.map((m) => m.relationship)));
+    const families = new Set(FAMILY.map((f) => f.id));
+    for (const item of [...TWISTS, ...AMBITIONS]) {
+      if (item.needs?.person) expect(relationships.has(item.needs.person)).toBe(true);
+      for (const id of item.needs?.notFamily ?? []) expect(families.has(id)).toBe(true);
+    }
+  });
+
+  it('say "this town" only where a town is needed, and never in a family or a gift', () => {
+    for (const item of [...TWISTS, ...AMBITIONS]) {
+      if (/\btown\b/.test(item.label)) expect(item.needs?.place).toEqual(['town']);
+    }
+    for (const item of [...FAMILY, ...MONEY, ...GIFTS]) expect(item.label).not.toMatch(/\btown\b/);
+  });
+
+  /**
+   * A real place is a setting: its description is neutral or fond. A blunt
+   * list of the ways the first set ran places down (empty, dying, somewhere to
+   * leave, who is rich there), so one doesn't come back; reading each `kind`
+   * with that eye is still the rule.
+   */
+  it('never describe a real place unflatteringly, or by who is rich or poor there', () => {
+    const UNKIND =
+      /\b(empty|dying|dead|nobody|no one|nowhere|leav\w*|left behind|stuck|escape\w*|boring|beige|strip malls?|poor|broke|rich|wealthy|billionaires?|gated|rough|dangerous|crime|ugly|gossip|secrets?|forgotten|has-been|rust\w*|decay\w*|odd|weird)\b/i;
+    for (const place of WHERE) {
+      expect({ id: place.id, unkind: UNKIND.test(place.kind) }).toEqual({
+        id: place.id,
+        unkind: false,
+      });
+      expect(PLACE_SIZES).toContain(place.size);
+      // Where you are from doesn't decide your money: the money background does.
+      expect(place.bars?.money).toBeUndefined();
+    }
+  });
+
+  it('describe no adult at home by how close in age they are to the character', () => {
+    for (const family of FAMILY) {
+      expect(family.label).not.toMatch(/older than you|younger than|barely|your age who is/i);
     }
   });
 

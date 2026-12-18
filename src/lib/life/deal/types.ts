@@ -37,12 +37,32 @@ export type Ingredient = {
   bars?: Partial<Bars>;
 };
 
+export const PLACE_SIZES = ['city', 'suburb', 'town'] as const;
+export type PlaceSize = (typeof PLACE_SIZES)[number];
+
+/**
+ * What an ingredient needs of the rest of the draw to make sense in it. All
+ * that are given must hold (`fits` in `draw.ts`).
+ */
+export type Fit = {
+  /** Someone it is about, who must be in the family dealt: their `relationship`, exactly. */
+  person?: string;
+  /** The sizes of place it can happen in ("this town" is not a big city). */
+  place?: readonly PlaceSize[];
+  /** The family must have been here for years: not one that just arrived (`Family.newcomer`). */
+  rooted?: true;
+  /** Family ids it contradicts. */
+  notFamily?: readonly string[];
+};
+
 /** Where the life starts: a real place in the United States. */
 export type Where = Ingredient & {
   city: string;
   /** The state's two-letter code. */
   state: string;
-  /** What kind of place it is, for the writer. */
+  /** How big a place it is: what a twist or an ambition may need (`Fit.place`). */
+  size: PlaceSize;
+  /** What kind of place it is, for the writer. Neutral or fond, never unflattering. */
   kind: string;
 };
 
@@ -52,6 +72,8 @@ export type Family = Ingredient & {
   label: string;
   /** The family members cast: what each is to the character, and their gender (null: drawn). */
   cast: readonly FamilyMember[];
+  /** The family only just came to this place, so nothing here goes back generations for them. */
+  newcomer?: true;
 };
 
 /** One of the family in the starting cast. */
@@ -69,14 +91,11 @@ export type Gift = Ingredient & { label: string };
 /** The scandal engine: what's waiting to come out. Never known in full at 16. */
 export type Twist = Ingredient & {
   label: string;
-  /**
-   * Someone the twist is about, who must be in the family dealt with it: part
-   * of a family member's `relationship` ("dad", "mom"). Absent: fits any family.
-   */
-  needs?: string;
+  /** What it needs of the family and the place dealt with it. Absent: fits any. */
+  needs?: Fit;
 };
 /** What the ending judges the life against. */
-export type Ambition = Ingredient & { label: string };
+export type Ambition = Ingredient & { label: string; needs?: Fit };
 
 /** Someone in the starting cast, as drawn: the writer adds who they are. */
 export type DrawnCastMember = {

@@ -775,7 +775,8 @@ sheet. No shipped build can send them yet (`MIN_IOS_BUILD_FOR_LIVES`).
   gives).
 - The model call is a `generation` line under the prompt name `life.deal`. A
   writing that didn't cover the draw, or that the safety check flagged, logs
-  `life_deal_unusable` with `attempt` and `reason` only.
+  `life_deal_unusable` with `attempt` and `reason` only. An open deal that
+  couldn't be read and was replaced logs `life_deal_unreadable` with its id.
 
 ## What is deliberately not here
 

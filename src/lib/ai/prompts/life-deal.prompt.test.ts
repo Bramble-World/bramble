@@ -25,6 +25,7 @@ describe('life.deal', () => {
     expect(system).toMatch(/Never\s+name or point at a real person/);
     expect(system).toMatch(/is invented/);
     expect(system).toMatch(/Violence is never described/);
+    expect(system).toMatch(/never run it down/);
     expect(system).not.toMatch(/[–—]/);
   });
 

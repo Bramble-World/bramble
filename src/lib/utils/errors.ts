@@ -261,6 +261,18 @@ export class LifeInProgressError extends AppError {
 }
 
 /**
+ * The life game: the deal isn't the one the app was showing. A re-roll
+ * replaced the life on it since (another tap, another device), so starting it
+ * or re-rolling it again would act on a life the player hasn't seen. Nothing
+ * was written: read the deal again (`POST /api/v1/life/deal`) and show it.
+ */
+export class DealChangedError extends AppError {
+  constructor() {
+    super('This deal has changed since it was shown', 'DEAL_CHANGED', 409);
+  }
+}
+
+/**
  * The life game: this deal has used its re-rolls (`REROLLS_PER_DEAL`). Start
  * the life on offer. Nothing was dealt or written.
  */

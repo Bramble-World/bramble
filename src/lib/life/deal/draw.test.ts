@@ -7,10 +7,10 @@ import {
   dealtIds,
   drawLife,
   rarestOf,
+  fits,
   startingBars,
-  twistFits,
 } from './draw';
-import { FAMILY, MONEY, TWISTS, WHERE } from './ingredients';
+import { AMBITIONS, FAMILY, MONEY, TWISTS, WHERE } from './ingredients';
 import { createRng } from './rng';
 import { BARS, RARITY_WEIGHTS, type Rarity } from './types';
 
@@ -130,11 +130,80 @@ describe('drawLife', () => {
     expect(new Set(DRAWS.map((d) => d.gender))).toEqual(new Set(['female', 'male', 'nonbinary']));
   });
 
-  it('only deals a twist about someone who is in the family dealt with it', () => {
-    for (const draw of DRAWS) expect(twistFits(draw.twist, draw.family)).toBe(true);
-    const dad = TWISTS.find((t) => t.id === 'dad-second-family')!;
-    expect(twistFits(dad, FAMILY.find((f) => f.id === 'two-moms')!)).toBe(false);
-    expect(twistFits(dad, FAMILY.find((f) => f.id === 'single-dad')!)).toBe(true);
+  /**
+   * Checked from the dealt life alone, not with `fits`: the words of the twist
+   * and ambition against the cast and the place, so a wrong rule can't pass
+   * its own test.
+   */
+  it('never deals a twist or an ambition the rest of the life contradicts', () => {
+    const NEWCOMERS = [
+      'military-family',
+      'aunt-and-uncle',
+      'foster-home',
+      'off-grid',
+      'circus-family',
+    ];
+    for (const draw of DRAWS) {
+      const relationships = draw.cast.map((m) => m.relationship);
+      const label = draw.twist.label;
+      // "your dad…" / "your mom…": that exact person is in the cast (a stepdad is not a dad).
+      for (const person of ['dad', 'mom']) {
+        if (new RegExp(`\\byour ${person}\\b`).test(label)) {
+          expect({
+            twist: draw.twist.id,
+            family: draw.family.id,
+            has: relationships.includes(person),
+          }).toEqual({
+            twist: draw.twist.id,
+            family: draw.family.id,
+            has: true,
+          });
+        }
+      }
+      // "this town" is only ever said of a town.
+      for (const words of [label, draw.ambition.label]) {
+        if (/\bthis town\b/.test(words))
+          expect([draw.where.id, draw.where.size]).toEqual([draw.where.id, 'town']);
+      }
+      // A family history here needs a family that has been here.
+      if (['town-founder-fraud', 'bad-last-name', 'new-names'].includes(draw.twist.id)) {
+        expect(NEWCOMERS).not.toContain(draw.family.id);
+      }
+      if (draw.twist.id === 'uncle-getting-out') expect(relationships).not.toContain('uncle');
+      if (draw.twist.id === 'mom-was-famous') expect(draw.family.id).not.toBe('famous-mom');
+    }
+    // The draws looked at really do include the cases that used to go wrong.
+    const twists = new Set(DRAWS.map((d) => d.twist.id));
+    for (const id of [
+      'dad-second-family',
+      'mom-secret-debt',
+      'town-founder-fraud',
+      'bad-last-name',
+    ]) {
+      expect(twists.has(id)).toBe(true);
+    }
+    expect(DRAWS.some((d) => d.family.id === 'blended')).toBe(true);
+    expect(DRAWS.some((d) => d.ambition.id === 'run-this-town')).toBe(true);
+  });
+
+  it('matches a needed person exactly, a needed place by size, and roots by the family', () => {
+    const family = (id: string) => FAMILY.find((f) => f.id === id)!;
+    const where = (id: string) => WHERE.find((w) => w.id === id)!;
+    const town = where('paducah-ky');
+    const city = where('queens-ny');
+    // A stepdad is not a dad; a stepmom or a foster mom is not a mom.
+    expect(fits({ person: 'dad' }, town, family('blended'))).toBe(false);
+    expect(fits({ person: 'dad' }, town, family('two-moms'))).toBe(false);
+    expect(fits({ person: 'dad' }, town, family('single-dad'))).toBe(true);
+    expect(fits({ person: 'mom' }, town, family('dad-remarried'))).toBe(false);
+    expect(fits({ person: 'mom' }, town, family('foster-home'))).toBe(false);
+    expect(fits({ person: 'mom' }, town, family('blended'))).toBe(true);
+    const founders = TWISTS.find((t) => t.id === 'town-founder-fraud')!.needs;
+    expect(fits(founders, town, family('single-dad'))).toBe(true);
+    expect(fits(founders, city, family('single-dad'))).toBe(false);
+    expect(fits(founders, where('plano-tx'), family('single-dad'))).toBe(false);
+    expect(fits(founders, town, family('military-family'))).toBe(false);
+    expect(fits(undefined, city, family('military-family'))).toBe(true);
   });
 
   it('only ever deals a hometown in the United States, from the list', () => {
@@ -144,7 +213,7 @@ describe('drawLife', () => {
 
   it('reaches every ingredient: nothing on a list is undealable', () => {
     const seen = new Set(DRAWS.flatMap((draw) => dealtIds(draw)));
-    const all = [...WHERE, ...FAMILY, ...MONEY, ...TWISTS].map((part) => part.id);
+    const all = [...WHERE, ...FAMILY, ...MONEY, ...TWISTS, ...AMBITIONS].map((part) => part.id);
     expect(all.filter((id) => !seen.has(id))).toEqual([]);
   });
 

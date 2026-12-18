@@ -31,7 +31,7 @@ import { STAT_MIDDLE } from '@/lib/life/your-life';
 import { getSafetyCheck, type SafetyCheck } from '@/lib/onboarding/safety';
 import {
   GenerationUnusableError,
-  InternalServerError,
+  DealChangedError,
   LifeInProgressError,
   NoRerollsLeftError,
   NotFoundError,
@@ -131,16 +131,33 @@ async function openDealRow(userId: string, executor: Executor = db) {
   return row ?? null;
 }
 
-function asOpenDeal(row: { id: string; sheet: unknown; rerollsUsed: number }): OpenDeal {
+/**
+ * The deal as the routes return it, or null when its sheet can't be read (a
+ * shape this build doesn't know). An unreadable open deal is treated as no
+ * deal at all, never as an error the player is stuck behind: it can't be
+ * started or re-rolled (404), and asking for a deal replaces it.
+ */
+function asOpenDeal(row: { id: string; sheet: unknown; rerollsUsed: number }): OpenDeal | null {
   const sheet = readLifeSheet(row.sheet);
-  // Written through the same schema, so this is a sheet from a build ahead of this one.
-  if (!sheet) throw new InternalServerError('This deal cannot be read');
+  if (!sheet) return null;
   return {
     id: row.id,
     sheet,
     rerollsUsed: row.rerollsUsed,
     rerollsLeft: Math.max(0, REROLLS_PER_DEAL - row.rerollsUsed),
   };
+}
+
+/** What the app says it was showing: the deal, and the re-rolls it had left. */
+export type SeenDeal = { dealId: string; rerollsLeft: number };
+
+/**
+ * Whether the stored deal is the one the app was showing. A re-roll rewrites
+ * the sheet under the same id and uses one re-roll, so the re-rolls left say
+ * which sheet of the deal it was.
+ */
+function isAsSeen(row: { rerollsUsed: number }, seen: SeenDeal): boolean {
+  return REROLLS_PER_DEAL - row.rerollsUsed === seen.rerollsLeft;
 }
 
 /**
@@ -190,13 +207,24 @@ function logUnusable(attempt: number, reason: string): void {
   console.warn(JSON.stringify({ event: 'life_deal_unusable', attempt, reason }));
 }
 
-/** The player's row, locked for the rest of the transaction: every write here serialises on it. */
-async function lockPlayer(tx: Executor, userId: string): Promise<void> {
+/**
+ * The player's row, locked for the rest of the transaction: every write of the
+ * life game serialises on it (dealing, starting, and a guest's claim into this
+ * account, `guests.claim.ts`), so "one life in progress, one open deal" is
+ * checked and written by one of them at a time.
+ *
+ * `FOR NO KEY UPDATE`: it excludes the others here without blocking the
+ * foreign-key checks of everything else that writes rows for this player.
+ * Only ever taken on one's own row, except by the claim, which holds the
+ * guest's row first and then the account's; nothing takes them the other way
+ * round, so there is no deadlock.
+ */
+export async function lockPlayer(tx: Executor, userId: string): Promise<void> {
   const [row] = await tx
     .select({ id: users.id })
     .from(users)
     .where(and(eq(users.id, userId), isNull(users.deletedAt)))
-    .for('update');
+    .for('no key update');
   if (!row) throw new NotFoundError('User', userId);
 }
 
@@ -216,7 +244,8 @@ export async function getOrCreateDeal(
 ): Promise<{ deal: OpenDeal; created: boolean }> {
   if (await lifeInProgress(player.id)) throw new LifeInProgressError();
   const existing = await openDealRow(player.id);
-  if (existing) return { deal: asOpenDeal(existing), created: false };
+  const open = existing ? asOpenDeal(existing) : null;
+  if (open) return { deal: open, created: false };
 
   const written = await dealSheet(new Set(), deps);
 
@@ -224,7 +253,14 @@ export async function getOrCreateDeal(
     await lockPlayer(tx, player.id);
     if (await lifeInProgress(player.id, tx)) throw new LifeInProgressError();
     const raced = await openDealRow(player.id, tx);
-    if (raced) return { row: raced, created: false };
+    if (raced) {
+      const deal = asOpenDeal(raced);
+      if (deal) return { deal, created: false };
+      // An open deal nobody can read: replaced, so the player is never stuck
+      // behind it. The id and nothing of the sheet.
+      console.warn(JSON.stringify({ event: 'life_deal_unreadable', dealId: raced.id }));
+      await tx.delete(lifeDeals).where(eq(lifeDeals.id, raced.id));
+    }
     const [row] = await tx
       .insert(lifeDeals)
       .values({
@@ -234,30 +270,49 @@ export async function getOrCreateDeal(
         seen: written.dealt,
       })
       .returning();
-    return { row, created: true };
+    return {
+      deal: {
+        id: row.id,
+        sheet: written.sheet,
+        rerollsUsed: 0,
+        rerollsLeft: REROLLS_PER_DEAL,
+      } satisfies OpenDeal,
+      created: true,
+    };
   });
 
-  const deal = asOpenDeal(result.row);
   if (result.created) {
     await track(player.id, {
       name: 'life_dealt',
-      properties: { rarity: deal.sheet.rarity, rerolls_used: 0, guest: player.isGuest },
+      properties: { rarity: result.deal.sheet.rarity, rerolls_used: 0, guest: player.isGuest },
     });
   }
-  return { deal, created: result.created };
+  return result;
 }
 
 /**
  * Deals the open deal again: a new life in its place, never repeating an
  * ingredient or the name already shown in this deal while others are left.
  *
- * `REROLLS_PER_DEAL` per deal, then `NO_REROLLS_LEFT`; 404 with no open deal.
- * The write is guarded on the count that was read, so a double tap uses one
- * re-roll, not two: the loser is answered with the deal as it now stands.
+ * `seen` is the deal the app was showing: a re-roll is of that sheet, so one
+ * that has been replaced since is refused with `DEAL_CHANGED` instead of
+ * spending another re-roll on a life the player never saw.
+ *
+ * `REROLLS_PER_DEAL` per deal, then `NO_REROLLS_LEFT`; 404 with no open deal
+ * of that id. The write is guarded on the count that was read, so a double
+ * tap uses one re-roll, not two: the loser is answered with the life the
+ * winner dealt, which is the re-roll of the sheet it was looking at.
  */
-export async function rerollDeal(player: Player, deps: DealDeps = {}): Promise<OpenDeal> {
+export async function rerollDeal(
+  player: Player,
+  seen: SeenDeal,
+  deps: DealDeps = {}
+): Promise<OpenDeal> {
   const current = await openDealRow(player.id);
-  if (!current) throw new NotFoundError('Deal');
+  if (!current || current.id !== seen.dealId || !asOpenDeal(current)) {
+    throw new NotFoundError('Deal', seen.dealId);
+  }
+  if (!isAsSeen(current, seen)) throw new DealChangedError();
   if (current.rerollsUsed >= REROLLS_PER_DEAL) throw new NoRerollsLeftError();
 
   const written = await dealSheet(new Set(current.seen), deps);
@@ -280,13 +335,21 @@ export async function rerollDeal(player: Player, deps: DealDeps = {}): Promise<O
     .returning();
 
   if (!updated) {
-    // Another re-roll, or the start, got there first: what stands is the answer.
+    // Another re-roll of the same sheet got there first: its life is the
+    // answer. Started meanwhile, there is no open deal left to re-roll.
     const now = await openDealRow(player.id);
-    if (!now) throw new NotFoundError('Deal');
-    return asOpenDeal(now);
+    const standing = now && now.id === current.id ? asOpenDeal(now) : null;
+    if (!standing) throw new NotFoundError('Deal', seen.dealId);
+    if (standing.rerollsUsed !== current.rerollsUsed + 1) throw new DealChangedError();
+    return standing;
   }
 
-  const deal = asOpenDeal(updated);
+  const deal: OpenDeal = {
+    id: updated.id,
+    sheet: written.sheet,
+    rerollsUsed: updated.rerollsUsed,
+    rerollsLeft: Math.max(0, REROLLS_PER_DEAL - updated.rerollsUsed),
+  };
   await track(player.id, {
     name: 'life_rerolled',
     properties: {
@@ -311,8 +374,11 @@ export type StartedLife = {
  * characters, and the four bars set from the sheet. One transaction, under
  * the player's lock: half a life would read as perfectly valid rows.
  *
- * - The deal is named (`dealId`), so the life started is the one the player
- *   was looking at, not one a re-roll replaced it with meanwhile.
+ * - The deal is named with the re-rolls it had left when it was shown
+ *   (`seen`), which is which sheet of the deal it was: a re-roll that landed
+ *   meanwhile makes this `DEAL_CHANGED`, so the life started is always the one
+ *   the player was looking at. Checked under the deal's row lock, which a
+ *   re-roll's write also needs, so the two can't interleave.
  * - **A repeat is answered, not refused**: a deal already started returns the
  *   life it started (a lost response is retried safely).
  * - `LIFE_IN_PROGRESS` when the player is living another life; 404 for a
@@ -323,7 +389,7 @@ export type StartedLife = {
  */
 export async function startLife(
   player: Player,
-  dealId: string,
+  seen: SeenDeal,
   options: { timeZone?: string | null; now?: Date } = {}
 ): Promise<StartedLife> {
   const now = options.now ?? new Date();
@@ -331,6 +397,7 @@ export async function startLife(
   const result = await db.transaction(async (tx) => {
     await lockPlayer(tx, player.id);
 
+    const { dealId } = seen;
     const [deal] = await tx
       .select()
       .from(lifeDeals)
@@ -349,7 +416,9 @@ export async function startLife(
     if (living) throw new LifeInProgressError();
 
     const sheet = readLifeSheet(deal.sheet);
-    if (!sheet) throw new InternalServerError('This deal cannot be read');
+    // Unreadable is absent: asking for a deal again replaces it.
+    if (!sheet) throw new NotFoundError('Deal', dealId);
+    if (!isAsSeen(deal, seen)) throw new DealChangedError();
 
     const started = await writeLife(
       tx,
@@ -488,8 +557,11 @@ async function writeLife(
  * to the one-row-per-player table is.
  *
  * `mood` and `social`, the story game's two scales, are left exactly as they
- * are for a player who has them; one who has none gets the middle, which is
- * what a player with no row already reads as.
+ * are for a player who has them. One who has no row gets one whose `source`
+ * is `deal`: the columns can't be null, so they hold the middle, but a `deal`
+ * row means **mood and social were never settled**. "Your life" reads it as
+ * no stats at all (`storedStats`), and its backfill still owes and sets the
+ * real ones (`your-life.backfill.ts`), exactly as for a player with no row.
  */
 async function setStartingBars(tx: Executor, userId: string, bars: LifeSheet['bars']) {
   await lockPlayerLife(tx, userId);

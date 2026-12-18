@@ -488,7 +488,8 @@ never takes a fact from the model. Nothing about the player (name, email,
 their stories) is in that prompt. The ingredient lists hold the content rules
 (the character is 16 at the start: nothing sexual about them or anyone under
 18, no self-harm or eating disorders, invented employers, brands and people;
-`ingredients.test.ts`), the prompt repeats them, and the written sheet passes
+`ingredients.test.ts`), a real place is only ever described neutrally or
+fondly, the prompt repeats the rules, and the written sheet passes
 the moderation check before it is stored. A hometown is always in the United
 States. Analytics for it (`life_dealt`, `life_rerolled`, `life_started`) carry
 the tier, the re-roll count and whether a guest, never a name, a place or a
@@ -499,7 +500,22 @@ session on a storyline with a `life_sheet`, not ended, not dropped) is checked
 under the player's row lock by dealing and starting, `idx_life_deals_open`
 allows one unstarted deal per user, and a re-roll is a guarded update on
 `rerolls_used` (`chk_life_deals_rerolls`, 0–2), so two taps use one. The guest
-claim keeps both true when two users become one (`makeRoomForGuestLifeGame`).
+claim keeps both true when two users become one (`makeRoomForGuestLifeGame`),
+and takes the account's row lock too (`lockPlayer`, the guest's row first, then
+the account's; nothing takes them the other way round), so the account being
+dealt or starting a life can't interleave with it.
+
+**The life that starts is the one the player saw.** A re-roll rewrites the
+sheet under the same deal id, so `startLife` and `rerollDeal` take the
+`rerollsLeft` the app was showing and refuse (`DEAL_CHANGED`) when it isn't
+the deal's now; start checks it under the deal's row lock, which the re-roll's
+write also needs.
+
+**A dealt life never invents the story game's stats.** `setStartingBars`
+writes the four bars only. The row it has to create for a player without one
+is `source: 'deal'`, which `storedStats` and the backfill's `owedFor` read as
+no stats; the backfill writes over a `deal` row's mood and social and over
+nothing else.
 
 **A life is only for builds that play lives.** Every life route starts with
 `assertClientPlaysLives`; anything else gets a 404. A life's session is never

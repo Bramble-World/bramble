@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { and, eq, inArray, isNotNull } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 
 /**
  * Dealing a life (the life game, unit B1), through the real routes: dealt,
@@ -64,7 +64,8 @@ const { lifeSheetSchema, REROLLS_PER_DEAL } = await import('@/lib/life/deal/shee
 const { LIFE_DECISIONS } = await import('@/lib/life/stages');
 const { ALLOWED_PROPERTY_KEYS } = await import('@/lib/analytics/events');
 const { MIN_IOS_BUILD_FOR_LIVES } = await import('@/lib/api/client-version');
-const { lifeInProgress } = await import('@/lib/services/life/deal.service');
+const { lifeInProgress, lockPlayer } = await import('@/lib/services/life/deal.service');
+const { statsNow } = await import('@/lib/services/life/your-life.service');
 const { localDate } = await import('@/lib/utils/local-time');
 const { tabBalanceCents } = await import('@/lib/services/phone/tab.service');
 const { STARTING_BALANCE_CENTS } = await import('@/lib/phone/tab/ledger');
@@ -116,11 +117,18 @@ function request(method: string, path: string, options: Options = {}): Request {
 
 const deal = (options?: Options) =>
   dealRoute.POST(request('POST', '/api/v1/life/deal', options), ctx({}));
-const reroll = (options?: Options) =>
-  rerollRoute.POST(request('POST', '/api/v1/life/deal/reroll', options), ctx({}));
-const start = (dealId: string, options?: Options) =>
+/** What the app was showing: a deal's id and its `rerollsLeft`. */
+type Seen = { id: string; rerollsLeft: number };
+const NO_DEAL: Seen = { id: '7b0c3c0a-5d55-4f52-9b62-2f8f2b0f6f3e', rerollsLeft: 2 };
+const seenBody = (seen: Seen) => ({ dealId: seen.id, rerollsLeft: seen.rerollsLeft });
+const reroll = (seen: Seen, options?: Options) =>
+  rerollRoute.POST(
+    request('POST', '/api/v1/life/deal/reroll', { ...options, body: seenBody(seen) }),
+    ctx({})
+  );
+const start = (seen: Seen, options?: Options) =>
   startRoute.POST(
-    request('POST', '/api/v1/life/deal/start', { ...options, body: { dealId } }),
+    request('POST', '/api/v1/life/deal/start', { ...options, body: seenBody(seen) }),
     ctx({})
   );
 const turn = (sessionId: string, options?: Options) =>
@@ -300,7 +308,7 @@ describe('POST /api/v1/life/deal/reroll', () => {
     const [stored] = await dealsOf(accountA);
     const shown = new Set(stored.seen);
 
-    const second = await reroll();
+    const second = await reroll(first);
     expect(second.status).toBe(200);
     const two = (await second.json()).deal;
     expect(two.id).toBe(first.id);
@@ -314,11 +322,11 @@ describe('POST /api/v1/life/deal/reroll', () => {
     expect(afterOne.sheet.twist.id).not.toBe(stored.sheet.twist.id);
     expect(afterOne.sheet.hometown.id).not.toBe(stored.sheet.hometown.id);
 
-    const three = (await (await reroll()).json()).deal;
+    const three = (await (await reroll(two)).json()).deal;
     expect(three.rerollsLeft).toBe(0);
     expect(new Set([first.sheet.name, two.sheet.name, three.sheet.name]).size).toBe(3);
 
-    const refused = await reroll();
+    const refused = await reroll(three);
     expect(refused.status).toBe(409);
     expect((await refused.json()).error.code).toBe('NO_REROLLS_LEFT');
     // The refusal dealt nothing and changed nothing.
@@ -336,8 +344,8 @@ describe('POST /api/v1/life/deal/reroll', () => {
   });
 
   it('uses one re-roll when it is tapped twice at once', async () => {
-    await deal();
-    const [a, b] = await Promise.all([reroll(), reroll()]);
+    const shown = (await (await deal()).json()).deal;
+    const [a, b] = await Promise.all([reroll(shown), reroll(shown)]);
     expect([a.status, b.status]).toEqual([200, 200]);
     const [row] = await dealsOf(accountA);
     expect(row.rerollsUsed).toBe(1);
@@ -347,7 +355,7 @@ describe('POST /api/v1/life/deal/reroll', () => {
   });
 
   it('is a 404 with no deal to re-roll', async () => {
-    const res = await reroll();
+    const res = await reroll(NO_DEAL);
     expect(res.status).toBe(404);
     expect((await res.json()).error.code).toBe('NOT_FOUND');
     expect(getFakeGenerator().calls).toHaveLength(0);
@@ -357,7 +365,7 @@ describe('POST /api/v1/life/deal/reroll', () => {
 describe('POST /api/v1/life/deal/start', () => {
   it('starts the life: storyline, session, cast, clock and bars, and returns the session', async () => {
     const dealt = (await (await deal()).json()).deal;
-    const res = await start(dealt.id, { headers: { 'x-bramble-timezone': 'America/Chicago' } });
+    const res = await start(dealt, { headers: { 'x-bramble-timezone': 'America/Chicago' } });
     expect(res.status).toBe(201);
     const body = await res.json();
     expect(Object.keys(body).sort()).toEqual(['life', 'session']);
@@ -467,8 +475,8 @@ describe('POST /api/v1/life/deal/start', () => {
 
   it('answers a repeated start with the same life, and starts nothing twice', async () => {
     const dealt = (await (await deal()).json()).deal;
-    const first = await (await start(dealt.id)).json();
-    const again = await start(dealt.id);
+    const first = await (await start(dealt)).json();
+    const again = await start(dealt);
     expect(again.status).toBe(200);
     const second = await again.json();
     expect(second.session.id).toBe(first.session.id);
@@ -481,19 +489,19 @@ describe('POST /api/v1/life/deal/start', () => {
 
   it('refuses another life while one is in progress: no deal, no re-roll, no start', async () => {
     const dealt = (await (await deal()).json()).deal;
-    await start(dealt.id);
+    await start(dealt);
     getFakeGenerator().calls.length = 0;
 
     const another = await deal();
     expect(another.status).toBe(409);
     expect((await another.json()).error.code).toBe('LIFE_IN_PROGRESS');
-    expect((await reroll()).status).toBe(404);
+    expect((await reroll(dealt)).status).toBe(404);
     // A second open deal, however it came to be, cannot be started over a life.
     const [stray] = await db
       .insert(t.lifeDeals)
       .values({ userId: accountA, sheet: (await dealsOf(accountA))[0].sheet, seed: 1 })
       .returning({ id: t.lifeDeals.id });
-    const refused = await start(stray.id);
+    const refused = await start({ id: stray.id, rerollsLeft: 2 });
     expect(refused.status).toBe(409);
     expect((await refused.json()).error.code).toBe('LIFE_IN_PROGRESS');
 
@@ -507,9 +515,9 @@ describe('POST /api/v1/life/deal/start', () => {
     const dealt = (await (await deal()).json()).deal;
     await makeAccount(CLERK_B);
     signInAs(CLERK_B);
-    const notTheirs = await start(dealt.id);
+    const notTheirs = await start(dealt);
     expect(notTheirs.status).toBe(404);
-    expect((await start('7b0c3c0a-5d55-4f52-9b62-2f8f2b0f6f3e')).status).toBe(404);
+    expect((await start(NO_DEAL)).status).toBe(404);
     const noBody = await startRoute.POST(request('POST', '/api/v1/life/deal/start'), ctx({}));
     expect(noBody.status).toBe(400);
     expect(await db.select().from(t.storylines).where(isNotNull(t.storylines.lifeSheet))).toEqual(
@@ -523,7 +531,7 @@ describe('POST /api/v1/life/deal/start', () => {
       .values({ userId: accountA, mood: 31, social: 77, source: 'consequence' });
     const before = await barsOf(accountA);
     const dealt = (await (await deal()).json()).deal;
-    await start(dealt.id);
+    await start(dealt);
     const after = await barsOf(accountA);
     expect(after).toMatchObject({
       mood: 31,
@@ -537,8 +545,145 @@ describe('POST /api/v1/life/deal/start', () => {
 
   it('starts on the UTC date when nothing says where the player is', async () => {
     const dealt = (await (await deal()).json()).deal;
-    const body = await (await start(dealt.id)).json();
+    const body = await (await start(dealt)).json();
     expect(body.life.date).toBe(localDate(new Date(), 'UTC'));
+  });
+});
+
+/** How many lives the player is living, and how many deals they have open: one and one at most. */
+async function livesAndDeals(userId: string) {
+  const lives = await db
+    .select({ id: t.storylineSessions.id })
+    .from(t.storylineSessions)
+    .innerJoin(t.storylines, eq(t.storylines.id, t.storylineSessions.storylineId))
+    .where(
+      and(
+        eq(t.storylineSessions.userId, userId),
+        isNotNull(t.storylines.lifeSheet),
+        isNull(t.storylineSessions.endedAt),
+        isNull(t.storylineSessions.droppedAt)
+      )
+    );
+  const open = (await dealsOf(userId)).filter((d) => d.startedAt === null);
+  return { lives: lives.length, open: open.length };
+}
+
+/** The life game back to nothing for a player, between rounds of a race. */
+async function forgetLives(userId: string) {
+  await db.delete(t.lifeDeals).where(eq(t.lifeDeals.userId, userId));
+  await db.delete(t.storylines).where(eq(t.storylines.userId, userId));
+  await db.delete(t.playerLife).where(eq(t.playerLife.userId, userId));
+}
+
+describe('the life the player saw is the life that starts', () => {
+  it('refuses to start, or re-roll, a life a re-roll has replaced', async () => {
+    const first = (await (await deal()).json()).deal;
+    const second = (await (await reroll(first)).json()).deal;
+    expect(second.id).toBe(first.id);
+
+    // The app still showing the first life: nothing starts, nothing is used.
+    const stale = await start(first);
+    expect(stale.status).toBe(409);
+    expect((await stale.json()).error.code).toBe('DEAL_CHANGED');
+    const staleReroll = await reroll(first);
+    expect(staleReroll.status).toBe(409);
+    expect((await staleReroll.json()).error.code).toBe('DEAL_CHANGED');
+    expect(await livesAndDeals(accountA)).toEqual({ lives: 0, open: 1 });
+    expect((await dealsOf(accountA))[0].rerollsUsed).toBe(1);
+    expect(getFakeGenerator().calls).toHaveLength(2);
+    expect(only('life_started')).toHaveLength(0);
+
+    // Reading the deal again gives the life it is now, which starts.
+    const now = (await (await deal()).json()).deal;
+    expect(now).toEqual(second);
+    const started = await start(now);
+    expect(started.status).toBe(201);
+    expect((await started.json()).life.sheet).toEqual(second.sheet);
+    // A repeat of that start is still answered with the same life.
+    expect((await start(now)).status).toBe(200);
+  });
+
+  it('needs the re-rolls left, as a whole number the deal could have', async () => {
+    const dealt = (await (await deal()).json()).deal;
+    for (const body of [
+      { dealId: dealt.id },
+      { dealId: dealt.id, rerollsLeft: 3 },
+      { dealId: dealt.id, rerollsLeft: -1 },
+      { dealId: dealt.id, rerollsLeft: '2' },
+    ]) {
+      for (const [route, path] of [
+        [startRoute, '/api/v1/life/deal/start'],
+        [rerollRoute, '/api/v1/life/deal/reroll'],
+      ] as const) {
+        const res = await route.POST(request('POST', path, { body }), ctx({}));
+        expect(res.status).toBe(400);
+      }
+    }
+    expect(await livesAndDeals(accountA)).toEqual({ lives: 0, open: 1 });
+    expect((await dealsOf(accountA))[0].rerollsUsed).toBe(0);
+  });
+
+  it('never starts a life the player did not see when a re-roll races the start', async () => {
+    const outcomes = new Set<string>();
+    for (let round = 0; round < 8; round++) {
+      await forgetLives(accountA);
+      const shown = (await (await deal()).json()).deal;
+      const [rerolled, started] = await Promise.all([reroll(shown), start(shown)]);
+      outcomes.add(`${rerolled.status}/${started.status}`);
+
+      if (started.status === 201) {
+        // The start won: it is the life that was on screen, and the re-roll found no open deal.
+        expect((await started.json()).life.sheet).toEqual(shown.sheet);
+        expect(rerolled.status).toBe(404);
+        expect(await livesAndDeals(accountA)).toEqual({ lives: 1, open: 0 });
+      } else {
+        // The re-roll won: nothing started, and the app is told the deal changed.
+        expect(rerolled.status).toBe(200);
+        expect(started.status).toBe(409);
+        expect((await started.json()).error.code).toBe('DEAL_CHANGED');
+        expect(await livesAndDeals(accountA)).toEqual({ lives: 0, open: 1 });
+      }
+      const sheets = await db
+        .select({ sheet: t.storylines.lifeSheet })
+        .from(t.storylines)
+        .where(and(eq(t.storylines.userId, accountA), isNotNull(t.storylines.lifeSheet)));
+      for (const { sheet } of sheets) expect(sheet!.name).toBe(shown.sheet.name);
+    }
+    expect([...outcomes].every((o) => o === '404/201' || o === '200/409')).toBe(true);
+  });
+});
+
+describe('an open deal this build cannot read', () => {
+  it('is dealt over, never a dead end', async () => {
+    const [broken] = await db
+      .insert(t.lifeDeals)
+      .values({ userId: accountA, sheet: { version: 99 } as never, seed: 1, rerollsUsed: 1 })
+      .returning({ id: t.lifeDeals.id });
+
+    // It can't be started or re-rolled: to the app it isn't there.
+    expect((await start({ id: broken.id, rerollsLeft: 1 })).status).toBe(404);
+    expect((await reroll({ id: broken.id, rerollsLeft: 1 })).status).toBe(404);
+
+    const res = await deal();
+    expect(res.status).toBe(201);
+    const fresh = (await res.json()).deal;
+    expect(fresh.id).not.toBe(broken.id);
+    expect(fresh.rerollsLeft).toBe(REROLLS_PER_DEAL);
+    expect((await dealsOf(accountA)).map((d) => d.id)).toEqual([fresh.id]);
+    // And from here it is an ordinary deal.
+    expect((await deal()).status).toBe(200);
+    expect((await start(fresh)).status).toBe(201);
+  });
+});
+
+describe('"your life" and a dealt life', () => {
+  it('does not invent a mood or social standing for a player who had none', async () => {
+    expect(await statsNow(accountA)).toBeNull();
+    const dealt = (await (await deal()).json()).deal;
+    await start(dealt);
+    // The four bars are set, and the story game's scales still read as never settled.
+    expect(await barsOf(accountA)).toMatchObject({ source: 'deal', happiness: expect.any(Number) });
+    expect(await statsNow(accountA)).toBeNull();
   });
 });
 
@@ -551,7 +696,7 @@ describe("the life's bank account (tab)", () => {
     const dealt = (await (await deal()).json()).deal;
     // A deal on offer has opened nothing yet.
     expect(await tabBalanceCents(accountA)).toBe(STARTING_BALANCE_CENTS);
-    const { life } = await (await start(dealt.id)).json();
+    const { life } = await (await start(dealt)).json();
 
     const [stored] = await dealsOf(accountA);
     const sheet = lifeSheetSchema.parse(stored.sheet);
@@ -580,7 +725,7 @@ describe("the life's bank account (tab)", () => {
 describe('a life session and POST .../turn', () => {
   it('refuses a beat: nothing is written, spent or asked of a model', async () => {
     const dealt = (await (await deal()).json()).deal;
-    const { session } = await (await start(dealt.id)).json();
+    const { session } = await (await start(dealt)).json();
     getFakeGenerator().calls.length = 0;
 
     const res = await turn(session.id);
@@ -607,12 +752,12 @@ describe('a guest', () => {
     const guest = await newGuest();
     const dealt = await deal({ token: guest.token });
     expect(dealt.status).toBe(201);
-    const rerolled = await reroll({ token: guest.token });
+    const rerolled = await reroll((await dealt.json()).deal, { token: guest.token });
     expect(rerolled.status).toBe(200);
     const { deal: onOffer } = await rerolled.json();
     expect(onOffer.rerollsLeft).toBe(1);
 
-    const started = await start(onOffer.id, { token: guest.token });
+    const started = await start(onOffer, { token: guest.token });
     expect(started.status).toBe(201);
     const body = await started.json();
     expect(body.life).toMatchObject({ age: 16, stage: 1, sheet: onOffer.sheet });
@@ -635,7 +780,7 @@ describe('a guest', () => {
     const sameDeal = await deal();
     expect(sameDeal.status).toBe(200);
     expect((await sameDeal.json()).deal).toEqual(dealt);
-    const started = await start(dealt.id);
+    const started = await start(dealt);
     expect(started.status).toBe(201);
     expect((await started.json()).life.sheet).toEqual(dealt.sheet);
   });
@@ -665,7 +810,7 @@ describe('a guest', () => {
 
     const guest = await newGuest();
     const dealt = (await (await deal({ token: guest.token })).json()).deal;
-    const life = (await (await start(dealt.id, { token: guest.token })).json()).life;
+    const life = (await (await start(dealt, { token: guest.token })).json()).life;
     const guestBars = await barsOf(guest.id);
 
     expect((await claim(guest.token)).status).toBe(200);
@@ -705,14 +850,72 @@ describe('a guest', () => {
     expect((await deal()).status).toBe(409);
   });
 
+  it("waits for the account's own dealing and starting, and they for it", async () => {
+    const guest = await newGuest();
+    await deal({ token: guest.token });
+
+    // The account is part way through starting a life (its row is locked).
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let locked!: () => void;
+    const isLocked = new Promise<void>((resolve) => (locked = resolve));
+    const starting = db.transaction(async (tx) => {
+      await lockPlayer(tx, accountA);
+      locked();
+      await held;
+    });
+    await isLocked;
+
+    let claimed = false;
+    const claiming = claim(guest.token).then((res) => {
+      claimed = true;
+      return res;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(claimed).toBe(false);
+
+    release();
+    await starting;
+    expect((await claiming).status).toBe(200);
+    expect(await livesAndDeals(accountA)).toEqual({ lives: 0, open: 1 });
+  });
+
+  it('leaves one life and one open deal at most when a claim races the account', async () => {
+    for (let round = 0; round < 6; round++) {
+      await forgetLives(accountA);
+      // The guest is living a life; the account is about to start its own.
+      const guest = await newGuest();
+      const theirs = (await (await deal({ token: guest.token })).json()).deal;
+      expect((await start(theirs, { token: guest.token })).status).toBe(201);
+      const own = (await (await deal()).json()).deal;
+
+      const [claimedRes, startedRes] = await Promise.all([claim(guest.token), start(own)]);
+      expect(claimedRes.status).toBe(200);
+      // The start either came first (201) or found the guest's life already the account's.
+      expect([201, 404, 409]).toContain(startedRes.status);
+      expect(await livesAndDeals(accountA)).toEqual({ lives: 1, open: 0 });
+    }
+
+    for (let round = 0; round < 6; round++) {
+      await forgetLives(accountA);
+      // Both have nothing but a deal coming: the guest's is open, the account asks for one.
+      const guest = await newGuest();
+      await deal({ token: guest.token });
+      const [claimedRes, dealtRes] = await Promise.all([claim(guest.token), deal()]);
+      expect(claimedRes.status).toBe(200);
+      expect([200, 201]).toContain(dealtRes.status);
+      expect(await livesAndDeals(accountA)).toEqual({ lives: 0, open: 1 });
+    }
+  });
+
   it("keeps the account's own life when it is already living one", async () => {
     const own = (await (await deal()).json()).deal;
-    const ownLife = (await (await start(own.id)).json()).life;
+    const ownLife = (await (await start(own)).json()).life;
     const ownBars = await barsOf(accountA);
 
     const guest = await newGuest();
     const dealt = (await (await deal({ token: guest.token })).json()).deal;
-    const guestLife = (await (await start(dealt.id, { token: guest.token })).json()).life;
+    const guestLife = (await (await start(dealt, { token: guest.token })).json()).life;
     const second = await newGuest();
     await deal({ token: second.token });
 
@@ -752,8 +955,8 @@ describe('the build gate', () => {
     for (const options of [{ build }, { build, token: guest.token }]) {
       const responses = [
         await deal(options),
-        await reroll(options),
-        await start('7b0c3c0a-5d55-4f52-9b62-2f8f2b0f6f3e', options),
+        await reroll(NO_DEAL, options),
+        await start(NO_DEAL, options),
       ];
       for (const res of responses) {
         // The Mac is refused as every Mac request is; everyone else gets a 404.
@@ -823,8 +1026,8 @@ describe('the build gate', () => {
 describe('what analytics is sent', () => {
   it('is the tier and counts: never a name, a town or a word of the sheet', async () => {
     const first = (await (await deal()).json()).deal;
-    const second = (await (await reroll()).json()).deal;
-    await start(second.id);
+    const second = (await (await reroll(first)).json()).deal;
+    await start(second);
 
     expect(captured.map((c) => c.event.name)).toEqual([
       'life_dealt',

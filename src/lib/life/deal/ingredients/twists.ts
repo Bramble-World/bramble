@@ -7,12 +7,16 @@ import type { Twist } from '../types';
  * Every one is about adults' secrets, money, names or the internet. None is
  * sexual about the character or anyone under 18, and none is about self-harm
  * or an eating disorder. The writer invents every name in it (`life.deal`).
+ *
+ * `needs` keeps a twist out of a draw it makes no sense in: one about a parent
+ * needs that parent at home, one about "this town" needs a town and a family
+ * that has been there.
  */
 export const TWISTS: readonly Twist[] = [
   {
     id: 'dad-second-family',
     rarity: 'common',
-    needs: 'dad',
+    needs: { person: 'dad' },
     label: 'your dad has a second family two towns over',
     bars: { happiness: -2 },
   },
@@ -30,7 +34,7 @@ export const TWISTS: readonly Twist[] = [
   {
     id: 'mom-secret-debt',
     rarity: 'common',
-    needs: 'mom',
+    needs: { person: 'mom' },
     label: 'your mom has been hiding a mountain of debt from everyone',
     bars: { money: -4 },
   },
@@ -62,13 +66,14 @@ export const TWISTS: readonly Twist[] = [
   {
     id: 'bad-last-name',
     rarity: 'common',
-    label: 'your last name means something in this town, and nothing good',
+    needs: { rooted: true },
+    label: 'your last name means something around here, and nothing good',
     bars: { reputation: -8 },
   },
   {
     id: 'mom-was-famous',
     rarity: 'common',
-    needs: 'mom',
+    needs: { person: 'mom', notFamily: ['famous-mom'] },
     label: 'your mom was briefly famous under another name and never talks about it',
   },
   {
@@ -80,7 +85,7 @@ export const TWISTS: readonly Twist[] = [
   {
     id: 'dad-pretends-to-work',
     rarity: 'common',
-    needs: 'dad',
+    needs: { person: 'dad' },
     label: 'your dad lost his job months ago and still leaves the house every morning',
     bars: { money: -5 },
   },
@@ -104,6 +109,7 @@ export const TWISTS: readonly Twist[] = [
   {
     id: 'new-names',
     rarity: 'rare',
+    needs: { rooted: true },
     label:
       'your family moved here under new names, and you were too young to remember the old ones',
   },
@@ -115,6 +121,7 @@ export const TWISTS: readonly Twist[] = [
   {
     id: 'uncle-getting-out',
     rarity: 'rare',
+    needs: { notFamily: ['aunt-and-uncle'] },
     label: 'the uncle you were told had died is in prison, and he gets out soon',
   },
   {
@@ -137,6 +144,7 @@ export const TWISTS: readonly Twist[] = [
   {
     id: 'town-founder-fraud',
     rarity: 'legendary',
+    needs: { place: ['town'], rooted: true },
     label: 'your family founded this town on a lie, and you are about to find the proof',
   },
 ];

@@ -113,6 +113,7 @@ export const FAMILY: readonly Family[] = [
   },
   {
     id: 'military-family',
+    newcomer: true,
     rarity: 'common',
     label: 'a military family: six schools in ten years, and this is supposedly the last move',
     cast: [
@@ -125,7 +126,7 @@ export const FAMILY: readonly Family[] = [
   {
     id: 'dad-remarried',
     rarity: 'common',
-    label: 'your dad, a stepmom barely ten years older than you, and a baby half brother',
+    label: 'your dad, his new wife, and a baby half brother who has taken over the house',
     cast: [
       { relationship: 'dad', gender: 'male', age: 'adult' },
       { relationship: 'stepmom', gender: 'female', age: 'adult' },
@@ -135,7 +136,8 @@ export const FAMILY: readonly Family[] = [
   {
     id: 'pastors-kid',
     rarity: 'common',
-    label: "the pastor's kid: your dad preaches on Sunday and the whole town watches you all week",
+    label:
+      "the pastor's kid: your dad preaches on Sunday and the whole congregation watches you all week",
     cast: [
       { relationship: 'dad', gender: 'male', age: 'adult' },
       { relationship: 'mom', gender: 'female', age: 'adult' },
@@ -145,6 +147,7 @@ export const FAMILY: readonly Family[] = [
   },
   {
     id: 'aunt-and-uncle',
+    newcomer: true,
     rarity: 'common',
     label: 'living with your aunt and uncle "for now", sharing a room with your cousin',
     cast: [
@@ -156,6 +159,7 @@ export const FAMILY: readonly Family[] = [
   },
   {
     id: 'foster-home',
+    newcomer: true,
     rarity: 'rare',
     label: 'your fourth foster home, and the first one that might stick',
     cast: [
@@ -174,7 +178,7 @@ export const FAMILY: readonly Family[] = [
   {
     id: 'funeral-home',
     rarity: 'rare',
-    label: 'your family runs the town funeral home, and you live upstairs',
+    label: 'your family runs a funeral home, and you live upstairs',
     cast: [
       { relationship: 'mom', gender: 'female', age: 'adult' },
       { relationship: 'dad', gender: 'male', age: 'adult' },
@@ -184,6 +188,7 @@ export const FAMILY: readonly Family[] = [
   },
   {
     id: 'off-grid',
+    newcomer: true,
     rarity: 'rare',
     label:
       'raised off the grid by parents who do not trust banks, schools or the mail, until this year',
@@ -207,6 +212,7 @@ export const FAMILY: readonly Family[] = [
   },
   {
     id: 'circus-family',
+    newcomer: true,
     rarity: 'legendary',
     label: 'fourth generation of a travelling circus family that just parked the trailers for good',
     cast: [

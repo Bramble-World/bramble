@@ -146,6 +146,7 @@ One envelope, every failure:
 | 409    | `IMPORT_LIMIT_REACHED`      | All three conversation slots are spent                                                                                                                                                                                                                                                                                                                 |
 | 409    | `GENERATION_IN_PROGRESS`    | Another generation holds this session                                                                                                                                                                                                                                                                                                                  |
 | 409    | `LIFE_IN_PROGRESS`          | The life game: dealing or starting a life while one is in progress. Nothing written                                                                                                                                                                                                                                                                    |
+| 409    | `DEAL_CHANGED`              | The life game: starting or re-rolling a deal with a `rerollsLeft` that isn't the deal's now (a re-roll replaced the life shown). Nothing written; read the deal again                                                                                                                                                                                  |
 | 409    | `NO_REROLLS_LEFT`           | The life game: a third re-roll of one deal. Nothing written                                                                                                                                                                                                                                                                                            |
 | 409    | `LIFE_NOT_PLAYABLE`         | `POST .../turn` on a dealt life's session: its situations aren't written yet. Nothing written or spent                                                                                                                                                                                                                                                 |
 | 409    | `REPLY_PENDING`             | Someone in the story replies later and it isn't time yet (see "Replies later"; not sent while the story goes on around the wait, the default). Nothing written or spent. `Retry-After`                                                                                                                                                                 |
@@ -1042,20 +1043,34 @@ have (a repeat costs nothing and deals nothing).
   generation codes (`GENERATION_UNUSABLE`, `GENERATION_TIMEOUT`,
   `UPSTREAM_BUSY`); nothing is kept then, and asking again deals another.
 - **`409 LIFE_IN_PROGRESS`** while the player is living a life.
+- An open deal this server can't read (a sheet from another version) is
+  replaced by a new one here, with its re-rolls back; it is never an error.
 
 ### `POST /api/v1/life/deal/reroll`
 
 Deals the open deal again: a new life under the same `id`, with one re-roll
-fewer. No body. Returns `{ "deal": … }` as above. Nothing a deal has already
-shown (its hometown, family, money, gift, twist, ambition or name) is dealt
-again in that deal.
+fewer. Body: what the app is showing.
 
+```json
+{ "dealId": "uuid", "rerollsLeft": 2 }
+```
+
+Returns `{ "deal": … }` as above. Nothing a deal has already shown (its
+hometown, family, money, gift, twist, ambition or name) is dealt again in that
+deal.
+
+- A re-roll puts a new life under the same `id`, so `rerollsLeft` is what says
+  which life the app means. **`409 DEAL_CHANGED`** when it doesn't match the
+  deal as it stands (another tap or another device re-rolled it since): nothing
+  is used; call `POST /api/v1/life/deal` and show what it returns.
+- Two taps at once use one re-roll, and both get the same new life.
 - **`409 NO_REROLLS_LEFT`** after two. The deal on offer is unchanged.
-- `404 NOT_FOUND` with no open deal: ask for one first.
+- `404 NOT_FOUND` with no open deal of that id: ask for one first.
 
 ### `POST /api/v1/life/deal/start`
 
-Starts the dealt life. Body: `{ "dealId": "uuid" }`, the deal on screen.
+Starts the dealt life. Body: `{ "dealId": "uuid", "rerollsLeft": 1 }`, the
+deal on screen and the `rerollsLeft` it was shown with.
 **201**; **200** with the same life if this deal was already started, so a
 lost response is retried safely.
 
@@ -1083,6 +1098,9 @@ lost response is retried safely.
   own account in tab (`GET /api/v1/me/phone/tab`) with a balance that follows
   the money dealt: while a life is in progress tab shows that life's account
   alone, and the story game's account is as it was when the life is over.
+- **`409 DEAL_CHANGED`** when `rerollsLeft` isn't the deal's as it stands: a
+  re-roll replaced the life the app was showing. Nothing starts; read the deal
+  again. So the life that starts is always the one the player saw.
 - **`409 LIFE_IN_PROGRESS`** when the player is already living another life.
   `404 NOT_FOUND` for a deal that isn't theirs.
 
