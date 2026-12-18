@@ -1,0 +1,559 @@
+import { and, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { db } from '@/index';
+import {
+  characters,
+  eventParticipants,
+  events,
+  lifeDeals,
+  personRelationships,
+  persons,
+  playerLife,
+  storylineSessions,
+  storylines,
+  users,
+} from '@/db/schema/tables';
+import { Generator, getGenerator } from '@/lib/ai';
+import { withDeadline } from '@/lib/ai/deadline';
+import { lifeDealPrompt } from '@/lib/ai/prompts/life-deal.prompt';
+import { track } from '@/lib/analytics/analytics';
+import { dealtIds, drawLife } from '@/lib/life/deal/draw';
+import { newSeed } from '@/lib/life/deal/rng';
+import {
+  REROLLS_PER_DEAL,
+  SheetUnusableError,
+  readLifeSheet,
+  sheetFrom,
+  sheetText,
+  type LifeSheet,
+} from '@/lib/life/deal/sheet';
+import { FIRST_STAGE, LIFE_DECISIONS, START_AGE } from '@/lib/life/stages';
+import { STAT_MIDDLE } from '@/lib/life/your-life';
+import { getSafetyCheck, type SafetyCheck } from '@/lib/onboarding/safety';
+import {
+  GenerationUnusableError,
+  InternalServerError,
+  LifeInProgressError,
+  NoRerollsLeftError,
+  NotFoundError,
+} from '@/lib/utils/errors';
+import { localDate } from '@/lib/utils/local-time';
+import { Executor } from '../executor';
+import { ensureSelfPerson } from '../persons/self';
+import * as sessionWriter from '../sessions/sessions.writer';
+import { lockPlayerLife } from './your-life.service';
+
+/**
+ * Dealing a life (the life game, unit B1): a player is dealt a random life,
+ * may re-roll it twice, and starts it.
+ *
+ * - **Dealt** by a seeded draw over hand-written ingredients
+ *   (`src/lib/life/deal`), then one model call (`life.deal`) that writes the
+ *   sheet around the draw. Every fact on the sheet is the draw's; the model
+ *   only words it (`sheetFrom`).
+ * - **Kept** on `life_deals` until it's started: one open deal per player.
+ * - **Started** as a storyline with the sheet on it and one long session: the
+ *   cast become the player's persons and the storyline's characters, the
+ *   session gets its life clock, and the four bars are set from the sheet.
+ *
+ * Dealing and re-rolling are free: no battery, and nothing is spent. A guest
+ * may do all three (onboarding deals a life before sign-up).
+ *
+ * Nothing here logs or sends to analytics a name, a town or a word of a
+ * sheet: ids, the rarity tier and counts only.
+ */
+
+/** The model call's deadline: the player is on the reveal screen waiting for it. */
+export const DEAL_DEADLINE_MS = 45_000;
+
+/**
+ * How many draws one deal may write before giving up: a writing that doesn't
+ * cover its draw, or that the safety check flags, is dealt again from a new
+ * seed once.
+ */
+export const DEAL_ATTEMPTS = 2;
+
+export type DealDeps = {
+  generator?: Generator;
+  safety?: SafetyCheck;
+  /** The seed for each draw, for tests. A fresh random one otherwise. */
+  seed?: () => number;
+  signal?: AbortSignal;
+};
+
+/** A player's open deal: the life on offer, and how many re-rolls are left. */
+export type OpenDeal = {
+  id: string;
+  sheet: LifeSheet;
+  rerollsUsed: number;
+  rerollsLeft: number;
+};
+
+type Player = { id: string; isGuest: boolean };
+
+/** The life a player is living: its session and storyline. Null when they have none. */
+export async function lifeInProgress(
+  userId: string,
+  executor: Executor = db
+): Promise<{ sessionId: string; storylineId: string } | null> {
+  const [row] = await executor
+    .select({ sessionId: storylineSessions.id, storylineId: storylines.id })
+    .from(storylineSessions)
+    .innerJoin(storylines, eq(storylines.id, storylineSessions.storylineId))
+    .where(
+      and(
+        eq(storylineSessions.userId, userId),
+        isNotNull(storylines.lifeSheet),
+        isNull(storylineSessions.endedAt),
+        isNull(storylineSessions.droppedAt)
+      )
+    )
+    .orderBy(desc(storylineSessions.createdAt))
+    .limit(1);
+  return row ?? null;
+}
+
+/** Whether this session is a life's (it has a life clock), read by primary key. */
+export async function isLifeSession(sessionId: string, executor: Executor = db): Promise<boolean> {
+  const [row] = await executor
+    .select({ stage: storylineSessions.stage })
+    .from(storylineSessions)
+    .where(eq(storylineSessions.id, sessionId))
+    .limit(1);
+  return row?.stage != null;
+}
+
+async function openDealRow(userId: string, executor: Executor = db) {
+  const [row] = await executor
+    .select()
+    .from(lifeDeals)
+    .where(and(eq(lifeDeals.userId, userId), isNull(lifeDeals.startedAt)))
+    .limit(1);
+  return row ?? null;
+}
+
+function asOpenDeal(row: { id: string; sheet: unknown; rerollsUsed: number }): OpenDeal {
+  const sheet = readLifeSheet(row.sheet);
+  // Written through the same schema, so this is a sheet from a build ahead of this one.
+  if (!sheet) throw new InternalServerError('This deal cannot be read');
+  return {
+    id: row.id,
+    sheet,
+    rerollsUsed: row.rerollsUsed,
+    rerollsLeft: Math.max(0, REROLLS_PER_DEAL - row.rerollsUsed),
+  };
+}
+
+/**
+ * Draws a life and has it written: one draw, one model call, the safety
+ * check. Outside any transaction, as every model call is.
+ *
+ * A writing that doesn't cover its draw, or one the safety check flags, is
+ * thrown away and another life is drawn, `DEAL_ATTEMPTS` in all; then
+ * `GENERATION_UNUSABLE`. A provider failure or the deadline is not retried
+ * here: it reaches the caller with its usual code, and nothing is kept.
+ */
+export async function dealSheet(
+  avoid: ReadonlySet<string>,
+  deps: DealDeps = {}
+): Promise<{ sheet: LifeSheet; seed: number; dealt: string[] }> {
+  const generator = deps.generator ?? getGenerator();
+  const safety = deps.safety ?? getSafetyCheck();
+
+  for (let attempt = 1; attempt <= DEAL_ATTEMPTS; attempt++) {
+    const seed = (deps.seed ?? newSeed)();
+    const draw = drawLife(seed, { avoid });
+    const { value } = await withDeadline(
+      (signal) => generator.run(lifeDealPrompt, { draw }, { signal }),
+      DEAL_DEADLINE_MS,
+      deps.signal
+    );
+
+    let sheet: LifeSheet;
+    try {
+      sheet = sheetFrom(draw, value);
+    } catch (error) {
+      if (!(error instanceof SheetUnusableError)) throw error;
+      logUnusable(attempt, error.reason);
+      continue;
+    }
+    if ((await safety(sheetText(sheet))).flagged) {
+      logUnusable(attempt, 'flagged');
+      continue;
+    }
+    return { sheet, seed: draw.seed, dealt: dealtIds(draw) };
+  }
+  throw new GenerationUnusableError('A life could not be dealt');
+}
+
+/** A code and a count: never a word of what was written. */
+function logUnusable(attempt: number, reason: string): void {
+  console.warn(JSON.stringify({ event: 'life_deal_unusable', attempt, reason }));
+}
+
+/** The player's row, locked for the rest of the transaction: every write here serialises on it. */
+async function lockPlayer(tx: Executor, userId: string): Promise<void> {
+  const [row] = await tx
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.id, userId), isNull(users.deletedAt)))
+    .for('update');
+  if (!row) throw new NotFoundError('User', userId);
+}
+
+/**
+ * The player's open deal, dealt now if they have none.
+ *
+ * A repeat is not an error: the reveal screen asks again after a lost
+ * response and gets the same life, at no cost. Two requests at once may both
+ * pay for a sheet; under the player's lock the second finds the first's deal
+ * and returns it, so the player only ever sees one.
+ *
+ * Refused with `LIFE_IN_PROGRESS` while the player is living a life.
+ */
+export async function getOrCreateDeal(
+  player: Player,
+  deps: DealDeps = {}
+): Promise<{ deal: OpenDeal; created: boolean }> {
+  if (await lifeInProgress(player.id)) throw new LifeInProgressError();
+  const existing = await openDealRow(player.id);
+  if (existing) return { deal: asOpenDeal(existing), created: false };
+
+  const written = await dealSheet(new Set(), deps);
+
+  const result = await db.transaction(async (tx) => {
+    await lockPlayer(tx, player.id);
+    if (await lifeInProgress(player.id, tx)) throw new LifeInProgressError();
+    const raced = await openDealRow(player.id, tx);
+    if (raced) return { row: raced, created: false };
+    const [row] = await tx
+      .insert(lifeDeals)
+      .values({
+        userId: player.id,
+        sheet: written.sheet,
+        seed: written.seed,
+        seen: written.dealt,
+      })
+      .returning();
+    return { row, created: true };
+  });
+
+  const deal = asOpenDeal(result.row);
+  if (result.created) {
+    await track(player.id, {
+      name: 'life_dealt',
+      properties: { rarity: deal.sheet.rarity, rerolls_used: 0, guest: player.isGuest },
+    });
+  }
+  return { deal, created: result.created };
+}
+
+/**
+ * Deals the open deal again: a new life in its place, never repeating an
+ * ingredient or the name already shown in this deal while others are left.
+ *
+ * `REROLLS_PER_DEAL` per deal, then `NO_REROLLS_LEFT`; 404 with no open deal.
+ * The write is guarded on the count that was read, so a double tap uses one
+ * re-roll, not two: the loser is answered with the deal as it now stands.
+ */
+export async function rerollDeal(player: Player, deps: DealDeps = {}): Promise<OpenDeal> {
+  const current = await openDealRow(player.id);
+  if (!current) throw new NotFoundError('Deal');
+  if (current.rerollsUsed >= REROLLS_PER_DEAL) throw new NoRerollsLeftError();
+
+  const written = await dealSheet(new Set(current.seen), deps);
+
+  const [updated] = await db
+    .update(lifeDeals)
+    .set({
+      sheet: written.sheet,
+      seed: written.seed,
+      seen: [...new Set([...current.seen, ...written.dealt])],
+      rerollsUsed: current.rerollsUsed + 1,
+    })
+    .where(
+      and(
+        eq(lifeDeals.id, current.id),
+        eq(lifeDeals.rerollsUsed, current.rerollsUsed),
+        isNull(lifeDeals.startedAt)
+      )
+    )
+    .returning();
+
+  if (!updated) {
+    // Another re-roll, or the start, got there first: what stands is the answer.
+    const now = await openDealRow(player.id);
+    if (!now) throw new NotFoundError('Deal');
+    return asOpenDeal(now);
+  }
+
+  const deal = asOpenDeal(updated);
+  await track(player.id, {
+    name: 'life_rerolled',
+    properties: {
+      rarity: deal.sheet.rarity,
+      rerolls_used: deal.rerollsUsed,
+      guest: player.isGuest,
+    },
+  });
+  return deal;
+}
+
+export type StartedLife = {
+  sessionId: string;
+  storylineId: string;
+  /** False when this deal had already been started and its life is returned again. */
+  created: boolean;
+};
+
+/**
+ * Starts the life on a deal: the storyline with its sheet, one session with
+ * its life clock, the cast as the player's persons and the storyline's
+ * characters, and the four bars set from the sheet. One transaction, under
+ * the player's lock: half a life would read as perfectly valid rows.
+ *
+ * - The deal is named (`dealId`), so the life started is the one the player
+ *   was looking at, not one a re-roll replaced it with meanwhile.
+ * - **A repeat is answered, not refused**: a deal already started returns the
+ *   life it started (a lost response is retried safely).
+ * - `LIFE_IN_PROGRESS` when the player is living another life; 404 for a
+ *   deal that isn't theirs or isn't there.
+ *
+ * `timeZone` is the player's, when known: the life starts on today's date
+ * there (UTC otherwise), and its clock runs forward from it.
+ */
+export async function startLife(
+  player: Player,
+  dealId: string,
+  options: { timeZone?: string | null; now?: Date } = {}
+): Promise<StartedLife> {
+  const now = options.now ?? new Date();
+
+  const result = await db.transaction(async (tx) => {
+    await lockPlayer(tx, player.id);
+
+    const [deal] = await tx
+      .select()
+      .from(lifeDeals)
+      .where(and(eq(lifeDeals.id, dealId), eq(lifeDeals.userId, player.id)))
+      .for('update');
+    if (!deal) throw new NotFoundError('Deal', dealId);
+
+    const living = await lifeInProgress(player.id, tx);
+    if (deal.startedAt) {
+      // Started already: the same life again, while it is still being lived.
+      if (living && living.storylineId === deal.storylineId) {
+        return { ...living, created: false, sheet: null, rerollsUsed: deal.rerollsUsed };
+      }
+      throw new NotFoundError('Deal', dealId);
+    }
+    if (living) throw new LifeInProgressError();
+
+    const sheet = readLifeSheet(deal.sheet);
+    if (!sheet) throw new InternalServerError('This deal cannot be read');
+
+    const started = await writeLife(
+      tx,
+      player.id,
+      sheet,
+      localDate(now, options.timeZone ?? 'UTC')
+    );
+    await tx
+      .update(lifeDeals)
+      .set({ startedAt: now, storylineId: started.storylineId })
+      .where(eq(lifeDeals.id, deal.id));
+    return { ...started, created: true, sheet, rerollsUsed: deal.rerollsUsed };
+  });
+
+  if (result.created && result.sheet) {
+    // After the commit, so a rolled-back life is never counted.
+    await track(player.id, {
+      name: 'life_started',
+      properties: {
+        rarity: result.sheet.rarity,
+        rerolls_used: result.rerollsUsed,
+        guest: player.isGuest,
+      },
+    });
+  }
+  return {
+    sessionId: result.sessionId,
+    storylineId: result.storylineId,
+    created: result.created,
+  };
+}
+
+/** The rows of a new life, inside the caller's transaction. */
+async function writeLife(
+  tx: Executor,
+  userId: string,
+  sheet: LifeSheet,
+  today: string
+): Promise<{ sessionId: string; storylineId: string }> {
+  const self = await ensureSelfPerson(tx, userId);
+  const town = `${sheet.hometown.city}, ${sheet.hometown.state}`;
+
+  const [storyline] = await tx
+    .insert(storylines)
+    .values({
+      userId,
+      title: sheet.title,
+      // Where the story plays, as every story written by the server says it.
+      sourceSurface: 'imessage',
+      setting: town,
+      // Ready at once: the sheet is the whole set-up, and nothing is extracted.
+      status: 'ready',
+      // A life's length, not a story's: its stages decide when it ends (B3).
+      targetBeats: LIFE_DECISIONS,
+      lifeSheet: sheet,
+    })
+    .returning({ id: storylines.id });
+
+  // "You" in this life: the player's own person, cast as the dealt character.
+  // The character's name, gender and pronouns stay on the sheet; the player's
+  // own person is not renamed or re-gendered by a life they were dealt.
+  const [protagonist] = await tx
+    .insert(characters)
+    .values({
+      storylineId: storyline.id,
+      personId: self.id,
+      role: 'protagonist',
+      description: sheet.premise,
+    })
+    .returning({ id: characters.id });
+
+  // The starting cast: new people of this player's, each with what they are
+  // to "you", cast in this life. A life is its own world, so nobody from an
+  // earlier story is reused by name.
+  const castIds: string[] = [];
+  for (const member of sheet.cast) {
+    const [person] = await tx
+      .insert(persons)
+      .values({ userId, name: member.name, pronouns: member.pronouns })
+      .returning({ id: persons.id });
+    const [a, b] = [self.id, person.id].sort();
+    await tx.insert(personRelationships).values({
+      userId,
+      personAId: a,
+      personBId: b,
+      relationshipType: member.relationship,
+    });
+    const [character] = await tx
+      .insert(characters)
+      .values({
+        storylineId: storyline.id,
+        personId: person.id,
+        role: member.relationship === 'rival' ? 'antagonist' : 'supporting',
+        description: member.description,
+      })
+      .returning({ id: characters.id });
+    castIds.push(character.id);
+  }
+
+  // One beat of canon to start from, as a scripted opening has: who you are at
+  // 16, with everyone in the starting cast in it, which is what makes them
+  // people you have met. Unscored, so the life is not offered as a "moment" on
+  // the story game's world screen.
+  const [opening] = await tx
+    .insert(events)
+    .values({
+      storylineId: storyline.id,
+      narrativeOrder: 1000,
+      origin: 'extracted',
+      title: 'Where your life starts',
+      description: sheet.premise,
+    })
+    .returning({ id: events.id, narrativeOrder: events.narrativeOrder });
+  await tx
+    .insert(eventParticipants)
+    .values(
+      [protagonist.id, ...castIds].map((characterId) => ({ eventId: opening.id, characterId }))
+    );
+
+  const session = await sessionWriter.insertSession(tx, userId, storyline.id, opening.id);
+  await sessionWriter.raisePlayheadTo(tx, session.id, opening.narrativeOrder);
+  // The life clock: 16, the first stage, today.
+  await tx
+    .update(storylineSessions)
+    .set({ age: START_AGE, stage: FIRST_STAGE, lifeDate: today })
+    .where(eq(storylineSessions.id, session.id));
+
+  await setStartingBars(tx, userId, sheet.bars);
+
+  return { sessionId: session.id, storylineId: storyline.id };
+}
+
+/**
+ * The four bars, set from the sheet: a new life starts from what was dealt,
+ * whatever the last one ended on. Under the "your life" lock, as every write
+ * to the one-row-per-player table is.
+ *
+ * `mood` and `social`, the story game's two scales, are left exactly as they
+ * are for a player who has them; one who has none gets the middle, which is
+ * what a player with no row already reads as.
+ */
+async function setStartingBars(tx: Executor, userId: string, bars: LifeSheet['bars']) {
+  await lockPlayerLife(tx, userId);
+  await tx
+    .insert(playerLife)
+    .values({ userId, mood: STAT_MIDDLE, social: STAT_MIDDLE, source: 'deal', ...bars })
+    .onConflictDoUpdate({
+      target: playerLife.userId,
+      set: {
+        happiness: bars.happiness,
+        health: bars.health,
+        money: bars.money,
+        reputation: bars.reputation,
+        updatedAt: sql`now()`,
+      },
+    });
+}
+
+/** A life as its routes return it: the sheet, the clock and the four bars. */
+export type Life = {
+  storylineId: string;
+  sessionId: string;
+  sheet: LifeSheet;
+  age: number;
+  stage: number;
+  /** The date it is in the life, `YYYY-MM-DD`. */
+  date: string;
+  /** The bars as they stand now, each 0–100. */
+  bars: LifeSheet['bars'];
+};
+
+/** The player's life on this session, or null when it isn't a life (or isn't theirs). */
+export async function lifeOf(userId: string, sessionId: string): Promise<Life | null> {
+  const [row] = await db
+    .select({
+      storylineId: storylines.id,
+      sheet: storylines.lifeSheet,
+      age: storylineSessions.age,
+      stage: storylineSessions.stage,
+      date: storylineSessions.lifeDate,
+      happiness: playerLife.happiness,
+      health: playerLife.health,
+      money: playerLife.money,
+      reputation: playerLife.reputation,
+    })
+    .from(storylineSessions)
+    .innerJoin(storylines, eq(storylines.id, storylineSessions.storylineId))
+    .leftJoin(playerLife, eq(playerLife.userId, storylineSessions.userId))
+    .where(and(eq(storylineSessions.id, sessionId), eq(storylineSessions.userId, userId)))
+    .limit(1);
+  const sheet = row ? readLifeSheet(row.sheet) : null;
+  if (!row || !sheet || row.age === null || row.stage === null || row.date === null) return null;
+  return {
+    storylineId: row.storylineId,
+    sessionId,
+    sheet,
+    age: row.age,
+    stage: row.stage,
+    date: row.date,
+    bars: {
+      happiness: row.happiness ?? sheet.bars.happiness,
+      health: row.health ?? sheet.bars.health,
+      money: row.money ?? sheet.bars.money,
+      reputation: row.reputation ?? sheet.bars.reputation,
+    },
+  };
+}

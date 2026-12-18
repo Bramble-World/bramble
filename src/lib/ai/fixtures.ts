@@ -26,6 +26,8 @@ import { castPrompt } from './prompts/cast.prompt';
 import { standingsBackfillPrompt } from './prompts/standings-backfill.prompt';
 import { recastPrompt, type RecastVars } from './prompts/recast.prompt';
 import { cardPrompt } from './prompts/card.prompt';
+import { lifeDealPrompt } from './prompts/life-deal.prompt';
+import { fakeLifeWriting } from '@/lib/life/deal/fake';
 import { audiencePrompt } from './prompts/audience.prompt';
 import { relationshipKind } from '@/lib/life/standing';
 import { MAX_LINK_SITUATIONS, situationsPrompt } from './prompts/situations.prompt';
@@ -50,6 +52,8 @@ import { SURFACE_GROUPS, type SurfaceGroupName, type SurfaceKind } from '@/lib/s
  */
 export function registerFixtures(fake: FakeGenerator): void {
   fake.register(turnPrompt, turnFixture);
+  // A dealt life's sheet, written from its draw alone: every fact is the draw's.
+  fake.register(lifeDealPrompt, ({ vars }) => fakeLifeWriting(vars.draw));
   // Every other writer (turnPromptFor): the same beat, with each part's own.
   // In episodes: ends each episode as soon as it may, on a hook, so a test
   // reaches a break in the fewest beats the window allows. With an email and

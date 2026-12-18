@@ -13,6 +13,9 @@ import {
   parseClientHeader,
   clientTypesReplies,
   MIN_IOS_BUILD_FOR_TYPED_REPLIES,
+  MIN_IOS_BUILD_FOR_LIVES,
+  assertClientPlaysLives,
+  clientPlaysLives,
 } from './client-version';
 
 /**
@@ -237,5 +240,36 @@ describe('clientTypesReplies', () => {
     expect(clientTypesReplies(from(`ios/1.2 (${build - 1})`))).toBe(false);
     expect(clientTypesReplies(from(`macos/1.1 (${build + 100})`))).toBe(false);
     expect(clientTypesReplies(from())).toBe(false);
+  });
+});
+
+describe('clientPlaysLives', () => {
+  const from = (header?: string) =>
+    new Request('https://api.test/x', header ? { headers: { [CLIENT_HEADER]: header } } : {});
+  const build = MIN_IOS_BUILD_FOR_LIVES;
+
+  it('is above every build out now, so no shipped app is given a life', () => {
+    // 61 is in App Review and 59 to 61 are on phones (2026-12-18).
+    expect(build).toBeGreaterThan(61);
+    for (const shipped of [49, 55, 58, 59, 60, 61]) {
+      expect(clientPlaysLives(from(`ios/1.3 (${shipped})`))).toBe(false);
+    }
+  });
+
+  it('is the iPhone build that plays lives, and later, only', () => {
+    expect(clientPlaysLives(from(`ios/2.0 (${build})`))).toBe(true);
+    expect(clientPlaysLives(from(`ios/2.0 (${build + 10})`))).toBe(true);
+    expect(clientPlaysLives(from(`ios/2.0 (${build - 1})`))).toBe(false);
+    expect(clientPlaysLives(from(`macos/1.1 (${build + 100})`))).toBe(false);
+    expect(clientPlaysLives(from())).toBe(false);
+  });
+
+  it('refuses a life route to anything else with a 404, as if it were not there', () => {
+    expect(() => assertClientPlaysLives(from(`ios/2.0 (${build})`))).not.toThrow();
+    for (const other of [`ios/1.3 (${build - 1})`, undefined]) {
+      expect(() => assertClientPlaysLives(from(other))).toThrow(
+        expect.objectContaining({ code: 'NOT_FOUND', statusCode: 404 })
+      );
+    }
   });
 });

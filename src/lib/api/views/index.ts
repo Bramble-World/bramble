@@ -4,6 +4,9 @@ import type { CharacterRole, PublicStoryline } from '@/lib/services/storylines/s
 import type { TurnWithChoices } from '@/lib/services/sessions/sessions.types';
 import type { BeatDraft } from '@/lib/services/generation/beat-draft';
 import { withoutPhoneApps, type ResolvedSurface } from '@/lib/surfaces';
+import type { LifeSheet } from '@/lib/life/deal/sheet';
+import type { Life, OpenDeal } from '@/lib/services/life/deal.service';
+import { statCells } from '@/lib/life/your-life';
 import type { PublicImport } from '@/lib/services/imports/imports.types';
 import type { Energy } from '@/lib/services/sessions/energy.service';
 import type { WorldEvent } from '@/lib/services/world/world.types';
@@ -33,6 +36,10 @@ import type {
   RememberedView,
   CastMemberView,
   PhoneDmMessageView,
+  LifeBarsView,
+  LifeDealView,
+  LifeSheetView,
+  DealtLifeView,
   PhoneDmThreadSummaryView,
   PhoneDmThreadView,
   PhoneTextThreadSummaryView,
@@ -858,4 +865,67 @@ export function phonePlanView(plan: CalendarPlan): PhonePlanView {
   };
   // No time zone per plan and no `startsAt`: the calendar is in the reader's
   // zone (`PhoneSoonView.timeZone`), and the instant is for the server.
+}
+
+/** A life's bars as cells: the numbers never ride along. */
+export function lifeBarsView(bars: LifeSheet['bars']): LifeBarsView {
+  return {
+    happiness: statCells(bars.happiness),
+    health: statCells(bars.health),
+    money: statCells(bars.money),
+    reputation: statCells(bars.reputation),
+  };
+}
+
+/**
+ * A dealt life's sheet. Field by field: ingredient ids and the 0–100 starting
+ * bars stay on the server.
+ */
+export function lifeSheetView(sheet: LifeSheet): LifeSheetView {
+  const dealt = (part: { label: string; text: string }) => ({ label: part.label, text: part.text });
+  return {
+    name: sheet.name,
+    gender: sheet.gender,
+    pronouns: sheet.pronouns,
+    rarity: sheet.rarity,
+    title: sheet.title,
+    premise: sheet.premise,
+    hometown: { city: sheet.hometown.city, state: sheet.hometown.state },
+    family: dealt(sheet.family),
+    money: dealt(sheet.money),
+    gift: dealt(sheet.gift),
+    twist: dealt(sheet.twist),
+    ambition: dealt(sheet.ambition),
+    cast: sheet.cast.map((member) => ({
+      name: member.name,
+      pronouns: member.pronouns,
+      relationship: member.relationship,
+      description: member.description,
+    })),
+    bars: lifeBarsView(sheet.bars),
+    stages: sheet.stageHooks.map((stage) => ({
+      stage: stage.stage,
+      fromAge: stage.fromAge,
+      toAge: stage.toAge,
+      hook: stage.hook,
+    })),
+  };
+}
+
+/** The life on offer (`POST /api/v1/life/deal`, `.../reroll`). */
+export function lifeDealView(deal: OpenDeal): LifeDealView {
+  return { id: deal.id, sheet: lifeSheetView(deal.sheet), rerollsLeft: deal.rerollsLeft };
+}
+
+/** A life as it stands (`POST /api/v1/life/deal/start`). */
+export function dealtLifeView(life: Life): DealtLifeView {
+  return {
+    storylineId: life.storylineId,
+    sessionId: life.sessionId,
+    age: life.age,
+    stage: life.stage,
+    date: life.date,
+    bars: lifeBarsView(life.bars),
+    sheet: lifeSheetView(life.sheet),
+  };
 }

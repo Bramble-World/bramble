@@ -982,3 +982,76 @@ export type YourLifeView = {
     endedAt: string;
   }>;
 };
+
+/**
+ * A life's four bars as cells, each a whole number 0–10. Never the 0–100
+ * numbers behind them.
+ */
+export type LifeBarsView = {
+  happiness: number;
+  health: number;
+  money: number;
+  reputation: number;
+};
+
+/** One dealt part of a life: the ingredient's own words, and how this life tells it. */
+export type LifeDealtView = { label: string; text: string };
+
+/**
+ * A dealt life's sheet (the life game). Fiction: a dealt character, never the
+ * player's own details. The whole sheet is sent for now; what the reveal
+ * shows of it (the twist and the later hooks above all) is the design's call.
+ */
+export type LifeSheetView = {
+  /** The character's first name. */
+  name: string;
+  gender: 'female' | 'male' | 'nonbinary';
+  pronouns: 'she' | 'he' | 'they';
+  rarity: 'common' | 'rare' | 'legendary';
+  /** A short lowercase name for this life. */
+  title: string;
+  /** Who the character is at 16, two or three sentences. */
+  premise: string;
+  /** A real place in the United States. `state` is its two-letter code. */
+  hometown: { city: string; state: string };
+  family: LifeDealtView;
+  money: LifeDealtView;
+  gift: LifeDealtView;
+  twist: LifeDealtView;
+  ambition: LifeDealtView;
+  /** Four to six people. */
+  cast: Array<{
+    name: string;
+    pronouns: 'she' | 'he' | 'they';
+    /** What they are to the character: "mom", "best friend", "crush", "rival". */
+    relationship: string;
+    description: string;
+  }>;
+  /** Where the four bars start. */
+  bars: LifeBarsView;
+  /** One hook per life stage, first to last. `toAge` is null for the last. */
+  stages: Array<{ stage: number; fromAge: number; toAge: number | null; hook: string }>;
+};
+
+/** `POST /api/v1/life/deal` and `.../reroll`'s `deal`: the life on offer. */
+export type LifeDealView = {
+  id: string;
+  sheet: LifeSheetView;
+  /** How many re-rolls this deal has left: 2, 1 or 0. */
+  rerollsLeft: number;
+};
+
+/** `POST /api/v1/life/deal/start`'s `life`: the life just started. */
+export type DealtLifeView = {
+  storylineId: string;
+  sessionId: string;
+  /** The character's age now: 16 at the start. */
+  age: number;
+  /** The life stage, 1–6. */
+  stage: number;
+  /** The date it is in the life, `YYYY-MM-DD`: the real day it started, at the start. */
+  date: string;
+  /** The bars as they stand now. */
+  bars: LifeBarsView;
+  sheet: LifeSheetView;
+};

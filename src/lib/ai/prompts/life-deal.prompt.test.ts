@@ -1,0 +1,63 @@
+import { describe, expect, it } from 'vitest';
+import { createFakeGenerator } from '../generator.fake';
+import { registerFixtures } from '../fixtures';
+import { STAGE_MODELS } from '../models';
+import { drawLife } from '@/lib/life/deal/draw';
+import { sheetFrom } from '@/lib/life/deal/sheet';
+import { lifeDealPrompt } from './life-deal.prompt';
+
+const a = drawLife(1);
+const b = drawLife(987654321);
+
+describe('life.deal', () => {
+  it('sends the same system prompt for every deal', () => {
+    expect(lifeDealPrompt.render({ draw: a }).system).toBe(
+      lifeDealPrompt.render({ draw: b }).system
+    );
+  });
+
+  it('holds the content rules in the system prompt', () => {
+    const { system } = lifeDealPrompt.render({ draw: a });
+    expect(system).toContain('The character is 16');
+    expect(system).toMatch(/Nothing sexual or romantic beyond a crush/);
+    expect(system).toMatch(/under 18/);
+    expect(system).toMatch(/No self-harm, no suicide, no eating disorders/);
+    expect(system).toMatch(/Never\s+name or point at a real person/);
+    expect(system).toMatch(/is invented/);
+    expect(system).toMatch(/Violence is never described/);
+    expect(system).not.toMatch(/[–—]/);
+  });
+
+  it('gives the writer the whole draw, and the bars in words, never numbers', () => {
+    const { prompt } = lifeDealPrompt.render({ draw: a });
+    expect(prompt).toContain(`Name: ${a.name} (${a.pronouns})`);
+    expect(prompt).toContain(`Hometown: ${a.where.city}, ${a.where.state}`);
+    for (const part of [a.family, a.money, a.gift, a.twist, a.ambition]) {
+      expect(prompt).toContain(part.label);
+    }
+    for (const member of a.cast) {
+      expect(prompt).toContain(`${member.name} (${member.pronouns}), your ${member.relationship}`);
+    }
+    expect(prompt).toContain('ages 16 to 17');
+    expect(prompt).toContain('ages 65+');
+    const bars = prompt.split('\n').find((line) => line.startsWith('happiness '))!;
+    expect(bars).not.toMatch(/\d/);
+  });
+
+  it('is asked at the normal tier: the player is waiting on the reveal', () => {
+    expect(lifeDealPrompt.stage).toBe('deal');
+    expect(STAGE_MODELS.deal.flex).toBeUndefined();
+  });
+
+  it('has a fixture that writes a sheet for any draw, through the real schema', async () => {
+    const fake = createFakeGenerator();
+    registerFixtures(fake);
+    for (const draw of [a, b, drawLife(55), drawLife(4242)]) {
+      const { value } = await fake.run(lifeDealPrompt, { draw });
+      const sheet = sheetFrom(draw, value);
+      expect(sheet.name).toBe(draw.name);
+      expect(sheet.cast).toHaveLength(draw.cast.length);
+    }
+    expect(fake.calls.map((call) => call.promptName)).toEqual(Array(4).fill('life.deal'));
+  });
+});
