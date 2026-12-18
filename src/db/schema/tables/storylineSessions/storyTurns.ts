@@ -13,7 +13,7 @@ import { storylineSessions } from '../storylineSessions';
 import { characters } from '../characters';
 import { turnChoices } from './turnChoices';
 import { timestamps } from '../../../util/timestamps';
-import { integer, smallint, timestamp } from 'drizzle-orm/pg-core';
+import { date, integer, smallint, timestamp } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm/sql/sql';
 
 export const storyTurns = pgTable(
@@ -189,6 +189,26 @@ export const storyTurns = pgTable(
     }>(),
 
     ...timestamps,
+
+    /**
+     * A life's beat (the life game, src/lib/services/life/play.service.ts);
+     * all null on every story's beat. `age` and `lifeDate` are the character's
+     * age and the date in the life when this situation happens, `jumpMonths`
+     * the whole months since the beat before it, and `lifeKind` what kind of
+     * situation the writer called it (`LIFE_KINDS`, src/lib/life/play.ts).
+     */
+    age: smallint(),
+    lifeDate: date('life_date'),
+    jumpMonths: smallint('jump_months'),
+    lifeKind: text('life_kind'),
+    /**
+     * What the answer to a life's beat came to, written with its consequences
+     * (`LifeOutcome`, src/lib/life/play.ts): the rolled tier, the one-line
+     * "what happened", how each bar moved (the step, never shown as a
+     * number), who moved closer or further, and any bar it emptied. Null
+     * until settled, and on every story's beat.
+     */
+    outcome: jsonb().$type<unknown>(),
   },
   (table) => [
     index('idx_story_turns_session').on(table.sessionId),

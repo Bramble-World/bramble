@@ -28,6 +28,12 @@ import { recastPrompt, type RecastVars } from './prompts/recast.prompt';
 import { cardPrompt } from './prompts/card.prompt';
 import { lifeDealPrompt } from './prompts/life-deal.prompt';
 import { fakeLifeWriting } from '@/lib/life/deal/fake';
+import {
+  lifeConsequencePrompt as lifeOutcomePrompt,
+  lifeStagePrompt,
+  lifeTurnPrompt,
+} from './prompts/life-play.prompt';
+import { LIFE_KINDS, crisisBars } from '@/lib/life/play';
 import { audiencePrompt } from './prompts/audience.prompt';
 import { relationshipKind } from '@/lib/life/standing';
 import { MAX_LINK_SITUATIONS, situationsPrompt } from './prompts/situations.prompt';
@@ -54,6 +60,117 @@ export function registerFixtures(fake: FakeGenerator): void {
   fake.register(turnPrompt, turnFixture);
   // A dealt life's sheet, written from its draw alone: every fact is the draw's.
   fake.register(lifeDealPrompt, ({ vars }) => fakeLifeWriting(vars.draw));
+  // A life's situations (the life game): texts from the first person in the
+  // life on every other beat, two months after the last, with one choice of
+  // each risk so every path of the roll is played. A crisis when a bar is out.
+  fake.register(lifeTurnPrompt, ({ vars }) => {
+    const first = vars.history.recent.length === 0 && vars.history.summaries.length === 0;
+    const texter = vars.cast[0];
+    const n = vars.decision.inStage;
+    const asTexts = texter !== undefined && n % 2 === 1;
+    const handle = texter ? shortId(texter.characterId) : null;
+    return {
+      kind: crisisBars(vars.bars).length ? 'crisis' : LIFE_KINDS[(n - 1) % 4],
+      sinceAmount: first ? 0 : 2,
+      sinceUnit: 'months' as const,
+      headline: `${texter?.name ?? 'Someone'} wants an answer by tonight.`,
+      surfaceKind: asTexts ? ('imessage_notifications' as const) : ('none' as const),
+      clockTime: asTexts ? '9:41' : null,
+      notifications: asTexts
+        ? [
+            { senderCharacterId: handle!, text: 'so are you in or not' },
+            { senderCharacterId: handle!, text: 'hey' },
+          ]
+        : [],
+      narrative: `You are ${vars.age} and this one is your call.`,
+      choices: [
+        {
+          label: 'say yes',
+          description: 'it could cost you',
+          reply: asTexts ? 'ok. i am in' : null,
+          risk: 'risky' as const,
+          leansOn: 'reputation' as const,
+          involvesCharacterId: handle,
+          usesGift: false,
+        },
+        {
+          label: 'say no',
+          description: null,
+          reply: asTexts ? 'not this time' : null,
+          risk: 'safe' as const,
+          leansOn: null,
+          involvesCharacterId: null,
+          usesGift: false,
+        },
+        {
+          label: 'do it your way',
+          description: null,
+          reply: null,
+          risk: 'some' as const,
+          leansOn: 'money' as const,
+          involvesCharacterId: null,
+          usesGift: true,
+        },
+      ],
+    };
+  });
+  // What a choice in a life came to: steps that already agree with the tier
+  // rolled, a line, the first person moved, and a fact on some decisions.
+  fake.register(lifeOutcomePrompt, ({ vars, seed }) => {
+    const { tier } = vars.roll;
+    const none = {
+      happinessStep: null,
+      happinessReason: null,
+      healthStep: null,
+      healthReason: null,
+      moneyStep: null,
+      moneyReason: null,
+      reputationStep: null,
+      reputationReason: null,
+    };
+    const byTier = {
+      great: {
+        line: 'It came off. People noticed.',
+        steps: { happinessStep: 4, happinessReason: 'win', moneyStep: -1, moneyReason: 'gas' },
+      },
+      fine: {
+        line: 'It went about how you thought.',
+        steps: { happinessStep: 1, happinessReason: 'relief' },
+      },
+      bad: {
+        line: 'It went wrong. People talked.',
+        steps: { reputationStep: -3, reputationReason: 'rumor', happinessStep: -1 },
+      },
+      disaster: {
+        line: 'It blew up. You are still paying for it.',
+        steps: { healthStep: -5, healthReason: 'stress', moneyStep: -4, moneyReason: 'fees' },
+      },
+    }[tier];
+    const person = vars.cast[0];
+    const up = tier === 'great' || tier === 'fine';
+    return {
+      line: byTier.line,
+      ...none,
+      ...byTier.steps,
+      standing: person
+        ? [
+            {
+              characterId: shortId(person.characterId),
+              closeness: up ? 4 : -4,
+              line: up ? 'warming to you' : 'keeping their distance',
+              memory: null,
+            },
+          ]
+        : [],
+      facts:
+        seed % 3 === 0 ? [`you made a call at ${vars.beat.age} that stuck (${seed % 997})`] : [],
+      into: 'unchanged' as const,
+    };
+  });
+  // A finished stage of a life, summed up.
+  fake.register(lifeStagePrompt, ({ vars }) => ({
+    summary: `You got through stage ${vars.stage} in ${vars.beats.length} decisions.`,
+  }));
   // Every other writer (turnPromptFor): the same beat, with each part's own.
   // In episodes: ends each episode as soon as it may, on a hook, so a test
   // reaches a break in the fewest beats the window allows. With an email and

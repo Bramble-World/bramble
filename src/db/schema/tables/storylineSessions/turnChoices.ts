@@ -38,6 +38,19 @@ export const turnChoices = pgTable(
      * (`renderTypedReply`), never a crossing.
      */
     typed: boolean().notNull().default(false),
+    /**
+     * A life's choice only (the life game): what the writer marked it as
+     * (`ChoiceStakes`, src/lib/life/roll.ts: how risky, which bar it leans on,
+     * who it involves, whether it plays to the gift). Never sent to the app.
+     */
+    stakes: jsonb().$type<unknown>(),
+    /**
+     * The roll made when this choice was picked (`StoredRoll`,
+     * src/lib/life/roll.ts): its tier, the seed it was rolled from and the
+     * odds it was rolled against. Written once, in the answer's transaction,
+     * and never again: a re-read returns the same roll.
+     */
+    roll: jsonb().$type<unknown>(),
 
     ...timestamps,
   },
