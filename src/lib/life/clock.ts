@@ -1,0 +1,128 @@
+import { stageForAge, START_AGE } from './stages';
+
+/**
+ * A life's clock (the life game): the date it is in the life, and the age and
+ * stage that follow from it.
+ *
+ * The life starts on a real day, which is the character's 16th birthday
+ * (`storyline_sessions.life_started_on`), and its date runs forward with the
+ * life, never with the calendar. Between two situations the writer says how
+ * long passed (`Jump`); the server holds that to what a stage allows, moves
+ * the date, and works the age and stage out from the date. Days are
+ * `YYYY-MM-DD` strings with no time and no zone, and all the arithmetic is on
+ * the calendar alone.
+ */
+
+/** How long the writer says passed since the situation before. */
+export type Jump = { amount: number; unit: 'days' | 'weeks' | 'months' | 'years' };
+export const JUMP_UNITS = ['days', 'weeks', 'months', 'years'] as const;
+
+/**
+ * The most one jump may be, in months. Being 16 is two years in about twelve
+ * situations, so it moves in weeks and months; later stages are longer and
+ * move in months and years.
+ */
+export function maxJumpMonths(stage: number): number {
+  return stage <= 1 ? 4 : 36;
+}
+
+type Day = { y: number; m: number; d: number };
+
+function parse(day: string): Day {
+  const [y, m, d] = day.split('-').map(Number);
+  return { y, m, d };
+}
+
+const pad = (n: number, width = 2) => String(n).padStart(width, '0');
+const format = (day: Day) => `${pad(day.y, 4)}-${pad(day.m)}-${pad(day.d)}`;
+const daysIn = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+
+function addDays(day: string, days: number): string {
+  const { y, m, d } = parse(day);
+  const at = new Date(Date.UTC(y, m - 1, d + days));
+  return format({ y: at.getUTCFullYear(), m: at.getUTCMonth() + 1, d: at.getUTCDate() });
+}
+
+/** The same day of the month that many months on, or the month's last day. */
+function addMonths(day: string, months: number): string {
+  const { y, m, d } = parse(day);
+  const index = y * 12 + (m - 1) + months;
+  const year = Math.floor(index / 12);
+  const month = (index % 12) + 1;
+  return format({ y: year, m: month, d: Math.min(d, daysIn(year, month)) });
+}
+
+/** Whole months from one day to a later one (0 for the same or an earlier day). */
+export function monthsBetween(from: string, to: string): number {
+  if (to <= from) return 0;
+  const a = parse(from);
+  const b = parse(to);
+  let months = (b.y - a.y) * 12 + (b.m - a.m);
+  // Not a whole month until its day comes round (or the month runs out first).
+  if (addMonths(from, months) > to) months -= 1;
+  return Math.max(0, months);
+}
+
+/** The character's age on a day of the life: 16 on the day it started. */
+export function ageOn(startedOn: string, date: string): number {
+  return START_AGE + Math.floor(monthsBetween(startedOn, date) / 12);
+}
+
+/**
+ * Moves the clock by what the writer said, held to the stage's most and never
+ * backwards, and says where that leaves the life: the date, the age and stage
+ * on it, and the whole months that passed.
+ */
+export function advanceClock(
+  clock: { startedOn: string; date: string },
+  jump: Jump,
+  stage: number,
+  /** The least it must move, in months (`leastJumpMonths`): a stage that has run long. */
+  atLeastMonths = 0
+): { date: string; age: number; stage: number; jumpMonths: number } {
+  const most = maxJumpMonths(stage);
+  const amount = Number.isFinite(jump.amount) ? Math.max(0, Math.floor(jump.amount)) : 0;
+  let date = clock.date;
+  if (jump.unit === 'years' || jump.unit === 'months') {
+    const months = jump.unit === 'years' ? amount * 12 : amount;
+    date = addMonths(clock.date, Math.min(months, most));
+  } else {
+    const days = jump.unit === 'weeks' ? amount * 7 : amount;
+    // Held in days to the same most, so no unit is a way round it.
+    date = addDays(clock.date, Math.min(days, 366 * 3));
+    const ceiling = addMonths(clock.date, most);
+    if (date > ceiling) date = ceiling;
+  }
+  const floor = addMonths(clock.date, atLeastMonths);
+  if (date < floor) date = floor;
+  const age = ageOn(clock.startedOn, date);
+  return {
+    date,
+    age,
+    stage: stageForAge(age).stage,
+    jumpMonths: monthsBetween(clock.date, date),
+  };
+}
+
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+/** The date as a lock screen shows it: "Thursday, March 4". */
+export function dateLabelOf(day: string): string {
+  const { y, m, d } = parse(day);
+  const weekday = WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+  return `${weekday}, ${MONTHS[m - 1]} ${d}`;
+}
