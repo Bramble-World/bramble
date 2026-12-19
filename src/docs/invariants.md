@@ -535,7 +535,8 @@ anyone (`life-play.routes.integration.test.ts` pins the old key lists).
 route and both storyline routes start with `assertSessionForClient` /
 `assertStorylineForClient` (404 for a life when the client is below the gate,
 the Mac app, or says nothing of itself), and `/world` reads
-`currentPlaythrough` with `lives: false` for them. So an older build on the
+`currentPlaythrough` with `lives: 'never'` for them (and `'first'` for a
+client that plays lives, so its life is never hidden by a story). So an older build on the
 same account can never be sent, write or answer a life's beat, whose content
 rules are a life's, not a story's.
 
@@ -560,7 +561,9 @@ after the choice can set or change it, and a typed reply carries no mark.
 `settleLifeOwed` settles oldest first and throws at the first it can't;
 `generateLifeTurn` refuses when `findTurnsOwedConsequences` is not empty. An
 abandoned outcome is not owed. A settle cut short by our own time limit gives
-its attempt back, so only real failures use up the five.
+its attempt back twice per choice (`FORGIVEN_SETTLE_TRIES`); after that it
+counts, so every owed outcome is settled or abandoned in a bounded number of
+tries and a life can never be stuck behind one.
 
 **Typing never beats picking.** A typed reply in a life is rolled on
 `typedOdds`: the riskiest offered risk, the lowest tilt among those choices,

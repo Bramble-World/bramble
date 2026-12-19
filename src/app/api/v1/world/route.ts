@@ -41,8 +41,8 @@ export const GET = withUser(async (user, request) => {
   const playsLives = clientPlaysLives(request);
   const [world, current] = await Promise.all([
     getWorld(user.id, limit),
-    // A life is the current story only of an app that plays lives.
-    currentPlaythrough(user.id, { lives: playsLives }),
+    // An app that plays lives always sees its life; any other never does.
+    currentPlaythrough(user.id, { lives: playsLives ? 'first' : 'never' }),
   ]);
   const weights = weightsFor(world.events);
   // The desk shows `current`: a due reply won't set aside a beat they're reading (pauses.ts).

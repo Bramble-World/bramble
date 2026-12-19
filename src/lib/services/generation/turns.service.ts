@@ -1750,6 +1750,15 @@ function inReplyApp<T extends { surfaceKind?: string | null }>(
 export const LIFE_OUTCOME_DEADLINE_MS = 20_000;
 
 /**
+ * How many tries at one choice's outcome, cut short by the settle's own time
+ * limit, are taken back (`endCutOffConsequenceAttempt`). Past this a cut-off
+ * counts like any failed attempt, so an outcome writer that is always too slow
+ * uses up `CONSEQUENCE_ATTEMPT_BUDGET`, the outcome is abandoned, and the life
+ * goes on without it. Two: enough for a slow moment, never a stuck life.
+ */
+export const FORGIVEN_SETTLE_TRIES = 2;
+
+/**
  * How long the next beat of a life gives to settling what is owed before it,
  * and how it waits on a settle another request holds. An object so a test can
  * shorten the waits; nothing else writes to it.
@@ -1807,8 +1816,9 @@ async function advanceLife(
  *   `lifeSettleTimes.waitMs`, taking it over if it is given up; then
  *   `GenerationInProgressError`, which says to come back in a moment.
  * - still running when the settle's share of the time is up: the same error,
- *   and the attempt is not counted (`forgiveConsequenceAttempt`): a deadline
- *   of ours is not the outcome failing.
+ *   and the first `FORGIVEN_SETTLE_TRIES` such tries on a choice are
+ *   not counted (`endCutOffConsequenceAttempt`); later ones are, so a writer
+ *   that is always too slow ends in the outcome abandoned, never a stuck life.
  */
 async function settleLifeOwed(
   userId: string,
@@ -1874,7 +1884,23 @@ async function settleInShare(
   // failure is swallowed here, having nobody left to tell.
   work.catch(() => {});
   if (await sessionReader.turnHasResolvedConsequences(db, turnId)) return 'settled';
-  await sessionWriter.forgiveConsequenceAttempt(db, turnId, attemptsBefore);
+  // The first few cut-offs are taken back; after that each counts, and the
+  // one that uses up the budget abandons the outcome, as a failure would.
+  const attempts = await sessionWriter.endCutOffConsequenceAttempt(
+    db,
+    turnId,
+    attemptsBefore,
+    FORGIVEN_SETTLE_TRIES
+  );
+  // Nothing to end: an earlier cut-off try, failing late, may have used up the
+  // budget and abandoned the outcome meanwhile. Then it is no longer owed.
+  if (attempts === null && (await sessionReader.turnHasAbandonedConsequences(db, turnId))) {
+    return 'settled';
+  }
+  if (attempts !== null && attempts >= CONSEQUENCE_ATTEMPT_BUDGET) {
+    await sessionWriter.abandonConsequences(db, turnId);
+    return 'settled';
+  }
   return 'out_of_time';
 }
 

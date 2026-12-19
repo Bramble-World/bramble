@@ -1123,7 +1123,9 @@ response to an older build, are exactly what they were.
 
 **To any other client a life is not there.** An older iPhone build, the Mac
 app or a request with no `X-Bramble-Client`, on an account that is living a
-life: `/world`'s `current` leaves the life out (their latest story, or null),
+life: `/world`'s `current` leaves the life out (their latest story, or null; a
+build that plays lives is always sent its life in progress as `current`,
+whatever story was played more recently on the account),
 and `GET /sessions/{id}`, `POST .../turn`, `.../answer`, `.../next`,
 `.../report`, `GET /storylines/{id}` and `POST /storylines/{id}/sessions` on
 the life answer `404 NOT_FOUND`. Nothing is written for them.
@@ -1207,7 +1209,9 @@ A life's beat is a `TurnView` with up to four more keys:
   answers `409 GENERATION_IN_PROGRESS` (another request is working it out, or
   it needs longer: retry after `retryAfter`) or a 5xx (it failed: retry).
   Nothing is written or spent by either. After five failed attempts the
-  outcome is given up and the life goes on, that one beat without a `result`.
+  outcome is given up and the life goes on, that one beat without a `result`;
+  an outcome that keeps running out of time counts toward the five after its
+  first two tries, so the 409s always end.
 - Sending the same answer again returns the same `result`. The roll behind it
   is made once, when the answer is first saved.
 - A typed reply (`text`) works as in a story and returns `result` the same way.

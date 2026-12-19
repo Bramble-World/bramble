@@ -444,6 +444,17 @@ export async function turnHasResolvedConsequences(tx: Executor, turnId: string):
   return row?.at != null;
 }
 
+/** Whether trying for this turn's consequences has been given up (`abandonConsequences`). */
+export async function turnHasAbandonedConsequences(tx: Executor, turnId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ at: storyTurns.consequencesAbandonedAt })
+    .from(storyTurns)
+    .where(eq(storyTurns.id, turnId))
+    .limit(1);
+
+  return row?.at != null;
+}
+
 /**
  * Turns in this session that were answered and never resolved.
  *
@@ -553,11 +564,15 @@ export async function lastPlayedByStoryline(
 export async function currentPlaythrough(
   userId: string,
   /**
-   * `lives: false` for a client that doesn't play lives (the life game): a
-   * life is never its current story, so it falls to their latest story, or
-   * null. Every other caller reads whatever they are in.
+   * How a life (the life game) counts, for `/world`:
+   * - `first`, for a client that plays lives: a life in progress is the
+   *   current story whatever was played more recently, so a story an older
+   *   build started on the same account never hides it.
+   * - `never`, for a client that doesn't: a life is never its current story;
+   *   it falls to their latest story, or null.
+   * Left out, the latest of either, as every other caller reads it.
    */
-  { lives = true }: { lives?: boolean } = {}
+  { lives }: { lives?: 'first' | 'never' } = {}
 ): Promise<{
   sessionId: string;
   storylineId: string;
@@ -604,10 +619,13 @@ export async function currentPlaythrough(
         eq(storylineSessions.userId, userId),
         isNull(storylineSessions.shelvedAt),
         isNull(storylineSessions.droppedAt),
-        lives ? undefined : isNull(storylineSessions.stage)
+        lives === 'never' ? isNull(storylineSessions.stage) : undefined
       )
     )
-    .orderBy(desc(storylineSessions.lastActiveAt))
+    .orderBy(
+      ...(lives === 'first' ? [sql`(${storylineSessions.stage} is not null) desc`] : []),
+      desc(storylineSessions.lastActiveAt)
+    )
     .limit(1);
 
   if (!row) return null;

@@ -264,29 +264,41 @@ export async function advanceLifeClock(
 }
 
 /**
- * Takes back an attempt at a turn's consequences that was cut short by the
- * caller's own time limit, not by a failure: the count goes back down and the
- * lease is given up, so a slow settle never uses up the turn's attempts.
+ * Ends a try at a turn's consequences that was cut short by the caller's own
+ * time limit, not by a failure. The lease is given up either way. The first
+ * `cap` such tries on a turn are taken back (the count goes down again, and
+ * `consequence_forgiven` up); after that the try stays counted, so an outcome
+ * that is always too slow still runs out of attempts. One statement, so two
+ * requests can't both take the last free one.
+ *
+ * Returns the attempts now counted, or null when there was nothing to end
+ * (already settled, or this try never started an attempt).
  */
-export async function forgiveConsequenceAttempt(
+export async function endCutOffConsequenceAttempt(
   tx: Executor,
   turnId: string,
-  /** The count before the try: nothing is taken back unless it went up since. */
-  attemptsBefore: number
-): Promise<void> {
-  await tx
+  /** The count before the try: nothing changes unless it went up since. */
+  attemptsBefore: number,
+  cap: number
+): Promise<number | null> {
+  const free = sql`${storyTurns.consequenceForgiven} < ${cap}`;
+  const [row] = await tx
     .update(storyTurns)
     .set({
-      consequenceAttempts: sql`greatest(${storyTurns.consequenceAttempts} - 1, 0)`,
+      consequenceAttempts: sql`case when ${free} then greatest(${storyTurns.consequenceAttempts} - 1, 0) else ${storyTurns.consequenceAttempts} end`,
+      consequenceForgiven: sql`case when ${free} then ${storyTurns.consequenceForgiven} + 1 else ${storyTurns.consequenceForgiven} end`,
       consequencesStartedAt: null,
     })
     .where(
       and(
         eq(storyTurns.id, turnId),
         isNull(storyTurns.consequencesGeneratedAt),
+        isNull(storyTurns.consequencesAbandonedAt),
         gt(storyTurns.consequenceAttempts, attemptsBefore)
       )
-    );
+    )
+    .returning({ attempts: storyTurns.consequenceAttempts });
+  return row?.attempts ?? null;
 }
 
 /**

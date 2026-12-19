@@ -90,6 +90,12 @@ export const storyTurns = pgTable(
      * the very failure it exists to count.
      */
     consequenceAttempts: integer('consequence_attempts').notNull().default(0),
+    /**
+     * How many tries at this turn's outcome were cut short by the settle's own
+     * time limit and taken back (the life game, `FORGIVEN_SETTLE_TRIES`). Past
+     * the cap a cut-off counts in `consequence_attempts` like any failure.
+     */
+    consequenceForgiven: integer('consequence_forgiven').notNull().default(0),
 
     /**
      * When the attempt in progress started: a short lease, so two requests

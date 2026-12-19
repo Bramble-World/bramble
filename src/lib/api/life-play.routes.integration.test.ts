@@ -936,6 +936,55 @@ describe('an older build, and a player without a life', () => {
   });
 });
 
+describe('a life and a story on the same account', () => {
+  /** A story on the account, as an older build could have started it. */
+  async function startStory(): Promise<string> {
+    const [storyline] = await db
+      .insert(t.storylines)
+      .values({ userId: accountA, title: 'the lease', sourceSurface: 'imessage', status: 'ready' })
+      .returning({ id: t.storylines.id });
+    const [session] = await db
+      .insert(t.storylineSessions)
+      .values({ storylineId: storyline.id, userId: accountA })
+      .returning({ id: t.storylineSessions.id });
+    return session.id;
+  }
+  const touch = (sessionId: string, at: Date) =>
+    db
+      .update(t.storylineSessions)
+      .set({ lastActiveAt: at })
+      .where(eq(t.storylineSessions.id, sessionId));
+  const currentOf = async (options?: Options) =>
+    (await (await world(options)).json()).current?.sessionId ?? null;
+
+  it.each([
+    ['the story played last', 'story'],
+    ['the life played last', 'life'],
+  ])(
+    'shows a build that plays lives its life, and an older build its story: %s',
+    async (_order, last) => {
+      const { sessionId: life } = await startLife();
+      const story = await startStory();
+      const earlier = new Date(Date.now() - 60 * 60_000);
+      const later = new Date();
+      await touch(life, last === 'life' ? later : earlier);
+      await touch(story, last === 'story' ? later : earlier);
+
+      expect(await currentOf()).toBe(life);
+      expect(await currentOf({ build: UNDER_GATE })).toBe(story);
+      expect(await currentOf({ build: OLD_BUILD })).toBe(story);
+      expect(await currentOf({ build: null })).toBe(story);
+    }
+  );
+
+  it('shows a build that plays lives its latest story when it has no life', async () => {
+    const older = await startStory();
+    const newer = await startStory();
+    await touch(older, new Date(Date.now() - 60 * 60_000));
+    expect(await currentOf()).toBe(newer);
+  });
+});
+
 describe('the twist stays unsaid until the life reveals it', () => {
   it('throws away a situation that gives it away, and writes it again, for one battery point', async () => {
     const { sessionId, storylineId } = await startLife();
@@ -1468,6 +1517,46 @@ describe('what a choice came to is settled before anything after it', () => {
     slowed.mockRestore();
     Object.assign(turnsService.lifeSettleTimes, settleDefaults);
     expect((await turn(sessionId)).status).toBe(200);
+  });
+
+  it('never leaves a life stuck on a slow outcome: two cut-off tries are free, the rest count, and the life goes on', async () => {
+    const { sessionId } = await startLife();
+    const { turn: beat } = await (await turn(sessionId)).json();
+    const before = await barsOf(accountA);
+    failing();
+    await answer(sessionId, beat.id, beat.choices[0].id);
+    // From here the outcome writer is always slower than the share it is given.
+    registerFixtures(getFakeGenerator());
+    // (A share long enough that each try has started its attempt when it is cut.)
+    const slowed = slowOutcomes(1500);
+    Object.assign(turnsService.lifeSettleTimes, { shareMs: 400 });
+    const budget = turnsService.CONSEQUENCE_ATTEMPT_BUDGET;
+    const free = turnsService.FORGIVEN_SETTLE_TRIES;
+    expect(free).toBe(2);
+
+    const counted: number[] = [];
+    let res = await turn(sessionId);
+    for (let tries = 1; res.status === 409 && tries < 20; tries++) {
+      counted.push((await turnsOf(sessionId))[0].consequenceAttempts);
+      expect(await turnsOf(sessionId)).toHaveLength(1);
+      res = await turn(sessionId);
+    }
+    slowed.mockRestore();
+    // The answer's failure was 1. Two cut-offs are taken back, then each counts,
+    // and the one that reaches the budget abandons the outcome.
+    expect(counted).toEqual([
+      ...Array(free).fill(1),
+      ...Array.from({ length: budget - 2 }, (_, i) => i + 2),
+    ]);
+    // That same request writes the next beat, without a result.
+    expect(res.status).toBe(200);
+    const next = await res.json();
+    expect(next.turn).not.toHaveProperty('result');
+    const rows = await turnsOf(sessionId);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ consequenceAttempts: budget, outcome: null });
+    expect(rows[0].consequencesAbandonedAt).not.toBeNull();
+    expect(await barsOf(accountA)).toEqual(before);
   });
 
   it('answers a double tap and a retry during the settle with the one result', async () => {
