@@ -70,6 +70,7 @@ export async function sweepMorningTexts(
       replyDueAt: sql<Date | null>`${storylineSessions.replyDueAt}`.as('reply_due_at'),
       lastActiveAt: sql<Date>`${storylineSessions.lastActiveAt}`.as('last_active_at'),
       lastSeenAt: sql<Date | null>`${storylineSessions.lastSeenAt}`.as('last_seen_at'),
+      stage: sql<number | null>`${storylineSessions.stage}`.as('stage'),
     })
     .from(storylineSessions)
     .where(
@@ -101,6 +102,9 @@ export async function sweepMorningTexts(
       and(
         sql`${current.endedAt} is null`,
         sql`${current.replyDueAt} is null`,
+        // Never a life (the life game): its time is the life's own, and
+        // nobody in it texts by the real clock.
+        sql`${current.stage} is null`,
         sql`${current.lastActiveAt} <= ${away}`,
         sql`(${current.lastSeenAt} is null or ${current.lastSeenAt} <= ${away})`,
         sql`exists (select 1 from ${storyTurns} where ${storyTurns.sessionId} = ${current.sessionId} and ${storyTurns.setAsideAt} is null)`,

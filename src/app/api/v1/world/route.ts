@@ -7,6 +7,8 @@ import { MAX_WORLD_EVENTS } from '@/lib/services/world/world.types';
 import { currentPlaythroughView, worldEventView } from '@/lib/api/views';
 import { currentPlaythrough } from '@/lib/services/sessions/sessions.reader';
 import { readerEnergy } from '@/lib/api/energy';
+import { clientPlaysLives } from '@/lib/api/client-version';
+import { lifeOf } from '@/lib/services/life/deal.service';
 import type { WorldEventView } from '@/lib/api/views';
 
 /**
@@ -36,9 +38,11 @@ export const GET = withUser(async (user, request) => {
   const requested = Number(new URL(request.url).searchParams.get('limit'));
   const limit = Number.isFinite(requested) && requested > 0 ? requested : MAX_WORLD_EVENTS;
 
+  const playsLives = clientPlaysLives(request);
   const [world, current] = await Promise.all([
     getWorld(user.id, limit),
-    currentPlaythrough(user.id),
+    // An app that plays lives always sees its life; any other never does.
+    currentPlaythrough(user.id, { lives: playsLives ? 'first' : 'never' }),
   ]);
   const weights = weightsFor(world.events);
   // The desk shows `current`: a due reply won't set aside a beat they're reading (pauses.ts).
@@ -62,10 +66,20 @@ export const GET = withUser(async (user, request) => {
   //
   // `current` is the story the reader is in now, so the iPhone's desk can light
   // the phone for its waiting beat on any phone, after a reinstall too.
+  //
+  // When that playthrough is a life (the life game) and the app plays lives,
+  // `current.life` carries its clock. Never read for an older app.
+  const life = current && playsLives ? await lifeOf(user.id, current.sessionId) : null;
   return json({
     events,
     truncated: world.truncated,
-    current: current ? currentPlaythroughView(current) : null,
+    current: current
+      ? currentPlaythroughView(
+          life
+            ? { ...current, life: { age: life.age, stage: life.stage, date: life.date } }
+            : current
+        )
+      : null,
     energy: await readerEnergy(user),
   });
 });

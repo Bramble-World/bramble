@@ -1,3 +1,4 @@
+import type { Reading } from './reading';
 import { and, asc, desc, eq, gt, inArray, isNull, lt, lte, or } from 'drizzle-orm';
 import { db } from '@/index';
 import { env } from '@/env';
@@ -143,10 +144,16 @@ async function relationshipsInStory(
  */
 async function currentStandings(
   user: PublicUser,
-  shownSessionId?: string
+  shownSessionId?: string,
+  reading: Reading = {}
 ): Promise<Map<string, StandingOnScreen>> {
   if (!covers(user)) return new Map();
-  const current = await sessionReader.currentPlaythrough(user.id);
+  // For a client that doesn't play lives, the story it is in: never a life
+  // played more recently on the same account.
+  const current = await sessionReader.currentPlaythrough(
+    user.id,
+    reading.lives === false ? { lives: 'never' } : {}
+  );
   // A storyline's cast is shown as one playthrough has met it: only when that
   // playthrough is the one the reader is in now.
   if (!current || (shownSessionId !== undefined && current.sessionId !== shownSessionId)) {
@@ -223,11 +230,12 @@ async function currentStandings(
  */
 export async function castStandings(
   user: PublicUser,
-  sessionId: string | null
+  sessionId: string | null,
+  reading: Reading = {}
 ): Promise<Map<string, StandingOnScreen>> {
   if (sessionId === null) return new Map();
   try {
-    return await currentStandings(user, sessionId);
+    return await currentStandings(user, sessionId, reading);
   } catch (error) {
     logOnScreenFailure('cast', error);
     return new Map();
@@ -240,10 +248,11 @@ export async function castStandings(
  */
 export async function personStanding(
   user: PublicUser,
-  personId: string
+  personId: string,
+  reading: Reading = {}
 ): Promise<StandingOnScreen | null> {
   try {
-    return (await currentStandings(user)).get(personId) ?? null;
+    return (await currentStandings(user, undefined, reading)).get(personId) ?? null;
   } catch (error) {
     logOnScreenFailure('person', error);
     return null;

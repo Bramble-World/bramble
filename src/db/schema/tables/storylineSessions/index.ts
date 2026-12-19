@@ -260,6 +260,42 @@ export const storylineSessions = pgTable(
     age: smallint(),
     stage: smallint(),
     lifeDate: date('life_date'),
+    /**
+     * The day the life started, which is the character's 16th birthday: their
+     * age is counted from it (`ageOn`, src/lib/life/clock.ts). Set with the
+     * clock and never moved.
+     */
+    lifeStartedOn: date('life_started_on'),
+    /**
+     * What is permanently true of the life so far, newest last
+     * (`LifeFact[]`, src/lib/life/play.ts), written by its consequences and
+     * read into every later situation. Capped (`MAX_LIFE_FACTS`).
+     */
+    lifeFacts: jsonb('life_facts').$type<unknown>(),
+    /**
+     * Each finished stage in a few sentences, by stage number
+     * (`Record<string, string>`), written once the life has moved past it:
+     * what a later situation is shown in place of that stage's beats.
+     */
+    lifeSummaries: jsonb('life_summaries').$type<unknown>(),
+    /**
+     * Who the character is into (`men`, `women` or `both`), decided by the
+     * player's first romantic choice and never assumed before it. Null until
+     * then.
+     */
+    lifeInto: text('life_into'),
+    /**
+     * When the life's twist was revealed to the player: set with the beat the
+     * writer marked as the reveal (`revealsTwist`), once. Null until then,
+     * and while it is null nothing the life sends the app may give the twist
+     * away (`leaksTwist`).
+     */
+    twistRevealedAt: timestamp('twist_revealed_at', { withTimezone: true }),
+    /**
+     * Per empty bar, the beat (`turn_order`) its crisis was last announced on
+     * (`crisisDue`): a crisis is announced once per emptying, not every beat.
+     */
+    lifeCrises: jsonb('life_crises').$type<unknown>(),
 
     ...timestamps,
   },

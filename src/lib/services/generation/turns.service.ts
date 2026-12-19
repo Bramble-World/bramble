@@ -1,7 +1,6 @@
 import { db } from '@/index';
 import { env } from '@/env';
 import {
-  LifeNotPlayableError,
   NotFoundError,
   ReplyPendingError,
   SetAsideLostError,
@@ -9,6 +8,7 @@ import {
   ValidationError,
 } from '@/lib/utils/errors';
 import { Generator, getGenerator } from '@/lib/ai';
+import { runOnceMore } from '@/lib/ai/once-more';
 import { isLifeSession } from '../life/deal.service';
 import {
   turnIsUsable,
@@ -41,6 +41,7 @@ import {
 } from '@/lib/ai/prompts/consequence.prompt';
 import * as life from '../life/life.service';
 import * as yourLife from '../life/your-life.service';
+import * as lifePlay from '../life/play.service';
 import * as canon from '../life/canon.service';
 import type { ProposedCanon } from '@/lib/life/canon';
 import * as crossings from '../duets/crossings.service';
@@ -62,7 +63,7 @@ import { assertMayPlay } from '../sessions/energy.service';
 import { track } from '@/lib/analytics/analytics';
 import {
   ConflictError,
-  GenerationFailedError,
+  GenerationInProgressError,
   GenerationUnusableError,
   StorylineNotReadyError,
 } from '@/lib/utils/errors';
@@ -265,10 +266,11 @@ export async function generateTurn(
   if (deps.setAside && !settingAside) throw new SetAsideLostError();
   if (open && !settingAside) return open;
 
-  // A life (the life game) is never written as a story: its situations are
-  // their own writer, which isn't built yet. Refused here, before the battery
-  // is looked at or any model is asked, so nothing is written or spent.
-  if (await isLifeSession(sessionId)) throw new LifeNotPlayableError();
+  // A life (the life game) is never written as a story: its situations have
+  // their own writer (`generateLifeTurn`), which checks the battery or a
+  // guest's beat limit exactly as below. Handed over here, before anything of
+  // a story's is read: no pause, no morning text, no episode, no story canon.
+  if (await isLifeSession(sessionId)) return lifePlay.generateLifeTurn(userId, session, deps);
 
   // A morning text (morning-text.ts): due, or the reply sweep writing it, this
   // beat is it; not yet, the reader came back on their own, and it's dropped:
@@ -941,23 +943,6 @@ export async function generateTurn(
   return turn;
 }
 
-/**
- * One more try when the provider failed in a way that might not happen twice:
- * a server error, or no status at all (a dropped connection). Not a 4xx, which
- * would fail the same way again, nor once the caller has gone. A failed
- * generation costs the reader nothing, so the retry is ours to pay.
- */
-async function runOnceMore<T>(run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-  try {
-    return await run();
-  } catch (error) {
-    if (!(error instanceof GenerationFailedError) || signal?.aborted) throw error;
-    const { status } = failureFields(error.cause);
-    if (status !== undefined && status < 500) throw error;
-    return run();
-  }
-}
-
 async function endingOf(sessionId: string): Promise<TurnWithChoices> {
   const ending = await sessionReader.getEndingTurn(db, sessionId);
   // `ended_at` and the ending are written in one transaction.
@@ -1044,8 +1029,32 @@ async function workOutConsequences(
   // pure functions of stored state and both can fail the same way every time.
   // Held by another request: it's being worked out now, and paying for it
   // twice would buy nothing.
+  // In a life (the life game) an abandoned outcome is final: the next beat was
+  // written without it, so there is no further attempt, whoever asks (a
+  // retried answer included). A story's is left as it was: a late result there
+  // is kept, and clears the abandonment (`claimConsequences`).
+  const inLife = await isLifeSession(turn.sessionId);
+  if (inLife && (await sessionReader.turnHasAbandonedConsequences(db, turnId))) return empty;
+
   if (!(await sessionWriter.startConsequenceAttempt(db, turnId))) {
     return { ...empty, busy: true };
+  }
+
+  // A life's choice: what it came to is the life's own step, under the same
+  // lease and claim. No timeline beats, no story canon.
+  if (inLife) {
+    try {
+      await lifePlay.workOutLifeConsequences(userId, turn, deps);
+    } catch (error) {
+      // The check on what was written couldn't run. That is not the outcome
+      // failing: the attempt is taken back, and the caller is told to come
+      // back, as for a beat.
+      if (error instanceof lifePlay.LifeCheckUnavailableError) {
+        await sessionWriter.takeBackConsequenceAttempt(db, turnId);
+      }
+      throw error;
+    }
+    return empty;
   }
 
   // Deliberately the WHOLE timeline, unlike generateTurn. This stage is
@@ -1528,9 +1537,11 @@ export async function advanceSession(
   // are written when the account plays on, not paid for on a guest's behalf now.
   let isAdmin: boolean | null = null;
   const openNow = await sessionReader.getOpenTurn(db, sessionId);
-  // A life has no beat to write yet (`generateTurn` is the authority): refused
-  // here too, so it is the answer whatever the battery or a guest's limit says.
-  if (!openNow && (await isLifeSession(sessionId))) throw new LifeNotPlayableError();
+  // A life (the life game) settles what the last choice came to before its
+  // next situation is written, never after or alongside (`advanceLife`).
+  if (await isLifeSession(sessionId)) {
+    return advanceLife(userId, sessionId, openNow, deps, waitStartedAt);
+  }
   if (!openNow || (deps.dueReply && openNow.id === deps.setAside)) {
     // A morning text not yet due is dropped by the beat; one due is free (morning-text.ts).
     const morning = morningOnRequest({
@@ -1747,4 +1758,196 @@ function inReplyApp<T extends { surfaceKind?: string | null }>(
 ): T {
   if (value.surfaceKind !== IMESSAGE_TYPE && value.surfaceKind !== DM_TYPE) return value;
   return { ...value, surfaceKind: channel === 'dms' ? DM_TYPE : IMESSAGE_TYPE };
+}
+
+/**
+ * How long a request waits on a life's outcome: the answer that asks for it
+ * (`settleLifeAnswer`), and a next beat that finds it being worked out.
+ */
+export const LIFE_OUTCOME_DEADLINE_MS = 20_000;
+
+/**
+ * How many tries at one choice's outcome, cut short by the settle's own time
+ * limit, are taken back (`endCutOffConsequenceAttempt`). Past this a cut-off
+ * counts like any failed attempt, so an outcome writer that is always too slow
+ * uses up `CONSEQUENCE_ATTEMPT_BUDGET`, the outcome is abandoned, and the life
+ * goes on without it. Two: enough for a slow moment, never a stuck life.
+ */
+export const FORGIVEN_SETTLE_TRIES = 2;
+
+/**
+ * How long the next beat of a life gives to settling what is owed before it,
+ * and how it waits on a settle another request holds. An object so a test can
+ * shorten the waits; nothing else writes to it.
+ */
+export const lifeSettleTimes = {
+  /** The settle's own share of the turn's deadline: the beat keeps the rest. */
+  shareMs: 20_000,
+  /** How long to wait on a settle another request holds. */
+  waitMs: 15_000,
+  /** How often that wait looks again. */
+  pollMs: 250,
+};
+
+/**
+ * The next beat of a life (the life game).
+ *
+ * A story writes its beat first and settles the last choice after or
+ * alongside it. A life can't: what the choice came to (the bars it moved, the
+ * line, a bar run out) is what the next situation is about. So the rule is:
+ * **a life's beat is never written while an earlier choice is owed its
+ * outcome, neither settled nor abandoned** (`settleLifeOwed`, and
+ * `generateLifeTurn` checks again).
+ *
+ * Usually nothing is owed, because the answer settled it (`settleLifeAnswer`).
+ * Otherwise it is settled here first, inside its own share of the turn's time
+ * (`lifeSettleTimes.shareMs`), so the beat always has the rest to be written
+ * in. What can't be settled now stops the request, with nothing written or
+ * spent: an error the app retries, until the outcome is in or its attempts
+ * are used up and it is abandoned, when the life goes on without it.
+ *
+ * An open beat is returned as it is, free.
+ */
+async function advanceLife(
+  userId: string,
+  sessionId: string,
+  open: TurnWithChoices | null,
+  deps: AdvanceDeps,
+  waitStartedAt: number
+): Promise<TurnWithChoices> {
+  if (open) return open;
+  await assertMayPlay(userId);
+  await settleLifeOwed(userId, sessionId, deps);
+  return generateTurn(userId, sessionId, { ...deps, waitStartedAt });
+}
+
+/**
+ * Settles a life's owed outcomes, strictly oldest first, and returns only when
+ * none is left owed. Throws at the first it can't settle, and never goes on to
+ * a later one:
+ *
+ * - a failure with attempts left: that failure (the request fails, nothing is
+ *   written; the next request tries again). With none left the turn is
+ *   abandoned (`settleConsequences`) and the next is settled.
+ * - held by another request (the answer's own settle): waits for it, up to
+ *   `lifeSettleTimes.waitMs`, taking it over if it is given up; then
+ *   `GenerationInProgressError`, which says to come back in a moment.
+ * - still running when the settle's share of the time is up: the same error,
+ *   and the first `FORGIVEN_SETTLE_TRIES` such tries on a choice are
+ *   not counted (`endCutOffConsequenceAttempt`); later ones are, so a writer
+ *   that is always too slow ends in the outcome abandoned, never a stuck life.
+ */
+async function settleLifeOwed(
+  userId: string,
+  sessionId: string,
+  deps: GenerationDeps
+): Promise<void> {
+  const owed = await sessionReader.findTurnsOwedConsequences(db, sessionId);
+  const until = Date.now() + lifeSettleTimes.shareMs;
+  for (const owedTurn of owed) {
+    const waitUntil = Date.now() + lifeSettleTimes.waitMs;
+    for (;;) {
+      const left = until - Date.now();
+      if (left <= 0) throw new GenerationInProgressError();
+      const outcome = await settleInShare(userId, owedTurn.id, left, deps);
+      if (outcome === 'settled') break;
+      if (outcome === 'out_of_time') throw new GenerationInProgressError();
+      // Held by another request: look again shortly, for as long as the wait allows.
+      if (Date.now() >= waitUntil || deps.signal?.aborted) throw new GenerationInProgressError();
+      await new Promise((resolve) => setTimeout(resolve, lifeSettleTimes.pollMs));
+    }
+  }
+}
+
+/**
+ * One try at an owed outcome, given `ms`. `settled` when it is in or was
+ * abandoned; `held` when another request has it; `out_of_time` when this try
+ * was still running at `ms`, in which case its attempt is taken back. A real
+ * failure is thrown.
+ */
+async function settleInShare(
+  userId: string,
+  turnId: string,
+  ms: number,
+  deps: Pick<GenerationDeps, 'generator' | 'signal'>
+): Promise<'settled' | 'held' | 'out_of_time'> {
+  // Counted before, so only an attempt this try started is ever taken back.
+  const attemptsBefore = await sessionReader.consequenceAttempts(db, turnId);
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const cut = new AbortController();
+  const signal = deps.signal ? AbortSignal.any([cut.signal, deps.signal]) : cut.signal;
+  const work = settleConsequences(userId, turnId, { generator: deps.generator, signal }).then(
+    (done) => (done ? ('settled' as const) : ('held' as const))
+  );
+  const clock = new Promise<'out_of_time'>((resolve) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      cut.abort();
+      resolve('out_of_time');
+    }, ms);
+  });
+  try {
+    const outcome = await Promise.race([work, clock]);
+    if (outcome !== 'out_of_time') return outcome;
+  } catch (error) {
+    // Our own cut, surfacing as the call's failure: not the outcome failing.
+    if (!timedOut) throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+  // The work may still be running and may yet land (its claim is guarded);
+  // whatever it does, this try is not held against the turn. Its own late
+  // failure is swallowed here, having nobody left to tell.
+  work.catch(() => {});
+  if (await sessionReader.turnHasResolvedConsequences(db, turnId)) return 'settled';
+  // The first few cut-offs are taken back; after that each counts, and the
+  // one that uses up the budget abandons the outcome, as a failure would.
+  const attempts = await sessionWriter.endCutOffConsequenceAttempt(
+    db,
+    turnId,
+    attemptsBefore,
+    FORGIVEN_SETTLE_TRIES
+  );
+  // Nothing to end: an earlier cut-off try, failing late, may have used up the
+  // budget and abandoned the outcome meanwhile. Then it is no longer owed.
+  if (attempts === null && (await sessionReader.turnHasAbandonedConsequences(db, turnId))) {
+    return 'settled';
+  }
+  if (attempts !== null && attempts >= CONSEQUENCE_ATTEMPT_BUDGET) {
+    await sessionWriter.abandonConsequences(db, turnId);
+    return 'settled';
+  }
+  return 'out_of_time';
+}
+
+/**
+ * Settles what a life's answer came to, while the reader waits on it
+ * (`POST .../answer`, the life game), so the app can show it at once.
+ *
+ * Never throws: the answer is already saved, and an outcome that can't be
+ * written now is written before the next beat (`advanceLife`). Bounded by
+ * `LIFE_OUTCOME_DEADLINE_MS`, and a try cut short by that limit is not
+ * counted against the turn. A repeat of the answer that finds the first
+ * call's settle still running waits on it, within the same limit, so both
+ * return the one result. True when the outcome is in.
+ */
+export async function settleLifeAnswer(
+  userId: string,
+  turnId: string,
+  deps: Pick<GenerationDeps, 'generator' | 'signal'> = {}
+): Promise<boolean> {
+  const until = Date.now() + LIFE_OUTCOME_DEADLINE_MS;
+  try {
+    for (;;) {
+      const left = until - Date.now();
+      if (left <= 0) break;
+      const outcome = await settleInShare(userId, turnId, left, deps);
+      if (outcome !== 'held' || deps.signal?.aborted) break;
+      await new Promise((resolve) => setTimeout(resolve, lifeSettleTimes.pollMs));
+    }
+  } catch (error) {
+    logLaterFailure(turnId, error);
+  }
+  return sessionReader.turnHasResolvedConsequences(db, turnId).catch(() => false);
 }
