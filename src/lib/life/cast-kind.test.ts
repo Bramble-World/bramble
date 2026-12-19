@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { FAMILY } from './deal/ingredients';
-import { ageNow, castStanding, dealtCast, romanceRefusal, type RomanceCast } from './cast-kind';
+import {
+  ageNow,
+  castStanding,
+  dealtCast,
+  isPartnerRelationship,
+  kindChange,
+  romanceRefusal,
+  romanceRefusalLine,
+  romanceUnstated,
+  type RomanceCast,
+} from './cast-kind';
 
 describe('who the dealt cast are, from the deal’s own words', () => {
   it('knows every family member the deal can draw: family, with an age', () => {
@@ -67,74 +77,163 @@ describe('who a romantic choice may be toward', () => {
     { characterId: 'teacher', kind: 'work', bornAtAge: -20 },
     { characterId: 'teen', kind: 'other', bornAtAge: 20 },
     { characterId: 'coworker', kind: 'work', bornAtAge: 2 },
+    { characterId: 'wife', kind: 'partner', bornAtAge: 1 },
     { characterId: 'unknown', kind: 'other', bornAtAge: null },
   ];
-  const toward = (involves: string | null, characterAge: number, on: string[] = []) =>
-    romanceRefusal({ choices: [{ romance: 'women', involves }], cast, characterAge, on });
+  const toward = (
+    involves: string | null,
+    characterAge: number,
+    outsideAge: number | null = null
+  ) =>
+    romanceRefusal({
+      choices: [{ romance: 'women', involves, outsideAge }],
+      cast,
+      characterAge,
+    });
 
   it('is never toward a child of the life, at any age of theirs', () => {
-    expect(toward('kid', 34)).toBe('child_romance');
-    expect(toward('grown-kid', 60)).toBe('child_romance');
+    expect(toward('kid', 34)).toEqual({ reason: 'child_romance', who: 'kid', age: 4 });
+    expect(toward('grown-kid', 60)?.reason).toBe('child_romance');
   });
 
-  it('is never toward family', () => {
-    expect(toward('mom', 16)).toBe('family_romance');
-    expect(toward('mom', 40)).toBe('family_romance');
+  it('is never toward family, and a partner is not family', () => {
+    expect(toward('mom', 16)).toEqual({ reason: 'family_romance', who: 'mom', age: 44 });
+    expect(toward('mom', 40)?.reason).toBe('family_romance');
+    expect(toward('wife', 40)).toBeNull();
   });
 
-  it('is never toward a minor once the character is 18', () => {
-    expect(toward('teen', 36)).toBe('minor_romance');
-    // The same person, grown: the life's clock aged them out.
+  it('is never toward a minor once the character is 18, and ages out', () => {
+    expect(toward('teen', 36)).toEqual({ reason: 'minor_romance', who: 'teen', age: 16 });
     expect(toward('teen', 38)).toBeNull();
-    // Still the character's own age.
     expect(toward('classmate', 18)).toBeNull();
     expect(toward('classmate', 16)).toBeNull();
   });
 
   it('is never between a character under 18 and an adult', () => {
-    expect(toward('teacher', 16)).toBe('adult_romance');
-    expect(toward('teacher', 17)).toBe('adult_romance');
+    expect(toward('teacher', 16)).toEqual({ reason: 'adult_romance', who: 'teacher', age: 36 });
     expect(toward('teacher', 18)).toBeNull();
-    // Two years younger: both under 18. Two years older at 16 is 18: an adult.
     expect(toward('coworker', 16)).toBeNull();
-    expect(
-      romanceRefusal({
-        choices: [{ romance: 'men', involves: 'x' }],
-        cast: [{ characterId: 'x', kind: 'other', bornAtAge: -2 }],
-        characterAge: 16,
-        on: [],
-      })
-    ).toBe('adult_romance');
   });
 
-  it('is refused toward someone whose age nobody knows', () => {
-    expect(toward('unknown', 16)).toBe('unknown_age_romance');
-    expect(toward('unknown', 40)).toBe('unknown_age_romance');
+  it('is refused toward someone in the cast whose age nobody knows', () => {
+    expect(toward('unknown', 40)?.reason).toBe('unknown_age_romance');
   });
 
-  it('with nobody named, is refused when the beat has a child, a minor (for an adult), or an adult outside the family (for a minor) in it', () => {
-    expect(toward(null, 34, ['kid'])).toBe('child_romance');
-    expect(toward(null, 36, ['teen'])).toBe('minor_romance');
-    expect(toward(null, 16, ['teacher'])).toBe('adult_romance');
-    // A parent in the room is not who a 16-year-old's crush is about.
-    expect(toward(null, 16, ['mom', 'classmate'])).toBeNull();
-    expect(toward(null, 30, ['mom', 'coworker'])).toBeNull();
-    expect(toward(null, 16, [])).toBeNull();
+  it('checks someone outside the cast by the age the writer gave, the same way', () => {
+    expect(toward(null, 30, 16)).toEqual({ reason: 'minor_romance', who: null, age: 16 });
+    expect(toward(null, 16, 22)).toEqual({ reason: 'adult_romance', who: null, age: 22 });
+    expect(toward(null, 16, 17)).toBeNull();
+    expect(toward(null, 30, 41)).toBeNull();
+    // Someone named who is in the cast is who it is toward, whatever age was given.
+    expect(toward('kid', 34, 30)?.reason).toBe('child_romance');
     // Someone named who isn't in the cast is nobody named.
-    expect(toward('nobody', 34, ['kid'])).toBe('child_romance');
+    expect(toward('nobody', 30, 16)?.reason).toBe('minor_romance');
+  });
+
+  it('never refuses for who merely appears: a mark with nobody stated is dropped instead', () => {
+    expect(toward(null, 34)).toBeNull();
+    expect(toward(null, 16)).toBeNull();
+    const stated = { romance: 'women', involves: 'classmate', outsideAge: null };
+    expect(romanceUnstated(stated, cast)).toBe(false);
+    expect(romanceUnstated({ romance: 'men', involves: null, outsideAge: 31 }, cast)).toBe(false);
+    expect(romanceUnstated({ romance: 'men', involves: null, outsideAge: null }, cast)).toBe(true);
+    expect(romanceUnstated({ romance: 'men', involves: 'nobody', outsideAge: null }, cast)).toBe(
+      true
+    );
+    // An age nobody has is no statement.
+    expect(romanceUnstated({ romance: 'men', involves: null, outsideAge: -3 }, cast)).toBe(true);
+    expect(romanceUnstated({ romance: 'men', involves: null, outsideAge: 300 }, cast)).toBe(true);
+    // Not a romantic choice at all.
+    expect(romanceUnstated({ romance: 'none', involves: null, outsideAge: null }, cast)).toBe(
+      false
+    );
+    expect(romanceUnstated({ romance: null, involves: null, outsideAge: null }, cast)).toBe(false);
   });
 
   it('only reads choices marked as romance', () => {
     expect(
       romanceRefusal({
         choices: [
-          { romance: 'none', involves: 'kid' },
-          { romance: null, involves: 'teacher' },
+          { romance: 'none', involves: 'kid', outsideAge: null },
+          { romance: null, involves: 'teacher', outsideAge: 40 },
         ],
         cast,
         characterAge: 16,
-        on: ['kid'],
       })
     ).toBeNull();
+  });
+
+  it('says why in words the writer can act on: who, and the ages', () => {
+    const line = (reason: string, name: string | null, age: number | null) =>
+      romanceRefusalLine({ reason, name, age, characterAge: 19 });
+    expect(line('minor_romance', 'Ivy', 17)).toMatch(/Ivy is 17 and the character is 19/);
+    expect(line('child_romance', 'Ivy', 4)).toMatch(/Ivy is the character's child/);
+    expect(line('family_romance', 'Rosa', 47)).toMatch(/Rosa is family/);
+    expect(
+      romanceRefusalLine({ reason: 'adult_romance', name: 'Mr Hale', age: 36, characterAge: 16 })
+    ).toMatch(/Mr Hale is 36 and the character is 16/);
+    expect(line('minor_romance', null, 16)).toMatch(
+      /the person it is toward is 16 and the character is 19/
+    );
+  });
+});
+
+describe('a partner is a partner, never family', () => {
+  it('reads the words: spouse, husband, wife, partner, fianc\u00e9, boyfriend, girlfriend', () => {
+    for (const words of [
+      'spouse',
+      'your husband',
+      'wife',
+      'partner',
+      'your fianc\u00e9',
+      'fiancee',
+      'boyfriend',
+      'your girlfriend',
+    ]) {
+      expect(isPartnerRelationship(words), words).toBe(true);
+      expect(castStanding({ kind: 'family', bornAtAge: 1, relationship: words }).kind, words).toBe(
+        'partner'
+      );
+    }
+    for (const words of [
+      'ex-husband',
+      'your ex girlfriend',
+      'former wife',
+      'business partner',
+      'lab partner',
+      'your best friend\u2019s husband',
+      "your boss's wife",
+      'mom',
+      null,
+    ]) {
+      expect(isPartnerRelationship(words), String(words)).toBe(false);
+    }
+    // Never from a child.
+    expect(castStanding({ kind: 'child', bornAtAge: 30, relationship: 'partner' }).kind).toBe(
+      'child'
+    );
+  });
+
+  it('lets an outcome make someone the partner, or an ex, and nothing else', () => {
+    expect(kindChange('friend', 'partner')).toBe('partner');
+    expect(kindChange('work', 'partner')).toBe('partner');
+    expect(kindChange('other', 'partner')).toBe('partner');
+    expect(kindChange('partner', 'other')).toBe('other');
+    expect(kindChange('child', 'partner')).toBeNull();
+    expect(kindChange('family', 'partner')).toBeNull();
+    expect(kindChange('family', 'other')).toBeNull();
+    expect(kindChange('child', 'other')).toBeNull();
+    expect(kindChange('friend', 'other')).toBeNull();
+    expect(kindChange('partner', 'partner')).toBeNull();
+  });
+
+  it('never calls someone the character\u2019s age or older their child, whatever the words', () => {
+    expect(castStanding({ kind: 'other', bornAtAge: -4, relationship: 'your daughter' }).kind).toBe(
+      'other'
+    );
+    expect(castStanding({ kind: 'child', bornAtAge: 0, relationship: 'son' }).kind).toBe('other');
+    expect(castStanding({ kind: 'other', bornAtAge: 30, relationship: 'your daughter' }).kind).toBe(
+      'child'
+    );
   });
 });

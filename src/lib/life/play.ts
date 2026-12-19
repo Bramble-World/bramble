@@ -230,21 +230,32 @@ export function lifeResult(
       ? [{ person: { id: person.id, name: person.name, isSelf: person.isSelf }, relationship }]
       : [];
   });
+  /** The outcome wrote a debit of its own (never the entry that clears a debt). */
+  const owed = (outcome.moneyCents ?? 0) < 0;
   return {
     ...(joined.length ? { joined } : {}),
     tier: wireTier(outcome.tier),
     line: outcome.line,
-    bars: outcome.bars.flatMap(({ bar, delta, reason }) =>
-      delta === 0
-        ? []
-        : [
-            {
-              bar,
-              moved: delta > 0 ? ('up' as const) : ('down' as const),
-              ...(reason ? { reason } : {}),
-            },
-          ]
-    ),
+    bars: outcome.bars
+      .flatMap(({ bar, delta, reason }) => {
+        // A debit written with the money bar already empty moved no bar, and
+        // is still money gone: the result says so, so it agrees with the bank.
+        const debited = bar === 'money' && delta === 0 && owed;
+        return delta === 0 && !debited
+          ? []
+          : [
+              {
+                bar,
+                moved: delta > 0 ? ('up' as const) : ('down' as const),
+                ...(reason ? { reason } : {}),
+              },
+            ];
+      })
+      .concat(
+        owed && !outcome.bars.some(({ bar }) => bar === 'money')
+          ? [{ bar: 'money' as const, moved: 'down' as const }]
+          : []
+      ),
     people: outcome.people.flatMap(({ personId, moved }) => {
       const person = people.get(personId);
       return person

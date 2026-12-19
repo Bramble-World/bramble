@@ -212,7 +212,20 @@ describe('an overdraft is bounded, and ends when the bar comes off zero', () => 
     ).toEqual({ step: -3, entryCents: -3 * centsPerStep(2), clearsDebt: false });
   });
 
-  it('holds over long random lives: same direction, negative only with no cells, never under the floor', () => {
+  it('leaves a balance under a floor that shrank alone: no forced entry, and nothing more is owed', () => {
+    // Stage 5's floor is deeper than stage 6's.
+    expect(overdraftFloorCents(5)).toBeLessThan(overdraftFloorCents(6));
+    const at = overdraftFloorCents(5);
+    const still = moneyMove({ stage: 6, step: -4, barBefore: 0, bankCents: 0, balanceCents: at });
+    expect(still).toEqual({ step: -4, entryCents: null, clearsDebt: false });
+    expect(spendableCents({ stage: 6, bar: 0, balanceCents: at })).toBe(0);
+    // A step that does nothing to the bar and takes nothing writes nothing.
+    expect(
+      moneyMove({ stage: 6, step: 0, barBefore: 0, bankCents: 0, balanceCents: at }).entryCents
+    ).toBeNull();
+  });
+
+  it('holds over long random lives: same direction, negative only with no cells, no debit takes it under the floor in force', () => {
     // A small seeded generator: the same sequences every run.
     let seed = 20261219;
     const rand = () => {
@@ -221,14 +234,16 @@ describe('an overdraft is bounded, and ends when the bar comes off zero', () => 
     };
     const int = (lo: number, hi: number) => lo + Math.floor(rand() * (hi - lo + 1));
     const sign = (n: number) => (n > 0 ? 1 : n < 0 ? -1 : 0);
+    let shrank = 0;
     for (let life = 0; life < 120; life++) {
       let stage = 1;
       let bar = int(0, 100);
       let balance = int(0, 30_000);
-      let deepest = overdraftFloorCents(stage);
       for (let beat = 0; beat < 200; beat++) {
         if (stage < 6 && rand() < 0.03) stage += 1;
-        deepest = Math.min(deepest, overdraftFloorCents(stage));
+        // The floor in force for anything written on this beat.
+        const floor = overdraftFloorCents(stage);
+        if (balance < floor) shrank += 1;
         const maxStep = rand() < 0.5 ? 3 : undefined;
         let bankCents = 0;
         if (rand() < 0.35) {
@@ -240,7 +255,8 @@ describe('an overdraft is bounded, and ends when the bar comes off zero', () => 
             bankCents = -fitted;
           }
         }
-        const step = int(-5, 5);
+        // Mostly at the bottom of the bar, where the floor is what matters.
+        const step = rand() < 0.5 ? int(-5, 0) : int(-5, 5);
         const before = balance;
         // The surface's money is in the account before the outcome is worked out.
         balance += bankCents;
@@ -254,7 +270,7 @@ describe('an overdraft is bounded, and ends when the bar comes off zero', () => 
         });
         bar = clampStat(bar + move.step);
         balance += move.entryCents ?? 0;
-        const where = `life ${life} beat ${beat}`;
+        const where = `life ${life} beat ${beat} stage ${stage}`;
         if (bankCents !== 0) {
           expect(sign(move.step), where).toBe(sign(bankCents));
           // The only entry beside the surface is a credit that clears a debt.
@@ -267,9 +283,14 @@ describe('an overdraft is bounded, and ends when the bar comes off zero', () => 
         }
         expect(Math.abs(move.step), where).toBeLessThanOrEqual(maxStep ?? 5);
         if (balance < 0) expect(statCells(bar), where).toBe(0);
-        expect(balance, where).toBeGreaterThanOrEqual(Math.min(deepest, before));
-        expect(balance, where).toBeGreaterThanOrEqual(deepest);
+        // Whatever was debited on this beat (the surface, the outcome's
+        // entry) left the balance at or above the floor in force now. A
+        // balance already under it (the floor shrank) is only ever left
+        // alone or raised.
+        if (balance < before) expect(balance, where).toBeGreaterThanOrEqual(floor);
       }
     }
+    // The case the floor shrinking makes is really in the run.
+    expect(shrank).toBeGreaterThan(0);
   }, 30_000);
 });

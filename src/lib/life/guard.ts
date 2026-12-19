@@ -172,6 +172,8 @@ type OutcomeWords = {
     relationship?: string | null;
     description: string | null;
   }>;
+  /** Who it makes the character's partner, or an ex; absent before it. */
+  castChanges?: Array<{ relationship?: string | null }>;
 };
 
 /**
@@ -211,6 +213,13 @@ export function withoutTwist<T extends OutcomeWords>(
           newPeople: outcome.newPeople
             .filter((person) => !says(person.name ?? null) && !says(person.relationship ?? null))
             .map((person) => ({ ...person, description: safe(person.description) })),
+        }
+      : {}),
+    // What someone already in the life is now said to be is kept too, so a
+    // change whose words say the twist is not made.
+    ...(outcome.castChanges
+      ? {
+          castChanges: outcome.castChanges.filter((change) => !says(change.relationship ?? null)),
         }
       : {}),
   };

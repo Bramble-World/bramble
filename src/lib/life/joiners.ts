@@ -1,3 +1,4 @@
+import { correctedKind } from './cast-kind';
 import { firstName } from './shown';
 
 /**
@@ -95,11 +96,11 @@ export function admitJoiners(
     const given = (KINDS as readonly string[]).includes(person.kind ?? '')
       ? (person.kind as JoinerKind)
       : 'other';
-    // The words are a backstop that can only protect: they make a child of
-    // someone the writer filed under anything else, never the other way.
-    const kind = isChildRelationship(relationship) ? 'child' : given;
-    // A child of the character is younger than the character.
-    if (kind === 'child' && age >= room.characterAge) continue;
+    // The words correct the kind (`correctedKind`): they can make a child
+    // of someone younger, a partner of a spouse filed as family, and never
+    // leave someone the character's age or older as their child.
+    const bornAtAge = room.characterAge - age;
+    const kind = correctedKind(given, relationship, bornAtAge);
     taken.add(first);
     admitted.push({
       name,
@@ -107,32 +108,10 @@ export function admitJoiners(
       relationship,
       description: description ? description.slice(0, JOINER_LIMITS.description).trimEnd() : null,
       kind,
-      bornAtAge: room.characterAge - age,
+      bornAtAge,
     });
   }
   return admitted;
 }
 
-/** Words that are a child of the character's whoever says them. */
-const OWN_CHILD =
-  /\b(?:step|god|grand|foster[ -]?)?(?:son|daughter)s?\b|\b(?:step|god|grand|foster[ -]?)(?:child|children|kid|kids|baby|babies)\b|\bward\b/;
-/** Words that are one only when they are the character's ("your kid", "my little girl"). */
-const THEIR_CHILD =
-  /\b(?:your|my|our|their|her|his)\s+(?:own\s+|little\s+|baby\s+|eldest\s+|youngest\s+|oldest\s+|first\s+|second\s+|only\s+|newborn\s+)*(?:child|children|kid|kids|baby|babies|girl|boy|girls|boys|toddler|newborn|twins)\b/;
-
-/**
- * Whether what someone is to the character reads as the character's own
- * child, stepchild, grandchild, godchild or ward. A backstop beside the kind
- * the writer gives (`cast-kind.ts`): it can make someone a `child`, never
- * unmake one. "The new kid at school" is somebody's child, not the
- * character's, and neither is someone else's ("your boss's son").
- */
-export function isChildRelationship(relationship: string | null | undefined): boolean {
-  const words = (relationship ?? '')
-    .toLowerCase()
-    .replace(/\u2019/g, "'")
-    .trim();
-  if (!words || /'s\s/.test(words)) return false;
-  if (/^(?:child|kid|baby|newborn|toddler)$/.test(words)) return true;
-  return OWN_CHILD.test(words) || THEIR_CHILD.test(words);
-}
+export { isChildRelationship } from './cast-kind';

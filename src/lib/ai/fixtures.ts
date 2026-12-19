@@ -175,6 +175,7 @@ export function registerFixtures(fake: FakeGenerator): void {
       facts:
         seed % 3 === 0 ? [`you made a call at ${vars.beat.age} that stuck (${seed % 997})`] : [],
       newPeople: [],
+      castChanges: [],
     };
   });
   // A finished stage of a life, summed up.

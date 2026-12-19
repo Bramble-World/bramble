@@ -290,6 +290,7 @@ const outcome = (over: Partial<LifeConsequenceOutput> = {}): LifeConsequenceOutp
   standing: [],
   facts: [],
   newPeople: [],
+  castChanges: [],
   ...over,
 });
 
@@ -1606,12 +1607,12 @@ describe('the age a beat is stamped with never depends on the writer doing the s
     await turn(sessionId);
     const prompt = turnCalls().at(-1)!.prompt;
     expect(prompt).toMatch(/17 at the oldest/);
-    expect(prompt).toMatch(/under 18 in this situation whatever jump you write/i);
+    expect(prompt).toMatch(/under 18 in this situation: the rules for 16 and 17 apply/i);
     // Four months on from the life's date, exactly.
     const [y, m, d] = row.lifeDate!.split('-').map(Number);
     const total = y * 12 + (m - 1) + 4;
     const latest = `${Math.floor(total / 12)}-${String((total % 12) + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-    expect(prompt).toContain(`dated ${latest} at the latest`);
+    expect(prompt).toContain(`end on or before ${latest}`);
   });
 
   it('writes again a beat whose jump was meant to reach 18 and was stamped 17', async () => {
@@ -1656,9 +1657,11 @@ describe('the age a beat is stamped with never depends on the writer doing the s
     expect(told).toEqual([false, true, true, true]);
     const limit = (await sessionRow(sessionId)).lifeDate!;
     expect(turnCalls()[0].prompt).not.toContain('was thrown away');
-    expect(turnCalls()[0].prompt).toMatch(/this situation is dated \d{4}-\d\d-\d\d at the latest/i);
+    expect(turnCalls()[0].prompt).toMatch(
+      /The jump you write must itself end on or before \d{4}-\d\d-\d\d: at most 4 months/
+    );
     expect(turnCalls().at(-1)!.prompt).toMatch(
-      /was thrown away\. This one is dated \d{4}-\d\d-\d\d exactly, and they are 17 in it/
+      /asked for a jump that ends after \d{4}-\d\d-\d\d and was thrown away\. Write a jump of at most 4 months/
     );
     expect(limit).toBeDefined();
     expect(await turnsOf(sessionId)).toHaveLength(2);
@@ -1816,8 +1819,8 @@ describe('who the character is into', () => {
         kind: 'relationship',
         choices: [
           option('go home'),
-          option('kiss her', { romance: 'women', risk: 'risky' }),
-          option('kiss him', { romance: 'men', risk: 'risky' }),
+          option('kiss her', { romance: 'women', risk: 'risky', romanceOutsideAge: 16 }),
+          option('kiss him', { romance: 'men', risk: 'risky', romanceOutsideAge: 16 }),
         ],
       })
     );
@@ -1838,7 +1841,7 @@ describe('who the character is into', () => {
     registerFixtures(getFakeGenerator());
     getFakeGenerator().register(lifeTurnPrompt, ({ vars }) =>
       situation(vars, {
-        choices: [option('go home'), option('kiss him', { romance: 'men' })],
+        choices: [option('go home'), option('kiss him', { romance: 'men', romanceOutsideAge: 16 })],
       })
     );
 
@@ -2427,7 +2430,9 @@ describe('a guest who signs up mid-life', () => {
     const as = { token: guest.token };
     const { sessionId } = await startLife(as);
     getFakeGenerator().register(lifeTurnPrompt, ({ vars }) =>
-      situation(vars, { choices: [option('go home'), option('kiss him', { romance: 'men' })] })
+      situation(vars, {
+        choices: [option('go home'), option('kiss him', { romance: 'men', romanceOutsideAge: 16 })],
+      })
     );
     let fact = 0;
     getFakeGenerator().register(lifeConsequencePrompt, () =>

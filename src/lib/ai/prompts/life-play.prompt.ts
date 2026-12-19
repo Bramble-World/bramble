@@ -69,6 +69,9 @@ export type LifeCastMember = {
   memory: string | null;
 };
 
+/** The oldest anyone in the cast is listed as. */
+const MAX_LISTED_AGE = 100;
+
 /** The life so far, already cut to size (`shapeHistory`). */
 export type LifeHistory = {
   summaries: Array<{ stage: number; text: string }>;
@@ -117,6 +120,14 @@ export type LifeTurnVars = LifeVars & {
      * date and age the beat is stamped with.
      */
     overshot?: boolean;
+    /**
+     * Why the writing before this one was thrown away, in words the writer
+     * can act on (which rule; for romance, who and why). Ours, never a word
+     * of what was written.
+     */
+    refused?: string;
+    /** The last situation had a romantic mark that said nobody, and it was dropped. */
+    romanceUnstated?: boolean;
   };
   /** The empty bars this situation is a crisis about (`crisisDue`); empty for none. */
   crisis: Bar[];
@@ -266,7 +277,14 @@ export const lifeTurnOutputSchema = z.object({
         romance: z
           .enum(['none', ...ROMANCE])
           .describe(
-            'none unless picking this is a romantic move by the character (going for someone, flirting back, saying yes to a date): then who it is toward, men for a guy or women for a girl.'
+            'none unless picking this is a romantic move by the character (going for someone, flirting back, saying yes to a date): then who it is toward, men for a guy or women for a girl. A romantic move always says who it is toward: involvesCharacterId when they are in the life, romanceOutsideAge when they are not.'
+          ),
+        romanceOutsideAge: z
+          .number()
+          .int()
+          .nullable()
+          .describe(
+            'Only on a romantic move toward someone who is NOT in "The people in this life": that person\'s age in whole years. Null on every other choice, and when involvesCharacterId says who it is toward.'
           ),
         hint: z
           .string()
@@ -340,7 +358,12 @@ export const LIFE_TURN_BLANK = {
 } satisfies Partial<LifeTurnOutput>;
 
 /** What a choice carries on a situation that is no fork and acts in no app. */
-export const LIFE_CHOICE_BLANK = { hint: null, fact: null, act: 'none' } as const;
+export const LIFE_CHOICE_BLANK = {
+  hint: null,
+  fact: null,
+  act: 'none',
+  romanceOutsideAge: null,
+} as const;
 
 /**
  * What may be written, by the CHARACTER's age. Shared word for word by the
@@ -462,11 +485,18 @@ const TURN_SYSTEM = [
   '  reader picks is what decides who the character is into, so mark only a',
   '  real move, and name who it is with in involvesCharacterId when they are in',
   '  the life.',
+  '- A romantic move always says who it is toward. Someone in the life: their',
+  '  id in involvesCharacterId. Someone who is not (a stranger, a date, someone',
+  '  new): romanceOutsideAge, their age in years. A romantic mark with neither',
+  '  is not counted: the choice is treated as an ordinary one.',
   "- Who a romantic move may be toward. Each person's age is beside their name",
   '  in "The people in this life". Never the character\'s child, stepchild,',
-  '  grandchild, godchild or ward, at any age. Never family. Never anyone under',
-  '  18 once the character is 18 or over. Never an adult while the character is',
-  '  under 18. A situation with such a move in it is thrown away.',
+  '  grandchild, godchild or ward, at any age. Never family (a husband, wife or',
+  '  partner is not family). Never anyone under 18 once the character is 18 or',
+  '  over. Never an adult while the character is under 18. The same ages hold',
+  '  for someone outside the life. A situation with such a move in it is thrown',
+  '  away. Who else is in the situation does not matter: only who the move is',
+  '  toward.',
   '- Offer at least one risky choice in most situations, and usually one safe.',
   '- On a situation that arrived as texts, a choice that answers by text carries',
   '  the text (reply), as the character would type it.',
@@ -602,7 +632,10 @@ function renderLife(vars: LifeVars, crisis: readonly Bar[] = []): string[] {
         `- [${shortId(person.characterId)}] ${person.name}` +
           `${person.pronouns ? ` (${person.pronouns})` : ''}` +
           `${person.relationship ? `, ${person.relationship}` : ''}` +
-          `${person.age != null ? `, ${person.age}` : ''}` +
+          // Nobody is listed at an impossible age: the cast doesn't die yet,
+          // so past 100 the writer is told they are probably gone instead.
+          `${person.age != null && person.age <= MAX_LISTED_AGE ? `, ${person.age}` : ''}` +
+          `${person.age != null && person.age > MAX_LISTED_AGE ? ' (very old by now: likely no longer living unless "True so far" says otherwise)' : ''}` +
           `${person.kind === 'child' ? ' (their child)' : ''}` +
           `${person.description ? `: ${person.description}` : ''}`,
         `  ${describeStanding(person.standing)}`,
@@ -705,19 +738,27 @@ export const lifeTurnPrompt: PromptSpec<LifeTurnVars, LifeTurnOutput> = {
           `${ages.toAge === null ? `from ${ages.fromAge} on` : `from ${ages.fromAge} until they turn ${ages.toAge + 1}`}. ` +
           `They are ${age}. Luck situations so far in this stage: ${decision.luckInStage}.`,
         `One jump is at most ${most >= 12 ? `${most / 12} years` : `${most} months`}.`,
-        'Write them at the age they are after the jump you choose.',
-        // The server caps the jump, so the writer is told what the beat can be
-        // stamped with rather than left to work it out.
-        `Whatever jump you write, this situation is dated ${decision.latest.date} at the latest, when they are ${decision.latest.age} at the oldest.`,
+        // The jump itself has to keep to the limit: a writing whose jump ends
+        // after it was written for an age the character isn't, and is thrown
+        // away. So the writer is told the date and the most months, in every
+        // write, and never that the size of its jump doesn't matter.
+        `The jump you write must itself end on or before ${decision.latest.date}: at most ${most} months, when they are ${decision.latest.age} at the oldest.`,
+        'Write them at the age they are on the date your jump lands.',
         ...(decision.overshot
           ? [
-              `Your last writing jumped past that and was thrown away. This one is dated ${decision.latest.date} exactly, and they are ${decision.latest.age} in it: write it for that age, whatever jump you put down.`,
+              `Your last writing asked for a jump that ends after ${decision.latest.date} and was thrown away. Write a jump of at most ${most} months this time (sinceUnit months and sinceAmount ${most} or less, or fewer weeks or days), and write them at the age they are on the date it lands: ${decision.latest.age} at the oldest.`,
+            ]
+          : []),
+        ...(decision.refused ? [`Your last writing was thrown away: ${decision.refused}`] : []),
+        ...(decision.romanceUnstated
+          ? [
+              'In your last situation a choice was marked as a romantic move without saying who it was toward, so it was not counted as romantic. A romantic move says who: involvesCharacterId for someone in the life, romanceOutsideAge for someone who is not.',
             ]
           : []),
         ...(age < ADULT_AGE
           ? [
               decision.latest.age < ADULT_AGE
-                ? `So they are under ${ADULT_AGE} in this situation whatever jump you write: the rules for 16 and 17 apply.`
+                ? `So they are under ${ADULT_AGE} in this situation: the rules for 16 and 17 apply.`
                 : `They are ${ADULT_AGE} in it only if the date it lands on is on or after ${nextBirthday(vars.startedOn, ADULT_AGE - 1)}; before that date the rules for 16 and 17 apply.`,
             ]
           : []),
@@ -761,6 +802,8 @@ export type LifeConsequenceVars = LifeVars & {
   mayJoin?: number;
   /** What a bank surface on the beat moved, in words ("they paid out", "money came in"), or absent. */
   bankMoved?: 'in' | 'out';
+  /** Why the writing before this one was thrown away, in words (ours, never what was written). */
+  refused?: string;
 };
 
 const step = (bar: Bar) =>
@@ -840,7 +883,7 @@ export const lifeConsequenceOutputSchema = z.object({
         kind: z
           .enum(CAST_KINDS)
           .describe(
-            "child: the character's own child, stepchild, grandchild, godchild or ward. family: any other family. partner: someone they are with. friend. work: a boss, a coworker, a teacher. other."
+            "child: the character's own child, stepchild, grandchild, godchild or ward, always younger than the character. partner: a spouse, husband, wife, partner, fiancé or fiancée, boyfriend or girlfriend; never family. family: any other family. friend. work: a boss, a coworker, a teacher. other."
           ),
         age: z
           .number()
@@ -850,6 +893,25 @@ export const lifeConsequenceOutputSchema = z.object({
     )
     .describe(
       'Only when this outcome brought someone new into the life to stay, and the prompt says there is room. Empty for nearly every choice.'
+    ),
+  castChanges: z
+    .array(
+      z.object({
+        characterId: z.string().describe('An id in brackets from "The people in this life".'),
+        kind: z
+          .enum(['partner', 'other'])
+          .describe(
+            "partner when this outcome made them the character's partner; other when they stopped being it (an ex)."
+          ),
+        relationship: z
+          .string()
+          .describe(
+            'What they are to the character now, lowercase, a word or two: "girlfriend", "husband", "ex-wife".'
+          ),
+      })
+    )
+    .describe(
+      "Only when this outcome made someone already in the life the character's partner, or ended that. Never the character's child or family. Empty for nearly every choice."
     ),
 });
 
@@ -898,7 +960,12 @@ const CONSEQUENCE_SYSTEM = [
   `  says how many may join now (never more than ${MAX_JOINERS_PER_STAGE} in a stage); when it says`,
   '  none, leave it empty. Give each their kind and their age in years as they',
   '  join; someone with no age does not join. A child is described as a child,',
-  '  and nothing about them is ever romantic or sexual.',
+  '  and nothing about them is ever romantic or sexual. A spouse or partner is',
+  '  kind partner, never family.',
+  '- castChanges: only when this outcome made someone already in the life the',
+  "  character's partner (kind partner, and what they are now), or ended that",
+  '  (kind other, "ex-wife"). Never their child or family, never someone under',
+  '  18 with an adult. Empty for nearly every choice.',
   '',
   ...LIFE_SAFETY,
   '',
@@ -931,6 +998,7 @@ export const lifeConsequencePrompt: PromptSpec<LifeConsequenceVars, LifeConseque
           ]
         : []),
       `Room for new people: ${vars.mayJoin ? vars.mayJoin : 'none'}.`,
+      ...(vars.refused ? [`Your last writing was thrown away: ${vars.refused}`] : []),
       'Say what happened.',
     ].join('\n'),
   }),

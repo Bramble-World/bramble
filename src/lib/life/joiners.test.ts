@@ -71,7 +71,7 @@ describe('someone new joining a life', () => {
 
 describe('a child', () => {
   it('is known by what they are to the character', () => {
-    for (const r of ['son', 'your daughter', 'baby', 'stepson', 'kid', 'grandchild']) {
+    for (const r of ['son', 'your daughter', 'stepson', 'kid', 'grandchild']) {
       expect(isChildRelationship(r)).toBe(true);
     }
     // A niece is family, not the character's child.
@@ -114,11 +114,31 @@ describe('what kind of person joins, and how old they are', () => {
     expect(admitJoiners([joiner({ age: 4.5 })], at)).toEqual([]);
   });
 
-  it('lets no child in who is not younger than the character', () => {
-    expect(admitJoiners([joiner({ kind: 'child', age: 34, relationship: 'son' })], at)).toEqual([]);
+  it('never files someone the character\u2019s age or older as their child: they join as what the words say', () => {
     expect(
-      admitJoiners([joiner({ kind: 'child', age: 12, relationship: 'son' })], at)
-    ).toHaveLength(1);
+      admitJoiners([joiner({ kind: 'child', age: 34, relationship: 'your wife' })], at)[0]
+    ).toMatchObject({ kind: 'partner', bornAtAge: 0 });
+    expect(
+      admitJoiners([joiner({ kind: 'child', age: 60, relationship: 'your aunt' })], at)[0]
+    ).toMatchObject({ kind: 'family' });
+    expect(
+      admitJoiners([joiner({ kind: 'child', age: 40, relationship: 'son' })], at)[0]
+    ).toMatchObject({ kind: 'other' });
+    expect(
+      admitJoiners([joiner({ kind: 'child', age: 12, relationship: 'son' })], at)[0]
+    ).toMatchObject({ kind: 'child' });
+  });
+
+  it('files a spouse or a partner as a partner, whatever kind was given', () => {
+    for (const relationship of ['your husband', 'wife', 'spouse', 'girlfriend', 'fianc\u00e9']) {
+      expect(
+        admitJoiners([joiner({ kind: 'family', age: 33, relationship })], at)[0].kind,
+        relationship
+      ).toBe('partner');
+    }
+    expect(
+      admitJoiners([joiner({ kind: 'family', age: 33, relationship: 'ex-wife' })], at)[0].kind
+    ).toBe('family');
   });
 });
 
@@ -137,7 +157,7 @@ describe('whose child someone is, read from the words', () => {
       'your kids',
       'your children',
       'your little girl',
-      'your baby',
+      'your little boy',
       'foster son',
       'ward',
       'Your Kid',
@@ -157,6 +177,10 @@ describe('whose child someone is, read from the words', () => {
       'girlfriend',
       'babysitter',
       'personal trainer',
+      'your girl',
+      'my boy',
+      'baby',
+      'your baby',
       null,
     ]) {
       expect(isChildRelationship(words), String(words)).toBe(false);

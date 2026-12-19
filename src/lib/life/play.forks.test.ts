@@ -98,6 +98,31 @@ describe('an outcome that brought someone in', () => {
     ]);
     expect(JSON.stringify(result)).not.toMatch(/\d/);
   });
+  it('says money went down whenever a debit was written, even with the bar already empty', () => {
+    const owed = {
+      ...stored,
+      joined: [],
+      // The bar had nowhere to go; the account was still debited.
+      bars: [{ bar: 'money', delta: 0, reason: 'rent' }],
+      moneyCents: -4_500,
+    };
+    expect(lifeResult(readOutcome(owed)!, people).bars).toEqual([
+      { bar: 'money', moved: 'down', reason: 'rent' },
+    ]);
+    // No reason kept: still said.
+    expect(lifeResult(readOutcome({ ...owed, bars: [] })!, people).bars).toEqual([
+      { bar: 'money', moved: 'down' },
+    ]);
+    // Nothing debited: nothing said.
+    expect(lifeResult(readOutcome({ ...owed, moneyCents: null })!, people).bars).toEqual([]);
+    // A bar that did move is said once.
+    expect(
+      lifeResult(
+        readOutcome({ ...owed, bars: [{ bar: 'money', delta: -2, reason: 'rent' }] })!,
+        people
+      ).bars
+    ).toEqual([{ bar: 'money', moved: 'down', reason: 'rent' }]);
+  });
   it('reads an outcome stored before anyone could join', () => {
     const old: Record<string, unknown> = { ...stored };
     delete old.joined;

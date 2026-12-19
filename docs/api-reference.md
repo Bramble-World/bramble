@@ -1244,13 +1244,24 @@ A life's beat is a `TurnView` with up to four more keys (and `fork` and
   `POST .../answer` returns `result: null` every time.
 - **Never sent:** the roll, its odds, a choice's risk, a bar's number or step.
 - A jump written past 18 that the server held at 17 is written again, and is
-  never kept: when the third try does the same, one more is written, told the
-  exact date and age it is stamped with; if that one overshoots too, the beat
-  fails like any failed generation (free, and asked for again).
-- A romantic choice is checked on the server by who it is toward: never the
-  character's child, stepchild, grandchild, godchild or ward; never family;
-  never anyone under 18 once the character is 18; never an adult while the
-  character is under 18. Such a beat is written again, never sent.
+  never kept: when the third try does the same, one more is written; if that
+  one overshoots too, the beat fails like any failed generation (free, and
+  asked for again). The writer is told in every write the date its jump must
+  end by and the most months that is.
+- Every writing thrown away is explained to the next one, in the server's own
+  words (which rule; for romance, who and why), never by quoting what was
+  written.
+- A romantic choice is checked on the server by who it **says** it is toward:
+  someone in the life, or someone outside it with an age. Never the
+  character's child, stepchild, grandchild, godchild or ward; never family (a
+  spouse or partner is not family); never anyone under 18 once the character
+  is 18; never an adult while the character is under 18. Such a beat is
+  written again, never sent. Who else happens to be in the situation refuses
+  nothing. A romantic choice that says nobody is kept as an ordinary choice:
+  picking it never decides who the character is into.
+- `result.bars` has `{ "bar": "money", "moved": "down" }` (with its `reason`)
+  whenever the outcome took money from the account, even when the money bar
+  was already empty and had nowhere to go: the result and tab always agree.
 
 #### Big forks
 
@@ -1370,7 +1381,9 @@ follows the account:
   `overdrawn` is `true`.
 - **It never goes under the overdraft floor**: three steps of the stage's
   money below zero (−$45 at 16 and 17, then −$450, −$1,200, −$3,000, −$4,500
-  and −$3,000). At the floor, money owed again takes nothing more. The bank
+  and −$3,000). At the floor, money owed again takes nothing more. The last
+  stage's floor is shallower than the one before it: a balance already under
+  the new floor is left as it is, and nothing more is taken. The bank
   keeps working while overdrawn: a payment is written down to what the floor
   leaves.
 - **When the bar comes off empty, the debt is cleared**: the balance is back
@@ -1408,7 +1421,9 @@ and the answer's `result.bars` then has `{ "bar": "money", "moved": "up" }`.
 boss, a roommate, a child): at most two a stage and fourteen people in all,
 never with a name already in the life. The server keeps what kind of person
 each is (the character's child, family, a partner, a friend, from work, or
-other) and how old they are, for its own safety rules; neither is sent.
+other) and how old they are, for its own safety rules; neither is sent. A
+later outcome can make someone already in the life the character's partner,
+or an ex; their `relationshipType` then changes ("girlfriend", "ex-wife").
 `result` then has `joined`:
 
 ```json

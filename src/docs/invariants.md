@@ -651,11 +651,24 @@ states the twist.
 text alone.** Every cast member has a kind and a birth (`life_kind`,
 `born_at_age`): from the outcome writer's schema for a joiner, from the
 deal's own fixed words for the dealt cast (`dealtCast`). The relationship's
-words (`isChildRelationship`) can only upgrade someone to `child`. Every
-romance-marked choice is checked by `romanceRefusal` before a beat is kept:
-never a `child`, never `family`, never a minor for an adult character, never
-an adult for a minor character, never someone of unknown age; with nobody
-named, against everyone on the beat. Ages follow the life's clock.
+words correct the kind (`correctedKind`): a child only of someone younger, a
+spouse or partner `partner` and never `family`. Every romance-marked choice
+is checked by `romanceRefusal` before a beat is kept, against the person it
+says it is toward and nobody else (someone in the life, or someone outside it
+by the age given): never a `child`, never `family`, never a minor for an
+adult character, never an adult for a minor character. A mark that says
+nobody is dropped, never refused, and never sets `into`. An outcome can only
+change a kind to `partner` from `friend`, `work` or `other`, and from
+`partner` to `other`; never from `child` or `family`. Ages follow the life's
+clock.
+
+**A writing thrown away is always explained to the next write**, in the
+server's words, and nothing that was written is quoted into a prompt's
+explanation or a log.
+
+**No debit takes the balance under the floor in force when it is written.**
+A balance left under a floor that later shrank is never corrected by an
+entry. Whenever an outcome writes a debit, its result says money went down.
 
 **A beat written past the 18th birthday is never kept.** Every write is told
 the latest date and oldest age; an overshoot is thrown away, one further

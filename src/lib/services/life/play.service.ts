@@ -34,11 +34,21 @@ import { readGroups, type LifeGroup } from '@/lib/life/groups';
 import {
   MAX_JOINERS_PER_STAGE,
   MAX_LIFE_CAST,
+  JOINER_LIMITS,
   admitJoiners,
   type Joiner,
 } from '@/lib/life/joiners';
 import { moneyMove, spendableCents } from '@/lib/life/money';
-import { ageNow, castStanding, romanceRefusal, type CastKind } from '@/lib/life/cast-kind';
+import {
+  ageNow,
+  castStanding,
+  correctedKind,
+  kindChange,
+  romanceRefusal,
+  romanceRefusalLine,
+  romanceUnstated,
+  type CastKind,
+} from '@/lib/life/cast-kind';
 import { bankMoved, buildLifeSurfaces, lifeBeatWords, peopleOn } from '@/lib/life/surfaces';
 import { track } from '@/lib/analytics/analytics';
 import { advanceClock, ageAsked, dateLabelOf, latestStamp } from '@/lib/life/clock';
@@ -504,6 +514,17 @@ export async function generateLifeTurn(
     crisis.due.length === 0 &&
     !mustReveal &&
     forkDue(life.stage, inStage.length + 1, forksUsed(inStage));
+  // Whether the last situation had a romantic mark that said nobody, which
+  // was dropped (`romanceUnstated`): this one's writer is told.
+  const lastBeat = life.beats.at(-1);
+  const lastUnstated = lastBeat
+    ? (
+        await db
+          .select({ stakes: turnChoices.stakes })
+          .from(turnChoices)
+          .where(eq(turnChoices.turnId, lastBeat.id))
+      ).some((choice) => readStakes(choice.stakes).romanceDropped === true)
+    : false;
   // What this reader's phone can show, and so what the beat may arrive on.
   const kinds = lifeSurfaceKinds({
     isAdmin,
@@ -520,6 +541,8 @@ export async function generateLifeTurn(
     ...(kinds.includes(BANK_TYPE) ? { balanceCents } : {}),
     decision: {
       fork,
+      // The last situation's romantic mark said nobody and was dropped.
+      ...(lastUnstated ? { romanceUnstated: true } : {}),
       inStage: inStage.length + 1,
       luckInStage: inStage.filter((beat) => beat.kind === 'luck').length,
       mayReveal: mayReveal || mustReveal,
@@ -594,21 +617,29 @@ export async function generateLifeTurn(
   let writes = LIFE_WRITE_ATTEMPTS;
   /** What was wrong with the fork last written, told to the next write. */
   let forkFault: ForkFault | null = null;
+  // A fork fault first seen on the last write earns one more too, so the
+  // writer is always told the fault once before the slot is used. One, ever.
+  let forkExtra = false;
+  /** Why the last writing was thrown away, in words, told to the next write. */
+  let refused: string | null = null;
   for (let attempt = 1; attempt <= writes && !accepted; attempt++) {
     // Every write is told the latest date and the oldest age (the prompt's
     // "at the latest" line). After an overshoot it is also told that the last
     // one was thrown away, and the exact date and age this one is stamped.
     const told: typeof vars =
-      overshot || forkFault
+      overshot || forkFault || refused
         ? {
             ...vars,
             decision: {
               ...vars.decision,
               ...(overshot ? { overshot: true } : {}),
               ...(forkFault ? { forkFault } : {}),
+              ...(refused ? { refused } : {}),
             },
           }
         : vars;
+    /** This write was told what was wrong with the fork before it. */
+    const toldFork: boolean = forkFault !== null;
     const { value, meta } = await runOnceMore(
       () => generator.run(lifeTurnPrompt, told, options),
       deps.signal
@@ -630,19 +661,25 @@ export async function generateLifeTurn(
         clock.age
       );
     const faulty: ForkFault | null = readFork(value.kind, fork, value.choices)?.fault ?? null;
-    // Who a romantic choice may be toward (`romanceRefusal`): never a child
-    // of the life, family, a minor for an adult, or an adult for a minor, by
-    // the age the beat is stamped with. A romantic choice that names nobody
-    // is read against everyone on the beat.
+    // Who a romantic choice may be toward (`romanceRefusal`): only the
+    // person it says it is toward, in the life (`involves`) or outside it
+    // (`romanceOutsideAge`), by the age the beat is stamped with. Who else
+    // is on the beat refuses nothing, and a mark that says nobody is dropped
+    // below, not refused.
     const romance = romanceRefusal({
       choices: value.choices.map((choice) => ({
         romance: choice.romance,
         involves: sender(choice.involvesCharacterId) ?? null,
+        outsideAge: choice.romanceOutsideAge,
       })),
       cast: life.cast,
       characterAge: clock.age,
-      on: peopleInBeat(value, words, life.cast, sender),
     });
+    // A fork with something wrong with it is written again, told why, while
+    // there is a write left; and if this is the last and it was never told,
+    // it earns one more. After that it is repaired or given up on below,
+    // never left due for ever.
+    const forkAgain: boolean = faulty !== null && (attempt < writes || (!toldFork && !forkExtra));
     // A beat written past the birthday and stamped under it is never kept,
     // whatever else is true of it: it was written for an adult. It is written
     // again, told the limit, and if the writer never keeps to it the beat
@@ -650,18 +687,33 @@ export async function generateLifeTurn(
     const rejected: string | null = outran
       ? 'age'
       : romance
-        ? romance
+        ? romance.reason
         : !life.twistRevealed && !reveals && leaksTwist(tells, words)
           ? 'twist'
-          : // A fork with something wrong with it is written again, told
-            // why, while there is a write left. On the last it is repaired
-            // or given up on below, never left due for ever.
-            faulty && attempt < writes
+          : forkAgain
             ? `fork_${faulty}`
             : // By the age the beat is stamped with, after its jump.
               await rejectedByCheck(check, words, clock.age);
     if (rejected) {
       forkFault = rejected === `fork_${faulty}` ? faulty : null;
+      if (forkFault && attempt === writes) {
+        forkExtra = true;
+        writes += 1;
+      }
+      // Every refusal is explained to the next write, in our words: which
+      // rule, and for romance who and why. The overshoot and a fork's fault
+      // have their own lines.
+      refused =
+        rejected === 'age' || forkFault
+          ? null
+          : romance && rejected === romance.reason
+            ? romanceRefusalLine({
+                reason: romance.reason,
+                name: life.cast.find((m) => m.characterId === romance.who)?.name ?? null,
+                age: romance.age,
+                characterAge: clock.age,
+              })
+            : refusalLine(rejected, clock.age);
       if (rejected === 'age') {
         if (attempt === writes && writes === LIFE_WRITE_ATTEMPTS) writes += 1;
         overshot = true;
@@ -779,7 +831,18 @@ export async function generateLifeTurn(
           // Only someone in the life; anyone else it names is no one.
           involves: sender(choice.involvesCharacterId) ?? null,
           usesGift: choice.usesGift,
-          romance: choice.romance === 'none' ? null : choice.romance,
+          // A romantic mark that says nobody it is toward is dropped: an
+          // ordinary choice, which decides nothing (`romanceUnstated`).
+          ...(romanceUnstated(
+            {
+              romance: choice.romance,
+              involves: sender(choice.involvesCharacterId) ?? null,
+              outsideAge: choice.romanceOutsideAge,
+            },
+            life.cast
+          )
+            ? { romance: null, romanceDropped: true }
+            : { romance: choice.romance === 'none' ? null : choice.romance }),
         },
         // A fork's option: its hint, and the fact picking it makes.
         ...(forkOptions
@@ -980,8 +1043,11 @@ export async function workOutLifeConsequences(
   let value: LifeConsequenceOutput | null = null;
   /** The last writing that passed moderation and only said the twist. */
   let saysTwistOnly: LifeConsequenceOutput | null = null;
+  /** Why the last writing was thrown away, in words, told to the next write. */
+  let refused: string | null = null;
   for (let attempt = 1; attempt <= LIFE_WRITE_ATTEMPTS && !value; attempt++) {
-    const written = await generator.run(lifeConsequencePrompt, vars, {
+    const told = refused ? { ...vars, refused } : vars;
+    const written = await generator.run(lifeConsequencePrompt, told, {
       signal: deps.signal,
       cacheKey: `life-consequence:${turn.sessionId}`,
     });
@@ -1000,6 +1066,8 @@ export async function workOutLifeConsequences(
         person.relationship,
         person.description,
       ]),
+      // And what it says someone already in it now is.
+      ...(said.castChanges ?? []).map((change) => change.relationship),
     ];
     let rejected: string | null;
     try {
@@ -1014,6 +1082,7 @@ export async function workOutLifeConsequences(
       saysTwistOnly = said;
     }
     if (rejected) {
+      refused = refusalLine(rejected, answered.age);
       logRejected(turn.sessionId, 'outcome', rejected, attempt);
       continue;
     }
@@ -1215,13 +1284,60 @@ export async function workOutLifeConsequences(
       joined.push({ personId, relationship: joiner.relationship });
     }
 
+    // Someone already in the life who became the character's partner, or
+    // stopped being it (`kindChange`): friend, work or other to partner, and
+    // partner to other. Never a child or family, never across 18, and what
+    // they are now is kept in the relationship's words.
+    const changed = new Set<string>();
+    for (const change of outcomeWritten.castChanges ?? []) {
+      const member = life.cast.find((m) => m.characterId === resolve(change.characterId));
+      if (!member || !life.self || changed.has(member.characterId)) continue;
+      const kind = kindChange(member.kind, change.kind);
+      const relationship = change.relationship.replace(/\s+/g, ' ').trim().toLowerCase();
+      if (!kind || !relationship || relationship.length > JOINER_LIMITS.relationship) continue;
+      if (/[\r\n]/.test(change.relationship)) continue;
+      // The words have to agree with the kind they are given.
+      if (correctedKind(kind, relationship, member.bornAtAge) !== kind) continue;
+      if (
+        kind === 'partner' &&
+        romanceRefusal({
+          choices: [{ romance: 'men', involves: member.characterId }],
+          cast: life.cast,
+          characterAge: answered.age,
+        })
+      ) {
+        continue;
+      }
+      changed.add(member.characterId);
+      await tx
+        .update(characters)
+        .set({ lifeKind: kind })
+        .where(eq(characters.id, member.characterId));
+      const [a, b] = [life.self.personId, member.personId].sort();
+      await tx
+        .update(personRelationships)
+        .set({ relationshipType: relationship })
+        .where(
+          and(
+            eq(personRelationships.userId, userId),
+            eq(personRelationships.personAId, a),
+            eq(personRelationships.personBId, b)
+          )
+        );
+    }
+
     const outcome: LifeOutcome = {
       joined,
       moneyCents: money.entryCents,
       debtCleared: bankCents !== 0 && money.clearsDebt,
       tier: roll.tier,
       line: tidyLine(outcomeWritten.line),
-      bars: BARS.filter((bar) => moved[bar] !== 0).map((bar) => ({
+      // A debit written with the money bar already empty moved no bar: it is
+      // kept with a zero step and its reason, so the result still says money
+      // went down (`lifeResult`) and agrees with the bank.
+      bars: BARS.filter(
+        (bar) => moved[bar] !== 0 || (bar === 'money' && (money.entryCents ?? 0) < 0)
+      ).map((bar) => ({
         bar,
         delta: moved[bar],
         // On a bank beat the money's reason is the bank's, not the writer's.
@@ -1332,38 +1448,19 @@ async function addToCast(
 }
 
 /**
- * Everyone in the cast a written beat has on it, as character ids: whoever
- * its texts, email, invite or money are from, anyone a choice says it
- * involves, and anyone whose first name is in its words. What a romantic
- * choice that names nobody is read against (`romanceRefusal`).
+ * Why a writing was thrown away, in words the next write can act on: which
+ * rule it broke. Ours: never a word of what was written.
  */
-function peopleInBeat(
-  written: LifeTurnOutput,
-  words: ReadonlyArray<string | null>,
-  cast: ReadonlyArray<{ characterId: string; name: string }>,
-  resolve: (handle: string | null | undefined) => string | undefined
-): string[] {
-  const named = [
-    ...written.notifications.map((n) => n.senderCharacterId),
-    written.emailFromCharacterId,
-    written.inviteFromCharacterId,
-    written.bankCharacterId,
-    ...written.groupMemberCharacterIds,
-    ...written.choices.map((choice) => choice.involvesCharacterId),
-  ].flatMap((handle) => resolve(handle) ?? []);
-  const text = words.filter(Boolean).join('\n').toLowerCase();
-  const inWords = cast
-    .filter((member) => {
-      const first = member.name.trim().split(/\s+/)[0]?.toLowerCase();
-      return first
-        ? new RegExp(`(^|[^\\p{L}])${escapeRegExp(first)}($|[^\\p{L}])`, 'u').test(text)
-        : false;
-    })
-    .map((member) => member.characterId);
-  return [...new Set([...named, ...inWords])];
+function refusalLine(reason: string, age: number): string {
+  if (reason === 'twist') {
+    return 'it stated or gave away the twist before it may come out. Leave the twist unsaid in every field: no word of it, and nothing that points at it.';
+  }
+  if (reason.startsWith('moderation:')) {
+    const category = reason.slice('moderation:'.length);
+    return `it failed the content check for a character who is ${age} (${category}). Write the same moment within what is allowed at ${age}.`;
+  }
+  return 'it broke a rule of this game. Write it again within the rules above.';
 }
-
-const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
  * Why moderation rejects these words at this age, or null. One call for the
