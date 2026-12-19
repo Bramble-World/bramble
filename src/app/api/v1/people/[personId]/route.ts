@@ -1,3 +1,4 @@
+import { clientPlaysLives } from '@/lib/api/client-version';
 import { withUser } from '@/lib/api/with-user';
 import { json } from '@/lib/api/respond';
 import { uuidParam } from '@/lib/api/params';
@@ -23,7 +24,10 @@ type Params = { params: Promise<{ personId: string }> };
  * being sparse, not a bug — collapse screen 11 into screen 10 when `arcs` has
  * one entry.
  */
-export const GET = withUser(async (user, _request, { params }: Params) => {
+export const GET = withUser(async (user, request, { params }: Params) => {
+  // Nothing of a life for an app that doesn't play lives (reading.ts).
+  const reading = { lives: clientPlaysLives(request) };
+
   const personId = uuidParam((await params).personId, 'personId');
 
   // Throws NotFoundError for someone else's person — 404, never 403.
@@ -32,7 +36,7 @@ export const GET = withUser(async (user, _request, { params }: Params) => {
   // only picks from the reader's own), and never throws.
   const [detail, standing] = await Promise.all([
     persons.personDetail(user.id, personId),
-    personStanding(user, personId),
+    personStanding(user, personId, reading),
   ]);
 
   return json({ person: personDetailView({ ...detail, standing }) });

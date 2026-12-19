@@ -1,3 +1,4 @@
+import { assertSessionForClient } from '@/lib/api/life-gate';
 import { z } from 'zod';
 import { withUser } from '@/lib/api/with-user';
 import { json } from '@/lib/api/respond';
@@ -5,7 +6,14 @@ import { parseBody, uuidParam } from '@/lib/api/params';
 import { turnView } from '@/lib/api/views';
 import * as sessions from '@/lib/services/sessions/sessions.service';
 import { NotFoundError, ValidationError } from '@/lib/utils/errors';
-import { clientShowsPhoneApps, readerTypesReplies } from '@/lib/api/client-version';
+import {
+  clientPlaysLives,
+  clientShowsPhoneApps,
+  readerTypesReplies,
+} from '@/lib/api/client-version';
+import { settleLifeAnswer } from '@/lib/services/generation/turns.service';
+import { lifeResultOf } from '@/lib/services/life/play.service';
+import type { TurnWithChoices } from '@/lib/services/sessions/sessions.types';
 
 type Params = { params: Promise<{ sessionId: string }> };
 
@@ -45,6 +53,8 @@ const bodySchema = z.object({
  */
 export const POST = withUser(async (user, request, { params }: Params) => {
   const sessionId = uuidParam((await params).sessionId, 'sessionId');
+  // A life is not there for an app that doesn't play lives (life-gate.ts).
+  await assertSessionForClient(request, sessionId);
   const body = await parseBody(request, bodySchema);
 
   // Proves the session is this reader's before the turn id is used for
@@ -54,6 +64,21 @@ export const POST = withUser(async (user, request, { params }: Params) => {
   const client = {
     phoneApps: clientShowsPhoneApps(request),
     typing: readerTypesReplies(user, request),
+    lives: clientPlaysLives(request),
+  };
+
+  /**
+   * In a life (the life game), for an app that plays lives: what the choice
+   * came to, settled now so it can be shown in place of the choices. The one
+   * answer that waits on a model call (`settleLifeAnswer`, at most 20 s);
+   * `result` is null when it couldn't be written in time, and the next beat
+   * settles it and carries it. A story's answer is exactly what it was.
+   */
+  const answered = async (turn: TurnWithChoices) => {
+    const view = { turn: turnView(turn, undefined, client) };
+    if (!client.lives || turn.age === null || turn.age === undefined) return json(view);
+    await settleLifeAnswer(user.id, turn.id);
+    return json({ ...view, result: await lifeResultOf(turn.id) });
   };
 
   if ((body.choiceId === undefined) === (body.text === undefined)) {
@@ -74,7 +99,7 @@ export const POST = withUser(async (user, request, { params }: Params) => {
       body.text,
       client
     );
-    return json({ turn: turnView(typed, undefined, client) });
+    return answered(typed);
   }
 
   const turn = await sessions.answerTurn(user.id, body.turnId, body.choiceId!);
@@ -85,7 +110,5 @@ export const POST = withUser(async (user, request, { params }: Params) => {
   // session exists.
   if (turn.sessionId !== session.id) throw new NotFoundError('Turn', body.turnId);
 
-  return json({
-    turn: turnView(turn, undefined, client),
-  });
+  return answered(turn);
 });

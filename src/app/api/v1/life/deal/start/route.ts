@@ -60,6 +60,7 @@ export const POST = withUser(async (user, request) => {
         phoneApps: clientShowsPhoneApps(request),
         seasonSwap: clientShowsSeasonSwap(request),
         typing: readerTypesReplies(user, request),
+        lives: true,
       }),
       life: dealtLifeView(life),
     },

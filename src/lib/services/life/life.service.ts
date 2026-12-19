@@ -250,6 +250,11 @@ export async function recordStandings(
     proposed: ProposedStanding[];
     /** Person ids in the beat the decision was made on (`seenInBeat`). */
     seen?: readonly string[];
+    /**
+     * Told each person whose closeness this decision really moved, and by how
+     * much, once the change is written (after any clamp at the ends).
+     */
+    onMoved?: (personId: string, closenessDelta: number) => void;
   },
   executor: typeof db = db
 ): Promise<number> {
@@ -273,6 +278,7 @@ export async function recordStandings(
   if (touched.length === 0) return 0;
   const now = new Date();
   let recorded = 0;
+  const movedCloseness: Array<[string, number]> = [];
 
   await executor.transaction(async (tx) => {
     // Created at the baseline the model was shown, in person-id order, then
@@ -399,6 +405,7 @@ export async function recordStandings(
         line,
         memory,
       });
+      if (moved.closeness !== 0) movedCloseness.push([personId, moved.closeness]);
 
       if (facts.length > 0) {
         await tx.insert(personFacts).values(
@@ -425,6 +432,7 @@ export async function recordStandings(
     }
   });
 
+  for (const [personId, delta] of movedCloseness) input.onMoved?.(personId, delta);
   return recorded;
 }
 

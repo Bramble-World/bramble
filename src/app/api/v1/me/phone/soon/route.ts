@@ -1,3 +1,4 @@
+import { clientPlaysLives } from '@/lib/api/client-version';
 import { withUser } from '@/lib/api/with-user';
 import { json } from '@/lib/api/respond';
 import { phoneSoonView } from '@/lib/api/views';
@@ -20,5 +21,7 @@ export const GET = withUser(async (user, request) => {
   if (month !== undefined && !isMonth(month)) {
     throw new ValidationError('month must be YYYY-MM', { month: 'must be YYYY-MM' });
   }
-  return json(phoneSoonView(await soonMonth(user, month)));
+  // Nothing of a life for an app that doesn't play lives (reading.ts).
+  const reading = { lives: clientPlaysLives(request) };
+  return json(phoneSoonView(await soonMonth(user, month, new Date(), reading)));
 });

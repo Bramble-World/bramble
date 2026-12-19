@@ -1,3 +1,4 @@
+import type { Reading } from '../life/reading';
 import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, ne } from 'drizzle-orm';
 import { db } from '@/index';
 import {
@@ -66,9 +67,12 @@ function hasPhone(user: PublicUser): boolean {
 }
 
 /** The balance and the newest activity. Empty for a guest or a player not covered. */
-export async function tabHistory(user: PublicUser): Promise<TabHistory> {
+export async function tabHistory(user: PublicUser, reading: Reading = {}): Promise<TabHistory> {
   if (!hasPhone(user)) return { balanceCents: null, activity: [], truncated: false };
-  const account = await tabAccount(user.id);
+  // A client that doesn't play lives is shown the stories' money, never the
+  // life's account (its opening balance and what was spent in it).
+  const account: TabAccount =
+    reading.lives === false ? { lifeStorylineId: null } : await tabAccount(user.id);
   const beats = await tabBeats(user.id, account);
   const { balanceCents, entries } = tabLedger(beats, account);
   const unmet = await unmetBySession(user.id, beats);

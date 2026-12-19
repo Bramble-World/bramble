@@ -1,4 +1,5 @@
-import { and, desc, eq, inArray, lte } from 'drizzle-orm';
+import { storiesOnly, type Reading } from './reading';
+import { and, desc, eq, inArray, isNull, lte } from 'drizzle-orm';
 import { db } from '@/index';
 import { env } from '@/env';
 import {
@@ -58,11 +59,14 @@ export function lifeScreenCovers(
  * guest, a player the switches don't cover, or a read that failed (logged as
  * `life_screen_failed`, code only). Showing it never costs a response.
  */
-export async function peopleInLife(user: PublicUser): Promise<PeopleInYourLife | null> {
+export async function peopleInLife(
+  user: PublicUser,
+  reading: Reading = {}
+): Promise<PeopleInYourLife | null> {
   if (user.isGuest) return null;
   if (!lifeScreenCovers(user.role === 'admin')) return null;
   try {
-    return peopleInYourLife(await metPeople(user.id));
+    return peopleInYourLife(await metPeople(user.id, reading));
   } catch (error) {
     console.warn(JSON.stringify({ event: 'life_screen_failed', as: failureCode(error) }));
     return null;
@@ -70,8 +74,11 @@ export async function peopleInLife(user: PublicUser): Promise<PeopleInYourLife |
 }
 
 /** Everyone (not the player) this player has met in any playthrough, with their standing. */
-async function metPeople(userId: string): Promise<LifePerson[]> {
-  const [seen, everyone] = await Promise.all([lastSeen(userId), castInAnyStory(userId)]);
+async function metPeople(userId: string, reading: Reading): Promise<LifePerson[]> {
+  const [seen, everyone] = await Promise.all([
+    lastSeen(userId, reading),
+    castInAnyStory(userId, reading),
+  ]);
   if (seen.length === 0) return [];
   const metIds = seen.map((s) => s.personId);
 
@@ -153,7 +160,8 @@ async function metPeople(userId: string): Promise<LifePerson[]> {
  * its playhead), with the story of the most recently played one.
  */
 async function lastSeen(
-  userId: string
+  userId: string,
+  reading: Reading
 ): Promise<{ personId: string; storylineId: string; title: string; at: Date }[]> {
   const rows = await db
     .selectDistinctOn([characters.personId], {
@@ -190,13 +198,16 @@ async function lastSeen(
         eq(persons.isSelf, false)
       )
     )
-    .where(eq(storylineSessions.userId, userId))
+    .where(and(eq(storylineSessions.userId, userId), storiesOnly(reading)))
     .orderBy(characters.personId, desc(storylineSessions.lastActiveAt), storylines.id);
   return rows.map((r) => ({ ...r, at: new Date(r.at) }));
 }
 
 /** Everyone (not the player) cast in any of the player's stories, met or not: whose names can spoil. */
-async function castInAnyStory(userId: string): Promise<{ name: string; isSelf: boolean }[]> {
+async function castInAnyStory(
+  userId: string,
+  reading: Reading
+): Promise<{ name: string; isSelf: boolean }[]> {
   return db
     .selectDistinct({ name: persons.name, isSelf: persons.isSelf })
     .from(characters)
@@ -205,5 +216,10 @@ async function castInAnyStory(userId: string): Promise<{ name: string; isSelf: b
       and(eq(storylines.id, characters.storylineId), eq(storylines.userId, userId))
     )
     .innerJoin(persons, and(eq(persons.id, characters.personId), eq(persons.userId, userId)))
-    .where(eq(persons.isSelf, false));
+    .where(
+      and(
+        eq(persons.isSelf, false),
+        reading.lives === false ? isNull(storylines.lifeSheet) : undefined
+      )
+    );
 }

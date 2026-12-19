@@ -284,6 +284,28 @@ describe('setting a morning text', () => {
     expect(await sweepMorningTexts()).toMatchObject({ set: 0 });
   });
 
+  it('never in a life (the life game): the same player, left the same way, is set none', async () => {
+    const session = await sessions.startSession(playerId, storylineId);
+    await answeredBeat(playerId, session.id, 'reply');
+    // The session as a life's: it has a life clock.
+    await db
+      .update(storylineSessions)
+      .set({ age: 16, stage: 1, lifeDate: '2026-12-18', lifeStartedOn: '2026-12-18' })
+      .where(eq(storylineSessions.id, session.id));
+    expect(await sweepMorningTexts()).toMatchObject({ set: 0 });
+    expect(await sessionRow(session.id)).toMatchObject({
+      replyDueAt: null,
+      morningTextDueAt: null,
+    });
+
+    // The control: the very same session as a story's is set one.
+    await db
+      .update(storylineSessions)
+      .set({ age: null, stage: null, lifeDate: null, lifeStartedOn: null })
+      .where(eq(storylineSessions.id, session.id));
+    expect(await sweepMorningTexts()).toMatchObject({ set: 1 });
+  });
+
   it('lands where their play window opens, once it is known', async () => {
     // Twelve beats answered at 21:00, 22:00 and 23:00 in New York over the
     // last few days, in a story they've left: their window starts at 21:00.

@@ -1,4 +1,17 @@
-import { and, eq, exists, gt, isNotNull, isNull, lt, max, notExists, or, sql } from 'drizzle-orm';
+import {
+  and,
+  eq,
+  exists,
+  gt,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  max,
+  notExists,
+  or,
+  sql,
+} from 'drizzle-orm';
 import {
   duetCrossings,
   events,
@@ -76,6 +89,11 @@ export async function insertTurn(
       endsEpisode: turn.endsEpisode ?? false,
       episodeHook: turn.endsEpisode ? (turn.episodeHook ?? null) : null,
       blockedByCharacterId: turn.blockedByCharacterId ?? null,
+      // A life's beat: when it happens in the life (the life game).
+      age: turn.life?.age ?? null,
+      lifeDate: turn.life?.date ?? null,
+      jumpMonths: turn.life?.jumpMonths ?? null,
+      lifeKind: turn.life?.kind ?? null,
     })
     .returning({ id: storyTurns.id });
 
@@ -89,6 +107,7 @@ export async function insertTurn(
         description: choice.description,
         reply: choice.reply,
         act: choice.act ?? null,
+        stakes: choice.stakes ?? null,
         orderIndex,
       }))
     );
@@ -206,6 +225,83 @@ export async function answerTurnGuarded(
  * underneath them. invariants.md §5 names the second failure by name.
  */
 /**
+ * Moves a life's clock to the beat just written (the life game): the age,
+ * stage and date it is in the life now. In the transaction that writes the
+ * beat, so the clock and the latest beat never disagree. Only ever forward:
+ * the guard keeps a late writer from walking it back.
+ */
+export async function advanceLifeClock(
+  tx: Executor,
+  sessionId: string,
+  clock: {
+    age: number;
+    stage: number;
+    date: string;
+    /** This beat reveals the life's twist: stamped once, never moved. */
+    revealsTwist?: boolean;
+    /** The crisis record as of this beat (`crisisDue`). */
+    crises?: Record<string, number>;
+  }
+): Promise<void> {
+  await tx
+    .update(storylineSessions)
+    .set({
+      age: clock.age,
+      stage: clock.stage,
+      lifeDate: clock.date,
+      ...(clock.crises ? { lifeCrises: clock.crises } : {}),
+      ...(clock.revealsTwist
+        ? { twistRevealedAt: sql`coalesce(${storylineSessions.twistRevealedAt}, now())` }
+        : {}),
+    })
+    .where(
+      and(
+        eq(storylineSessions.id, sessionId),
+        isNotNull(storylineSessions.lifeDate),
+        lte(storylineSessions.lifeDate, clock.date)
+      )
+    );
+}
+
+/**
+ * Ends a try at a turn's consequences that was cut short by the caller's own
+ * time limit, not by a failure. The lease is given up either way. The first
+ * `cap` such tries on a turn are taken back (the count goes down again, and
+ * `consequence_forgiven` up); after that the try stays counted, so an outcome
+ * that is always too slow still runs out of attempts. One statement, so two
+ * requests can't both take the last free one.
+ *
+ * Returns the attempts now counted, or null when there was nothing to end
+ * (already settled, or this try never started an attempt).
+ */
+export async function endCutOffConsequenceAttempt(
+  tx: Executor,
+  turnId: string,
+  /** The count before the try: nothing changes unless it went up since. */
+  attemptsBefore: number,
+  cap: number
+): Promise<number | null> {
+  const free = sql`${storyTurns.consequenceForgiven} < ${cap}`;
+  const [row] = await tx
+    .update(storyTurns)
+    .set({
+      consequenceAttempts: sql`case when ${free} then greatest(${storyTurns.consequenceAttempts} - 1, 0) else ${storyTurns.consequenceAttempts} end`,
+      consequenceForgiven: sql`case when ${free} then ${storyTurns.consequenceForgiven} + 1 else ${storyTurns.consequenceForgiven} end`,
+      consequencesStartedAt: null,
+    })
+    .where(
+      and(
+        eq(storyTurns.id, turnId),
+        isNull(storyTurns.consequencesGeneratedAt),
+        isNull(storyTurns.consequencesAbandonedAt),
+        gt(storyTurns.consequenceAttempts, attemptsBefore)
+      )
+    )
+    .returning({ attempts: storyTurns.consequenceAttempts });
+  return row?.attempts ?? null;
+}
+
+/**
  * Marks the playthrough as ended. Written in the transaction that writes its
  * ending turn, so an ended session always has one to show.
  */
@@ -312,7 +408,17 @@ export async function raisePlayheadTo(
  * all — "computed and empty" is a real outcome and it has to leave a trace, or
  * it is indistinguishable from never having run.
  */
-export async function claimConsequences(tx: Executor, turnId: string): Promise<boolean> {
+export async function claimConsequences(
+  tx: Executor,
+  turnId: string,
+  /**
+   * `unlessAbandoned`, for a life (the life game): an abandoned outcome is
+   * final there. The next beat was written without it, so a try that lands
+   * late must not move the bars after the fact; its claim fails and it writes
+   * nothing. A story keeps the late result, as below.
+   */
+  { unlessAbandoned = false }: { unlessAbandoned?: boolean } = {}
+): Promise<boolean> {
   const [row] = await tx
     .update(storyTurns)
     // Abandonment is cleared, not kept alongside the stamp. It describes a
@@ -320,7 +426,13 @@ export async function claimConsequences(tx: Executor, turnId: string): Promise<b
     // has just been worked out is no longer in it. `consequence_attempts` keeps
     // the history of how hard it was.
     .set({ consequencesGeneratedAt: new Date(), consequencesAbandonedAt: null })
-    .where(and(eq(storyTurns.id, turnId), isNull(storyTurns.consequencesGeneratedAt)))
+    .where(
+      and(
+        eq(storyTurns.id, turnId),
+        isNull(storyTurns.consequencesGeneratedAt),
+        unlessAbandoned ? isNull(storyTurns.consequencesAbandonedAt) : undefined
+      )
+    )
     .returning({ id: storyTurns.id });
 
   return row !== undefined;
@@ -359,6 +471,29 @@ export async function startConsequenceAttempt(tx: Executor, turnId: string): Pro
     )
     .returning({ id: storyTurns.id });
   return row !== undefined;
+}
+
+/**
+ * Takes back an attempt that never got as far as failing: the check on what
+ * was written couldn't run (moderation is down), which says nothing about the
+ * outcome. The count goes back down and the lease is given up, so an outage
+ * can never use up a turn's attempts. Apart from `endCutOffConsequenceAttempt`:
+ * it doesn't touch the forgiven-tries count.
+ */
+export async function takeBackConsequenceAttempt(tx: Executor, turnId: string): Promise<void> {
+  await tx
+    .update(storyTurns)
+    .set({
+      consequenceAttempts: sql`greatest(${storyTurns.consequenceAttempts} - 1, 0)`,
+      consequencesStartedAt: null,
+    })
+    .where(
+      and(
+        eq(storyTurns.id, turnId),
+        isNull(storyTurns.consequencesGeneratedAt),
+        isNull(storyTurns.consequencesAbandonedAt)
+      )
+    );
 }
 
 /** Gives the lease up after a failed attempt, so the next one needn't wait it out. */

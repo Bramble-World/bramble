@@ -1,3 +1,4 @@
+import { clientPlaysLives } from '@/lib/api/client-version';
 import { withUser } from '@/lib/api/with-user';
 import { json } from '@/lib/api/respond';
 import { phoneTabView } from '@/lib/api/views';
@@ -12,6 +13,8 @@ import { tabHistory } from '@/lib/services/phone/tab.service';
  * null and `activity` empty for a guest and for a reader `PHONE_APPS` doesn't
  * cover.
  */
-export const GET = withUser(async (user) => {
-  return json(phoneTabView(await tabHistory(user)));
+export const GET = withUser(async (user, request) => {
+  // Nothing of a life for an app that doesn't play lives (reading.ts).
+  const reading = { lives: clientPlaysLives(request) };
+  return json(phoneTabView(await tabHistory(user, reading)));
 });

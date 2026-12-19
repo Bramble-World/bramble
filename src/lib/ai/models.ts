@@ -40,7 +40,8 @@ export type StageName =
   | 'audience'
   | 'audienceFlex'
   | 'voice'
-  | 'deal';
+  | 'deal'
+  | 'lifeOutcome';
 
 export type StageModel = {
   model: string;
@@ -111,4 +112,9 @@ export const STAGE_MODELS: Record<StageName, StageModel> = {
   // on the reveal screen waiting for it, so the normal tier, never flex, and
   // low effort like a beat: the draw has already decided the facts.
   deal: { model: DEFAULT_MODEL, reasoningEffort: 'low' },
+  // What a choice in a life came to (`life.consequence`): a line and a few
+  // small numbers, for a roll the server already made. The player is waiting
+  // on it (`POST .../answer` returns it), so the normal tier, never flex, and
+  // low effort.
+  lifeOutcome: { model: DEFAULT_MODEL, reasoningEffort: 'low' },
 };

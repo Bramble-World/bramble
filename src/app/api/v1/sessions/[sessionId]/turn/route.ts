@@ -1,3 +1,4 @@
+import { assertSessionForClient } from '@/lib/api/life-gate';
 import { dropMorningTextNotDue, markSeen } from '@/lib/services/sessions/sessions.writer';
 import { db } from '@/index';
 import { after } from 'next/server';
@@ -13,6 +14,7 @@ import type { TurnWithChoices } from '@/lib/services/sessions/sessions.types';
 import { eventStream, wantsEventStream } from '@/lib/api/event-stream';
 import { TURN_DEADLINE_MS, withDeadline } from '@/lib/ai/deadline';
 import {
+  clientPlaysLives,
   clientShowsEndings,
   clientShowsMoreSurfaces,
   clientShowsPauses,
@@ -63,6 +65,8 @@ const bodySchema = z.object({
  */
 export const POST = withUser(async (user, request, { params }: Params) => {
   const sessionId = uuidParam((await params).sessionId, 'sessionId');
+  // A life is not there for an app that doesn't play lives (life-gate.ts).
+  await assertSessionForClient(request, sessionId);
   const { how } = await parseOptionalBody(request, bodySchema);
 
   // A server deadline we own, rather than undici's 300s ceiling — which is a
@@ -86,7 +90,11 @@ export const POST = withUser(async (user, request, { params }: Params) => {
   if (clientShowsSeasonSwap(request)) await assertMayGoOnAtBreak(user.id, sessionId);
   const phoneApps = clientShowsPhoneApps(request);
   // Typing your own reply: an account (never a guest) on an app that can.
-  const client = { phoneApps, typing: readerTypesReplies(user, request) };
+  const client = {
+    phoneApps,
+    typing: readerTypesReplies(user, request),
+    lives: clientPlaysLives(request),
+  };
   const advance = (stream: Pick<AdvanceDeps, 'onDraft' | 'onRestart'> = {}) =>
     withDeadline(
       // The Mac app can't show an ending, so its stories don't get one.

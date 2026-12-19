@@ -273,3 +273,48 @@ export function getReplyCheck(): ReplyCheck {
   }
   return (liveReply ??= createReplyCheck(env.OPENAI_API_KEY));
 }
+
+// ---------------------------------------------------------------------------
+// A life's writing (the life game): every situation and every outcome is
+// moderated before it is stored or shown (`play.service.ts`). The categories
+// are sorted by the character's age in `lifeContentRejection` (`guard.ts`).
+// ---------------------------------------------------------------------------
+
+/** Moderation's flagged categories for a piece of a life's writing. Throws `UpstreamBusyError` when it can't run. */
+export type LifeCheck = (text: string) => Promise<string[]>;
+
+/**
+ * The fake life check's markers, for tests only: writing containing one is
+ * given those categories. They work only where `NODE_ENV` is `test`; anywhere
+ * else the fake flags nothing. The live check never reads them.
+ */
+export const LIFE_CHECK_MARKERS = {
+  sexual: '[[life:sexual]]',
+  minors: '[[life:minors]]',
+  unchecked: '[[life:unchecked]]',
+} as const;
+
+export const fakeLifeCheck: LifeCheck = async (text) => {
+  if (env.NODE_ENV !== 'test') return [];
+  if (text.includes(LIFE_CHECK_MARKERS.unchecked)) throw new UpstreamBusyError(5);
+  return [
+    ...(text.includes(LIFE_CHECK_MARKERS.sexual) ? ['sexual'] : []),
+    ...(text.includes(LIFE_CHECK_MARKERS.minors) ? ['sexual', 'sexual/minors'] : []),
+  ];
+};
+
+/** In production with no key or fake mode: nothing a life writes is kept unchecked. */
+export const closedLifeCheck: LifeCheck = async () => {
+  throw new UpstreamBusyError(CLOSED_RETRY_AFTER);
+};
+
+let liveLife: LifeCheck | null = null;
+
+/** The life check this process uses: live with a key; closed in production without one. */
+export function getLifeCheck(): LifeCheck {
+  if (env.BRAMBLE_AI_MODE === 'fake' || !env.OPENAI_API_KEY) {
+    return env.NODE_ENV === 'production' ? closedLifeCheck : fakeLifeCheck;
+  }
+  const apiKey = env.OPENAI_API_KEY;
+  return (liveLife ??= (text) => moderate(text, { apiKey, logAs: 'life check' }));
+}
