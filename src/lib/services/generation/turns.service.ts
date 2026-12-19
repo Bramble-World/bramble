@@ -1029,14 +1029,31 @@ async function workOutConsequences(
   // pure functions of stored state and both can fail the same way every time.
   // Held by another request: it's being worked out now, and paying for it
   // twice would buy nothing.
+  // In a life (the life game) an abandoned outcome is final: the next beat was
+  // written without it, so there is no further attempt, whoever asks (a
+  // retried answer included). A story's is left as it was: a late result there
+  // is kept, and clears the abandonment (`claimConsequences`).
+  const inLife = await isLifeSession(turn.sessionId);
+  if (inLife && (await sessionReader.turnHasAbandonedConsequences(db, turnId))) return empty;
+
   if (!(await sessionWriter.startConsequenceAttempt(db, turnId))) {
     return { ...empty, busy: true };
   }
 
-  // A life's choice (the life game): what it came to is the life's own step,
-  // under the same lease and claim. No timeline beats, no story canon.
-  if (await isLifeSession(turn.sessionId)) {
-    await lifePlay.workOutLifeConsequences(userId, turn, deps);
+  // A life's choice: what it came to is the life's own step, under the same
+  // lease and claim. No timeline beats, no story canon.
+  if (inLife) {
+    try {
+      await lifePlay.workOutLifeConsequences(userId, turn, deps);
+    } catch (error) {
+      // The check on what was written couldn't run. That is not the outcome
+      // failing: the attempt is taken back, and the caller is told to come
+      // back, as for a beat.
+      if (error instanceof lifePlay.LifeCheckUnavailableError) {
+        await sessionWriter.takeBackConsequenceAttempt(db, turnId);
+      }
+      throw error;
+    }
     return empty;
   }
 

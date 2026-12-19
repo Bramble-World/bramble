@@ -175,6 +175,12 @@ export type StoredRoll = {
   risk: Risk;
   /** Whether it was the long shot coming off. */
   longShot: boolean;
+  /**
+   * How far the odds were tilted for it (`tiltOf`, or `typedOdds` for a typed
+   * reply). Kept so a roll can be checked against its odds; absent on a roll
+   * stored before it was kept. Never sent to the app.
+   */
+  tilt?: number;
 };
 
 const rollSchema = z.object({
@@ -182,6 +188,7 @@ const rollSchema = z.object({
   seed: z.number(),
   risk: z.enum(RISKS),
   longShot: z.boolean(),
+  tilt: z.number().optional(),
 });
 
 /** A stored roll, or null when there is none or it can't be read. */
@@ -191,11 +198,12 @@ export function readRoll(value: unknown): StoredRoll | null {
 }
 
 /** The two draws every roll makes, in this order: the long shot, then the tier. */
-function draw(risk: Risk, odds: Record<Tier, number>, seed: number): StoredRoll {
+function draw(risk: Risk, tilt: number, seed: number): StoredRoll {
+  const odds = oddsAt(risk, tilt);
   const rng = createRng(seed);
   const longShot = rng.next() < LONG_SHOT_CHANCE && risk === 'risky';
   const tier = longShot ? 'great' : rng.weighted(TIERS, (t) => odds[t]);
-  return { tier, seed, risk, longShot };
+  return { tier, seed, risk, longShot, tilt };
 }
 
 /**
@@ -203,13 +211,13 @@ function draw(risk: Risk, odds: Record<Tier, number>, seed: number): StoredRoll 
  * long shot (which only a risky choice can win), then the tier from the odds.
  */
 export function rollOutcome(stakes: ChoiceStakes, facts: RollFacts, seed: number): StoredRoll {
-  return draw(stakes.risk, oddsFor(stakes, facts), seed);
+  return draw(stakes.risk, tiltOf(stakes, facts), seed);
 }
 
 /** Rolls a typed reply's outcome from a seed, on `typedOdds`. */
 export function rollTyped(offered: readonly OfferedStakes[], bars: Bars, seed: number): StoredRoll {
-  const { risk, odds } = typedOdds(offered, bars);
-  return draw(risk, odds, seed);
+  const { risk, tilt } = typedOdds(offered, bars);
+  return draw(risk, tilt, seed);
 }
 
 /** The tier as the app is told it: fine is ordinary, and a disaster is bad. */

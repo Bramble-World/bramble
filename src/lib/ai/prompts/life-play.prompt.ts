@@ -82,6 +82,10 @@ export type LifeTurnVars = LifeVars & {
     luckInStage: number;
     /** Whether this situation may be the one that reveals the twist (`mayRevealTwist`). */
     mayReveal: boolean;
+    /** Whether this situation must reveal it (`twistRevealDue`): the latest it can come out. */
+    mustReveal: boolean;
+    /** The latest date and oldest age this beat can be stamped with (`latestStamp`). */
+    latest: { date: string; age: number };
   };
   /** The empty bars this situation is a crisis about (`crisisDue`); empty for none. */
   crisis: Bar[];
@@ -307,8 +311,11 @@ const TURN_SYSTEM = [
   ...TWIST_RULE,
   'Revealing it is one situation, yours to choose when the prompt says you may:',
   'the moment the character finds out, written as the situation, with',
-  'revealsTwist true. Never in the first half of the first stage, and not until',
-  'the life has earned it. Every other situation has revealsTwist false.',
+  'revealsTwist true. A situation that reveals it says the secret outright;',
+  'one that only hints has revealsTwist false. Never in the first half of the',
+  'first stage, and not until the life has earned it. It comes out by the end',
+  'of the second stage at the latest: the prompt says when it must. Every other',
+  'situation has revealsTwist false.',
   '',
   'Voice: plain, quick, specific, second person, present tense. The narrator',
   'is dry and on their side. People text like real people their age: short,',
@@ -344,7 +351,7 @@ function renderLife(vars: LifeVars, crisis: readonly Bar[] = []): string[] {
     `Age: ${age}`,
     `Birthday: they turn ${age + 1} on ${nextBirthday(vars.startedOn, age)}.`,
     age < ADULT_AGE
-      ? `They are under ${ADULT_AGE}: the rules for 16 and 17 apply, unless this situation's jump takes them past the day they turn ${ADULT_AGE}.`
+      ? `They are under ${ADULT_AGE}: the rules for 16 and 17 apply.`
       : `They are ${ADULT_AGE} or over.`,
     `Stage: ${stage} of ${LIFE_STAGES.length} (ages ${stageAges(ages)})`,
     `Today in the life: ${dateLabelOf(date)}, ${date.slice(0, 4)} (${date})`,
@@ -357,6 +364,12 @@ function renderLife(vars: LifeVars, crisis: readonly Bar[] = []): string[] {
     vars.twistRevealed
       ? `The twist is out (the reader knows it now): ${sheet.twist.label}. ${sheet.twist.text}`
       : `The twist (not revealed: the reader has only been teased, "${sheet.twist.tease}"): ${sheet.twist.label}. ${sheet.twist.text}`,
+    ...(vars.twistRevealed
+      ? []
+      : [
+          `Until it is out, no field may say this, in these or any other words: "${sheet.twist.label}".`,
+          'Hinting at it is fine; the theme around it (money, family, school) is fine; the fact itself is not.',
+        ]),
     ...(hook ? [`What this stage could turn on: ${hook}`] : []),
     `Into: ${into ?? 'not decided yet (their first romantic choice decides)'}`,
     '',
@@ -442,11 +455,23 @@ export const lifeTurnPrompt: PromptSpec<LifeTurnVars, LifeTurnOutput> = {
           `They are ${age}. Luck situations so far in this stage: ${decision.luckInStage}.`,
         `One jump is at most ${most >= 12 ? `${most / 12} years` : `${most} months`}.`,
         'Write them at the age they are after the jump you choose.',
+        // The server caps the jump, so the writer is told what the beat can be
+        // stamped with rather than left to work it out.
+        `Whatever jump you write, this situation is dated ${decision.latest.date} at the latest, when they are ${decision.latest.age} at the oldest.`,
+        ...(age < ADULT_AGE
+          ? [
+              decision.latest.age < ADULT_AGE
+                ? `So they are under ${ADULT_AGE} in this situation whatever jump you write: the rules for 16 and 17 apply.`
+                : `They are ${ADULT_AGE} in it only if the date it lands on is on or after ${nextBirthday(vars.startedOn, ADULT_AGE - 1)}; before that date the rules for 16 and 17 apply.`,
+            ]
+          : []),
         vars.twistRevealed
           ? 'The twist is out: revealsTwist false.'
-          : decision.mayReveal
-            ? 'You may reveal the twist in this situation, if this is the moment (revealsTwist true). Otherwise it stays unsaid.'
-            : 'It is too early to reveal the twist: revealsTwist false, and it stays unsaid.',
+          : decision.mustReveal
+            ? 'This situation must reveal the twist: it is the one where the character finds out, said in plain words, with revealsTwist true. It cannot wait any longer.'
+            : decision.mayReveal
+              ? 'You may reveal the twist in this situation, if this is the moment (revealsTwist true). Otherwise it stays unsaid.'
+              : 'It is too early to reveal the twist: revealsTwist false, and it stays unsaid.',
         ...(last
           ? [
               ...(last.tier ? [`The last choice rolled: ${last.tier}.`] : []),

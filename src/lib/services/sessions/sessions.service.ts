@@ -31,7 +31,8 @@ import { dueFor, sweepAction } from '../generation/pauses';
 import { storylineSessions, storyTurns } from '@/db/schema/tables';
 import { and, eq } from 'drizzle-orm';
 import { track } from '@/lib/analytics/analytics';
-import { rollForAnswer } from '../life/roll.service';
+import { rollForAnswer, trackRoll } from '../life/roll.service';
+import type { StoredRoll } from '@/lib/life/roll';
 
 export const findIdleSessions = reader.findIdleSessions;
 export const listSessions = reader.listSessions;
@@ -348,7 +349,7 @@ export async function answerTurn(
   turnId: string,
   choiceId: string
 ): Promise<TurnWithChoices> {
-  return db.transaction(async (tx) => {
+  const { turn, roll } = await db.transaction(async (tx) => {
     // The session first, as consequences settling after the last beat take it
     // first too: they may be writing it right now. See `lockSession`.
     await writer.lockSessionOfTurn(tx, turnId);
@@ -379,7 +380,7 @@ export async function answerTurn(
         // Scoped read: `storyTurns` has no owner column, so an unscoped one here
         // would answer "yes, already answered" about a stranger's turn.
         const existing = await reader.getTurnForUser(tx, userId, turnId);
-        if (existing?.selectedChoiceId === choiceId) return existing;
+        if (existing?.selectedChoiceId === choiceId) return { turn: existing, roll: null };
         throw new ConflictError('This turn has already been answered');
       }
       if (!(await reader.choiceBelongsToTurn(tx, turnId, choiceId))) {
@@ -396,7 +397,7 @@ export async function answerTurn(
 
     // A life's choice is rolled as it's picked (the life game): once, here,
     // on the answer that made the turn answered. Nothing for a story's turn.
-    await rollForAnswer(tx, userId, turn, choiceId);
+    const roll = await rollForAnswer(tx, userId, turn, choiceId);
 
     // A request in tab answered: the pick is what pays or declines it (tab's
     // history reads it back, `ledger.ts`), so there is nothing more to write.
@@ -420,8 +421,11 @@ export async function answerTurn(
     }
 
     await pauseIfDue(tx, userId, answered.sessionId, turn);
-    return turn;
+    return { turn, roll };
   });
+  // Counted now the answer is saved: a rolled-back roll was never made.
+  await trackRoll(userId, roll);
+  return turn;
 }
 
 /**
@@ -532,7 +536,7 @@ export async function answerTypedTurn(
     throw new UpstreamBusyError(verdict.retryAfter);
   }
 
-  let answered: { turn: TurnWithChoices; fresh: boolean };
+  let answered: { turn: TurnWithChoices; fresh: boolean; roll?: StoredRoll | null };
   try {
     answered = await db.transaction(async (tx) => {
       // The session first, as `answerTurn` and the consequence step take it.
@@ -554,10 +558,10 @@ export async function answerTypedTurn(
       await settleAnswer(tx, recorded.sessionId);
       const turn = await reader.getTurn(tx, turnId);
       if (!turn) throw new NotFoundError('Turn', turnId);
-      // In a life, their own words are rolled as an ordinary choice.
-      await rollForAnswer(tx, userId, turn, choiceId);
+      // In a life, their own words are rolled as the riskiest choice offered.
+      const roll = await rollForAnswer(tx, userId, turn, choiceId);
       await pauseIfDue(tx, userId, recorded.sessionId, turn);
-      return { turn, fresh: true };
+      return { turn, fresh: true, roll };
     });
   } catch (error) {
     // Refused under the lock (the beat changed while the words were checked).
@@ -571,6 +575,8 @@ export async function answerTypedTurn(
   }
 
   if (answered.fresh) await told('sent');
+  // Counted now the answer is saved: a rolled-back roll was never made.
+  await trackRoll(userId, answered.roll ?? null);
   return answered.turn;
 }
 

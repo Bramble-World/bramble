@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   advanceClock,
+  ageAsked,
+  latestStamp,
   ageOn,
   dateLabelOf,
   maxJumpMonths,
@@ -102,5 +104,36 @@ describe('the birthday', () => {
     expect(ageOn('2026-12-18', '2028-12-17')).toBe(17);
     expect(ageOn('2026-12-18', nextBirthday('2026-12-18', 17))).toBe(18);
     expect(nextBirthday('2028-02-29', 16)).toBe('2029-02-28');
+  });
+});
+
+describe('what a beat can be stamped with, whatever jump is written', () => {
+  const clock = { startedOn: '2027-03-04', date: '2028-09-04' }; // 17 and six months
+
+  it('is the cap away at the latest: four months in the first stage', () => {
+    expect(latestStamp(clock, 1)).toEqual({ date: '2029-01-04', age: 17 });
+    // Two months short of 18: the cap reaches the birthday.
+    expect(latestStamp({ ...clock, date: '2029-01-04' }, 1)).toEqual({
+      date: '2029-05-04',
+      age: 18,
+    });
+    // Later stages jump up to three years.
+    expect(latestStamp({ startedOn: '2027-03-04', date: '2030-03-04' }, 2)).toEqual({
+      date: '2033-03-04',
+      age: 22,
+    });
+  });
+
+  it('is never earlier than the least a long stage must move', () => {
+    expect(latestStamp(clock, 1, 6).date).toBe('2029-03-04');
+  });
+
+  it('knows the age the writer asked for, before the cap', () => {
+    expect(ageAsked(clock, { amount: 1, unit: 'years' })).toBe(18);
+    expect(ageAsked(clock, { amount: 2, unit: 'months' })).toBe(17);
+    expect(ageAsked(clock, { amount: 30, unit: 'weeks' })).toBe(18);
+    expect(ageAsked(clock, { amount: 0, unit: 'days' })).toBe(17);
+    // And the stamp for the same jump is the capped one.
+    expect(advanceClock(clock, { amount: 1, unit: 'years' }, 1).age).toBe(17);
   });
 });

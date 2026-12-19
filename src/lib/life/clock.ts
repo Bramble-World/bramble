@@ -134,3 +134,36 @@ export function dateLabelOf(day: string): string {
 export function nextBirthday(startedOn: string, age: number): string {
   return addMonths(startedOn, (age - START_AGE + 1) * 12);
 }
+
+/**
+ * The latest date, and so the oldest age, the next beat can be stamped with,
+ * whatever jump the writer asks for: the stage's cap away (or the least a long
+ * stage must move, if that is further). The writer is told it, so it knows
+ * the age its beat will carry before it writes a word.
+ */
+export function latestStamp(
+  clock: { startedOn: string; date: string },
+  stage: number,
+  atLeastMonths = 0
+): { date: string; age: number } {
+  const { date, age } = advanceClock(
+    clock,
+    { amount: maxJumpMonths(stage), unit: 'months' },
+    stage,
+    atLeastMonths
+  );
+  return { date, age };
+}
+
+/**
+ * The age the writer's jump would have reached with no cap on it: what it had
+ * in mind when it wrote the beat, as against what the beat is stamped with.
+ */
+export function ageAsked(clock: { startedOn: string; date: string }, jump: Jump): number {
+  const amount = Number.isFinite(jump.amount) ? Math.max(0, Math.floor(jump.amount)) : 0;
+  const date =
+    jump.unit === 'years' || jump.unit === 'months'
+      ? addMonths(clock.date, Math.min(jump.unit === 'years' ? amount * 12 : amount, 1200))
+      : addDays(clock.date, Math.min(jump.unit === 'weeks' ? amount * 7 : amount, 36_600));
+  return ageOn(clock.startedOn, date);
+}

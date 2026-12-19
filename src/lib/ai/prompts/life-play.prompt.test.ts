@@ -75,6 +75,8 @@ function varsAfter(beats: LifeBeat[], age: number): LifeTurnVars {
       inStage: beats.filter((b) => b.stage === stage.stage).length + 1,
       luckInStage: 0,
       mayReveal: false,
+      mustReveal: false,
+      latest: { date: `20${27 + (age - 16)}-10-01`, age },
     },
   };
 }
@@ -206,6 +208,57 @@ describe('the life writer', () => {
     expect(early.system).toMatch(/revealsTwist/);
   });
 
+  it('is told the oldest the character can be in this situation, and that under 18 the 16 and 17 rules hold whatever jump it writes', () => {
+    const base = varsAfter([], 17);
+    const held = lifeTurnPrompt.render({
+      ...base,
+      date: '2028-09-04',
+      decision: { ...base.decision, latest: { date: '2029-01-04', age: 17 } },
+    });
+    expect(held.prompt).toMatch(/dated 2029-01-04 at the latest/);
+    expect(held.prompt).toMatch(/17 at the oldest/);
+    expect(held.prompt).toMatch(
+      /under 18 in this situation whatever jump you write: the rules for 16 and 17 apply/i
+    );
+    // No way round it is offered any more.
+    expect(held.prompt).not.toMatch(/unless this situation's jump/i);
+
+    const crossing = lifeTurnPrompt.render({
+      ...base,
+      date: '2029-01-04',
+      decision: { ...base.decision, latest: { date: '2029-05-04', age: 18 } },
+    });
+    expect(crossing.prompt).toMatch(/dated 2029-05-04 at the latest/);
+    expect(crossing.prompt).toMatch(/18 at the oldest/);
+    expect(crossing.prompt).not.toMatch(/under 18 in this situation whatever jump/i);
+    expect(crossing.prompt).toMatch(/only if the date it lands on is on or after 2029-03-04/i);
+  });
+
+  it('is told, in a sentence, exactly what must not be said before the reveal', () => {
+    const before = lifeTurnPrompt.render(varsAfter([], 16));
+    expect(before.prompt).toContain(
+      `Until it is out, no field may say this, in these or any other words: "${sheet.twist.label}".`
+    );
+    const after = lifeTurnPrompt.render({ ...varsAfter([], 16), twistRevealed: true });
+    expect(after.prompt).not.toMatch(/no field may say this/i);
+  });
+
+  it('is told when this situation must be the one that reveals the twist', () => {
+    const base = varsAfter([], 24);
+    const due = lifeTurnPrompt.render({
+      ...base,
+      decision: { ...base.decision, mayReveal: true, mustReveal: true },
+    });
+    expect(due.prompt).toMatch(/this situation must reveal the twist/i);
+    expect(due.prompt).toMatch(/revealsTwist true/);
+    expect(due.prompt).not.toMatch(/may reveal the twist in this situation, if/i);
+    const notDue = lifeTurnPrompt.render({
+      ...base,
+      decision: { ...base.decision, mayReveal: true },
+    });
+    expect(notDue.prompt).not.toMatch(/must reveal the twist/i);
+  });
+
   it('has the writer mark a romantic move, which is what decides who they are into', () => {
     expect(first.system).toMatch(/romance/);
     const marks = lifeTurnOutputSchema.shape.choices.element.shape.romance.options;
@@ -272,6 +325,18 @@ describe('the outcome writer', () => {
     });
     expect(out.prompt).toMatch(/the twist is out/i);
     expect(out.prompt).not.toMatch(/not revealed/i);
+  });
+
+  it('is told, in a sentence, exactly what must not be said before the reveal', () => {
+    const vars = varsAfter([beat(1, 16)], 16);
+    const rendered = lifeOutcomePrompt.render({
+      ...vars,
+      beat: beat(1, 16),
+      roll: { tier: 'bad', longShot: false },
+    });
+    expect(rendered.prompt).toContain(
+      `Until it is out, no field may say this, in these or any other words: "${sheet.twist.label}".`
+    );
   });
 
   it("is never told a crisis is due: that is the next situation's to write", () => {

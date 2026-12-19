@@ -37,7 +37,8 @@ import type { Executor } from '../executor';
  * (`decideInto`): by a picked choice the writer marked as a romantic move, the
  * first time one is picked, and by nothing else.
  *
- * Returns null for a turn that isn't a life's.
+ * Returns the roll for the caller to count after it commits (`trackRoll`),
+ * or null for a turn that isn't a life's, or one already rolled.
  */
 export async function rollForAnswer(
   tx: Executor,
@@ -116,12 +117,21 @@ export async function rollForAnswer(
     await decideInto(tx, turn.sessionId, stakes.romance, stakes.involves);
   }
 
-  // The tier and how it was rolled: never the choice, the situation or a name.
+  return roll;
+}
+
+/**
+ * Counts a roll (`life_outcome_rolled`): the tier and how it was rolled, never
+ * the choice, the situation or a name. Called by the answer once its
+ * transaction has committed, never inside it: a roll that was rolled back was
+ * never made, and must not be counted.
+ */
+export async function trackRoll(userId: string, roll: StoredRoll | null): Promise<void> {
+  if (!roll) return;
   await track(userId, {
     name: 'life_outcome_rolled',
     properties: { tier: roll.tier, risk: roll.risk, long_shot: roll.longShot },
   });
-  return roll;
 }
 
 /**

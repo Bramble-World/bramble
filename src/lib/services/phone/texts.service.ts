@@ -1,3 +1,4 @@
+import { storiesOnly, type Reading } from '../life/reading';
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { db } from '@/index';
 import {
@@ -49,9 +50,12 @@ function hasPhone(user: PublicUser): boolean {
 }
 
 /** Every texts thread, newest first. Empty for a guest or a player not covered. */
-export async function textThreadList(user: PublicUser): Promise<TitledTextThread[]> {
+export async function textThreadList(
+  user: PublicUser,
+  reading: Reading = {}
+): Promise<TitledTextThread[]> {
   if (!hasPhone(user)) return [];
-  const { beats, titles } = await textBeats(user.id);
+  const { beats, titles } = await textBeats(user.id, undefined, reading);
   return textThreads(beats, await unmetBySession(user.id, beats)).map((thread) =>
     titled(thread, titles)
   );
@@ -64,10 +68,11 @@ export async function textThreadList(user: PublicUser): Promise<TitledTextThread
  */
 export async function textThread(
   user: PublicUser,
-  personId: string
+  personId: string,
+  reading: Reading = {}
 ): Promise<TitledTextThread & { truncated: boolean }> {
   if (!hasPhone(user)) throw new NotFoundError('Thread', personId);
-  const { beats, titles } = await textBeats(user.id, personId);
+  const { beats, titles } = await textBeats(user.id, personId, reading);
   const thread = textThreads(beats, await unmetBySession(user.id, beats)).find(
     (t) => t.person.id === personId
   );
@@ -91,7 +96,8 @@ function titled(thread: TextThread, titles: ReadonlyMap<string, string>): Titled
  */
 async function textBeats(
   userId: string,
-  personId?: string
+  personId?: string,
+  reading: Reading = {}
 ): Promise<{ beats: TextBeat[]; titles: Map<string, string> }> {
   const rows = await db
     .select({
@@ -117,6 +123,7 @@ async function textBeats(
         eq(storylineSessions.userId, userId),
         eq(turnSurfaces.type, IMESSAGE_TYPE),
         isNull(storyTurns.setAsideAt),
+        storiesOnly(reading),
         personId
           ? sql`${turnSurfaces.payload} -> 'notifications' @> ${JSON.stringify([{ personId }])}::jsonb`
           : undefined

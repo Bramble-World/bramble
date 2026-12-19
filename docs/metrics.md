@@ -788,10 +788,12 @@ Playing a life (unit B2a):
   `generation` lines under `life.turn`, `life.consequence` and `life.stage`.
 - **How often is a life's writing thrown away?** The log line
   `life_writing_rejected` (`sessionId`, `what`: `beat` or `outcome`, `reason`:
-  `twist` or `moderation:<category>`, `attempt` 1–3), not a PostHog event.
-  Watch `reason: twist` by attempt after the first real lives: a twist whose
-  tells are common words (the debt twist: "owes", "debt") can reject honest
-  beats about money until it is revealed.
+  `twist`, `age` (a jump written past 18 that the cap held under it),
+  `moderation:<category>`, or `twist_made_safe` for an outcome kept with its
+  words replaced; `attempt` 1–3), not a PostHog event. Watch `reason: twist`
+  by attempt after the first real lives, and `twist_made_safe` most of all: it
+  means a writer would not stop stating a twist, and the player got a plain
+  line in place of the outcome's own.
 
 - **Start rate**: `life_started` over `life_dealt`, per person.
 - **Do people re-roll for rarity?** `life_started` by `rerolls_used`, and the

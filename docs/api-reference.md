@@ -1128,7 +1128,12 @@ build that plays lives is always sent its life in progress as `current`,
 whatever story was played more recently on the account),
 and `GET /sessions/{id}`, `POST .../turn`, `.../answer`, `.../next`,
 `.../report`, `GET /storylines/{id}` and `POST /storylines/{id}/sessions` on
-the life answer `404 NOT_FOUND`. Nothing is written for them.
+the life answer `404 NOT_FOUND`. Nothing is written for them. The same client
+is shown nothing of the life anywhere else: `GET /people` and
+`GET /people/{id}`'s `standing`, `GET /me/phone/texts` (and a thread, `404`
+for someone only in the life), `/me/phone/dms`, `/me/phone/tab` (the stories'
+balance and activity, not the life's account), `/me/phone/soon`, `/me/post`
+and `/me/life`'s `current` and `timeline` are their stories' alone.
 
 A life's beat is a `TurnView` with up to four more keys:
 
@@ -1222,11 +1227,19 @@ A life's beat is a `TurnView` with up to four more keys:
   a life's beat is checked whole before any of it is sent, so the `draft`s
   arrive together just before `done` instead of as the beat is written, and
   there is never a `restart`.
-- A beat or an outcome that fails its checks (the twist said too soon, or
-  moderation by the character's age) is written again on the server, up to
-  three times, before anything is stored or sent; then the request fails like
-  any failed generation and costs nothing. `429 UPSTREAM_BUSY` when the
-  moderation check itself can't run.
+- A beat or an outcome that fails its checks (the twist said too soon,
+  moderation by the character's age, or a jump written past 18 that the server
+  held under it) is written again on the server, up to three times, before
+  anything is stored or sent; then a beat fails like any failed generation and
+  costs nothing. An outcome that only keeps stating the twist is kept instead,
+  with the words that state it replaced by a plain line (`result.line` is then
+  one of four fixed lines, by tier), so it never costs the player their
+  result.
+- `429 UPSTREAM_BUSY` when the moderation check itself can't run, for a beat
+  and for an outcome owed before it (`POST .../turn`); retry after
+  `retryAfter`. An outage never uses up an outcome's attempts.
+- An outcome given up after its attempts stays given up: a repeat of that
+  `POST .../answer` returns `result: null` every time.
 - **Never sent:** the roll, its odds, a choice's risk, a bar's number or step.
 
 Nothing of a story's real-time machinery happens in a life: no "replies
@@ -1271,6 +1284,9 @@ game's and is unchanged (null for a guest):
   the life has played the beat where the twist comes out (the player read it
   there); the tease stays, and the twist's own words are still never sent
   here. Until then nothing the server sends for the life states the twist.
+  It comes out by the end of the second stage (ages 18–24) at the latest: if
+  the writer has not revealed it by then, `revealed` turns true anyway and
+  the life treats it as known from that beat on.
 
 **`GET /api/v1/world`'s `current`** gains `life` when the current playthrough
 is a life: `{ "age": 23, "stage": { "number": 2, "fromAge": 18, "toAge": 24 }, "date": "2034-03-02" }`.

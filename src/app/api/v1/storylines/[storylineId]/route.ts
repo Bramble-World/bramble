@@ -1,3 +1,4 @@
+import { clientPlaysLives } from '@/lib/api/client-version';
 import { assertStorylineForClient } from '@/lib/api/life-gate';
 import { withUser } from '@/lib/api/with-user';
 import { json } from '@/lib/api/respond';
@@ -47,7 +48,7 @@ export const GET = withUser(async (user, request, { params }: Params) => {
     // How each person met sees the reader, when this playthrough is the one
     // they're in now; empty otherwise, or for a reader not shown standings.
     // Never throws.
-    castStandings(user, session?.id ?? null),
+    castStandings(user, session?.id ?? null, { lives: clientPlaysLives(request) }),
   ]);
 
   const metPeople = await Promise.all(

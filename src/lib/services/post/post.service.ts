@@ -1,3 +1,4 @@
+import { storiesOnly, type Reading } from '../life/reading';
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import { db } from '@/index';
 import {
@@ -41,14 +42,14 @@ function hasPost(user: PublicUser): boolean {
 }
 
 /** The player's past emails, newest first. Empty for a guest or a player not covered. */
-export async function postEmails(user: PublicUser): Promise<PostEmail[]> {
+export async function postEmails(user: PublicUser, reading: Reading = {}): Promise<PostEmail[]> {
   if (!hasPost(user)) return [];
-  const beats = await emailBeats(user.id);
+  const beats = await emailBeats(user.id, reading);
   return postInbox(beats, await unmetBySession(user.id, beats));
 }
 
 /** The player's newest email beats, newest first. */
-async function emailBeats(userId: string): Promise<PostBeat[]> {
+async function emailBeats(userId: string, reading: Reading = {}): Promise<PostBeat[]> {
   const rows = await db
     .select({
       turnId: storyTurns.id,
@@ -69,7 +70,8 @@ async function emailBeats(userId: string): Promise<PostBeat[]> {
       and(
         eq(storylineSessions.userId, userId),
         eq(turnSurfaces.type, EMAIL_TYPE),
-        isNull(storyTurns.setAsideAt)
+        isNull(storyTurns.setAsideAt),
+        storiesOnly(reading)
       )
     )
     .orderBy(desc(storyTurns.createdAt), desc(storyTurns.turnOrder), desc(turnSurfaces.position))

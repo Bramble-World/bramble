@@ -536,7 +536,10 @@ route and both storyline routes start with `assertSessionForClient` /
 `assertStorylineForClient` (404 for a life when the client is below the gate,
 the Mac app, or says nothing of itself), and `/world` reads
 `currentPlaythrough` with `lives: 'never'` for them (and `'first'` for a
-client that plays lives, so its life is never hidden by a story). So an older build on the
+client that plays lives, so its life is never hidden by a story). Every read
+that spans an account's sessions takes a `Reading` and filters with
+`storiesOnly` for them: People, a person's standing, texts, DMs, tab, soon,
+post and the story game's `/me/life`. So an older build on the
 same account can never be sent, write or answer a life's beat, whose content
 rules are a life's, not a story's.
 
@@ -547,10 +550,30 @@ beat after its jump (`lifeContentRejection`); only what passes reaches
 `openTurn` or the outcome's transaction, and a life's stream sends no draft
 before then. Moderation that can't run throws, and fails closed in production.
 
-**The twist is revealed once, by a beat the server allowed.** `revealsTwist`
-counts only where `mayRevealTwist` said it may; `twist_revealed_at` is set in
-that beat's transaction with `coalesce`, so it is never moved. Until it is set
-no stored or sent part of the life may match the twist's tells.
+**The twist is revealed once, by a beat the server allowed, and always in the
+end.** `revealsTwist` counts only where `mayRevealTwist` said it may and the
+beat trips the twist's play tells; `twist_revealed_at` is set in that beat's
+transaction with `coalesce`, so it is never moved. Until it is set no stored
+or sent part of the life may match the play tells (`twist-play-tells.ts`,
+which match a statement of the secret, never a common word). It is set by the
+end of stage 2 whatever the writer does (`twistRevealDue`), so the guard never
+lasts a life. The guard never costs an outcome: one that keeps stating the
+twist is stored with those words replaced (`withoutTwist`).
+
+**A beat is never stamped younger than it was written for.** A jump written
+to reach 18 that the cap held under 18 is rejected (`jumpOutranAdulthood`),
+and the writer is told the oldest age the beat can carry before it writes.
+
+**An outage is not a failed outcome, and abandoned is final.** A life outcome
+whose moderation check couldn't run has its attempt taken back
+(`takeBackConsequenceAttempt`), apart from the forgiven-tries count. Once a
+life's outcome is abandoned nothing starts another attempt
+(`workOutConsequences`) and a late write's claim fails
+(`claimConsequences(..., { unlessAbandoned: true })`). A story's late result
+is still kept, as it always was.
+
+**A roll is counted only once its answer is saved.** `rollForAnswer` returns
+the roll and tracks nothing; `trackRoll` runs after the transaction commits.
 
 **Who the character is into is decided by a picked choice, once.** Only
 `decideInto`, in the answer's transaction, writes `life_into`, from the mark

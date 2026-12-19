@@ -16,7 +16,8 @@ import { yourLife } from '@/lib/services/life/your-life.service';
  * never the other player's.
  */
 export const GET = withUser(async (user, request) => {
-  const life = await yourLife(user);
+  // Nothing of a life in the story game's page for an app that doesn't play lives.
+  const life = await yourLife(user, new Date(), { lives: clientPlaysLives(request) });
   const body = { life: life ? yourLifeView(life) : null };
   // The life the player is in (the life game), for an app that plays lives:
   // beside `life`, which is the story game's and is sent exactly as it was.

@@ -1,3 +1,4 @@
+import { storiesOnly, type Reading } from './reading';
 import { and, desc, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { db } from '@/index';
 import { env } from '@/env';
@@ -321,7 +322,11 @@ export const TIMELINE_LIMIT = 50;
  * doesn't cover them, or when it can't be read (logged). Only ever their own rows: in a story for
  * two, the other player's stats and lines are never read.
  */
-export async function yourLife(user: PublicUser, now = new Date()): Promise<YourLife | null> {
+export async function yourLife(
+  user: PublicUser,
+  now = new Date(),
+  reading: Reading = {}
+): Promise<YourLife | null> {
   // Accounts only, as with "who's in your life?": the notebook is the desk's,
   // and a guest's scales wait for the account they sign up into.
   if (user.isGuest) return null;
@@ -340,11 +345,17 @@ export async function yourLife(user: PublicUser, now = new Date()): Promise<Your
         .from(storylineSessions)
         .innerJoin(storylines, eq(storylines.id, storylineSessions.storylineId))
         .leftJoin(lifeStoryLines, eq(lifeStoryLines.sessionId, storylineSessions.id))
-        .where(and(eq(storylineSessions.userId, user.id), isNotNull(storylineSessions.endedAt)))
+        .where(
+          and(
+            eq(storylineSessions.userId, user.id),
+            isNotNull(storylineSessions.endedAt),
+            storiesOnly(reading)
+          )
+        )
         .orderBy(desc(storylineSessions.endedAt))
         .limit(TIMELINE_LIMIT),
     ]);
-    const latest = await latestSession(user.id);
+    const latest = await latestSession(user.id, reading);
 
     const stats = stored
       ? driftedStats(stored, stored.settledAt, now)
@@ -387,7 +398,7 @@ export async function yourLife(user: PublicUser, now = new Date()): Promise<Your
 }
 
 /** The player's most recently active session: the desk's story. */
-async function latestSession(userId: string) {
+async function latestSession(userId: string, reading: Reading = {}) {
   const [row] = await db
     .select({
       sessionId: storylineSessions.id,
@@ -403,7 +414,8 @@ async function latestSession(userId: string) {
       and(
         eq(storylineSessions.userId, userId),
         isNull(storylineSessions.shelvedAt),
-        isNull(storylineSessions.droppedAt)
+        isNull(storylineSessions.droppedAt),
+        storiesOnly(reading)
       )
     )
     .orderBy(desc(storylineSessions.lastActiveAt))

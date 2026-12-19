@@ -27,15 +27,18 @@ import {
 import { idResolver } from '@/lib/ai/prompts/short-ids';
 import type { TurnOutput } from '@/lib/ai/prompts/turn.prompt';
 import { track } from '@/lib/analytics/analytics';
-import { advanceClock, dateLabelOf } from '@/lib/life/clock';
+import { advanceClock, ageAsked, dateLabelOf, latestStamp } from '@/lib/life/clock';
 import {
   crisisDue,
+  jumpOutranAdulthood,
   leaksTwist,
   lifeContentRejection,
   mayRevealTwist,
   readCrises,
-  twistTells,
+  twistRevealDue,
+  withoutTwist,
 } from '@/lib/life/guard';
+import { twistPlayTells } from '@/lib/life/twist-play-tells';
 import { getLifeCheck, type LifeCheck } from '@/lib/onboarding/safety';
 import { BARS, type Bar, type Bars } from '@/lib/life/deal/types';
 import { readLifeSheet, type LifeSheet } from '@/lib/life/deal/sheet';
@@ -70,6 +73,7 @@ import {
   GenerationInProgressError,
   GenerationUnusableError,
   NotFoundError,
+  UpstreamBusyError,
 } from '@/lib/utils/errors';
 import { beatDraft, type BeatDraft } from '../generation/beat-draft';
 import { assertMayPlay } from '../sessions/energy.service';
@@ -116,6 +120,14 @@ type Deps = {
  * verdict). Giving up is a failed generation: nothing is stored or spent.
  */
 export const LIFE_WRITE_ATTEMPTS = 3;
+
+/**
+ * The check on an outcome couldn't run (moderation is down). The same 429 as
+ * a beat that couldn't be checked, and its own class so the consequence step
+ * can tell it from the outcome failing: the attempt is taken back, never
+ * counted toward the outcome being abandoned.
+ */
+export class LifeCheckUnavailableError extends UpstreamBusyError {}
 
 /** Someone in the life, with the person behind the character. */
 type CastMember = LifeCastMember & { personId: string };
@@ -393,17 +405,23 @@ export async function generateLifeTurn(
   // A crisis is said once per emptying, not on every beat a bar stays empty.
   const crisis = crisisDue(life.bars, life.crises, order);
   const mayReveal = !life.twistRevealed && mayRevealTwist(life.stage, inStage.length + 1);
+  // The latest it can come out: this situation is told it must reveal it, and
+  // the reveal is stamped with it whatever the writer does.
+  const mustReveal = !life.twistRevealed && twistRevealDue(life.stage, inStage.length + 1);
+  const first = life.beats.length === 0;
+  const least = leastJumpMonths(life.stage, inStage.length + 1);
   const vars = {
     ...varsOf(life),
     decision: {
       inStage: inStage.length + 1,
       luckInStage: inStage.filter((beat) => beat.kind === 'luck').length,
-      mayReveal,
+      mayReveal: mayReveal || mustReveal,
+      mustReveal,
+      // What the beat can be stamped with, so the writer needn't work it out.
+      latest: first ? { date: life.date, age: life.age } : latestStamp(life, life.stage, least),
     },
     crisis: crisis.due,
   };
-  const first = life.beats.length === 0;
-  const least = leastJumpMonths(life.stage, vars.decision.inStage);
   /** Where the clock stands once this much has passed. Nothing passes before the first beat. */
   const clockAfter = (amount: number, unit: LifeTurnOutput['sinceUnit']) =>
     advanceClock(life, { amount: first ? 0 : amount, unit }, life.stage, first ? 0 : least);
@@ -444,7 +462,7 @@ export async function generateLifeTurn(
 
   const generator = deps.generator ?? getGenerator();
   const check = deps.check ?? getLifeCheck();
-  const tells = twistTells(life.sheet);
+  const tells = twistPlayTells(life.sheet);
   const options = { signal: deps.signal, cacheKey: `life:${sessionId}` };
 
   // Everything that could refuse has: the model is asked now.
@@ -465,16 +483,27 @@ export async function generateLifeTurn(
       deps.signal
     );
     const clock = clockAfter(value.sinceAmount, value.sinceUnit);
-    // The writer's mark counts only when the server said it may.
-    const reveals = value.revealsTwist && mayReveal;
     const words = [
       value.headline,
       value.narrative,
       ...value.notifications.map((n) => n.text),
       ...value.choices.flatMap((choice) => [choice.label, choice.description, choice.reply]),
     ];
-    const rejected =
-      !life.twistRevealed && !reveals && leaksTwist(tells, words)
+    // The reveal: due now (stamped whatever was written), or the writer's
+    // mark where the server said it may, and only on a beat that does say the
+    // twist. A mark on a hint is no reveal, and the guard still applies to it.
+    const reveals = mustReveal || (value.revealsTwist && mayReveal && leaksTwist(tells, words));
+    // Written for an adult, stamped a minor: the writer asked for a jump that
+    // reaches 18 and the cap held the clock under it.
+    const outran =
+      !first &&
+      jumpOutranAdulthood(
+        ageAsked(life, { amount: value.sinceAmount, unit: value.sinceUnit }),
+        clock.age
+      );
+    const rejected = outran
+      ? 'age'
+      : !life.twistRevealed && !reveals && leaksTwist(tells, words)
         ? 'twist'
         : // By the age the beat is stamped with, after its jump.
           await rejectedByCheck(check, words, clock.age);
@@ -696,7 +725,7 @@ export async function workOutLifeConsequences(
 
   const generator = deps.generator ?? getGenerator();
   const check = deps.check ?? getLifeCheck();
-  const tells = twistTells(life.sheet);
+  const tells = twistPlayTells(life.sheet);
   const vars = {
     ...varsOf({ ...life, age: answered.age, stage: answered.stage, date: answered.date }, before),
     beat: answered,
@@ -705,6 +734,8 @@ export async function workOutLifeConsequences(
   // Written, then checked like a beat (the twist unsaid until revealed, and
   // moderation by the age at the beat it answers), before anything is kept.
   let value: LifeConsequenceOutput | null = null;
+  /** The last writing that passed moderation and only said the twist. */
+  let saysTwistOnly: LifeConsequenceOutput | null = null;
   for (let attempt = 1; attempt <= LIFE_WRITE_ATTEMPTS && !value; attempt++) {
     const written = await generator.run(lifeConsequencePrompt, vars, {
       signal: deps.signal,
@@ -720,17 +751,33 @@ export async function workOutLifeConsequences(
       ...said.standing.flatMap((update) => [update.line, update.memory]),
       ...said.facts,
     ];
-    const rejected =
-      !life.twistRevealed && leaksTwist(tells, words)
-        ? 'twist'
-        : await rejectedByCheck(check, words, answered.age);
+    let rejected: string | null;
+    try {
+      rejected = await rejectedByCheck(check, words, answered.age);
+    } catch (error) {
+      // Moderation is down: not this outcome's failure (`LifeCheckUnavailableError`).
+      if (error instanceof UpstreamBusyError) throw new LifeCheckUnavailableError(error.retryAfter);
+      throw error;
+    }
+    if (!rejected && !life.twistRevealed && leaksTwist(tells, words)) {
+      rejected = 'twist';
+      saysTwistOnly = said;
+    }
     if (rejected) {
       logRejected(turn.sessionId, 'outcome', rejected, attempt);
       continue;
     }
     value = said;
   }
-  // A failed attempt at this turn's consequences, counted like any other.
+  // A writer that won't stop saying the twist doesn't cost the player their
+  // outcome: the last such writing is kept, with the words that say it made
+  // safe (`withoutTwist`). The bars and the people move as it said.
+  if (!value && saysTwistOnly) {
+    value = withoutTwist(saysTwistOnly, tells, roll.tier);
+    logRejected(turn.sessionId, 'outcome', 'twist_made_safe', LIFE_WRITE_ATTEMPTS);
+  }
+  // Anything else (moderation's verdict every time) is a failed attempt at
+  // this turn's consequences, counted like any other.
   if (!value) throw new GenerationUnusableError();
   const outcomeWritten = value;
 
@@ -775,7 +822,10 @@ export async function workOutLifeConsequences(
   const written = await db.transaction(async (tx) => {
     // The session first, as answering and the next beat take it.
     await sessionWriter.lockSession(tx, turn.sessionId);
-    if (!(await sessionWriter.claimConsequences(tx, turn.id))) return null;
+    // Abandoned is final in a life: a try landing late writes nothing.
+    if (!(await sessionWriter.claimConsequences(tx, turn.id, { unlessAbandoned: true }))) {
+      return null;
+    }
 
     // The same lock a guest's claim into this account takes (`guests.claim.ts`).
     await lockPlayerLife(tx, userId);

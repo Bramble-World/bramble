@@ -1,3 +1,4 @@
+import { storiesOnly, type Reading } from '../life/reading';
 import { and, asc, desc, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { db } from '@/index';
 import {
@@ -48,9 +49,9 @@ function hasPhone(user: PublicUser): boolean {
 }
 
 /** Every DM thread, newest first. Empty for a guest or a player not covered. */
-export async function dmThreadList(user: PublicUser): Promise<DmThread[]> {
+export async function dmThreadList(user: PublicUser, reading: Reading = {}): Promise<DmThread[]> {
   if (!hasPhone(user)) return [];
-  const beats = await dmBeats(user.id);
+  const beats = await dmBeats(user.id, undefined, reading);
   return dmThreads(beats, await unmetBySession(user.id, beats));
 }
 
@@ -61,10 +62,11 @@ export async function dmThreadList(user: PublicUser): Promise<DmThread[]> {
  */
 export async function dmThread(
   user: PublicUser,
-  personId: string
+  personId: string,
+  reading: Reading = {}
 ): Promise<{ thread: DmThread; truncated: boolean }> {
   if (!hasPhone(user)) throw new NotFoundError('Thread', personId);
-  const beats = await dmBeats(user.id, personId);
+  const beats = await dmBeats(user.id, personId, reading);
   const [thread] = dmThreads(beats, await unmetBySession(user.id, beats));
   if (!thread) throw new NotFoundError('Thread', personId);
   const truncated = thread.messages.length > MAX_THREAD_MESSAGES;
@@ -75,7 +77,11 @@ export async function dmThread(
 }
 
 /** The player's DM beats, oldest first; one person's when `personId` is given. */
-async function dmBeats(userId: string, personId?: string): Promise<DmBeat[]> {
+async function dmBeats(
+  userId: string,
+  personId?: string,
+  reading: Reading = {}
+): Promise<DmBeat[]> {
   const rows = await db
     .select({
       turnId: storyTurns.id,
@@ -98,6 +104,7 @@ async function dmBeats(userId: string, personId?: string): Promise<DmBeat[]> {
         eq(storylineSessions.userId, userId),
         eq(turnSurfaces.type, DM_TYPE),
         isNull(storyTurns.setAsideAt),
+        storiesOnly(reading),
         personId ? sql`${turnSurfaces.payload} ->> 'personId' = ${personId}` : undefined
       )
     )

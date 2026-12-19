@@ -2,6 +2,7 @@ import { BARS, type Bar, type Bars } from './deal/types';
 import { TWISTS } from './deal/ingredients/twists';
 import { saysTwist } from './deal/sheet';
 import { STAGE_DECISIONS, crisisBars } from './play';
+import type { Tier } from './roll';
 
 /**
  * The checks on what a life writes (the life game), before any of it is
@@ -127,4 +128,72 @@ export function intoFromChoice(
 /** The tells of the twist a sheet was dealt (`twists.ts`); none if it isn't one of ours. */
 export function twistTells(sheet: { twist: { id: string } }): readonly RegExp[] {
   return TWISTS.find((twist) => twist.id === sheet.twist.id)?.tells ?? [];
+}
+
+/**
+ * Whether the twist must come out in this situation: by the last planned
+ * situation of the second stage, and in any situation after that while it is
+ * still unsaid. The writer is told this one must reveal it; whether or not it
+ * does, the reveal is stamped here, so the guard can never last a whole life.
+ */
+export function twistRevealDue(stage: number, inStage: number): boolean {
+  return stage > 2 || (stage === 2 && inStage >= STAGE_DECISIONS[1]);
+}
+
+/**
+ * Whether a beat was written for an adult and stamped a minor: the writer
+ * asked for a jump that reaches 18, and the cap held the clock under it. Such
+ * a beat is written again, whatever is in it: its facts were chosen for an
+ * age the character isn't.
+ */
+export function jumpOutranAdulthood(askedAge: number, stampedAge: number): boolean {
+  return askedAge >= ADULT_AGE && stampedAge < ADULT_AGE;
+}
+
+/** What an outcome's line says when the writer's own can't be used: by tier, giving nothing away. */
+export const SAFE_OUTCOME_LINES: Record<Tier, string> = {
+  great: 'it went better than you hoped.',
+  fine: 'it went about how you expected.',
+  bad: "it didn't go your way.",
+  disaster: 'it went badly wrong.',
+};
+
+type OutcomeWords = {
+  line: string;
+  happinessReason: string | null;
+  healthReason: string | null;
+  moneyReason: string | null;
+  reputationReason: string | null;
+  standing: Array<{ line: string | null; memory: string | null }>;
+  facts: string[];
+};
+
+/**
+ * An outcome with every free-text field that states the twist made safe, and
+ * every number kept: the line becomes the tier's plain line, a reason or what
+ * someone feels or remembers is left out, a fact is dropped. For an outcome
+ * the writer would not write without the twist: the bars and the people still
+ * move, and nothing is given away.
+ */
+export function withoutTwist<T extends OutcomeWords>(
+  outcome: T,
+  tells: readonly RegExp[],
+  tier: Tier
+): T {
+  const says = (text: string | null) => leaksTwist(tells, [text]);
+  const safe = (text: string | null) => (says(text) ? null : text);
+  return {
+    ...outcome,
+    line: says(outcome.line) ? SAFE_OUTCOME_LINES[tier] : outcome.line,
+    happinessReason: safe(outcome.happinessReason),
+    healthReason: safe(outcome.healthReason),
+    moneyReason: safe(outcome.moneyReason),
+    reputationReason: safe(outcome.reputationReason),
+    standing: outcome.standing.map((update) => ({
+      ...update,
+      line: safe(update.line),
+      memory: safe(update.memory),
+    })),
+    facts: outcome.facts.filter((fact) => !says(fact)),
+  };
 }

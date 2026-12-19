@@ -5,9 +5,14 @@ import {
   intoFromChoice,
   leaksTwist,
   lifeContentRejection,
+  jumpOutranAdulthood,
   mayRevealTwist,
+  SAFE_OUTCOME_LINES,
+  twistRevealDue,
   twistTells,
+  withoutTwist,
 } from './guard';
+import { TIERS } from './roll';
 import { TWISTS } from './deal/ingredients/twists';
 import { STAGE_DECISIONS } from './play';
 
@@ -121,5 +126,73 @@ describe('who the character is into', () => {
     expect(intoFromChoice('men', 'she')).toBe('women');
     expect(intoFromChoice('women', 'he')).toBe('men');
     expect(intoFromChoice('women', 'they')).toBe('women');
+  });
+});
+
+describe('when the twist must come out', () => {
+  it('is due by the end of the second stage, and from then on', () => {
+    expect(twistRevealDue(1, 12)).toBe(false);
+    expect(twistRevealDue(2, 1)).toBe(false);
+    expect(twistRevealDue(2, STAGE_DECISIONS[1] - 1)).toBe(false);
+    expect(twistRevealDue(2, STAGE_DECISIONS[1])).toBe(true);
+    expect(twistRevealDue(2, STAGE_DECISIONS[1] + 3)).toBe(true);
+    expect(twistRevealDue(3, 1)).toBe(true);
+    expect(twistRevealDue(6, 9)).toBe(true);
+  });
+});
+
+describe('a jump written past 18 that the cap held back', () => {
+  it('is caught: asked for 18, stamped under it', () => {
+    expect(jumpOutranAdulthood(18, 17)).toBe(true);
+    expect(jumpOutranAdulthood(19, 16)).toBe(true);
+    expect(jumpOutranAdulthood(17, 17)).toBe(false);
+    expect(jumpOutranAdulthood(18, 18)).toBe(false);
+    expect(jumpOutranAdulthood(30, 28)).toBe(false);
+  });
+});
+
+describe('an outcome that would not stop saying the twist', () => {
+  const tells = [/\bhis other family\b/i];
+  const said = 'you saw his other family.';
+  const outcome = {
+    line: said,
+    happinessStep: -2,
+    happinessReason: 'dad',
+    healthStep: null,
+    healthReason: null,
+    moneyStep: 1,
+    moneyReason: 'tips',
+    reputationStep: null,
+    reputationReason: null,
+    standing: [
+      {
+        characterId: 'a1',
+        closeness: -4,
+        line: 'knows about his other family',
+        memory: 'the drive',
+      },
+      { characterId: 'b2', closeness: 2, line: 'glad you came', memory: said },
+    ],
+    facts: ['you work at the diner', said],
+  };
+
+  it('keeps every number and swaps only the words that say it for safe ones', () => {
+    const kept = withoutTwist(outcome, tells, 'bad');
+    expect(kept.line).toBe(SAFE_OUTCOME_LINES.bad);
+    expect(kept).toMatchObject({ happinessStep: -2, moneyStep: 1, moneyReason: 'tips' });
+    expect(kept.standing).toEqual([
+      { characterId: 'a1', closeness: -4, line: null, memory: 'the drive' },
+      { characterId: 'b2', closeness: 2, line: 'glad you came', memory: null },
+    ]);
+    expect(kept.facts).toEqual(['you work at the diner']);
+    expect(leaksTwist(tells, [JSON.stringify(kept)])).toBe(false);
+  });
+
+  it('has a plain line for every tier, and leaves a clean outcome alone', () => {
+    for (const tier of TIERS) {
+      expect(SAFE_OUTCOME_LINES[tier]).toMatch(/^[a-z][a-z .']+\.$/);
+    }
+    const clean = { ...outcome, line: 'you got the job.', standing: [], facts: [] };
+    expect(withoutTwist(clean, tells, 'great')).toEqual(clean);
   });
 });
