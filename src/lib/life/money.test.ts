@@ -235,6 +235,7 @@ describe('an overdraft is bounded, and ends when the bar comes off zero', () => 
     const int = (lo: number, hi: number) => lo + Math.floor(rand() * (hi - lo + 1));
     const sign = (n: number) => (n > 0 ? 1 : n < 0 ? -1 : 0);
     let shrank = 0;
+    let debits = 0;
     for (let life = 0; life < 120; life++) {
       let stage = 1;
       let bar = int(0, 100);
@@ -260,6 +261,11 @@ describe('an overdraft is bounded, and ends when the bar comes off zero', () => 
         const before = balance;
         // The surface's money is in the account before the outcome is worked out.
         balance += bankCents;
+        // Every debit written is checked where it is written: the surface's...
+        if (bankCents < 0) {
+          debits += 1;
+          expect(balance, `life ${life} beat ${beat} surface`).toBeGreaterThanOrEqual(floor);
+        }
         const move = moneyMove({
           stage,
           step,
@@ -283,14 +289,18 @@ describe('an overdraft is bounded, and ends when the bar comes off zero', () => 
         }
         expect(Math.abs(move.step), where).toBeLessThanOrEqual(maxStep ?? 5);
         if (balance < 0) expect(statCells(bar), where).toBe(0);
-        // Whatever was debited on this beat (the surface, the outcome's
-        // entry) left the balance at or above the floor in force now. A
-        // balance already under it (the floor shrank) is only ever left
-        // alone or raised.
-        if (balance < before) expect(balance, where).toBeGreaterThanOrEqual(floor);
+        // ...and the outcome's own entry. A balance already under the floor
+        // (it shrank) is never debited at all, so this holds without exception.
+        if ((move.entryCents ?? 0) < 0) {
+          debits += 1;
+          expect(balance, where).toBeGreaterThanOrEqual(floor);
+        }
+        // And nothing but a debit ever lowers the balance.
+        if (balance < before) expect(bankCents < 0 || (move.entryCents ?? 0) < 0, where).toBe(true);
       }
     }
-    // The case the floor shrinking makes is really in the run.
+    // The case the floor shrinking makes is really in the run, and so are debits.
     expect(shrank).toBeGreaterThan(0);
+    expect(debits).toBeGreaterThan(1000);
   }, 30_000);
 });

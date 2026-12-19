@@ -615,6 +615,7 @@ export async function generateLifeTurn(
   // An overshoot on the last write earns one more, so the writer is always
   // told the exact limit once before the beat is given up on. One, ever.
   let writes = LIFE_WRITE_ATTEMPTS;
+  let overshootExtra = false;
   /** What was wrong with the fork last written, told to the next write. */
   let forkFault: ForkFault | null = null;
   // A fork fault first seen on the last write earns one more too, so the
@@ -674,6 +675,14 @@ export async function generateLifeTurn(
       })),
       cast: life.cast,
       characterAge: clock.age,
+      // Who the beat is from, by its structured fields only: the backstop
+      // for a move that names nobody in the life.
+      senders: [
+        ...value.notifications.map((n) => n.senderCharacterId),
+        value.emailFromCharacterId,
+        value.inviteFromCharacterId,
+        value.bankCharacterId,
+      ].flatMap((handle) => sender(handle) ?? []),
     });
     // A fork with something wrong with it is written again, told why, while
     // there is a write left; and if this is the last and it was never told,
@@ -712,10 +721,16 @@ export async function generateLifeTurn(
                 name: life.cast.find((m) => m.characterId === romance.who)?.name ?? null,
                 age: romance.age,
                 characterAge: clock.age,
+                unnamed: romance.unnamed,
               })
             : refusalLine(rejected, clock.age);
       if (rejected === 'age') {
-        if (attempt === writes && writes === LIFE_WRITE_ATTEMPTS) writes += 1;
+        // Whichever order the two extras come in: three writes, one more for
+        // an overshoot, one more for a fork fault. Five at the very most.
+        if (attempt === writes && !overshootExtra) {
+          overshootExtra = true;
+          writes += 1;
+        }
         overshot = true;
       }
       logRejected(sessionId, 'beat', rejected, attempt);

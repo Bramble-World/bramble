@@ -793,10 +793,12 @@ Unit B2b adds:
 - The log line `life_writing_rejected` gains reasons: `child_romance`,
   `family_romance`, `minor_romance`, `adult_romance` and
   `unknown_age_romance` (a romantic choice the server refused by who it was
-  toward), and `fork_hint` / `fork_options` (a due fork written again because
+  toward, or, for a choice that named nobody in the life, by who the beat was
+  from: a child of the life, or only people the age rules forbid), and `fork_hint` / `fork_options` (a due fork written again because
   a hint couldn't be shown, or its options couldn't be used). `attempt` can
-  pass 3: an overshoot on the third write earns one more, and so does a fork
-  fault first seen on the last write (5 at the very most). An overshooting
+  pass 3: an overshoot on the last write earns one more, once, and so does a
+  fork fault first seen on the last write, in either order (5 at the very
+  most). An overshooting
   beat is never kept.
 - Two more log lines, ids and a reason only: `life_fork_repaired` (a fork
   kept with a hint dropped after the last write) and `life_fork_given_up` (a

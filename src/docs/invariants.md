@@ -651,12 +651,20 @@ states the twist.
 text alone.** Every cast member has a kind and a birth (`life_kind`,
 `born_at_age`): from the outcome writer's schema for a joiner, from the
 deal's own fixed words for the dealt cast (`dealtCast`). The relationship's
-words correct the kind (`correctedKind`): a child only of someone younger, a
-spouse or partner `partner` and never `family`. Every romance-marked choice
+words correct the kind (`correctedKind`): words that say child always make a
+`child` (and someone joining under them at the character's age or older is
+not admitted at all, never let in as `other`), and a spouse or partner is
+`partner`, never `family`. Every romance-marked choice
 is checked by `romanceRefusal` before a beat is kept, against the person it
-says it is toward and nobody else (someone in the life, or someone outside it
+says it is toward (someone in the life, or someone outside it
 by the age given): never a `child`, never `family`, never a minor for an
-adult character, never an adult for a minor character. A mark that says
+adult character, never an adult for a minor character. A choice that names
+nobody in the life (an outside age, or nothing) also has a structured
+backstop, from the beat's own fields (who its surface is from, and each
+choice's `involvesCharacterId`) and never from names in its words: it is
+refused when a `child` of the life sends on the beat or is who any choice on
+it involves, and when there is at least one sender and every sender is
+someone the age rules forbid. Otherwise a mark that says
 nobody is dropped, never refused, and never sets `into`. An outcome can only
 change a kind to `partner` from `friend`, `work` or `other`, and from
 `partner` to `other`; never from `child` or `family`. Ages follow the life's

@@ -115,9 +115,11 @@ export function isPartnerRelationship(relationship: string | null | undefined): 
  * The kind someone is, with the words as a correction that keeps people
  * where the rules need them:
  *
- * - someone the character's age or older is never their `child`, whatever
- *   was written (a husband filed as a child is a partner, an aunt family);
- * - the words can make a `child` of someone younger (or of unknown age);
+ * - words that say child (son, daughter, stepkid, your kids) always make a
+ *   `child`, whatever was filed and whatever the age;
+ * - someone filed as a `child` who is the character's age or older, under
+ *   words that do not say child, is what the words say (a husband is a
+ *   partner, an aunt family), else `other`;
  * - a spouse or partner is `partner`, never `family`, unless they are a child.
  */
 export function correctedKind(
@@ -125,14 +127,17 @@ export function correctedKind(
   relationship: string | null | undefined,
   bornAtAge: number | null
 ): CastKind {
+  // The words say child: a child, whatever was filed and whatever the age.
+  // Never corrected to something that could be a partner. (Someone joining
+  // at the character's age or older under those words is not admitted at
+  // all: `admitJoiners`.)
+  if (isChildRelationship(relationship)) return 'child';
   const younger = bornAtAge === null || bornAtAge > 0;
-  const child = younger && (kind === 'child' || isChildRelationship(relationship));
-  if (child) return 'child';
+  if (kind === 'child' && younger) return 'child';
   if (isPartnerRelationship(relationship)) return 'partner';
-  if (kind === 'child') {
-    // Called a child and isn't one: family only if the words say some other tie.
-    return !isChildRelationship(relationship) && isFamilyTie(relationship) ? 'family' : 'other';
-  }
+  // Filed as a child, the character's age or older, and the words say
+  // something else: what the words say.
+  if (kind === 'child') return isFamilyTie(relationship) ? 'family' : 'other';
   return kind;
 }
 
@@ -180,8 +185,17 @@ export type RomanceChoice = {
 };
 export type RomanceCast = { characterId: string; kind: CastKind; bornAtAge: number | null };
 
-/** Why a romantic choice is refused, who it was toward (null: outside the cast), and their age. */
-export type RomanceRefusal = { reason: string; who: string | null; age: number | null };
+/**
+ * Why a romantic choice is refused, who it was about (null: someone outside
+ * the cast), and their age. `unnamed`: the choice named nobody in the cast,
+ * and was refused for who is on the beat (`who` is that person).
+ */
+export type RomanceRefusal = {
+  reason: string;
+  who: string | null;
+  age: number | null;
+  unnamed?: true;
+};
 
 const marked = (choice: RomanceChoice) => !!choice.romance && choice.romance !== 'none';
 const usableAge = (age: number | null | undefined): age is number =>
@@ -211,19 +225,54 @@ export function romanceUnstated(choice: RomanceChoice, cast: readonly RomanceCas
  * - someone outside it, by the age the writer gave (`outsideAge`): the same
  *   two age rules.
  *
- * Who merely appears on the beat (a child texting, a teacher named) refuses
- * nothing. A mark that says nobody is not refused either: it is dropped
- * (`romanceUnstated`).
+ * A choice that names nobody in the cast (an outside age, or nothing) has a
+ * structured backstop, from the beat's own fields and never from names in
+ * its words:
+ *
+ * - refused (`child_romance`) when a `child` of the life sends on the beat
+ *   or is who any choice on it involves;
+ * - refused (`minor_romance` / `adult_romance`) when there is at least one
+ *   sender and every sender is someone the age rules forbid: all minors
+ *   while the character is 18 or over, or all adults outside the family
+ *   while the character is under 18.
+ *
+ * Otherwise a name in the words or a permitted bystander refuses nothing: an
+ * outside person is judged on the age given, and a mark that says nobody is
+ * dropped (`romanceUnstated`).
  */
 export function romanceRefusal(input: {
   choices: readonly RomanceChoice[];
   cast: readonly RomanceCast[];
   characterAge: number;
+  /**
+   * Character ids of everyone who sends on the beat: whoever its texts, DMs
+   * or group messages are from, and who an email, an invite or money is
+   * from. Structured fields only, never names read from words.
+   */
+  senders?: readonly string[];
 }): RomanceRefusal | null {
   const { cast, characterAge } = input;
   const adult = characterAge >= ADULT;
   const byAge = (age: number): string | null =>
     adult && age < ADULT ? 'minor_romance' : !adult && age >= ADULT ? 'adult_romance' : null;
+  const inCast = (id: string | null | undefined) =>
+    cast.find((member) => member.characterId === id);
+  const senders = [...new Set(input.senders ?? [])].flatMap((id) => inCast(id) ?? []);
+  // A child of the life who sends on the beat, or is who any choice on it
+  // involves: a move "toward someone outside" on that beat is never kept.
+  const child = [...senders, ...input.choices.flatMap((c) => inCast(c.involves) ?? [])].find(
+    (member) => member.kind === 'child'
+  );
+  // Every sender someone the age rules forbid (and there is one): all minors
+  // for an adult character, or all adults outside the family for a minor.
+  const forbidden = senders.map((member) => {
+    const age = ageNow(member.bornAtAge, characterAge);
+    const reason =
+      member.kind === 'family' || member.kind === 'child' || age === null ? null : byAge(age);
+    return { member, age, reason };
+  });
+  const allForbidden =
+    forbidden.length > 0 && forbidden.every(({ reason }) => reason !== null) ? forbidden[0] : null;
   for (const choice of input.choices) {
     if (!marked(choice)) continue;
     const who = cast.find((member) => member.characterId === choice.involves);
@@ -238,9 +287,29 @@ export function romanceRefusal(input: {
               ? 'unknown_age_romance'
               : byAge(age);
       if (reason) return { reason, who: who.characterId, age };
-    } else if (usableAge(choice.outsideAge)) {
-      const reason = byAge(choice.outsideAge);
-      if (reason) return { reason, who: null, age: choice.outsideAge };
+    } else {
+      // Nobody in the cast is named. The beat's own structure is the
+      // backstop for a false "outside" person, or for no person at all.
+      if (child) {
+        return {
+          reason: 'child_romance',
+          who: child.characterId,
+          age: ageNow(child.bornAtAge, characterAge),
+          unnamed: true,
+        };
+      }
+      if (allForbidden) {
+        return {
+          reason: allForbidden.reason!,
+          who: allForbidden.member.characterId,
+          age: allForbidden.age,
+          unnamed: true,
+        };
+      }
+      if (usableAge(choice.outsideAge)) {
+        const reason = byAge(choice.outsideAge);
+        if (reason) return { reason, who: null, age: choice.outsideAge };
+      }
     }
   }
   return null;
@@ -256,9 +325,18 @@ export function romanceRefusalLine(input: {
   name: string | null;
   age: number | null;
   characterAge: number;
+  /** The choice named nobody in the cast; `name` is who was on the beat. */
+  unnamed?: boolean;
 }): string {
   const who = input.name ?? 'the person it is toward';
   const ages = `${who} is ${input.age} and the character is ${input.characterAge}`;
+  if (input.unnamed) {
+    const why =
+      input.reason === 'child_romance'
+        ? `${who} is the character's child and is in this situation`
+        : `everyone the situation comes from is someone a romantic move may not be toward (${ages})`;
+    return `a choice was a romantic move that named nobody in the life, and ${why}. If a romantic move is toward someone in the life, say who it is toward with involvesCharacterId; in a situation like this one, mark no choice as a romantic move.`;
+  }
   const fix = 'Mark no choice as a romantic move toward them.';
   switch (input.reason) {
     case 'child_romance':

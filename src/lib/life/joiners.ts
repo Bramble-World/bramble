@@ -101,6 +101,10 @@ export function admitJoiners(
     // leave someone the character's age or older as their child.
     const bornAtAge = room.characterAge - age;
     const kind = correctedKind(given, relationship, bornAtAge);
+    // Words that say they are the character's child, on someone the
+    // character's age or older: not admitted, rather than let in as someone
+    // who could later be a partner.
+    if (kind === 'child' && bornAtAge <= 0) continue;
     taken.add(first);
     admitted.push({
       name,

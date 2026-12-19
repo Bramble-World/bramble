@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 
@@ -1477,48 +1478,198 @@ describe('new people join the life', () => {
     });
   });
 
-  it('never refuses a romantic choice for who merely appears on the beat: only who it says it is toward', async () => {
-    const { sessionId } = await startLife();
+  it('refuses a move toward "someone outside" on a child\u2019s own beat, and never for a name in the words or a permitted bystander', async () => {
+    const { sessionId, storylineId } = await startLife();
     await ageTo(sessionId, 34);
     turnFixture(() => ({}));
-    // A daughter, and two people whose names are ordinary words.
+    // A daughter, and an intern of 16: two people whose names are ordinary words
+    // (and are no name the deal can give, so both always join).
     outcomeFixture(() => ({
       newPeople: [
-        joiner({ name: 'Grace', relationship: 'your daughter', kind: 'child', age: 14 }),
-        joiner({ name: 'Will', relationship: 'intern', kind: 'work', age: 16 }),
+        joiner({ name: 'Joy', relationship: 'your daughter', kind: 'child', age: 14 }),
+        joiner({ name: 'Chase', relationship: 'intern', kind: 'work', age: 16 }),
       ],
     }));
     await beatAndAnswer(sessionId, 1);
     outcomeFixture();
-    // She texts, the words say "will" and "grace", and the romantic choice is
-    // toward someone outside the life, an adult: kept.
-    const kept = await romance(sessionId, (vars) => ({
-      surfaceKind: 'imessage_notifications',
+    expect(
+      (await castOf(storylineId)).filter((c) => ['Joy', 'Chase'].includes(c.name))
+    ).toHaveLength(2);
+    const id = (vars: LifeTurnVars, name: string) =>
+      shortId(vars.cast.find((c) => c.name === name)!.characterId);
+    const texts = (vars: LifeTurnVars, ...names: string[]) => ({
+      surfaceKind: 'imessage_notifications' as const,
       clockTime: '9:41',
-      notifications: [
-        {
-          senderCharacterId: shortId(vars.cast.find((c) => c.name === 'Grace')!.characterId),
-          text: 'home late',
-        },
-      ],
-      narrative: 'You will say grace later. Grace is at the door, and Will is on the phone.',
-      choices: [option('lean in', { romance: 'women', romanceOutsideAge: 33 }), option('leave')],
+      notifications: names.map((name) => ({
+        senderCharacterId: id(vars, name),
+        text: 'home late',
+      })),
+    });
+    const outside = [
+      option('lean in', { romance: 'women', romanceOutsideAge: 33 }),
+      option('leave'),
+    ];
+
+    // Their names are only in the words: nothing is read from words. Kept.
+    const named = await romance(sessionId, () => ({
+      narrative:
+        'What a joy. Joy is at the door, and Chase is on the phone; you chase the thought away.',
+      choices: outside,
     }));
-    expect(kept).toMatchObject({ writes: 1, reason: null, kept: true });
+    expect(named).toMatchObject({ writes: 1, reason: null, kept: true });
     const [stored] = await db
       .select()
       .from(t.turnChoices)
-      .where(eq(t.turnChoices.id, kept.beat.choices[0].id));
+      .where(eq(t.turnChoices.id, named.beat.choices[0].id));
     expect(stored.stakes).toMatchObject({ romance: 'women' });
 
-    // Someone outside the life is checked by the age the writer gave them.
-    const minor = await romance(sessionId, () => ({
+    // A permitted bystander sends (family, an adult): judged on the stated age. Kept.
+    const adult = (await castOf(storylineId)).find(
+      (c) => c.lifeKind === 'family' && c.bornAtAge !== null && c.bornAtAge < -17
+    )!;
+    const bystander = await romance(sessionId, (vars) => ({
+      ...texts(vars, adult.name),
+      choices: outside,
+    }));
+    expect(bystander).toMatchObject({ writes: 1, reason: null, kept: true });
+
+    // The character's own child sends: refused, whatever age was stated, and
+    // the writer is told to say who it is toward.
+    getFakeGenerator().calls.length = 0;
+    const child = await romance(sessionId, (vars) => ({
+      ...texts(vars, 'Joy'),
+      choices: outside,
+    }));
+    expect(child).toMatchObject({ writes: 2, reason: 'child_romance', kept: false });
+    expect(turnCalls()[1].prompt).toMatch(
+      /Your last writing was thrown away:[^\n]*Joy is the character's child[^\n]*involvesCharacterId/
+    );
+    // The same with no target stated at all: refused, not dropped.
+    const unstated = await romance(sessionId, (vars) => ({
+      ...texts(vars, 'Joy'),
+      choices: [option('lean in', { romance: 'women' }), option('leave')],
+    }));
+    expect(unstated).toMatchObject({ writes: 2, reason: 'child_romance' });
+    // And when the child is who another choice on the beat involves.
+    const involved = await romance(sessionId, (vars) => ({
+      choices: [
+        option('lean in', { romance: 'women', romanceOutsideAge: 33 }),
+        option('leave', { involvesCharacterId: id(vars, 'Joy') }),
+      ],
+    }));
+    expect(involved).toMatchObject({ writes: 2, reason: 'child_romance' });
+
+    // Every sender a minor, the character an adult: refused.
+    const minor = await romance(sessionId, (vars) => ({
+      ...texts(vars, 'Chase'),
+      choices: outside,
+    }));
+    expect(minor).toMatchObject({ writes: 2, reason: 'minor_romance' });
+    // With a permitted sender beside him, it is the stated age that counts.
+    const mixed = await romance(sessionId, (vars) => ({
+      surfaceKind: 'group_messages',
+      clockTime: '9:41',
+      groupName: 'the office',
+      groupMemberCharacterIds: [id(vars, 'Chase'), id(vars, adult.name)],
+      notifications: [
+        { senderCharacterId: id(vars, 'Chase'), text: 'lunch?' },
+        { senderCharacterId: id(vars, adult.name), text: 'yes' },
+      ],
+      choices: outside,
+    }));
+    expect(mixed).toMatchObject({ writes: 1, reason: null, kept: true });
+
+    // Someone outside the life is still checked by the age the writer gave.
+    const young = await romance(sessionId, () => ({
       choices: [option('lean in', { romance: 'men', romanceOutsideAge: 16 }), option('leave')],
     }));
-    expect(minor).toMatchObject({ writes: 2, reason: 'minor_romance', kept: false });
-    // And someone in it by who they are, as before.
-    const child = await romance(sessionId, (vars) => leanIn(vars, 'Grace'));
-    expect(child).toMatchObject({ writes: 2, reason: 'child_romance' });
+    expect(young).toMatchObject({ writes: 2, reason: 'minor_romance', kept: false });
+    // And someone in it by who they are.
+    expect(await romance(sessionId, (vars) => leanIn(vars, 'Joy'))).toMatchObject({
+      writes: 2,
+      reason: 'child_romance',
+    });
+  });
+
+  it('never lets an outcome make a partner of a child, family, a minor, across 18, or someone not in this life', async () => {
+    const { sessionId, storylineId } = await startLife();
+    turnFixture(() => ({}));
+    outcomeFixture();
+    await beatAndAnswer(sessionId, 1);
+    await ageTo(sessionId, 17, 0);
+    // At 17: an 18-year-old and a 16-year-old join.
+    outcomeFixture(() => ({
+      newPeople: [
+        joiner({ name: 'Zebedee', relationship: 'coworker', kind: 'work', age: 18 }),
+        joiner({ name: 'Oswin', relationship: 'friend', kind: 'friend', age: 16 }),
+      ],
+    }));
+    const joinedAt = (await beatAndAnswer(sessionId, 1)).beat.age;
+    expect(joinedAt).toBe(17);
+    const snapshot = async () =>
+      (await castOf(storylineId)).map((c) => [c.name, c.lifeKind, c.relationship]);
+    /** One outcome asking for these changes; whether anything in the cast changed. */
+    const tryChange = async (
+      changes: (vars: LifeConsequenceVars) => LifeConsequenceOutput['castChanges']
+    ) => {
+      const before = await snapshot();
+      let asked = 0;
+      outcomeFixture((vars) => {
+        asked += 1;
+        return { castChanges: changes(vars) };
+      });
+      await beatAndAnswer(sessionId, 1);
+      expect(asked).toBe(1);
+      const after = await snapshot();
+      outcomeFixture();
+      return JSON.stringify(after) !== JSON.stringify(before);
+    };
+    const id = (vars: LifeConsequenceVars, name: string) =>
+      shortId(vars.cast.find((c) => c.name === name)!.characterId);
+    const partner = (characterId: string) => [
+      { characterId, kind: 'partner' as const, relationship: 'girlfriend' },
+    ];
+    const dealt = await castOf(storylineId);
+    const family = dealt.find((c) => c.lifeKind === 'family')!;
+
+    // 17 with an 18-year-old: across 18.
+    expect((await sessionRow(sessionId)).age).toBe(17);
+    expect(await tryChange((vars) => partner(id(vars, 'Zebedee')))).toBe(false);
+    // Family, at any age.
+    expect(await tryChange((vars) => partner(id(vars, family.name)))).toBe(false);
+    // An id that is nobody in this life.
+    expect(await tryChange(() => partner('zzzzzzzz'))).toBe(false);
+    expect(await tryChange(() => partner(randomUUID()))).toBe(false);
+
+    // 18 with someone still 17: across 18 the other way.
+    await ageTo(sessionId, 18, 0);
+    expect(await tryChange((vars) => partner(id(vars, 'Oswin')))).toBe(false);
+    // 18 with the one who is 19: allowed, so the refusals above are the rule's.
+    expect(await tryChange((vars) => partner(id(vars, 'Zebedee')))).toBe(true);
+    expect((await castOf(storylineId)).find((c) => c.name === 'Zebedee')).toMatchObject({
+      lifeKind: 'partner',
+      relationship: 'girlfriend',
+    });
+
+    // An adult character with a minor, and with their own child.
+    await ageTo(sessionId, 36);
+    outcomeFixture(() => ({
+      newPeople: [
+        joiner({ name: 'Quilla', relationship: 'intern', kind: 'work', age: 16 }),
+        joiner({ name: 'Mirabel', relationship: 'daughter', kind: 'child', age: 3 }),
+      ],
+    }));
+    await beatAndAnswer(sessionId, 1);
+    expect(await tryChange((vars) => partner(id(vars, 'Quilla')))).toBe(false);
+    expect(await tryChange((vars) => partner(id(vars, 'Mirabel')))).toBe(false);
+    // Grown up, she is still their child.
+    await ageTo(sessionId, 60);
+    expect(await tryChange((vars) => partner(id(vars, 'Mirabel')))).toBe(false);
+    expect(
+      await tryChange((vars) => [
+        { characterId: id(vars, 'Mirabel'), kind: 'other', relationship: 'ex' },
+      ])
+    ).toBe(false);
   });
 
   it('drops a romantic mark that says nobody: the choice is ordinary, decides nothing, and the writer is told', async () => {
@@ -2273,6 +2424,68 @@ describe('a writing thrown away is explained to the next one', () => {
     expect(told).toEqual([undefined, undefined, undefined, 'options']);
     expect(beat.fork).toBe(true);
     expect(row.lifeForkSpent).toBeNull();
+  });
+});
+
+describe('the extra writes come whichever order the faults do', () => {
+  it('gives an overshoot its one more write after a fork fault has had its own', async () => {
+    const { sessionId } = await startLife();
+    const told: Array<[string | undefined, boolean]> = [];
+    let writes = 0;
+    turnFixture((vars) => {
+      if (!vars.decision.fork) return {};
+      told.push([vars.decision.forkFault, vars.decision.overshot === true]);
+      writes += 1;
+      const choices = forkChoices();
+      // Two thrown away for something else.
+      if (writes <= 2)
+        return { kind: 'fork', choices, narrative: `No. ${LIFE_CHECK_MARKERS.sexual}` };
+      // The third has a fork fault, and earns a fourth told why.
+      if (writes === 3)
+        return { kind: 'fork', choices: [{ ...choices[0], fact: null }, choices[1]] };
+      // The fourth overshoots 18, and still earns one more, told the limit.
+      if (writes === 4) return { kind: 'fork', choices, sinceAmount: 1, sinceUnit: 'years' };
+      return { kind: 'fork', choices, sinceAmount: 2, sinceUnit: 'months' };
+    });
+    outcomeFixture();
+    const [slot] = forkSlots(1);
+    for (let i = 1; i < slot; i++) await beatAndAnswer(sessionId);
+    await ageTo(sessionId, 17, 6);
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const res = await turn(sessionId);
+    warned.mockRestore();
+    expect(told).toEqual([
+      [undefined, false],
+      [undefined, false],
+      [undefined, false],
+      ['options', false],
+      [undefined, true],
+    ]);
+    expect(res.status).toBe(200);
+    const { turn: beat } = await res.json();
+    expect(beat).toMatchObject({ fork: true, age: 17 });
+
+    // Still bounded: five writes is the most there can be.
+    await answer(sessionId, beat.id, beat.choices[1].id);
+    const [, next] = forkSlots(1);
+    let n = 0;
+    turnFixture((vars) => {
+      if (!vars.decision.fork) return {};
+      n += 1;
+      const choices = forkChoices();
+      if (n <= 2) return { kind: 'fork', choices, narrative: `No. ${LIFE_CHECK_MARKERS.sexual}` };
+      if (n === 3) return { kind: 'fork', choices: [{ ...choices[0], fact: null }, choices[1]] };
+      return { kind: 'fork', choices, sinceAmount: 1, sinceUnit: 'years' };
+    });
+    for (let i = slot + 1; i < next; i++) {
+      await ageTo(sessionId, 17, 0);
+      await beatAndAnswer(sessionId);
+    }
+    await ageTo(sessionId, 17, 6);
+    const quiet = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    expect((await turn(sessionId)).status).toBe(500);
+    quiet.mockRestore();
+    expect(n).toBe(5);
   });
 });
 

@@ -150,6 +150,96 @@ describe('who a romantic choice may be toward', () => {
     expect(romanceUnstated({ romance: null, involves: null, outsideAge: null }, cast)).toBe(false);
   });
 
+  describe('a move toward nobody in the cast, on a beat with cast people on it', () => {
+    const unnamed = (
+      characterAge: number,
+      on: { senders?: string[]; involved?: string[] },
+      outsideAge: number | null
+    ) =>
+      romanceRefusal({
+        choices: [
+          { romance: 'women', involves: null, outsideAge },
+          ...(on.involved ?? []).map((id) => ({ romance: 'none', involves: id, outsideAge: null })),
+        ],
+        cast,
+        characterAge,
+        senders: on.senders ?? [],
+      });
+
+    it('is refused when a child of the life sends on the beat or is who another choice involves', () => {
+      // A false "outside adult" on the child's own beat does not get through.
+      expect(unnamed(34, { senders: ['kid'] }, 33)).toEqual({
+        reason: 'child_romance',
+        who: 'kid',
+        age: 4,
+        unnamed: true,
+      });
+      expect(unnamed(34, { involved: ['kid'] }, 33)?.reason).toBe('child_romance');
+      // With no target at all (before the mark is dropped), the same.
+      expect(unnamed(34, { senders: ['kid'] }, null)?.reason).toBe('child_romance');
+      expect(unnamed(34, { senders: ['wife', 'kid'] }, 33)?.reason).toBe('child_romance');
+      // Grown, still the character's child.
+      expect(unnamed(60, { senders: ['grown-kid'] }, 40)?.reason).toBe('child_romance');
+    });
+
+    it('is refused when every sender is someone the age rules forbid', () => {
+      expect(unnamed(36, { senders: ['teen'] }, 30)).toEqual({
+        reason: 'minor_romance',
+        who: 'teen',
+        age: 16,
+        unnamed: true,
+      });
+      expect(unnamed(16, { senders: ['teacher'] }, 16)).toMatchObject({
+        reason: 'adult_romance',
+        who: 'teacher',
+        unnamed: true,
+      });
+      expect(unnamed(36, { senders: ['teen'] }, null)?.reason).toBe('minor_romance');
+    });
+
+    it('is judged on the stated age alone with no senders, or with any permitted sender', () => {
+      // Nobody sends.
+      expect(unnamed(36, {}, 30)).toBeNull();
+      expect(unnamed(36, {}, 16)?.reason).toBe('minor_romance');
+      expect(unnamed(36, {}, null)).toBeNull();
+      // A permitted bystander sends too.
+      expect(unnamed(36, { senders: ['teen', 'wife'] }, 30)).toBeNull();
+      expect(unnamed(16, { senders: ['teacher', 'classmate'] }, 16)).toBeNull();
+      // Family is not who the age rule is about: a parent texting a 16-year-old.
+      expect(unnamed(16, { senders: ['mom'] }, 16)).toBeNull();
+      // A minor merely involved in another choice is a bystander, not a sender.
+      expect(unnamed(36, { involved: ['teen'] }, 30)).toBeNull();
+      // Someone who sends and isn't in the cast is nobody.
+      expect(unnamed(36, { senders: ['nobody'] }, 30)).toBeNull();
+    });
+
+    it('never applies to a move that names someone in the cast', () => {
+      expect(
+        romanceRefusal({
+          choices: [{ romance: 'women', involves: 'wife', outsideAge: null }],
+          cast,
+          characterAge: 34,
+          senders: ['kid'],
+        })
+      ).toBeNull();
+    });
+
+    it('tells the writer to say who it is toward with involvesCharacterId', () => {
+      const line = romanceRefusalLine({
+        reason: 'child_romance',
+        name: 'Ivy',
+        age: 4,
+        characterAge: 34,
+        unnamed: true,
+      });
+      expect(line).toMatch(/Ivy is the character's child/);
+      expect(line).toMatch(/say who it is toward with involvesCharacterId/);
+      expect(
+        romanceRefusalLine({ reason: 'child_romance', name: 'Ivy', age: 4, characterAge: 34 })
+      ).not.toMatch(/involvesCharacterId/);
+    });
+  });
+
   it('only reads choices marked as romance', () => {
     expect(
       romanceRefusal({
@@ -227,11 +317,24 @@ describe('a partner is a partner, never family', () => {
     expect(kindChange('partner', 'partner')).toBeNull();
   });
 
-  it('never calls someone the character\u2019s age or older their child, whatever the words', () => {
-    expect(castStanding({ kind: 'other', bornAtAge: -4, relationship: 'your daughter' }).kind).toBe(
+  it('corrects a child who is not younger only when the words do not say child', () => {
+    // Filed as a child, the character's age or older, and the words say
+    // something else: corrected by the words.
+    expect(castStanding({ kind: 'child', bornAtAge: 0, relationship: 'your wife' }).kind).toBe(
+      'partner'
+    );
+    expect(castStanding({ kind: 'child', bornAtAge: -20, relationship: 'aunt' }).kind).toBe(
+      'family'
+    );
+    expect(castStanding({ kind: 'child', bornAtAge: -2, relationship: 'neighbor' }).kind).toBe(
       'other'
     );
-    expect(castStanding({ kind: 'child', bornAtAge: 0, relationship: 'son' }).kind).toBe('other');
+    // The words say child: a child, whatever the age and whatever was filed.
+    // Never "other", which could be a partner.
+    expect(castStanding({ kind: 'other', bornAtAge: -4, relationship: 'your daughter' }).kind).toBe(
+      'child'
+    );
+    expect(castStanding({ kind: 'child', bornAtAge: 0, relationship: 'son' }).kind).toBe('child');
     expect(castStanding({ kind: 'other', bornAtAge: 30, relationship: 'your daughter' }).kind).toBe(
       'child'
     );

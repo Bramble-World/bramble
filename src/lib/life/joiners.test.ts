@@ -121,9 +121,18 @@ describe('what kind of person joins, and how old they are', () => {
     expect(
       admitJoiners([joiner({ kind: 'child', age: 60, relationship: 'your aunt' })], at)[0]
     ).toMatchObject({ kind: 'family' });
-    expect(
-      admitJoiners([joiner({ kind: 'child', age: 40, relationship: 'son' })], at)[0]
-    ).toMatchObject({ kind: 'other' });
+    // But when the words themselves say child (son, daughter, stepkid, your
+    // kids), someone the character's age or older does not join at all,
+    // whatever kind was given: never as "other", a possible partner.
+    for (const relationship of ['son', 'your daughter', 'stepkid', 'godson', 'your kids']) {
+      for (const kind of ['child', 'other', 'friend', 'family']) {
+        expect(
+          admitJoiners([joiner({ kind, age: 40, relationship })], at),
+          `${relationship} as ${kind}`
+        ).toEqual([]);
+        expect(admitJoiners([joiner({ kind, age: 34, relationship })], at)).toEqual([]);
+      }
+    }
     expect(
       admitJoiners([joiner({ kind: 'child', age: 12, relationship: 'son' })], at)[0]
     ).toMatchObject({ kind: 'child' });
