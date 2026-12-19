@@ -29,7 +29,7 @@ import {
 } from '@/lib/ai/prompts/life-play.prompt';
 import { idResolver } from '@/lib/ai/prompts/short-ids';
 import type { TurnOutput } from '@/lib/ai/prompts/turn.prompt';
-import { forkDue, readFork } from '@/lib/life/forks';
+import { forkDue, forksUsed, readFork, type ForkFault } from '@/lib/life/forks';
 import { readGroups, type LifeGroup } from '@/lib/life/groups';
 import {
   MAX_JOINERS_PER_STAGE,
@@ -37,8 +37,9 @@ import {
   admitJoiners,
   type Joiner,
 } from '@/lib/life/joiners';
-import { moneyMove } from '@/lib/life/money';
-import { bankMovedCents, buildLifeSurfaces, lifeBeatWords, peopleOn } from '@/lib/life/surfaces';
+import { moneyMove, spendableCents } from '@/lib/life/money';
+import { ageNow, castStanding, romanceRefusal, type CastKind } from '@/lib/life/cast-kind';
+import { bankMoved, buildLifeSurfaces, lifeBeatWords, peopleOn } from '@/lib/life/surfaces';
 import { track } from '@/lib/analytics/analytics';
 import { advanceClock, ageAsked, dateLabelOf, latestStamp } from '@/lib/life/clock';
 import {
@@ -48,7 +49,6 @@ import {
   lifeContentRejection,
   mayRevealTwist,
   readCrises,
-  romanceWithChild,
   twistRevealDue,
   withoutTwist,
 } from '@/lib/life/guard';
@@ -57,6 +57,7 @@ import { getLifeCheck, type LifeCheck } from '@/lib/onboarding/safety';
 import { BARS, type Bar, type Bars } from '@/lib/life/deal/types';
 import { readLifeSheet, type LifeSheet } from '@/lib/life/deal/sheet';
 import {
+  FINE_STEP,
   FULL_BEATS,
   MAX_SUMMARY,
   addFacts,
@@ -188,6 +189,9 @@ type CastMember = LifeCastMember & {
   personId: string;
   /** The character's age when they joined; null for the cast the life was dealt. */
   joinedAtAge: number | null;
+  /** What kind of person they are, and how old the character was when they were born (`cast-kind.ts`). */
+  kind: CastKind;
+  bornAtAge: number | null;
 };
 
 /** A life as it stands, read for one beat or one outcome. */
@@ -215,7 +219,8 @@ type LifeState = {
   /** The character's own id in the cast, for surfaces. */
   self: { id: string; personId: string } | null;
   /** Every beat so far, oldest first; only the latest carry their texts and choices. */
-  beats: Array<LifeBeat & { id: string }>;
+  /** Each with whether it is a fork given up on, whose slot is used (`forksUsed`). */
+  beats: Array<LifeBeat & { id: string; forkSpent?: boolean }>;
 };
 
 /** How many of the latest beats are read with their texts and choices. */
@@ -259,6 +264,8 @@ async function readLife(userId: string, sessionId: string): Promise<LifeState | 
         personId: characters.personId,
         description: characters.description,
         joinedAtAge: characters.joinedAtAge,
+        lifeKind: characters.lifeKind,
+        bornAtAge: characters.bornAtAge,
         name: persons.name,
         pronouns: persons.pronouns,
         isSelf: persons.isSelf,
@@ -283,6 +290,7 @@ async function readLife(userId: string, sessionId: string): Promise<LifeState | 
         age: storyTurns.age,
         date: storyTurns.lifeDate,
         kind: storyTurns.lifeKind,
+        forkSpent: storyTurns.lifeForkSpent,
         headline: storyTurns.headline,
         narrative: storyTurns.narrativeContent,
         outcome: storyTurns.outcome,
@@ -363,6 +371,9 @@ async function readLife(userId: string, sessionId: string): Promise<LifeState | 
           p.pronouns === 'she' || p.pronouns === 'he' || p.pronouns === 'they' ? p.pronouns : null,
         relationship,
         description: p.description,
+        // Stored for anyone who joined or was dealt since kinds were kept;
+        // read from the deal's words for a life dealt before (`castStanding`).
+        ...castStanding({ kind: p.lifeKind, bornAtAge: p.bornAtAge, relationship }),
         standing:
           p.closeness !== null && p.trust !== null && p.tension !== null
             ? { closeness: p.closeness, trust: p.trust, tension: p.tension }
@@ -376,7 +387,12 @@ async function readLife(userId: string, sessionId: string): Promise<LifeState | 
       // Only a life's own beats: each carries its age and date.
       if (turn.age === null || !turn.date) return [];
       const line = readOutcome(turn.outcome)?.line ?? null;
-      return [asBeat({ ...turn, age: turn.age, date: turn.date, line }, fullById.get(turn.id))];
+      return [
+        {
+          ...asBeat({ ...turn, age: turn.age, date: turn.date, line }, fullById.get(turn.id)),
+          ...(turn.forkSpent ? { forkSpent: true } : {}),
+        },
+      ];
     }),
   };
 }
@@ -434,7 +450,9 @@ function varsOf(life: LifeState, beats: readonly LifeBeat[] = life.beats): LifeV
     stage: life.stage,
     date: life.date,
     bars: life.bars,
-    cast: life.cast,
+    // Each with their age now, by the life's clock: the writers are told who
+    // is a child and who is under 18, not left to work it out.
+    cast: life.cast.map((member) => ({ ...member, age: ageNow(member.bornAtAge, life.age) })),
     facts: life.facts,
     into: life.into,
     startedOn: life.startedOn,
@@ -485,7 +503,7 @@ export async function generateLifeTurn(
   const fork =
     crisis.due.length === 0 &&
     !mustReveal &&
-    forkDue(life.stage, inStage.length + 1, inStage.filter((beat) => beat.kind === 'fork').length);
+    forkDue(life.stage, inStage.length + 1, forksUsed(inStage));
   // What this reader's phone can show, and so what the beat may arrive on.
   const kinds = lifeSurfaceKinds({
     isAdmin,
@@ -571,12 +589,26 @@ export async function generateLifeTurn(
   } | null = null;
   /** A writing so far asked for a jump past the 18th birthday and was thrown away. */
   let overshot = false;
-  for (let attempt = 1; attempt <= LIFE_WRITE_ATTEMPTS && !accepted; attempt++) {
-    const lastTry = attempt === LIFE_WRITE_ATTEMPTS;
-    // On the last try after such a writing, the writer is told the exact date
-    // and age this beat is stamped with.
-    const told =
-      overshot && lastTry ? { ...vars, decision: { ...vars.decision, overshot: true } } : vars;
+  // An overshoot on the last write earns one more, so the writer is always
+  // told the exact limit once before the beat is given up on. One, ever.
+  let writes = LIFE_WRITE_ATTEMPTS;
+  /** What was wrong with the fork last written, told to the next write. */
+  let forkFault: ForkFault | null = null;
+  for (let attempt = 1; attempt <= writes && !accepted; attempt++) {
+    // Every write is told the latest date and the oldest age (the prompt's
+    // "at the latest" line). After an overshoot it is also told that the last
+    // one was thrown away, and the exact date and age this one is stamped.
+    const told: typeof vars =
+      overshot || forkFault
+        ? {
+            ...vars,
+            decision: {
+              ...vars.decision,
+              ...(overshot ? { overshot: true } : {}),
+              ...(forkFault ? { forkFault } : {}),
+            },
+          }
+        : vars;
     const { value, meta } = await runOnceMore(
       () => generator.run(lifeTurnPrompt, told, options),
       deps.signal
@@ -597,33 +629,46 @@ export async function generateLifeTurn(
         ageAsked(life, { amount: value.sinceAmount, unit: value.sinceUnit }),
         clock.age
       );
-    // A choice that is a romantic move toward a child of the life: never.
-    const child = romanceWithChild(
-      value.choices.map((choice) => ({
+    const faulty: ForkFault | null = readFork(value.kind, fork, value.choices)?.fault ?? null;
+    // Who a romantic choice may be toward (`romanceRefusal`): never a child
+    // of the life, family, a minor for an adult, or an adult for a minor, by
+    // the age the beat is stamped with. A romantic choice that names nobody
+    // is read against everyone on the beat.
+    const romance = romanceRefusal({
+      choices: value.choices.map((choice) => ({
         romance: choice.romance,
         involves: sender(choice.involvesCharacterId) ?? null,
       })),
-      life.cast
-    );
-    // A writer that keeps jumping past the birthday doesn't cost the player
-    // the beat: on the last try the jump is held where the clock put it (still
-    // 17) and the beat is kept, but only if it passes everything at that age,
-    // the under-18 check included. Any earlier try is written again.
-    const rejected =
-      outran && !lastTry
-        ? 'age'
-        : child
-          ? 'child_romance'
-          : !life.twistRevealed && !reveals && leaksTwist(tells, words)
-            ? 'twist'
+      cast: life.cast,
+      characterAge: clock.age,
+      on: peopleInBeat(value, words, life.cast, sender),
+    });
+    // A beat written past the birthday and stamped under it is never kept,
+    // whatever else is true of it: it was written for an adult. It is written
+    // again, told the limit, and if the writer never keeps to it the beat
+    // fails (free, and asked for again).
+    const rejected: string | null = outran
+      ? 'age'
+      : romance
+        ? romance
+        : !life.twistRevealed && !reveals && leaksTwist(tells, words)
+          ? 'twist'
+          : // A fork with something wrong with it is written again, told
+            // why, while there is a write left. On the last it is repaired
+            // or given up on below, never left due for ever.
+            faulty && attempt < writes
+            ? `fork_${faulty}`
             : // By the age the beat is stamped with, after its jump.
               await rejectedByCheck(check, words, clock.age);
     if (rejected) {
-      if (rejected === 'age') overshot = true;
+      forkFault = rejected === `fork_${faulty}` ? faulty : null;
+      if (rejected === 'age') {
+        if (attempt === writes && writes === LIFE_WRITE_ATTEMPTS) writes += 1;
+        overshot = true;
+      }
       logRejected(sessionId, 'beat', rejected, attempt);
       continue;
     }
-    if (outran) logRejected(sessionId, 'beat', 'age_jump_held', attempt);
     accepted = { value, meta, clock, reveals };
   }
   if (!accepted) throw new GenerationUnusableError();
@@ -638,11 +683,28 @@ export async function generateLifeTurn(
     age: clock.age,
     stage: clock.stage,
     groups: life.groups,
-    balanceCents,
+    // Down to the overdraft floor when the money bar is empty, so the bank
+    // still works for someone who owes.
+    spendableCents: spendableCents({ stage: clock.stage, bar: life.bars.money, balanceCents }),
     newId: randomUUID,
   });
   const { surfaces } = built;
-  const forkOptions = readFork(value.kind, fork, value.choices);
+  // A fork that was still faulty after the last write: one whose hint can't
+  // be shown is kept as a fork with that option's hint dropped, so the pick
+  // is still recorded; one whose options can't be used is given up on, kept
+  // as an ordinary situation, and its slot is used (`forksUsed`).
+  const forkRead = readFork(value.kind, fork, value.choices);
+  const forkOptions = forkRead?.options ?? null;
+  const forkSpent = forkRead !== null && forkOptions === null;
+  if (forkRead?.fault) {
+    console.warn(
+      JSON.stringify({
+        event: forkSpent ? 'life_fork_given_up' : 'life_fork_repaired',
+        sessionId,
+        reason: `fork_${forkRead.fault}`,
+      })
+    );
+  }
   // Called a fork without being one: an ordinary situation, with no hints.
   const kind = forkOptions ? 'fork' : value.kind === 'fork' ? 'temptation' : value.kind;
 
@@ -699,6 +761,7 @@ export async function generateLifeTurn(
       life: {
         ...clock,
         kind,
+        ...(forkSpent ? { forkSpent: true } : {}),
         revealsTwist: reveals,
         crises: crisis.announced,
         // Only when this beat started a group or added someone to one.
@@ -719,7 +782,12 @@ export async function generateLifeTurn(
           romance: choice.romance === 'none' ? null : choice.romance,
         },
         // A fork's option: its hint, and the fact picking it makes.
-        ...(forkOptions ? { hint: forkOptions[i].hint, fact: forkOptions[i].fact } : {}),
+        ...(forkOptions
+          ? {
+              ...(forkOptions[i].hint ? { hint: forkOptions[i].hint } : {}),
+              fact: forkOptions[i].fact,
+            }
+          : {}),
       })),
       surfaces,
     },
@@ -885,7 +953,7 @@ export async function workOutLifeConsequences(
   // What a bank surface on the beat moved (a request only if the pick paid
   // it): the money bar goes the same way (`moneyMove`).
   const picked = turn.choices.find((c) => c.id === turn.selectedChoiceId);
-  const bankCents = bankMovedCents(turn.surfaces, picked?.act);
+  const { cents: bankCents, reason: bankReason } = bankMoved(turn.surfaces, picked?.act);
   // How many people may still join: two a stage, fourteen in the life.
   const joinedThisStage = (cast: ReadonlyArray<{ joinedAtAge: number | null }>) =>
     cast.filter(
@@ -1043,6 +1111,8 @@ export async function workOutLifeConsequences(
       barBefore: bars.money,
       bankCents,
       balanceCents,
+      // An ordinary outcome stays small, for the bank's money too.
+      ...(roll.tier === 'fine' ? { maxStep: FINE_STEP } : {}),
     });
     const steps =
       bankCents !== 0 ? withBankStep(fitted, roll.tier, stakes.leansOn, money.step) : fitted;
@@ -1129,6 +1199,7 @@ export async function workOutLifeConsequences(
           names: [life.sheet.name, ...castNow.map((member) => member.name)],
           castSize: castNow.length,
           joinedThisStage: joinedThisStage(castNow),
+          characterAge: answered.age,
         })
       : [];
     const joined: LifeOutcome['joined'] = [];
@@ -1147,12 +1218,14 @@ export async function workOutLifeConsequences(
     const outcome: LifeOutcome = {
       joined,
       moneyCents: money.entryCents,
+      debtCleared: bankCents !== 0 && money.clearsDebt,
       tier: roll.tier,
       line: tidyLine(outcomeWritten.line),
       bars: BARS.filter((bar) => moved[bar] !== 0).map((bar) => ({
         bar,
         delta: moved[bar],
-        reason: reasons[bar],
+        // On a bank beat the money's reason is the bank's, not the writer's.
+        reason: bar === 'money' && bankReason ? bankReason : reasons[bar],
       })),
       people,
       // A bar this took to nothing on screen: what the next crisis is about.
@@ -1231,6 +1304,8 @@ async function addToCast(
       role: 'supporting',
       description: joiner.description,
       joinedAtAge: input.age,
+      lifeKind: joiner.kind,
+      bornAtAge: joiner.bornAtAge,
     })
     .returning({ id: characters.id });
   // Met, as the dealt cast is: in the life's one beat of canon. It is what
@@ -1255,6 +1330,40 @@ async function addToCast(
   });
   return person.id;
 }
+
+/**
+ * Everyone in the cast a written beat has on it, as character ids: whoever
+ * its texts, email, invite or money are from, anyone a choice says it
+ * involves, and anyone whose first name is in its words. What a romantic
+ * choice that names nobody is read against (`romanceRefusal`).
+ */
+function peopleInBeat(
+  written: LifeTurnOutput,
+  words: ReadonlyArray<string | null>,
+  cast: ReadonlyArray<{ characterId: string; name: string }>,
+  resolve: (handle: string | null | undefined) => string | undefined
+): string[] {
+  const named = [
+    ...written.notifications.map((n) => n.senderCharacterId),
+    written.emailFromCharacterId,
+    written.inviteFromCharacterId,
+    written.bankCharacterId,
+    ...written.groupMemberCharacterIds,
+    ...written.choices.map((choice) => choice.involvesCharacterId),
+  ].flatMap((handle) => resolve(handle) ?? []);
+  const text = words.filter(Boolean).join('\n').toLowerCase();
+  const inWords = cast
+    .filter((member) => {
+      const first = member.name.trim().split(/\s+/)[0]?.toLowerCase();
+      return first
+        ? new RegExp(`(^|[^\\p{L}])${escapeRegExp(first)}($|[^\\p{L}])`, 'u').test(text)
+        : false;
+    })
+    .map((member) => member.characterId);
+  return [...new Set([...named, ...inWords])];
+}
+
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
  * Why moderation rejects these words at this age, or null. One call for the

@@ -1,3 +1,4 @@
+import { CAST_KINDS } from '@/lib/life/cast-kind';
 import { z } from 'zod';
 import { PromptSpec } from '../prompt';
 import { NO_DASHES_RULE } from '../noDashes';
@@ -16,7 +17,7 @@ import {
   IMESSAGE_TYPE,
   type LifeSurfaceKind,
 } from '@/lib/surfaces';
-import { FORKS_PER_STAGE } from '@/lib/life/forks';
+import { FORKS_PER_STAGE, FORK_FAULT_LINES, type ForkFault } from '@/lib/life/forks';
 import type { LifeGroup } from '@/lib/life/groups';
 import { MAX_JOINERS_PER_STAGE } from '@/lib/life/joiners';
 import { maxBankCents } from '@/lib/life/money';
@@ -60,6 +61,9 @@ export type LifeCastMember = {
   pronouns: 'she' | 'he' | 'they' | null;
   relationship: string | null;
   description: string | null;
+  /** What kind of person they are (`cast-kind.ts`), and their age now; absent when not known. */
+  kind?: string | null;
+  age?: number | null;
   standing: Standing;
   line: string | null;
   memory: string | null;
@@ -105,6 +109,8 @@ export type LifeTurnVars = LifeVars & {
     latest: { date: string; age: number };
     /** Whether this situation is a big fork (`forkDue`, forks.ts). Absent is no. */
     fork?: boolean;
+    /** What was wrong with the fork last written and thrown away (`readFork`). */
+    forkFault?: ForkFault;
     /**
      * The writing before this one asked for a jump past the 18th birthday and
      * was thrown away, and this is the last try: the writer is told the exact
@@ -456,6 +462,11 @@ const TURN_SYSTEM = [
   '  reader picks is what decides who the character is into, so mark only a',
   '  real move, and name who it is with in involvesCharacterId when they are in',
   '  the life.',
+  "- Who a romantic move may be toward. Each person's age is beside their name",
+  '  in "The people in this life". Never the character\'s child, stepchild,',
+  '  grandchild, godchild or ward, at any age. Never family. Never anyone under',
+  '  18 once the character is 18 or over. Never an adult while the character is',
+  '  under 18. A situation with such a move in it is thrown away.',
   '- Offer at least one risky choice in most situations, and usually one safe.',
   '- On a situation that arrived as texts, a choice that answers by text carries',
   '  the text (reply), as the character would type it.',
@@ -591,6 +602,8 @@ function renderLife(vars: LifeVars, crisis: readonly Bar[] = []): string[] {
         `- [${shortId(person.characterId)}] ${person.name}` +
           `${person.pronouns ? ` (${person.pronouns})` : ''}` +
           `${person.relationship ? `, ${person.relationship}` : ''}` +
+          `${person.age != null ? `, ${person.age}` : ''}` +
+          `${person.kind === 'child' ? ' (their child)' : ''}` +
           `${person.description ? `: ${person.description}` : ''}`,
         `  ${describeStanding(person.standing)}`,
         ...(person.line ? [`  now: ${person.line}`] : []),
@@ -715,6 +728,7 @@ export const lifeTurnPrompt: PromptSpec<LifeTurnVars, LifeTurnOutput> = {
               `What they have to earn an option with: their gift (${vars.sheet.gift.label}); ` +
                 BARS.map((bar) => `${bar} ${level(vars.bars[bar])}`).join(', ') +
                 '; everything under "True so far"; and the people in the life.',
+              ...(decision.forkFault ? [FORK_FAULT_LINES[decision.forkFault]] : []),
             ]
           : ['This situation is not a big fork: never kind fork, and hint and fact are null.']),
         vars.twistRevealed
@@ -823,6 +837,15 @@ export const lifeConsequenceOutputSchema = z.object({
           .string()
           .nullable()
           .describe('Who they are, one plain sentence. Null if there is nothing to say yet.'),
+        kind: z
+          .enum(CAST_KINDS)
+          .describe(
+            "child: the character's own child, stepchild, grandchild, godchild or ward. family: any other family. partner: someone they are with. friend. work: a boss, a coworker, a teacher. other."
+          ),
+        age: z
+          .number()
+          .int()
+          .describe('Their age in whole years as they join: 0 for a newborn. Always given.'),
       })
     )
     .describe(
@@ -873,8 +896,9 @@ const CONSEQUENCE_SYSTEM = [
   '  in the life has, their pronouns, what they are to the character, and one',
   '  line on who they are. Never a real person. "Room for new people" below',
   `  says how many may join now (never more than ${MAX_JOINERS_PER_STAGE} in a stage); when it says`,
-  '  none, leave it empty. A child is described as a child, and nothing about',
-  '  them is ever romantic or sexual.',
+  '  none, leave it empty. Give each their kind and their age in years as they',
+  '  join; someone with no age does not join. A child is described as a child,',
+  '  and nothing about them is ever romantic or sexual.',
   '',
   ...LIFE_SAFETY,
   '',

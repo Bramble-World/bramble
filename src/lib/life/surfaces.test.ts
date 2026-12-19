@@ -7,6 +7,7 @@ import {
 import { resolveSurfaces } from '@/lib/surfaces';
 import { dateLabelOf } from './clock';
 import {
+  bankMoved,
   bankMovedCents,
   buildLifeSurfaces,
   lifeBeatWords,
@@ -66,7 +67,7 @@ const ctx = (over: Partial<Parameters<typeof buildLifeSurfaces>[1]> = {}) => ({
   age: 30,
   stage: 3,
   groups: [],
-  balanceCents: 500_000,
+  spendableCents: 500_000,
   newId: () => `g${++n}`,
   ...over,
 });
@@ -236,7 +237,7 @@ describe('what a life’s situation arrives on', () => {
         bankAmount: 90_000,
         bankNote: 'rent',
       }),
-      ctx({ balanceCents: 120_000 })
+      ctx({ spendableCents: 120_000 })
     );
     // Stage 3 moves at most $2,000; the account has $1,200.
     expect((big.surfaces[0].payload as { amountCents: number }).amountCents).toBe(120_000);
@@ -248,9 +249,22 @@ describe('what a life’s situation arrives on', () => {
         bankAmount: 50,
         bankNote: 'gas',
       }),
-      ctx({ balanceCents: -100 })
+      ctx({ spendableCents: 0 })
     );
     expect(broke).toMatchObject({ kind: 'none', surfaces: [] });
+    // Overdrawn with room left to the floor: the bank still works.
+    const owing = buildLifeSurfaces(
+      beat({
+        surfaceKind: 'bank_transaction',
+        bankKind: 'sent',
+        bankCharacterId: 'c-mom',
+        bankAmount: 900,
+        bankNote: 'rent',
+      }),
+      ctx({ spendableCents: 30_000 })
+    );
+    expect(owing.kind).toBe('bank_transaction');
+    expect((owing.surfaces[0].payload as { amountCents: number }).amountCents).toBe(30_000);
     // Under 18 the bank is everyday money only.
     const teen = buildLifeSurfaces(
       beat({
@@ -288,6 +302,16 @@ describe('what the bank moved on a beat', () => {
     expect(bankMovedCents(on('purchase'), null)).toBe(-4_000);
     expect(bankMovedCents([], null)).toBe(0);
   });
+  it('says in a word what the bank did, for the money bar\u2019s reason', () => {
+    expect(bankMoved(on('received'), null)).toEqual({ cents: 4_000, reason: 'received' });
+    expect(bankMoved(on('sent'), null)).toEqual({ cents: -4_000, reason: 'sent' });
+    expect(bankMoved(on('purchase'), null)).toEqual({ cents: -4_000, reason: 'bought' });
+    expect(bankMoved(on('request'), { type: 'bank_pay', surface: 0 })).toEqual({
+      cents: -4_000,
+      reason: 'paid',
+    });
+    expect(bankMoved(on('request'), null)).toEqual({ cents: 0, reason: null });
+  });
   it('is a request only when the pick paid it', () => {
     expect(bankMovedCents(on('request'), { type: 'bank_pay', surface: 0 })).toBe(-4_000);
     expect(bankMovedCents(on('request'), { type: 'bank_decline', surface: 0 })).toBe(0);
@@ -316,6 +340,15 @@ describe('what the guard reads', () => {
         tripFromCity: 'TFROM',
         tripToCity: 'TTO',
         tripWhenLabel: 'TWHEN',
+        clockTime: 'CLOCK',
+        emailTimeLabel: 'ETIME',
+        inviteTime: 'ITIME',
+        tripBoardsLabel: 'TBOARDS',
+        tripGate: 'TGATE',
+        tripSeat: 'TSEAT',
+        tripFlight: 'TFLIGHT',
+        tripFromCode: 'TFCODE',
+        tripToCode: 'TTCODE',
         choices: [
           choice('LABEL', { description: 'DESC', reply: 'REPLY', hint: 'HINT', fact: 'FACT' }),
           choice('b'),
@@ -323,6 +356,15 @@ describe('what the guard reads', () => {
       })
     ).join(' ');
     for (const word of [
+      'CLOCK',
+      'ETIME',
+      'ITIME',
+      'TBOARDS',
+      'TGATE',
+      'TSEAT',
+      'TFLIGHT',
+      'TFCODE',
+      'TTCODE',
       'HEAD',
       'NARR',
       'TEXT',

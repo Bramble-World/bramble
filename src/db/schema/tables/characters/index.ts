@@ -67,6 +67,23 @@ export const characters = pgTable(
      */
     joinedAtAge: integer('joined_at_age'),
 
+    /**
+     * A life only: what kind of person this is to the character (`CAST_KINDS`,
+     * src/lib/life/cast-kind.ts): `child`, `family`, `partner`, `friend`,
+     * `work` or `other`. From the outcome writer's schema for someone who
+     * joined, from the deal's own words for the cast dealt. What the romance
+     * rules and the family fade floor read. Null for a story's character and
+     * for a life dealt before it was kept (then read from the deal's words).
+     */
+    lifeKind: text('life_kind'),
+
+    /**
+     * A life only: how old the character was when this person was born
+     * (negative for someone older). Their age at any point is the character's
+     * age minus this, so "under 18" follows the life's clock.
+     */
+    bornAtAge: integer('born_at_age'),
+
     ...timestamps,
   },
   (table) => [

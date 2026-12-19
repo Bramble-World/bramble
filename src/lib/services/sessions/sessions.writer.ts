@@ -94,6 +94,7 @@ export async function insertTurn(
       lifeDate: turn.life?.date ?? null,
       jumpMonths: turn.life?.jumpMonths ?? null,
       lifeKind: turn.life?.kind ?? null,
+      lifeForkSpent: turn.life?.forkSpent ? true : null,
     })
     .returning({ id: storyTurns.id });
 

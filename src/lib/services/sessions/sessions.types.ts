@@ -128,6 +128,8 @@ export type NewTurn = {
     date: string;
     jumpMonths: number;
     kind: string;
+    /** A fork given up on: its slot is used (`story_turns.life_fork_spent`). */
+    forkSpent?: boolean;
     /** This beat reveals the life's twist (`twist_revealed_at`). */
     revealsTwist?: boolean;
     /** The crisis record as of this beat (`life_crises`). */
@@ -150,7 +152,7 @@ export type NewChoice = {
   act?: ChoiceAct;
   /** A life's choice: what the writer marked it as, for the roll (`roll.ts`). */
   stakes?: ChoiceStakes;
-  /** A big fork's option (the life game, forks.ts): its hint, and the fact picking it makes. */
-  hint?: string;
+  /** A big fork's option (the life game, forks.ts): its hint, when it has one, and the fact picking it makes. */
+  hint?: string | null;
   fact?: string;
 };

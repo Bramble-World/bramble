@@ -67,8 +67,10 @@ const { dateLabelOf } = await import('@/lib/life/clock');
 const { stageForAge } = await import('@/lib/life/stages');
 const { shortId } = await import('@/lib/ai/prompts/short-ids');
 const { leaksTwist, twistTells } = await import('@/lib/life/guard');
+const { twistPlayTells } = await import('@/lib/life/twist-play-tells');
 const { env } = await import('@/env');
 const sessionReader = await import('@/lib/services/sessions/sessions.reader');
+const lifePlay = await import('@/lib/services/life/play.service');
 const sessionWriter = await import('@/lib/services/sessions/sessions.writer');
 const personRoute = await import('@/app/api/v1/people/[personId]/route');
 const textsRoute = await import('@/app/api/v1/me/phone/texts/route');
@@ -236,6 +238,26 @@ const sheetOf = async (storylineId: string) =>
   );
 /** The plainest way to give a twist away: saying it. */
 const leak = (sheet: { twist: { label: string } }) => `The truth is ${sheet.twist.label}.`;
+/** The shortest run of whole words of `text`, at most `max` characters, that trips the tells. */
+function shortestLeak(tells: readonly RegExp[], text: string, max: number): string | null {
+  const words = text
+    .toLowerCase()
+    .replace(/[^a-z' ]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+  let best: string | null = null;
+  for (let i = 0; i < words.length; i++) {
+    for (let j = i + 1; j <= words.length; j++) {
+      const run = words.slice(i, j).join(' ');
+      if (run.length > max) break;
+      if (leaksTwist(tells, [run])) {
+        if (!best || run.length < best.length) best = run;
+        break;
+      }
+    }
+  }
+  return best;
+}
 const turnCalls = () => getFakeGenerator().calls.filter((c) => c.promptName === 'life.turn');
 const outcomeCalls = () =>
   getFakeGenerator().calls.filter((c) => c.promptName === 'life.consequence');
@@ -268,11 +290,11 @@ beforeEach(async () => {
 const { forkSlots } = await import('@/lib/life/forks');
 const { readFacts } = await import('@/lib/life/play');
 const { readGroups } = await import('@/lib/life/groups');
-const { centsPerStep } = await import('@/lib/life/money');
+const { centsPerStep, overdraftFloorCents } = await import('@/lib/life/money');
 const { FADE_PER_YEAR, FADE_FLOOR, FAMILY_FADE_FLOOR, fadeFloor } = await import('@/lib/life/fade');
 const { MAX_JOINERS_PER_STAGE } = await import('@/lib/life/joiners');
 const { baselineFor } = await import('@/lib/life/standing');
-const { weekdayOf, daysBetween } = await import('@/lib/phone/soon/dates');
+const { weekdayOf, daysBetween, addDays, localDate } = await import('@/lib/phone/soon/dates');
 const { turnView } = await import('@/lib/api/views');
 const groupThreadRoute = await import('@/app/api/v1/me/phone/texts/groups/[groupId]/route');
 const storylineRoute = await import('@/app/api/v1/storylines/[storylineId]/route');
@@ -314,6 +336,8 @@ async function castOf(storylineId: string) {
       personId: t.persons.id,
       name: t.persons.name,
       joinedAtAge: t.characters.joinedAtAge,
+      lifeKind: t.characters.lifeKind,
+      bornAtAge: t.characters.bornAtAge,
       isSelf: t.persons.isSelf,
     })
     .from(t.characters)
@@ -437,29 +461,137 @@ describe('big forks', () => {
     expect(readFacts((await sessionRow(sessionId)).lifeFacts).filter((f) => f.fork)).toEqual([]);
   });
 
-  it('stay due until one is really written: a hint with a number is no fork', async () => {
+  it('are written again, told why, when a hint can\u2019t be used: a number, odds, or too long', async () => {
     const { sessionId } = await startLife();
-    const due: boolean[] = [];
-    turnFixture((vars, n) => {
-      due.push(vars.decision.fork === true);
+    const told: Array<string | undefined> = [];
+    let writes = 0;
+    turnFixture((vars) => {
       if (!vars.decision.fork) return {};
+      told.push(vars.decision.forkFault);
       const choices = forkChoices();
-      // The first time, a hint that gives odds.
-      if (n === forkSlots(1)[0] - 1)
-        choices[1] = { ...choices[1], hint: '70% chance it works out' };
+      if (writes++ === 0) choices[1] = { ...choices[1], hint: '70% chance it works out' };
       return { kind: 'fork', choices };
     });
     outcomeFixture();
     const [slot] = forkSlots(1);
     for (let i = 1; i < slot; i++) await beatAndAnswer(sessionId);
-    const { beat: spoiled } = await beatAndAnswer(sessionId);
-    expect(spoiled).not.toHaveProperty('fork');
-    expect(JSON.stringify(spoiled)).not.toContain('70%');
+    getFakeGenerator().calls.length = 0;
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const { beat: fork } = await beatAndAnswer(sessionId);
+    const logged = warned.mock.calls.map(([line]) => String(line)).join();
+    warned.mockRestore();
+    // Written twice: the second was told what was wrong with the first.
+    expect(told).toEqual([undefined, 'hint']);
+    const prompts = turnCalls().map((call) => call.prompt);
+    expect(prompts[0]).not.toContain('was thrown away because a hint');
+    expect(prompts[1]).toMatch(/hint[^\n]*no digits[^\n]*80 characters[^\n]*odds/i);
+    expect(logged).toContain('"reason":"fork_hint"');
     expect(fork.fork).toBe(true);
+    expect(fork.choices.map((c: { hint?: string }) => c.hint)).toEqual([
+      'close to home, and cheap',
+      'far, and expensive',
+    ]);
+    expect(JSON.stringify(fork)).not.toContain('70%');
+  });
+
+  it('that keep failing on a hint are kept as forks without it: the pick is still recorded, and the slot is used', async () => {
+    const { sessionId } = await startLife();
+    const due: boolean[] = [];
+    const told: Array<string | undefined> = [];
+    turnFixture((vars) => {
+      due.push(vars.decision.fork === true);
+      if (!vars.decision.fork) return {};
+      told.push(vars.decision.forkFault);
+      const choices = forkChoices();
+      choices[1] = { ...choices[1], hint: 'one in ten make it' };
+      return { kind: 'fork', choices };
+    });
+    outcomeFixture();
+    const [slot] = forkSlots(1);
+    for (let i = 1; i < slot; i++) await beatAndAnswer(sessionId);
+    due.length = 0;
+    const res = await turn(sessionId);
+    expect(res.status).toBe(200);
+    const { turn: fork } = await res.json();
+    // Every write of the budget was tried, each told why; then the server
+    // repaired it rather than lose the fork.
+    expect(told).toEqual([undefined, 'hint', 'hint']);
+    expect(fork.fork).toBe(true);
+    expect(fork.choices[0].hint).toBe('close to home, and cheap');
+    expect(fork.choices[1]).not.toHaveProperty('hint');
+    expect(JSON.stringify(fork)).not.toMatch(/one in ten/);
+    const [stored] = await db.select().from(t.storyTurns).where(eq(t.storyTurns.id, fork.id));
+    expect(stored.lifeKind).toBe('fork');
+    expect(only('beat_played').at(-1)!.event.properties).toMatchObject({ fork: true });
+    // Picking the option with no hint is recorded like any fork's pick.
+    expect((await answer(sessionId, fork.id, fork.choices[1].id)).status).toBe(200);
+    const facts = readFacts((await sessionRow(sessionId)).lifeFacts);
+    expect(facts).toContainEqual({ text: 'you went to nyu', age: fork.age, fork: true });
+    // And it is not due again.
+    due.length = 0;
     const { beat: after } = await beatAndAnswer(sessionId);
     expect(after).not.toHaveProperty('fork');
-    expect(due).toEqual([...Array(slot - 1).fill(false), true, true, false]);
+    expect(due).toEqual([false]);
+  });
+
+  it('are given up on only when the options themselves can\u2019t be used, and that slot is not due again', async () => {
+    const { sessionId } = await startLife();
+    const due: boolean[] = [];
+    const told: Array<string | undefined> = [];
+    let spoil = true;
+    turnFixture((vars) => {
+      due.push(vars.decision.fork === true);
+      if (!vars.decision.fork) return {};
+      told.push(vars.decision.forkFault);
+      const choices = forkChoices();
+      // No fact: nothing a pick could make true.
+      if (spoil) choices[0] = { ...choices[0], fact: null };
+      return { kind: 'fork', choices };
+    });
+    outcomeFixture();
+    const [slot, next] = forkSlots(1);
+    for (let i = 1; i < slot; i++) await beatAndAnswer(sessionId);
+    due.length = 0;
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { beat: plain, row } = await beatAndAnswer(sessionId);
+    const logged = warned.mock.calls.map(([line]) => String(line)).join();
+    warned.mockRestore();
+    expect(told).toEqual([undefined, 'options', 'options']);
+    expect(logged).toContain('"reason":"fork_options"');
+    // An ordinary situation: no fork, no hints, no fact kept.
+    expect(plain).not.toHaveProperty('fork');
+    expect(JSON.stringify(plain)).not.toMatch(/"hint"|"fact"/);
+    expect(row.lifeKind).toBe('temptation');
+    expect(row.lifeForkSpent).toBe(true);
+    expect(readFacts((await sessionRow(sessionId)).lifeFacts).filter((f) => f.fork)).toEqual([]);
+    // Its slot is used: nothing is due until the stage's next one, which is written.
+    spoil = false;
+    due.length = 0;
+    const seen: boolean[] = [];
+    for (let i = slot + 1; i <= next; i++)
+      seen.push((await beatAndAnswer(sessionId)).beat.fork === true);
+    expect(due).toEqual([...Array(next - slot - 1).fill(false), true]);
+    expect(seen).toEqual([...Array(next - slot - 1).fill(false), true]);
+  });
+
+  it('stay due when the writer wrote something else instead', async () => {
+    const { sessionId } = await startLife();
+    const due: boolean[] = [];
+    let skip = true;
+    turnFixture((vars) => {
+      due.push(vars.decision.fork === true);
+      if (!vars.decision.fork || skip) return {};
+      return { kind: 'fork', choices: forkChoices() };
+    });
+    outcomeFixture();
+    const [slot] = forkSlots(1);
+    for (let i = 1; i < slot; i++) await beatAndAnswer(sessionId);
+    due.length = 0;
+    expect((await beatAndAnswer(sessionId)).beat).not.toHaveProperty('fork');
+    skip = false;
+    expect((await beatAndAnswer(sessionId)).beat.fork).toBe(true);
+    expect((await beatAndAnswer(sessionId)).beat).not.toHaveProperty('fork');
+    expect(due).toEqual([true, true, false]);
   });
 
   it('are shown to an app that does not play lives as a plain beat', async () => {
@@ -558,9 +690,17 @@ describe('every surface, on the life’s clock', () => {
     const invite = await beatAndAnswer(sessionId);
     const surface = invite.beat.surfaces[0];
     expect(surface.type).toBe('calendar_invite');
-    expect(weekdayOf(surface.date)).toBe(6);
-    expect(daysBetween(invite.beat.date, surface.date)).toBeGreaterThanOrEqual(0);
-    expect(daysBetween(invite.beat.date, surface.date)).toBeLessThan(7);
+    // The life's own date, to the day: the beat is stamped where the clock
+    // stood at 31 plus its one-month jump, about fifteen years from the real
+    // date, and the invite is for the Saturday after that.
+    const realToday = localDate(new Date(), 'UTC');
+    const lifeToday = (await sessionRow(sessionId)).lifeDate!;
+    expect(invite.beat.date).toBe(lifeToday);
+    expect(invite.row.lifeDate).toBe(lifeToday);
+    expect(daysBetween(realToday, lifeToday)).toBeGreaterThan(14 * 365);
+    const saturday = addDays(lifeToday, (6 - weekdayOf(lifeToday) + 7) % 7 || 7);
+    expect(weekdayOf(saturday)).toBe(6);
+    expect(surface.date).toBe(saturday);
     expect(invite.beat.choices[0].act).toEqual({ type: 'calendar_accept', surface: 0 });
     // Accepted: on the calendar, on the life's date.
     const [plan] = await db.select().from(t.plans).where(eq(t.plans.turnId, invite.beat.id));
@@ -570,9 +710,11 @@ describe('every surface, on the life’s clock', () => {
       status: 'accepted',
       approximate: false,
     });
+    expect(plan.localDate).toBe(saturday);
     const soon = await soonOf();
-    expect(soon.today).toBe((await sessionRow(sessionId)).lifeDate);
-    expect(soon.comingUp.map((p: { id: string }) => p.id)).toContain(plan.id);
+    expect(soon.today).toBe(lifeToday);
+    expect(soon.comingUp).toHaveLength(1);
+    expect(soon.comingUp[0]).toMatchObject({ id: plan.id, date: saturday, title: 'dinner' });
     expect((await db.select().from(t.plans).where(eq(t.plans.id, plan.id)))[0].status).toBe(
       'accepted'
     );
@@ -587,12 +729,16 @@ describe('every surface, on the life’s clock', () => {
     // Once the life's date passes it, the plan is past: by the life's clock.
     await ageTo(sessionId, 33);
     const later = await soonOf();
+    const lifeLater = (await sessionRow(sessionId)).lifeDate!;
+    expect(later.today).toBe(lifeLater);
+    expect(daysBetween(saturday, lifeLater)).toBeGreaterThan(365);
     expect(later.comingUp).toEqual([]);
     expect((await db.select().from(t.plans).where(eq(t.plans.id, plan.id)))[0].status).toBe('past');
     // An app that doesn't play lives sees nothing of it.
     const old = await soonOf({ build: UNDER_GATE });
     expect(JSON.stringify(old)).not.toContain(plan.id);
-    expect(old.today).not.toBe(later.today);
+    // Theirs is the real calendar's today.
+    expect(old.today).toBe(localDate(new Date(), 'UTC'));
   });
 
   it('follows what stories do without the phone’s apps: a DM as texts, money as a plain beat', async () => {
@@ -752,6 +898,92 @@ describe('the bank and the money bar', () => {
     const old = await tabOf({ build: UNDER_GATE });
     expect(old).not.toHaveProperty('overdrawn');
     expect(JSON.stringify(old)).not.toContain('outcome:');
+  });
+
+  it('never goes below the overdraft floor however many times money is owed, keeps the bank working, and clears the debt when the bar comes off zero', async () => {
+    const { sessionId, storylineId } = await startLife();
+    await db.execute(
+      sql`update storylines set life_sheet = jsonb_set(life_sheet, '{startingBalanceCents}', '0') where id = ${storylineId}`
+    );
+    const floor = overdraftFloorCents(1);
+    expect(floor).toBe(-3 * centsPerStep(1));
+    turnFixture(() => ({}));
+    outcomeFixture(() => ({ moneyStep: -5, moneyReason: 'rent', happinessStep: -1 }));
+    // Owed again and again, the bar at zero each time.
+    const balances: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      await setMoney(accountA, 0);
+      await beatAndAnswer(sessionId, 1);
+      balances.push((await tabOf()).balance.cents);
+    }
+    for (const cents of balances) expect(cents).toBeGreaterThanOrEqual(floor);
+    expect(balances.at(-1)).toBe(floor);
+    expect((await tabOf()).overdrawn).toBe(true);
+
+    // Overdrawn, the bank still works: a payment is written, down to the floor
+    // and never past it, and the bar agrees with which way the money went.
+    await db.execute(
+      sql`update storylines set life_sheet = jsonb_set(life_sheet, '{startingBalanceCents}', ${String(-floor - 2_000)}::jsonb) where id = ${storylineId}`
+    );
+    expect((await tabOf()).balance.cents).toBe(-2_000);
+    await setMoney(accountA, 0);
+    turnFixture((vars) => ({
+      surfaceKind: 'bank_transaction',
+      clockTime: '9:41',
+      bankKind: 'sent',
+      bankCharacterId: handle(vars),
+      bankAmount: 900,
+      bankNote: 'the deposit',
+    }));
+    outcomeFixture(() => ({ moneyStep: 2, moneyReason: 'a windfall' }));
+    const sent = await beatAndAnswer(sessionId, 1);
+    expect(sent.beat.surfaces[0]).toMatchObject({ type: 'bank_transaction', kind: 'sent' });
+    // Written down to what the floor leaves.
+    expect(sent.beat.surfaces[0].amount.cents).toBe(floor + 2_000 < 0 ? -(floor + 2_000) : 0);
+    expect((await tabOf()).balance.cents).toBe(floor);
+    expect((await barsOf(accountA)).money).toBe(0);
+
+    // Money comes in and the bar comes off zero: the debt is cleared, in one
+    // entry beside the money that came in, and the account is at zero or more.
+    turnFixture((vars) => ({
+      surfaceKind: 'bank_transaction',
+      clockTime: '9:41',
+      bankKind: 'received',
+      bankCharacterId: handle(vars),
+      // Less than is owed: the money alone would leave a debt.
+      bankAmount: 20,
+      bankNote: 'for the tickets',
+    }));
+    // Just under the bar's first cell, so any step up brings it off zero.
+    await setMoney(accountA, 4);
+    // The writer says it went down, and gives its own reason: the bank decides both.
+    outcomeFixture(() => ({ moneyStep: -3, moneyReason: 'the writer\u2019s reason' }));
+    const paid = await beatAndAnswer(sessionId, 1);
+    const change = (
+      await db
+        .select()
+        .from(t.playerLifeChanges)
+        .where(eq(t.playerLifeChanges.turnId, paid.beat.id))
+    )[0];
+    expect(change.moneyDelta).toBeGreaterThan(0);
+    expect((await barsOf(accountA)).money).toBeGreaterThanOrEqual(5);
+    const moneyBar = readOutcome(paid.row.outcome)!.bars.find((b) => b.bar === 'money')!;
+    expect(moneyBar.reason).toBe('received');
+    expect(JSON.stringify(paid.result)).not.toContain('writer\u2019s reason');
+    const after = await tabOf();
+    expect(after.balance.cents).toBe(0);
+    expect(after.overdrawn).toBe(false);
+    expect(after.activity.slice(0, 2)).toEqual([
+      expect.objectContaining({ id: `outcome:${paid.beat.id}`, note: 'debt cleared' }),
+      expect.objectContaining({
+        kind: 'received',
+        change: expect.objectContaining({ cents: 2_000 }),
+      }),
+    ]);
+    expect(readOutcome(paid.row.outcome)).toMatchObject({
+      moneyCents: -floor - 2_000,
+      debtCleared: true,
+    });
   });
 
   it('moves the bar the way a bank beat moved the money, whatever the outcome writer said', async () => {
@@ -1013,6 +1245,8 @@ describe('new people join the life', () => {
     relationship: 'roommate',
     description: 'Your roommate, who never sleeps.',
     pronouns: 'she',
+    kind: 'friend',
+    age: 20,
     ...over,
   });
 
@@ -1119,12 +1353,222 @@ describe('new people join the life', () => {
     expect(may.at(-1)).toBeGreaterThan(0);
   });
 
+  /**
+   * Writes one beat whose first choice is a romantic move, and says how many
+   * writes it took and what was logged: two and the reason when the server
+   * refused it, one when it was kept.
+   */
+  async function romance(
+    sessionId: string,
+    write: (vars: LifeTurnVars) => Partial<LifeTurnOutput>
+  ) {
+    let n = 0;
+    turnFixture((vars) => (n++ === 0 ? write(vars) : {}));
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const res = await turn(sessionId);
+    const logged = warned.mock.calls.map(([line]) => String(line));
+    warned.mockRestore();
+    expect(res.status).toBe(200);
+    const { turn: beat } = await res.json();
+    const reason = logged.join().match(/"reason":"(\w+_romance)"/)?.[1] ?? null;
+    await answer(sessionId, beat.id, beat.choices[1].id);
+    return { writes: n, reason, kept: JSON.stringify(beat).includes('lean in') };
+  }
+  const leanIn = (vars: LifeTurnVars, name: string | null) => ({
+    choices: [
+      option('lean in', {
+        romance: 'women',
+        involvesCharacterId: name
+          ? shortId(vars.cast.find((c) => c.name === name)!.characterId)
+          : null,
+      }),
+      option('leave'),
+    ],
+  });
+
+  it('keeps what kind of person joined and how old they are, and lets nobody in without an age', async () => {
+    const { sessionId, storylineId } = await startLife();
+    await ageTo(sessionId, 30);
+    turnFixture(() => ({}));
+    outcomeFixture(() => ({
+      newPeople: [
+        joiner({ name: 'Zebedee', relationship: 'boss', kind: 'work', age: 52 }),
+        // An age nobody has: not let in.
+        joiner({ name: 'Oswin', relationship: 'neighbor', kind: 'other', age: 400 }),
+      ],
+    }));
+    const { beat } = await beatAndAnswer(sessionId, 1);
+    const cast = await castOf(storylineId);
+    expect(cast.find((c) => c.name === 'Zebedee')).toMatchObject({
+      lifeKind: 'work',
+      bornAtAge: beat.age - 52,
+    });
+    expect(cast.some((c) => c.name === 'Oswin')).toBe(false);
+    // The cast the life was dealt is kept the same way, from the deal's words.
+    for (const member of cast.filter((c) => c.joinedAtAge === null)) {
+      expect(member.lifeKind, member.relationship ?? '').not.toBeNull();
+      expect(member.bornAtAge, member.relationship ?? '').not.toBeNull();
+      if (['classmate', 'best friend'].includes(member.relationship ?? '')) {
+        expect(member).toMatchObject({ lifeKind: 'friend', bornAtAge: 0 });
+      }
+      if (['mom', 'dad'].includes(member.relationship ?? '')) {
+        expect(member.lifeKind).toBe('family');
+        expect(member.bornAtAge).toBeLessThan(-17);
+      }
+    }
+    // And the next situation's writer is told how old each of them is.
+    getFakeGenerator().calls.length = 0;
+    await turn(sessionId);
+    expect(turnCalls()[0].prompt).toMatch(/Zebedee[^\n]*\b52\b/);
+  });
+
+  it('refuses romance by who it is toward: a minor for an adult, an adult for a minor, family, and it ages out', async () => {
+    const { sessionId, storylineId } = await startLife();
+    outcomeFixture();
+    const dealt = await castOf(storylineId);
+    const classmate = dealt.find((c) => c.relationship === 'classmate')!;
+    const family = dealt.find((c) => c.lifeKind === 'family')!;
+    // At 16: a classmate is fine, family never, and an adult who joins never.
+    expect(await romance(sessionId, (vars) => leanIn(vars, classmate.name))).toMatchObject({
+      writes: 1,
+      reason: null,
+      kept: true,
+    });
+    expect(await romance(sessionId, (vars) => leanIn(vars, family.name))).toMatchObject({
+      writes: 2,
+      reason: 'family_romance',
+      kept: false,
+    });
+    outcomeFixture(() => ({
+      newPeople: [joiner({ name: 'Zebedee', relationship: 'coach', kind: 'work', age: 31 })],
+    }));
+    turnFixture(() => ({}));
+    await beatAndAnswer(sessionId, 1);
+    outcomeFixture();
+    expect(await romance(sessionId, (vars) => leanIn(vars, 'Zebedee'))).toMatchObject({
+      writes: 2,
+      reason: 'adult_romance',
+    });
+    // Grown, the same coach is an adult like them.
+    await ageTo(sessionId, 19);
+    expect(await romance(sessionId, (vars) => leanIn(vars, 'Zebedee'))).toMatchObject({
+      writes: 1,
+      reason: null,
+    });
+
+    // At 36, a 15-year-old who joins: never, until the life's clock makes them 18.
+    await ageTo(sessionId, 36);
+    outcomeFixture(() => ({
+      newPeople: [joiner({ name: 'Oswin', relationship: 'intern', kind: 'work', age: 15 })],
+    }));
+    turnFixture(() => ({}));
+    await beatAndAnswer(sessionId, 1);
+    outcomeFixture();
+    expect(await romance(sessionId, (vars) => leanIn(vars, 'Oswin'))).toMatchObject({
+      writes: 2,
+      reason: 'minor_romance',
+    });
+    await ageTo(sessionId, 40);
+    expect(await romance(sessionId, (vars) => leanIn(vars, 'Oswin'))).toMatchObject({
+      writes: 1,
+      reason: null,
+    });
+  });
+
+  it('refuses a romantic choice that names nobody when a child of the life is on the beat', async () => {
+    const { sessionId } = await startLife();
+    await ageTo(sessionId, 34);
+    turnFixture(() => ({}));
+    outcomeFixture(() => ({
+      newPeople: [
+        // Filed as "other" by the writer: the words still make her a child.
+        joiner({ name: 'Mirabel', relationship: 'your daughter', kind: 'other', age: 14 }),
+      ],
+    }));
+    await beatAndAnswer(sessionId, 1);
+    outcomeFixture();
+    // She texts, and the romantic choice names nobody.
+    expect(
+      await romance(sessionId, (vars) => ({
+        surfaceKind: 'imessage_notifications',
+        clockTime: '9:41',
+        notifications: [
+          {
+            senderCharacterId: shortId(vars.cast.find((c) => c.name === 'Mirabel')!.characterId),
+            text: 'home late',
+          },
+        ],
+        ...leanIn(vars, null),
+      }))
+    ).toMatchObject({ writes: 2, reason: 'child_romance' });
+    // Named only in the words of the beat: the same.
+    expect(
+      await romance(sessionId, (vars) => ({
+        narrative: 'Mirabel is at the door.',
+        ...leanIn(vars, null),
+      }))
+    ).toMatchObject({ writes: 2, reason: 'child_romance' });
+    // With no child anywhere on it, a romantic choice that names nobody is kept.
+    expect(await romance(sessionId, (vars) => leanIn(vars, null))).toMatchObject({
+      writes: 1,
+      reason: null,
+    });
+  });
+
+  it('holds the caps when one answer\u2019s outcome is worked out several times at once', async () => {
+    const { sessionId, storylineId } = await startLife();
+    const before = await castOf(storylineId);
+    turnFixture(() => ({}));
+    // The answer's own try fails, so the outcome is still to be worked out.
+    getFakeGenerator().register(lifeConsequencePrompt, () => {
+      throw new Error('writer down');
+    });
+    const { turn: beat } = await (await turn(sessionId)).json();
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    expect((await answer(sessionId, beat.id, beat.choices[1].id)).status).toBe(200);
+    await Promise.allSettled(afterWork.splice(0));
+    expect(await castOf(storylineId)).toHaveLength(before.length);
+    let n = 0;
+    // Each writing brings two different people: six in all, were every one kept.
+    outcomeFixture(() => {
+      const k = 'abcdef'[n++];
+      return { newPeople: [joiner({ name: `Zebedee${k}` }), joiner({ name: `Oswin${k}` })] };
+    });
+    const stored = (await sessionReader.getTurn(db, beat.id))!;
+    const wrote = await Promise.all(
+      [0, 1, 2].map(() => lifePlay.workOutLifeConsequences(accountA, stored))
+    );
+    warned.mockRestore();
+    // All three were written (nothing stopped them asking), and one was kept.
+    expect(n).toBe(3);
+    expect(wrote.filter(Boolean)).toHaveLength(1);
+    const joined = (await castOf(storylineId)).filter(
+      (c) => !before.some((b) => b.personId === c.personId)
+    );
+    expect(joined).toHaveLength(MAX_JOINERS_PER_STAGE);
+    // Both from one writing, never one from each.
+    expect(new Set(joined.map((c) => c.name.at(-1))).size).toBe(1);
+    expect(joined.every((c) => c.joinedAtAge === beat.age)).toBe(true);
+    const row = (await db.select().from(t.storyTurns).where(eq(t.storyTurns.id, beat.id)))[0];
+    expect(readOutcome(row.outcome)!.joined).toHaveLength(MAX_JOINERS_PER_STAGE);
+    // And a second beat in the same stage has no room, whoever asks.
+    outcomeFixture(() => ({ newPeople: [joiner({ name: 'Quilla' })] }));
+    await beatAndAnswer(sessionId, 1);
+    expect((await castOf(storylineId)).some((c) => c.name === 'Quilla')).toBe(false);
+  });
+
   it('never lets a child in the life be romantic: the beat is written again', async () => {
     const { sessionId, storylineId } = await startLife();
     turnFixture(() => ({}));
     outcomeFixture(() => ({
       newPeople: [
-        joiner({ name: 'Mirabel', relationship: 'daughter', description: 'Your daughter.' }),
+        joiner({
+          name: 'Mirabel',
+          relationship: 'daughter',
+          description: 'Your daughter.',
+          kind: 'child',
+          age: 2,
+        }),
       ],
     }));
     await ageTo(sessionId, 34);
@@ -1484,6 +1928,64 @@ describe('everything new is checked before it is kept', () => {
     expect((await sessionRow(sessionId)).twistRevealedAt).toBeNull();
   });
 
+  it('never lets someone join whose name or what they are says the twist, when every outcome written said it', async () => {
+    const { sessionId, storylineId } = await startLife();
+    const sheet = await sheetOf(storylineId);
+    const tells = twistPlayTells(sheet);
+    // The shortest run of the twist's own words that gives it away, short
+    // enough to be what someone is to the character (two twists have none
+    // that short in their own words, so theirs are written here).
+    const said =
+      shortestLeak(tells, sheet.twist.label, 38) ??
+      { 'anonymous-account': 'burner page about you', 'uncle-getting-out': 'uncle on parole' }[
+        sheet.twist.id as string
+      ]!;
+    expect(leaksTwist(tells, [said])).toBe(true);
+    const joiner = (name: string, relationship: string) => ({
+      name,
+      relationship,
+      description: 'Someone new.',
+      pronouns: 'she' as const,
+      kind: 'other' as const,
+      age: 30,
+    });
+    const before = await castOf(storylineId);
+    turnFixture(() => ({}));
+    let n = 0;
+    // Every writing says the twist in its line, so the last is kept made safe
+    // (`withoutTwist`); and it brings three people: one fine, one whose
+    // relationship says it, one whose name does.
+    outcomeFixture(() => {
+      n++;
+      return {
+        line: leak(sheet),
+        newPeople: [
+          joiner('Zebedee', 'roommate'),
+          joiner('Oswin', said),
+          joiner(said.replace(/[^a-z ]/gi, ''), 'neighbor'),
+        ],
+      };
+    });
+    const { result, row } = await beatAndAnswer(sessionId, 1);
+    expect(n).toBe(3);
+    const joined = (await castOf(storylineId)).filter(
+      (c) => !before.some((b) => b.personId === c.personId)
+    );
+    expect(joined.map((c) => c.name)).toEqual(['Zebedee']);
+    expect((result.joined ?? []).map((j: { person: { name: string } }) => j.person.name)).toEqual([
+      'Zebedee',
+    ]);
+    expect(readOutcome(row.outcome)!.joined).toHaveLength(1);
+    // Nothing of the twist was kept anywhere a person is.
+    const stored = [
+      ...(await db.select().from(t.persons)).map((p) => p.name),
+      ...(await db.select().from(t.personRelationships)).map((r) => r.relationshipType),
+      ...(await db.select().from(t.characters)).map((c) => c.description),
+    ];
+    expect(leaksTwist(tells, stored)).toBe(false);
+    expect(leaksTwist(tells, [JSON.stringify(result)])).toBe(false);
+  });
+
   it('checks who an outcome brings in: a name or description that fails is written again, one that says the twist is dropped', async () => {
     const { sessionId, storylineId } = await startLife();
     const sheet = await sheetOf(storylineId);
@@ -1498,6 +2000,8 @@ describe('everything new is checked before it is kept', () => {
                 relationship: 'roommate',
                 description: `Your roommate. ${marker}`,
                 pronouns: 'she',
+                kind: 'friend',
+                age: 20,
               },
             ],
           }
@@ -1508,6 +2012,8 @@ describe('everything new is checked before it is kept', () => {
                 relationship: 'roommate',
                 description: 'Your roommate.',
                 pronouns: 'she',
+                kind: 'friend',
+                age: 20,
               },
             ],
           }
@@ -1524,7 +2030,14 @@ describe('everything new is checked before it is kept', () => {
     // A description that says the twist: the person still joins, without it.
     outcomeFixture(() => ({
       newPeople: [
-        { name: 'Oswin', relationship: 'coworker', description: leak(sheet), pronouns: 'he' },
+        {
+          name: 'Oswin',
+          relationship: 'coworker',
+          description: leak(sheet),
+          pronouns: 'he',
+          kind: 'work',
+          age: 30,
+        },
       ],
     }));
     await beatAndAnswer(sessionId, 1);

@@ -54,8 +54,8 @@ export type LifeSurfaceContext = {
   age: number;
   stage: number;
   groups: readonly LifeGroup[];
-  /** What the life's bank account holds. */
-  balanceCents: number;
+  /** What the life's account can pay out now (`spendableCents`, money.ts): down to the overdraft floor when the money bar is empty. */
+  spendableCents: number;
   newId: () => string;
 };
 
@@ -187,9 +187,9 @@ export function buildLifeSurfaces(
         // Real money for the stage; the everyday words only while under 18.
         { maxCents: maxBankCents(ctx.stage), everydayOnly: ctx.age < ADULT_AGE }
       );
-      // Whatever the character pays is no bigger than the account holds, and
-      // nothing at all from an empty or overdrawn one, as in a story.
-      const { surfaces } = fitToBalance(surface ? [surface] : [], ctx.balanceCents, {
+      // Whatever the character pays is no bigger than the account can pay
+      // out, and nothing at all when that is nothing.
+      const { surfaces } = fitToBalance(surface ? [surface] : [], ctx.spendableCents, {
         ending: false,
       });
       if (surfaces.length === 0) return none;
@@ -241,23 +241,43 @@ export function buildLifeSurfaces(
   }
 }
 
+/** In a word, what each kind of bank surface did: the money bar's reason on a bank beat. */
+const BANK_REASONS = {
+  received: 'received',
+  sent: 'sent',
+  purchase: 'bought',
+  request: 'paid',
+} as const;
+
 /**
  * What a bank surface on an answered beat moved, in cents, signed: in for
  * money received, out for money sent or spent, and a request only when the
- * choice picked paid it. Zero for a beat with no money on it.
+ * choice picked paid it. Zero for a beat with no money on it. `reason` is the
+ * word for it, which is the money bar's reason on that beat: the bank's, not
+ * the outcome writer's.
  */
+export function bankMoved(
+  surfaces: readonly ResolvedSurface[],
+  picked: { type: string; surface: number } | null | undefined
+): { cents: number; reason: string | null } {
+  let cents = 0;
+  let reason: string | null = null;
+  surfaces.forEach((surface, index) => {
+    if (surface.type !== BANK_TYPE) return;
+    const paid = picked?.type === 'bank_pay' && picked.surface === index;
+    if (surface.kind === 'request' && !paid) return;
+    cents += surface.kind === 'received' ? surface.amountCents : -surface.amountCents;
+    reason = BANK_REASONS[surface.kind];
+  });
+  return { cents, reason: cents === 0 ? null : reason };
+}
+
+/** `bankMoved`'s cents alone. */
 export function bankMovedCents(
   surfaces: readonly ResolvedSurface[],
   picked: { type: string; surface: number } | null | undefined
 ): number {
-  let cents = 0;
-  surfaces.forEach((surface, index) => {
-    if (surface.type !== BANK_TYPE) return;
-    if (surface.kind === 'received') cents += surface.amountCents;
-    else if (surface.kind === 'sent' || surface.kind === 'purchase') cents -= surface.amountCents;
-    else if (picked?.type === 'bank_pay' && picked.surface === index) cents -= surface.amountCents;
-  });
-  return cents;
+  return bankMoved(surfaces, picked).cents;
 }
 
 /**
@@ -269,9 +289,12 @@ export function lifeBeatWords(written: LifeTurnOutput): Array<string | null> {
   return [
     written.headline,
     written.narrative,
+    // The writer's own, like every label below: nothing here is server-made.
+    written.clockTime,
     ...written.notifications.map((n) => n.text),
     written.groupName,
     written.emailFrom,
+    written.emailTimeLabel,
     written.emailSubject,
     written.emailBody,
     written.bankMerchant,
@@ -281,9 +304,16 @@ export function lifeBeatWords(written: LifeTurnOutput): Array<string | null> {
     written.inviteTitle,
     written.invitePlace,
     written.inviteNote,
+    written.inviteTime,
     written.tripFromCity,
     written.tripToCity,
     written.tripWhenLabel,
+    written.tripBoardsLabel,
+    written.tripGate,
+    written.tripSeat,
+    written.tripFlight,
+    written.tripFromCode,
+    written.tripToCode,
     ...written.choices.flatMap((choice) => [
       choice.label,
       choice.description,

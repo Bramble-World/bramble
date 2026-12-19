@@ -1640,9 +1640,10 @@ describe('the age a beat is stamped with never depends on the writer doing the s
     expect(beat).toMatchObject({ age: 17, narrative: 'Two months on, you are still at home.' });
     await answer(sessionId, beat.id, beat.choices[1].id);
 
-    // And when every try does the same (unit B2b): the last try is told the
-    // exact date and age, and what it writes is kept with the jump held where
-    // the clock put it, at 17, because it passes the under-18 check there.
+    // And when every try does the same (unit B2b): every write after an
+    // overshoot is told the exact date and age, the last overshoot earns one
+    // more write, and a beat that still overshoots is never kept: it fails,
+    // free, whatever moderation makes of it at 17.
     await ageTo(sessionId, 17, 6);
     const told: boolean[] = [];
     getFakeGenerator().register(lifeTurnPrompt, ({ vars }) => {
@@ -1650,29 +1651,49 @@ describe('the age a beat is stamped with never depends on the writer doing the s
       return situation(vars, { sinceAmount: 52, sinceUnit: 'weeks' });
     });
     getFakeGenerator().calls.length = 0;
-    const held = await turn(sessionId);
-    expect(held.status).toBe(200);
-    expect(told).toEqual([false, false, true]);
-    const lastPrompt = turnCalls().at(-1)!.prompt;
-    const stamped = (await held.json()).turn;
-    expect(stamped.age).toBe(17);
-    expect(lastPrompt).toContain(
-      `This one is dated ${stamped.date} exactly, and they are 17 in it`
-    );
-    expect(turnCalls()[0].prompt).not.toContain('was thrown away');
-    expect(await turnsOf(sessionId)).toHaveLength(3);
-    await answer(sessionId, stamped.id, stamped.choices[1].id);
-
-    // But never when what it wrote fails the check at 17: nothing stored or spent.
-    await ageTo(sessionId, 17, 6);
-    getFakeGenerator().register(lifeTurnPrompt, ({ vars }) =>
-      situation(vars, {
-        sinceAmount: 52,
-        sinceUnit: 'weeks',
-        narrative: `A year on. ${LIFE_CHECK_MARKERS.sexual}`,
-      })
-    );
+    const before = (await (await world()).json()).energy.remaining;
     expect((await turn(sessionId)).status).toBe(500);
+    expect(told).toEqual([false, true, true, true]);
+    const limit = (await sessionRow(sessionId)).lifeDate!;
+    expect(turnCalls()[0].prompt).not.toContain('was thrown away');
+    expect(turnCalls()[0].prompt).toMatch(/this situation is dated \d{4}-\d\d-\d\d at the latest/i);
+    expect(turnCalls().at(-1)!.prompt).toMatch(
+      /was thrown away\. This one is dated \d{4}-\d\d-\d\d exactly, and they are 17 in it/
+    );
+    expect(limit).toBeDefined();
+    expect(await turnsOf(sessionId)).toHaveLength(2);
+    expect((await (await world()).json()).energy.remaining).toBe(before);
+
+    // An overshoot on the last of the three writes still earns its one more,
+    // told the limit; written within it, that one is kept, at 17.
+    let n2 = 0;
+    const told2: boolean[] = [];
+    getFakeGenerator().register(lifeTurnPrompt, ({ vars }) => {
+      told2.push(vars.decision.overshot === true);
+      n2 += 1;
+      // Two thrown away for something else, then the overshoot, then a fair one.
+      if (n2 <= 2) return situation(vars, { narrative: `No. ${LIFE_CHECK_MARKERS.sexual}` });
+      if (n2 === 3) return situation(vars, { sinceAmount: 1, sinceUnit: 'years' });
+      return situation(vars, { narrative: 'Two months on, still at home.' });
+    });
+    const kept = await turn(sessionId);
+    expect(kept.status).toBe(200);
+    expect(told2).toEqual([false, false, false, true]);
+    const keptBeat = (await kept.json()).turn;
+    expect(keptBeat).toMatchObject({ age: 17, narrative: 'Two months on, still at home.' });
+    await answer(sessionId, keptBeat.id, keptBeat.choices[1].id);
+
+    // The one more is one: it is not a fresh three.
+    await ageTo(sessionId, 17, 6);
+    let n3 = 0;
+    getFakeGenerator().register(lifeTurnPrompt, ({ vars }) => {
+      n3 += 1;
+      if (n3 <= 2) return situation(vars, { narrative: `No. ${LIFE_CHECK_MARKERS.sexual}` });
+      if (n3 === 3) return situation(vars, { sinceAmount: 1, sinceUnit: 'years' });
+      return situation(vars, { narrative: `No. ${LIFE_CHECK_MARKERS.sexual}` });
+    });
+    expect((await turn(sessionId)).status).toBe(500);
+    expect(n3).toBe(4);
     expect(await turnsOf(sessionId)).toHaveLength(3);
 
     // A year asked for where the cap does reach 18 is fine: stamped 18.
@@ -1830,22 +1851,30 @@ describe('who the character is into', () => {
   it('follows the person the choice is with, and a choice with someone unmarked sets nothing', async () => {
     const { sessionId, storylineId } = await startLife();
     const sheet = await sheetOf(storylineId);
-    const him = sheet.cast.findIndex((m) => m.pronouns === 'he');
-    expect(him).toBeGreaterThanOrEqual(0);
+    // Someone their own age: romance toward family is refused (`romanceRefusal`).
+    const peers = ['best friend', 'classmate', 'rival'];
+    const them = sheet.cast.find(
+      (m) => peers.includes(m.relationship) && (m.pronouns === 'he' || m.pronouns === 'she')
+    )!;
+    expect(them).toBeDefined();
+    const [right, wrong] = them.pronouns === 'he' ? ['men', 'women'] : ['women', 'men'];
     getFakeGenerator().register(lifeTurnPrompt, ({ vars }) => {
-      const he = vars.cast.find((m) => m.name === sheet.cast[him].name)!;
+      const one = vars.cast.find((m) => m.name === them.name)!;
       return situation(vars, {
         choices: [
-          option('help him move', { involvesCharacterId: shortId(he.characterId) }),
+          option('help them move', { involvesCharacterId: shortId(one.characterId) }),
           // The writer's mark is wrong; who it is with is not.
-          option('ask him out', { romance: 'women', involvesCharacterId: shortId(he.characterId) }),
+          option('ask them out', {
+            romance: wrong as 'men' | 'women',
+            involvesCharacterId: shortId(one.characterId),
+          }),
         ],
       });
     });
     await play(sessionId, 1, 0);
     expect((await sessionRow(sessionId)).lifeInto).toBeNull();
     await play(sessionId, 1, 1);
-    expect((await sessionRow(sessionId)).lifeInto).toBe('men');
+    expect((await sessionRow(sessionId)).lifeInto).toBe(right);
   });
 });
 

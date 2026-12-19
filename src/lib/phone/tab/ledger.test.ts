@@ -205,7 +205,33 @@ describe("a life's account and its outcomes", () => {
     expect(entries[1]).toMatchObject({ kind: 'received', note: 'money in', changeCents: 15_000 });
   });
 
-  it('can go below $0 by an outcome, and a bank surface never takes from an overdrawn account', () => {
+  it('applies a life\u2019s bank surfaces as written, below $0 too: they were fitted to what could be spent', () => {
+    const { balanceCents, entries } = tabLedger(
+      [
+        beat('purchase', 2_000, { writtenAt: at(5) }),
+        beat('received', 1_000, { writtenAt: at(6) }),
+      ],
+      { openingCents: 10_000, outcomes: [outcome(-45_000, 1)], overdraft: true }
+    );
+    // 100 − 450 = −350; the purchase is taken whole; the $10 in is added.
+    expect(entries.find((e) => e.kind === 'purchase' && !e.fromOutcome)!.changeCents).toBe(-2_000);
+    expect(balanceCents).toBe(-36_000);
+  });
+
+  it('names an entry that only clears a debt', () => {
+    const { entries } = tabLedger([], {
+      openingCents: 0,
+      outcomes: [{ ...outcome(20_000, 2, 'received'), cleared: true }],
+      overdraft: true,
+    });
+    expect(entries[0]).toMatchObject({
+      kind: 'received',
+      note: 'debt cleared',
+      changeCents: 20_000,
+    });
+  });
+
+  it('can go below $0 by an outcome, and a story\u2019s bank surface never takes from an overdrawn account', () => {
     const { balanceCents, entries } = tabLedger(
       [
         beat('purchase', 2_000, { writtenAt: at(5) }),

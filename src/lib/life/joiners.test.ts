@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_JOINERS_PER_STAGE, MAX_LIFE_CAST, admitJoiners, isChildRelationship } from './joiners';
 
-const room = { names: ['Dana Reyes', 'Marcus', 'Jo'], castSize: 5, joinedThisStage: 0 };
+const room = {
+  names: ['Dana Reyes', 'Marcus', 'Jo'],
+  castSize: 5,
+  joinedThisStage: 0,
+  characterAge: 30,
+};
 const person = (name: string, relationship = 'boss') => ({
   name,
   pronouns: 'she',
   relationship,
   description: 'Runs the night shift and misses nothing.',
+  kind: 'work',
+  age: 41,
 });
 
 describe('someone new joining a life', () => {
@@ -17,10 +24,19 @@ describe('someone new joining a life', () => {
         pronouns: 'she',
         relationship: 'your boss',
         description: 'Runs the night shift and misses nothing.',
+        kind: 'work',
+        bornAtAge: -11,
       },
     ]);
     expect(admitJoiners([{ ...person('Sam'), pronouns: 'xe', description: ' ' }], room)).toEqual([
-      { name: 'Sam', pronouns: 'they', relationship: 'boss', description: null },
+      {
+        name: 'Sam',
+        pronouns: 'they',
+        relationship: 'boss',
+        description: null,
+        kind: 'work',
+        bornAtAge: -11,
+      },
     ]);
   });
 
@@ -55,11 +71,95 @@ describe('someone new joining a life', () => {
 
 describe('a child', () => {
   it('is known by what they are to the character', () => {
-    for (const r of ['son', 'your daughter', 'baby', 'stepson', 'kid', 'grandchild', 'niece']) {
+    for (const r of ['son', 'your daughter', 'baby', 'stepson', 'kid', 'grandchild']) {
       expect(isChildRelationship(r)).toBe(true);
     }
-    for (const r of ['boss', 'husband', 'mom', 'best friend', 'babysitter', null]) {
+    // A niece is family, not the character's child.
+    for (const r of ['boss', 'husband', 'mom', 'best friend', 'babysitter', 'niece', null]) {
       expect(isChildRelationship(r)).toBe(false);
+    }
+  });
+});
+
+describe('what kind of person joins, and how old they are', () => {
+  const at = { ...room, characterAge: 34 };
+  const joiner = (over: object) => ({ ...person('Carla'), kind: 'work', age: 40, ...over });
+
+  it('keeps the kind and the age the writer gave, as the character\u2019s age when they were born', () => {
+    expect(admitJoiners([joiner({})], at)[0]).toMatchObject({ kind: 'work', bornAtAge: -6 });
+    expect(
+      admitJoiners([joiner({ kind: 'child', age: 0, relationship: 'daughter' })], at)[0]
+    ).toMatchObject({
+      kind: 'child',
+      bornAtAge: 34,
+    });
+    // A kind that isn't one is "other".
+    expect(admitJoiners([joiner({ kind: 'wizard' })], at)[0].kind).toBe('other');
+  });
+
+  it('upgrades to child from the words, whatever kind was given', () => {
+    for (const relationship of ['your daughter', 'godson', 'stepkid', 'your little girl']) {
+      expect(
+        admitJoiners([joiner({ kind: 'other', age: 3, relationship })], at)[0].kind,
+        relationship
+      ).toBe('child');
+    }
+  });
+
+  it('lets nobody in without an age: who is a minor is never guessed', () => {
+    expect(admitJoiners([joiner({ age: null })], at)).toEqual([]);
+    expect(admitJoiners([joiner({ age: undefined })], at)).toEqual([]);
+    expect(admitJoiners([joiner({ age: -1 })], at)).toEqual([]);
+    expect(admitJoiners([joiner({ age: 130 })], at)).toEqual([]);
+    expect(admitJoiners([joiner({ age: 4.5 })], at)).toEqual([]);
+  });
+
+  it('lets no child in who is not younger than the character', () => {
+    expect(admitJoiners([joiner({ kind: 'child', age: 34, relationship: 'son' })], at)).toEqual([]);
+    expect(
+      admitJoiners([joiner({ kind: 'child', age: 12, relationship: 'son' })], at)
+    ).toHaveLength(1);
+  });
+});
+
+describe('whose child someone is, read from the words', () => {
+  it('knows the character\u2019s own children, stepchildren, grandchildren, godchildren and wards', () => {
+    for (const words of [
+      'son',
+      'daughter',
+      'your daughter',
+      'stepson',
+      'stepkid',
+      'godson',
+      'goddaughter',
+      'grandkid',
+      'granddaughter',
+      'your kids',
+      'your children',
+      'your little girl',
+      'your baby',
+      'foster son',
+      'ward',
+      'Your Kid',
+    ]) {
+      expect(isChildRelationship(words), words).toBe(true);
+    }
+  });
+
+  it('does not take any child for the character\u2019s', () => {
+    for (const words of [
+      'the new kid at school',
+      'a kid from down the street',
+      'classmate',
+      'your best friend\u2019s daughter',
+      "your boss's son",
+      'boss',
+      'girlfriend',
+      'babysitter',
+      'personal trainer',
+      null,
+    ]) {
+      expect(isChildRelationship(words), String(words)).toBe(false);
     }
   });
 });

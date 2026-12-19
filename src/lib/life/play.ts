@@ -88,13 +88,21 @@ export function fitToTier(proposed: ProposedSteps, tier: Tier, leansOn: Bar | nu
 /**
  * The steps with a bank beat's money in place of the outcome's own money
  * step (`moneyMove`, money.ts): the bank already moved, so the bar goes the
- * way the money did. Then the roll is still the fact: a great outcome that
- * this leaves behind is lifted on another bar, and a bad one or a disaster
- * that it leaves ahead is taken down on another (the bar the choice leaned
- * on, or happiness; never money, which is the bank's).
+ * way the money did. Then every rule of the roll's tier still holds, made to
+ * on the other three bars (the one the choice leaned on first; never money,
+ * which is the bank's):
+ *
+ * - an ordinary outcome stays small: every bar within ±3, money included;
+ * - a great one never comes out behind;
+ * - a bad one or a disaster never comes out ahead or level;
+ * - a disaster costs something big (a bar down four or more), whatever the
+ *   bank brought in.
  */
 export function withBankStep(steps: Bars, tier: Tier, leansOn: Bar | null, bankStep: number): Bars {
-  const next = { ...steps, money: clampStatStep(bankStep) };
+  const most = tier === 'fine' ? FINE_STEP : MAX_STAT_STEP;
+  const held = (step: number) => Math.max(-most, Math.min(most, clampStatStep(step)));
+  const next = Object.fromEntries(BARS.map((bar) => [bar, held(steps[bar])])) as Bars;
+  next.money = held(bankStep);
   const total = () => BARS.reduce((sum, bar) => sum + next[bar], 0);
   const first: Bar = leansOn && leansOn !== 'money' ? leansOn : 'happiness';
   // The other three bars, the one the choice leaned on first.
@@ -116,6 +124,11 @@ export function withBankStep(steps: Bars, tier: Tier, leansOn: Bar | null, bankS
       const want = bar === first ? Math.max(nudge, 1 + total()) : 1 + total();
       next[bar] = Math.max(-MAX_STAT_STEP, next[bar] - want);
     }
+  }
+  if (tier === 'disaster' && Math.min(...BARS.map((bar) => next[bar])) > DISASTER_FLOOR) {
+    // The bar already falling furthest (never money) falls all the way.
+    const worst = others.reduce((low, bar) => (next[bar] < next[low] ? bar : low), first);
+    next[worst] = NUDGE.disaster;
   }
   return next;
 }
@@ -171,6 +184,11 @@ const outcomeSchema = z.object({
    * entry). The ledger reads it (`tab/ledger.ts`); never sent to the app here.
    */
   moneyCents: z.number().int().nullable().default(null),
+  /**
+   * `moneyCents` only clears a debt: a bank surface on the beat brought money
+   * in, the bar came off zero, and the account was still under zero.
+   */
+  debtCleared: z.boolean().default(false),
 });
 
 /**

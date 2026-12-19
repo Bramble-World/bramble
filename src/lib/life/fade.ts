@@ -18,7 +18,7 @@ export const FADE_FLOOR = 15;
 export const FAMILY_FADE_FLOOR = 45;
 
 const FAMILY =
-  /\b(mom|mum|mother|dad|father|parent|stepmom|stepdad|stepmother|stepfather|brother|sister|sibling|twin|stepbrother|stepsister|grandma|grandpa|grandmother|grandfather|grandparent|aunt|uncle|cousin|son|daughter|child|kid|baby|stepson|stepdaughter|grandson|granddaughter|grandchild|niece|nephew|husband|wife|spouse)\b/;
+  /\b(mom|mum|mother|dad|father|parent|stepmom|stepdad|stepmother|stepfather|brother|sister|sibling|twin|stepbrother|stepsister|grandma|grandpa|grandmother|grandfather|grandparent|aunt|uncle|cousin|son|daughter|child|kid|baby|stepson|stepdaughter|grandson|granddaughter|grandchild|niece|nephew|husband|wife|spouse|mama|pop|papa)\b/;
 
 /**
  * Whether what someone is to the character is a family tie. Someone else's
@@ -30,9 +30,15 @@ export function isFamilyTie(relationship: string | null | undefined): boolean {
   return FAMILY.test(words);
 }
 
-/** The lowest fading can take someone, by what they are to the character. */
-export function fadeFloor(relationship: string | null | undefined): number {
-  return isFamilyTie(relationship) ? FAMILY_FADE_FLOOR : FADE_FLOOR;
+/**
+ * The lowest fading can take someone. Family and the character's own
+ * children keep the family floor by their kind (`cast-kind.ts`); for someone
+ * with no kind, or a partner called a husband or wife, the words decide.
+ */
+export function fadeFloor(relationship: string | null | undefined, kind?: string | null): number {
+  return kind === 'family' || kind === 'child' || isFamilyTie(relationship)
+    ? FAMILY_FADE_FLOOR
+    : FADE_FLOOR;
 }
 
 /**
@@ -57,10 +63,12 @@ export function fadeStep(input: {
   date: string;
   faded: number;
   relationship: string | null | undefined;
+  /** What kind of person they are (`cast-kind.ts`), when it is known. */
+  kind?: string | null;
 }): { step: number; faded: number } {
   const owed = fadeOwed(input.seenOn, input.date);
   const due = owed - input.faded;
   if (due <= 0) return { step: 0, faded: input.faded };
-  const room = Math.max(0, input.closeness - fadeFloor(input.relationship));
+  const room = Math.max(0, input.closeness - fadeFloor(input.relationship, input.kind));
   return { step: Math.min(due, room), faded: owed };
 }

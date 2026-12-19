@@ -790,9 +790,17 @@ Unit B2b adds:
   of play: about 2–3 in every 12–16. Never which option, its hint or its fact.
 - **How fast do casts grow?** `life_person_joined` summed per person. Never a
   name or what they are.
-- The log line `life_writing_rejected` gains two reasons: `child_romance` (a
-  romantic choice toward a child of the life) and `age_jump_held` (a third
-  try that jumped past 18, kept at 17).
+- The log line `life_writing_rejected` gains reasons: `child_romance`,
+  `family_romance`, `minor_romance`, `adult_romance` and
+  `unknown_age_romance` (a romantic choice the server refused by who it was
+  toward), and `fork_hint` / `fork_options` (a due fork written again because
+  a hint couldn't be shown, or its options couldn't be used). `attempt` can
+  be 4 for `age`: an overshoot on the third write earns one more, and an
+  overshooting beat is never kept.
+- Two more log lines, ids and a reason only: `life_fork_repaired` (a fork
+  kept with a hint dropped after the last write) and `life_fork_given_up` (a
+  fork whose options couldn't be used; its slot is used). Either one often
+  means the fork prompt needs work.
 
 - `beat_played`, `guest_beat_played` and everything counted from them (DAU,
   retention, the new-player funnel) count a life's beats as beats. Split by

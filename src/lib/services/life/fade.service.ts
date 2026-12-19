@@ -38,7 +38,7 @@ export async function fadeLifePeople(input: {
   turnId: string;
 }): Promise<number> {
   const cast = await db
-    .select({ personId: characters.personId })
+    .select({ personId: characters.personId, kind: characters.lifeKind })
     .from(characters)
     .innerJoin(persons, eq(persons.id, characters.personId))
     .where(and(eq(characters.storylineId, input.storylineId), eq(persons.isSelf, false)));
@@ -68,6 +68,7 @@ export async function fadeLifePeople(input: {
     for (const personId of ids) {
       const row = byPerson.get(personId);
       const relationship = relationshipOf(personId);
+      const kind = cast.find((member) => member.personId === personId)?.kind ?? null;
       const standing = row ?? baselineFor(relationship);
       // A row from before fading was kept (no date on it) starts from today:
       // nothing is taken for years nobody was counting.
@@ -85,6 +86,7 @@ export async function fadeLifePeople(input: {
         date: input.date,
         faded: row?.lifeFaded ?? 0,
         relationship,
+        kind,
       });
       if (taken === (row?.lifeFaded ?? 0) && step === 0) continue;
       const closeness = standing.closeness - step;

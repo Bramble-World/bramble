@@ -1243,9 +1243,14 @@ A life's beat is a `TurnView` with up to four more keys (and `fork` and
 - An outcome given up after its attempts stays given up: a repeat of that
   `POST .../answer` returns `result: null` every time.
 - **Never sent:** the roll, its odds, a choice's risk, a bar's number or step.
-- A jump written past 18 that the server held at 17 is written again; when the
-  last of the three tries does the same, that one is kept at 17, as long as it
-  passes every check for a 17-year-old. The player doesn't lose the beat.
+- A jump written past 18 that the server held at 17 is written again, and is
+  never kept: when the third try does the same, one more is written, told the
+  exact date and age it is stamped with; if that one overshoots too, the beat
+  fails like any failed generation (free, and asked for again).
+- A romantic choice is checked on the server by who it is toward: never the
+  character's child, stepchild, grandchild, godchild or ward; never family;
+  never anyone under 18 once the character is 18; never an adult while the
+  character is under 18. Such a beat is written again, never sent.
 
 #### Big forks
 
@@ -1290,10 +1295,10 @@ hint.
 }
 ```
 
-| Field            | Notes                                                                                                                                                                            |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fork`           | `true` on a big fork; the key is absent on every other beat                                                                                                                      |
-| `choices[].hint` | Only on a fork, on every choice: one short lowercase line about what picking it leans toward, at most 80 characters. Words only: never a digit, a percent or odds. Not a promise |
+| Field            | Notes                                                                                                                                                                                                                                                                                                              |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `fork`           | `true` on a big fork; the key is absent on every other beat                                                                                                                                                                                                                                                        |
+| `choices[].hint` | Only on a fork, and **optional on each choice**: one short lowercase line about what picking it leans toward, at most 80 characters. Words only: never a digit, a percent or odds. Not a promise. A fork's choice can come without one (the writer's hint couldn't be shown); show the option with its label alone |
 
 - A fork is answered like any beat and **still rolls**: `result` comes back as
   above, and can be `bad`.
@@ -1358,10 +1363,19 @@ follows the account:
 - A `bank_transaction` on the beat is the money itself: once answered (a
   request only when paid), the money bar moves the way the money did, by the
   amount's size for that stage, whatever else the outcome says, and no second
-  entry is written.
-- The balance can't go under zero while the money bar has anything left. With
-  the bar at zero, what goes out is owed: **the balance goes negative**, tab's
-  `balance.label` reads `−$120.00` and `overdrawn` is `true`.
+  entry is written (but see the cleared debt below).
+- The balance can't go under zero while the money bar shows anything (one of
+  its ten cells or more). With the bar empty, what goes out is owed: **the
+  balance goes negative**, tab's `balance.label` reads `−$120.00` and
+  `overdrawn` is `true`.
+- **It never goes under the overdraft floor**: three steps of the stage's
+  money below zero (−$45 at 16 and 17, then −$450, −$1,200, −$3,000, −$4,500
+  and −$3,000). At the floor, money owed again takes nothing more. The bank
+  keeps working while overdrawn: a payment is written down to what the floor
+  leaves.
+- **When the bar comes off empty, the debt is cleared**: the balance is back
+  at $0 or more. If the money that came in doesn't cover what was owed, the
+  rest is written off in one entry, `note: "debt cleared"`.
 
 A bank beat, received money at 16:
 
@@ -1392,7 +1406,10 @@ and the answer's `result.bars` then has `{ "bar": "money", "moved": "up" }`.
 
 **New people.** An outcome can bring someone into the life (a partner, a
 boss, a roommate, a child): at most two a stage and fourteen people in all,
-never with a name already in the life. `result` then has `joined`:
+never with a name already in the life. The server keeps what kind of person
+each is (the character's child, family, a partner, a friend, from work, or
+other) and how old they are, for its own safety rules; neither is sent.
+`result` then has `joined`:
 
 ```json
 {
@@ -1415,7 +1432,8 @@ can text, DM and be in a group.
 
 **Closeness fades with the life's years.** Someone who hasn't been in a
 situation for more than two years of the life loses a little closeness for
-each further year, down to a floor (higher for family). It is counted on the
+each further year, down to a floor (higher for family and for the character's
+own children). It is counted on the
 life's date when a beat is written, never from real time: a life left alone
 for a month is exactly where it was. Being on a beat, being who a choice
 turned on, or being in an outcome starts it over. The app sees it as
@@ -3070,11 +3088,14 @@ player living a life): the same shape, with three differences.
 
 - **`overdrawn`** (a boolean, only on a life's account): the balance is under
   zero. Only then is `balance.cents` negative, with a real minus sign in
-  `label`. It happens only while the money bar is at zero.
+  `label`. It happens only while the money bar is empty, and never under the
+  stage's overdraft floor (three steps of money below zero).
 - **Entries from outcomes**: `id` is `outcome:<turnId>`, `kind` is `received`
   (money in) or `purchase` (money out), with no person or merchant. `note` is
   the outcome's one-word reason for the money bar ("wages", "rent"), or
-  `money in` / `money out`. `turnId` is the beat whose choice it came of.
+  `money in` / `money out`, or `debt cleared` for the entry that writes off
+  what was still owed when the money bar came off empty (`kind: received`).
+  `turnId` is the beat whose choice it came of.
 - **`lifeDate`** on every entry of a life's account: the date in the life it
   happened on (`YYYY-MM-DD`), with `dateLabel` to match. `at` stays the real
   time it was played; show `lifeDate`.

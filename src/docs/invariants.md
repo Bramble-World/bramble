@@ -619,7 +619,12 @@ that calls one on its own. The picked option's fact is added to `life_facts`
 with `fork: true` in the answer's transaction, once (`keepForkFact`), and
 `capFacts` never drops it. A hint never carries a digit, a percent or odds
 (`tidyHint`), and neither `hint` nor `fork` is in a view for a client that
-doesn't play lives (`choiceView`, `turnView`).
+doesn't play lives (`choiceView`, `turnView`). **A due fork never stays due
+because of how it was written**: a faulty one is written again, told why;
+after the last write a bad hint is dropped and the fork kept (its pick is
+still recorded), and one whose options can't be used is given up and its slot
+marked used (`life_fork_spent`, `forksUsed`). Only a writer that wrote some
+other kind leaves the fork due.
 
 **`group_messages` never reaches a client that doesn't play lives.**
 `surfacesFor` runs every surface through `withoutLifeSurfaces` unless
@@ -630,12 +635,32 @@ thread route is 404. A group's senders are always the life's cast.
 the only place a money step becomes cents or cents become a step. A bank
 surface that moved money decides the bar's direction; an outcome's money step
 writes exactly one ledger entry (`outcome.moneyCents`, written with the
-outcome under the consequence claim, so once). The balance is negative only
-when the money bar ended that outcome at zero.
+outcome under the consequence claim, so once). **The balance is negative
+only while the money bar is empty (`statCells` 0), and never under
+`overdraftFloorCents(stage)`**: an outcome that ends with the bar off empty
+clears any debt in its own entry (property-tested over random lives,
+`money.test.ts`). On a bank beat the bar's reason is the bank's word, and
+`withBankStep` keeps every tier's rules (table-tested, four tiers × in/out).
 
 **A life's cast only grows through `admitJoiners`.** Two a stage, fourteen in
 all, never a name already in the life; counted again under the outcome's
-lock. A child of the life is never a romantic subject (`romanceWithChild`).
+lock. Nobody joins without an age, and nobody whose name or relationship
+states the twist.
+
+**Who is a child or a minor in a life is structured, never read from free
+text alone.** Every cast member has a kind and a birth (`life_kind`,
+`born_at_age`): from the outcome writer's schema for a joiner, from the
+deal's own fixed words for the dealt cast (`dealtCast`). The relationship's
+words (`isChildRelationship`) can only upgrade someone to `child`. Every
+romance-marked choice is checked by `romanceRefusal` before a beat is kept:
+never a `child`, never `family`, never a minor for an adult character, never
+an adult for a minor character, never someone of unknown age; with nobody
+named, against everyone on the beat. Ages follow the life's clock.
+
+**A beat written past the 18th birthday is never kept.** Every write is told
+the latest date and oldest age; an overshoot is thrown away, one further
+write is always told the exact limit, and if it still overshoots the beat
+fails (free, retryable).
 
 **Closeness in a life fades by life-years only.** `fadeLifePeople` reads the
 life's date and `life_seen_on`, never the real clock; it is idempotent per

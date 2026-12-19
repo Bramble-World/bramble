@@ -74,6 +74,8 @@ export type TabOutcome = {
   reason: string | null;
   /** The life's date at that beat, as the app shows it. */
   dateLabel: string | null;
+  /** The entry only clears a debt, beside a bank surface that brought money in. */
+  cleared?: boolean;
 };
 
 export type TabStatus = 'open' | 'paid' | 'declined';
@@ -111,7 +113,7 @@ export type TabEntry = {
 };
 
 /** What an outcome's entry is called when the outcome gave no word for it. */
-export const OUTCOME_NOTES = { in: 'money in', out: 'money out' } as const;
+export const OUTCOME_NOTES = { in: 'money in', out: 'money out', cleared: 'debt cleared' } as const;
 
 /** Whether the pick on that beat paid this request: a `bank_pay` act pointing at it. */
 function paidBy(pickedAct: unknown, position: number): boolean {
@@ -129,10 +131,17 @@ export function tabLedger(
   {
     openingCents = STARTING_BALANCE_CENTS,
     outcomes = [],
+    overdraft = false,
   }: {
     openingCents?: number;
     /** A life's account only: what its outcomes did to the money bar. */
     outcomes?: readonly TabOutcome[];
+    /**
+     * A life's account only: its bank surfaces are applied as written, below
+     * $0 too. They were fitted when written to what the account could pay
+     * out, which with an empty money bar reaches under zero (money.ts).
+     */
+    overdraft?: boolean;
   } = {}
 ): {
   balanceCents: number;
@@ -182,7 +191,9 @@ export function tabLedger(
     status: 'paid',
     person: null,
     merchant: null,
-    note: outcome.reason ?? (outcome.cents > 0 ? OUTCOME_NOTES.in : OUTCOME_NOTES.out),
+    note: outcome.cleared
+      ? OUTCOME_NOTES.cleared
+      : (outcome.reason ?? (outcome.cents > 0 ? OUTCOME_NOTES.in : OUTCOME_NOTES.out)),
     what: null,
     eventLabel: null,
     planId: null,
@@ -221,8 +232,11 @@ export function tabLedger(
       entry.changeCents = entry.amountCents;
       balance += entry.amountCents;
     } else {
-      // Never more than is there; from an overdrawn account, nothing.
-      const taken = Math.min(entry.amountCents, Math.max(0, balance));
+      // Never more than is there; from an overdrawn account, nothing. (A
+      // life's were held to its own limit when written, and count whole.)
+      const taken = overdraft
+        ? entry.amountCents
+        : Math.min(entry.amountCents, Math.max(0, balance));
       entry.changeCents = taken === 0 ? 0 : -taken;
       balance -= taken;
     }

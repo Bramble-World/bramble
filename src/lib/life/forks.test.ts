@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FORKS_PER_STAGE, forkDue, forkSlots, readFork, tidyHint } from './forks';
+import { FORKS_PER_STAGE, forkDue, forkSlots, forksUsed, readFork, tidyHint } from './forks';
 import { STAGE_DECISIONS } from './play';
 
 describe('when a big fork is due', () => {
@@ -55,18 +55,51 @@ describe('what counts as a fork', () => {
     { hint: 'far, and expensive', fact: 'you went to nyu' },
   ];
   it('is a beat the server said is due, the writer called a fork, with a hint and a fact on every option', () => {
-    expect(readFork('fork', true, full)).toEqual([
-      { hint: 'close to home', fact: 'you went to ohio state.' },
-      { hint: 'far, and expensive', fact: 'you went to nyu' },
-    ]);
+    expect(readFork('fork', true, full)).toEqual({
+      options: [
+        { hint: 'close to home', fact: 'you went to ohio state.' },
+        { hint: 'far, and expensive', fact: 'you went to nyu' },
+      ],
+      fault: null,
+    });
   });
-  it('is never the writer’s call alone', () => {
+  it('is never the writer\u2019s call alone', () => {
     expect(readFork('fork', false, full)).toBeNull();
     expect(readFork('temptation', true, full)).toBeNull();
   });
-  it('is not one when an option has no hint, a hint with a number, or no fact', () => {
-    expect(readFork('fork', true, [full[0], { hint: null, fact: 'you stayed' }])).toBeNull();
-    expect(readFork('fork', true, [full[0], { hint: '50/50', fact: 'you stayed' }])).toBeNull();
-    expect(readFork('fork', true, [full[0], { hint: 'safe', fact: ' ' }])).toBeNull();
+  it('is still one when a hint can\u2019t be used: that option goes without, and the fault is named', () => {
+    for (const hint of [null, '50/50', '70% chance it works out', 'x'.repeat(81), ' ']) {
+      expect(readFork('fork', true, [full[0], { hint, fact: 'you stayed' }]), String(hint)).toEqual(
+        {
+          options: [
+            { hint: 'close to home', fact: 'you went to ohio state.' },
+            { hint: null, fact: 'you stayed' },
+          ],
+          fault: 'hint',
+        }
+      );
+    }
+  });
+  it('is unusable without a fact on every option, or with fewer than two options', () => {
+    expect(readFork('fork', true, [full[0], { hint: 'safe', fact: ' ' }])).toEqual({
+      options: null,
+      fault: 'options',
+    });
+    expect(readFork('fork', true, [full[0], { hint: '50/50', fact: null }])).toEqual({
+      options: null,
+      fault: 'options',
+    });
+    expect(readFork('fork', true, [full[0]])).toEqual({ options: null, fault: 'options' });
+  });
+});
+
+describe('a fork\u2019s slot', () => {
+  it('is used by a fork written, and by one given up on: neither is due again', () => {
+    const beat = (kind: string | null, forkSpent = false) => ({ kind, forkSpent });
+    expect(forksUsed([beat('temptation'), beat('luck'), beat(null)])).toBe(0);
+    expect(forksUsed([beat('fork'), beat('temptation', true), beat('luck')])).toBe(2);
+    const [first, second] = forkSlots(1);
+    expect(forkDue(1, first, forksUsed([beat('temptation', true)]))).toBe(false);
+    expect(forkDue(1, second, forksUsed([beat('temptation', true)]))).toBe(true);
   });
 });

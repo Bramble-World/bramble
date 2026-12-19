@@ -28,9 +28,9 @@ export function forkSlots(stage: number): number[] {
 
 /**
  * Whether this situation is a fork: the stage's next fork (after the
- * `forksInStage` already written) has reached its slot. A fork that wasn't
- * written at its slot (a crisis took the beat, or the writer wrote something
- * else) stays due until it is. Once a stage has had its forks there are no
+ * `forksInStage` already used, `forksUsed`) has reached its slot. A fork that
+ * wasn't written at its slot (a crisis took the beat, or the writer wrote
+ * something else) stays due until it is. Once a stage has had its forks there are no
  * more, however long it runs.
  */
 export function forkDue(stage: number, inStage: number, forksInStage: number): boolean {
@@ -55,27 +55,68 @@ export function tidyHint(hint: string | null | undefined): string | null {
   return tidied;
 }
 
-/** What a fork's option carries beside its label: the hint shown, and the fact its pick becomes. */
-export type ForkOption = { hint: string; fact: string };
+/**
+ * What a fork's option carries beside its label: the hint shown, when it has
+ * one that can be, and the fact its pick becomes.
+ */
+export type ForkOption = { hint: string | null; fact: string };
 
 /**
- * The fork a written beat is, or null when it isn't one. Only when the server
- * said one is due AND the writer called it one AND every option has a usable
- * hint and the fact picking it makes permanently true. Anything less is an
- * ordinary beat, whose choices carry neither, and the fork stays due.
+ * What is wrong with a fork as written. `hint`: an option's hint can't be
+ * shown (missing, a number, odds, too long). `options`: the fork itself
+ * can't be used (an option with no fact, or fewer than two options).
+ */
+export type ForkFault = 'hint' | 'options';
+
+/** A written beat read as a fork: its options when it can be one, and what was wrong with it. */
+export type ForkRead = { options: ForkOption[] | null; fault: ForkFault | null };
+
+/**
+ * The fork a written beat is, or null when it isn't one: only when the server
+ * said one is due AND the writer called it one. A beat the writer called
+ * something else is an ordinary beat, and the fork stays due.
+ *
+ * A fork needs the fact every option makes permanently true; without one on
+ * every option, or with fewer than two options, it can't be used
+ * (`fault: 'options'`, no options). A hint is not needed: an option whose
+ * hint can't be shown goes without one (`fault: 'hint'`), so the fork is
+ * still a fork and its pick is still recorded. Either fault is first written
+ * again, the writer told why (`FORK_FAULT_LINES`); what is done with one that
+ * is still there after the last write is the caller's (play.service.ts).
  */
 export function readFork(
   kind: string,
   due: boolean,
   choices: ReadonlyArray<{ hint?: string | null; fact?: string | null }>
-): ForkOption[] | null {
+): ForkRead | null {
   if (!due || kind !== 'fork') return null;
   const options: ForkOption[] = [];
+  let fault: ForkFault | null = null;
   for (const choice of choices) {
     const hint = tidyHint(choice.hint);
     const fact = tidyLine(choice.fact, MAX_FACT);
-    if (!hint || !fact) return null;
+    if (!fact) return { options: null, fault: 'options' };
+    if (!hint) fault = 'hint';
     options.push({ hint, fact });
   }
-  return options.length >= 2 ? options : null;
+  return options.length >= 2 ? { options, fault } : { options: null, fault: 'options' };
+}
+
+/** What the writer is told when its last fork was thrown away, by what was wrong. */
+export const FORK_FAULT_LINES: Record<ForkFault, string> = {
+  hint: `Your last writing was thrown away because a hint could not be shown. Every option's hint is words only: no digits, under ${MAX_HINT} characters, and no odds words (odds, chance, percent, likely, "one in ten").`,
+  options:
+    'Your last writing was thrown away because the fork could not be used. A fork has at least two options, and every option has a fact: what picking it makes permanently true, lowercase, starting with "you".',
+};
+
+/**
+ * How many of a stage's forks its situations have used: every fork written,
+ * and every one given up on (`forkSpent`: the writer called it a fork, and
+ * after every write its options still couldn't be used). A slot given up on
+ * is not due again; the stage's next fork comes at its own slot.
+ */
+export function forksUsed(
+  beats: ReadonlyArray<{ kind: string | null; forkSpent?: boolean | null }>
+): number {
+  return beats.filter((beat) => beat.kind === 'fork' || beat.forkSpent === true).length;
 }

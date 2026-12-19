@@ -61,3 +61,15 @@ describe('closeness fades by life-years', () => {
     expect(fadeStep({ ...long, closeness: 10, relationship: 'mom' }).step).toBe(0);
   });
 });
+
+describe('the family floor, by kind', () => {
+  it('holds for family and for the character\u2019s children, whatever the words', () => {
+    expect(fadeFloor('your eldest', 'child')).toBe(FAMILY_FADE_FLOOR);
+    expect(fadeFloor('the one who raised you', 'family')).toBe(FAMILY_FADE_FLOOR);
+    expect(fadeFloor('boss', 'work')).toBe(FADE_FLOOR);
+    expect(fadeFloor('roommate', 'friend')).toBe(FADE_FLOOR);
+    // Without a kind (dealt before kinds were kept), the words decide.
+    expect(fadeFloor('mom', null)).toBe(FAMILY_FADE_FLOOR);
+    expect(fadeFloor('rival')).toBe(FADE_FLOOR);
+  });
+});

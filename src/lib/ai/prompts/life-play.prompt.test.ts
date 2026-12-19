@@ -210,10 +210,14 @@ describe('the life writer', () => {
     expect(fork.system).toMatch(/never\s+a number/i);
   });
 
-  it('is told a jump past 18 was thrown away only on the last try, with the exact date and age', () => {
+  it('is told a jump past 18 was thrown away only after an overshoot, with the exact date and age, and of the limit in every write', () => {
     const vars = varsAfter([], 17);
     const first = lifeTurnPrompt.render(vars);
     expect(first.prompt).not.toContain('was thrown away');
+    // Every write, the first included, is told the latest date and oldest age.
+    expect(first.prompt).toContain(
+      `this situation is dated ${vars.decision.latest.date} at the latest, when they are ${vars.decision.latest.age} at the oldest`
+    );
     const last = lifeTurnPrompt.render({
       ...vars,
       decision: { ...vars.decision, overshot: true },

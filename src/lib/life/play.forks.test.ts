@@ -10,7 +10,7 @@ import {
   withBankStep,
   type LifeFact,
 } from './play';
-import { romanceWithChild, withoutTwist } from './guard';
+import { withoutTwist } from './guard';
 
 describe('a fork’s pick is a permanent fact', () => {
   it('is a kind the life has', () => {
@@ -110,17 +110,6 @@ describe('an outcome that brought someone in', () => {
 });
 
 describe('the guard and the new fields', () => {
-  it('knows a romantic move toward a child of the life', () => {
-    const cast = [
-      { characterId: 'kid', relationship: 'daughter' },
-      { characterId: 'ex', relationship: 'ex-husband' },
-    ];
-    expect(romanceWithChild([{ romance: 'women', involves: 'kid' }], cast)).toBe(true);
-    expect(romanceWithChild([{ romance: 'none', involves: 'kid' }], cast)).toBe(false);
-    expect(romanceWithChild([{ romance: 'men', involves: 'ex' }], cast)).toBe(false);
-    expect(romanceWithChild([{ romance: 'men', involves: null }], cast)).toBe(false);
-  });
-
   it('makes a joiner’s description safe when it says the twist', () => {
     const tells = [/\bhis other family\b/i];
     const made = withoutTwist(
@@ -144,5 +133,76 @@ describe('the guard and the new fields', () => {
       { name: 'Ines', description: null },
       { name: 'Theo', description: 'A neighbour.' },
     ]);
+  });
+});
+
+describe('someone whose name or what they are says the twist does not join', () => {
+  it('drops that joiner from the outcome, and keeps the others', () => {
+    const tells = [/other family/i];
+    const made = withoutTwist(
+      {
+        line: 'ok',
+        happinessReason: null,
+        healthReason: null,
+        moneyReason: null,
+        reputationReason: null,
+        standing: [],
+        facts: [],
+        newPeople: [
+          { name: 'Ines', relationship: 'sister from his other family', description: 'New here.' },
+          { name: 'Other Family Dan', relationship: 'neighbour', description: null },
+          { name: 'Theo', relationship: 'neighbour', description: 'From the other family.' },
+        ],
+      },
+      tells,
+      'fine'
+    );
+    expect(made.newPeople).toEqual([
+      { name: 'Theo', relationship: 'neighbour', description: null },
+    ]);
+  });
+});
+
+describe('every tier’s rules hold on a bank beat', () => {
+  const none = { happiness: 0, health: 0, money: 0, reputation: 0 };
+  const sum = (b: typeof none) => b.happiness + b.health + b.money + b.reputation;
+  const written = [
+    none,
+    { ...none, health: -2 },
+    { ...none, health: 2 },
+    { ...none, happiness: 5, reputation: 5, health: 5 },
+    { ...none, happiness: -5, reputation: -5, health: -5 },
+    { ...none, money: 5, happiness: 1 },
+  ];
+  const tiers = ['great', 'fine', 'bad', 'disaster'] as const;
+  const cases = tiers.flatMap((tier) =>
+    (['in', 'out'] as const).map((way) => [tier, way] as const)
+  );
+
+  it.each(cases)('%s, money %s', (tier, way) => {
+    for (const size of [1, 3, 5]) {
+      const bank = way === 'in' ? size : -size;
+      for (const steps of written) {
+        for (const leansOn of [null, 'money', 'health', 'reputation'] as const) {
+          const out = withBankStep(steps, tier, leansOn, bank);
+          const where = JSON.stringify({ steps, leansOn, bank, out });
+          // The money goes the bank's way, never more than the tier allows.
+          expect(Math.sign(out.money), where).toBe(Math.sign(bank));
+          expect(Math.abs(out.money), where).toBe(Math.min(size, tier === 'fine' ? 3 : 5));
+          for (const bar of ['happiness', 'health', 'money', 'reputation'] as const) {
+            expect(Math.abs(out[bar]), where).toBeLessThanOrEqual(tier === 'fine' ? 3 : 5);
+          }
+          if (tier === 'great') expect(sum(out), where).toBeGreaterThan(0);
+          if (tier === 'bad' || tier === 'disaster') expect(sum(out), where).toBeLessThan(0);
+          // A disaster costs something big, whatever the bank brought in.
+          if (tier === 'disaster') {
+            expect(
+              Math.min(out.happiness, out.health, out.money, out.reputation),
+              where
+            ).toBeLessThanOrEqual(-4);
+          }
+        }
+      }
+    }
   });
 });

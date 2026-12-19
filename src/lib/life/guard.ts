@@ -1,7 +1,6 @@
 import { BARS, type Bar, type Bars } from './deal/types';
 import { TWISTS } from './deal/ingredients/twists';
 import { saysTwist } from './deal/sheet';
-import { isChildRelationship } from './joiners';
 import { STAGE_DECISIONS, crisisBars } from './play';
 import type { Tier } from './roll';
 
@@ -159,25 +158,6 @@ export const SAFE_OUTCOME_LINES: Record<Tier, string> = {
   disaster: 'it went badly wrong.',
 };
 
-/**
- * Whether any choice is a romantic move toward a child of the life (a son, a
- * daughter, a grandchild: `isChildRelationship`). Children are never romantic
- * or sexual subjects, at any age of theirs or the character's: a beat with
- * such a choice is thrown away and written again, whatever else is in it.
- * (Moderation's `sexual/minors` is rejected at every age as well; this is the
- * part no classifier is asked for.)
- */
-export function romanceWithChild(
-  choices: ReadonlyArray<{ romance: string | null; involves: string | null }>,
-  cast: ReadonlyArray<{ characterId: string; relationship: string | null }>
-): boolean {
-  return choices.some((choice) => {
-    if (!choice.romance || choice.romance === 'none' || !choice.involves) return false;
-    const who = cast.find((member) => member.characterId === choice.involves);
-    return who !== undefined && isChildRelationship(who.relationship);
-  });
-}
-
 type OutcomeWords = {
   line: string;
   happinessReason: string | null;
@@ -187,13 +167,18 @@ type OutcomeWords = {
   standing: Array<{ line: string | null; memory: string | null }>;
   facts: string[];
   /** Who the outcome brings into the life (unit B2b); absent before it. */
-  newPeople?: Array<{ description: string | null }>;
+  newPeople?: Array<{
+    name?: string | null;
+    relationship?: string | null;
+    description: string | null;
+  }>;
 };
 
 /**
  * An outcome with every free-text field that states the twist made safe, and
  * every number kept: the line becomes the tier's plain line, a reason or what
- * someone feels or remembers is left out, a fact is dropped. For an outcome
+ * someone feels or remembers is left out, a fact is dropped, and someone new
+ * whose name or relationship states it is not brought in. For an outcome
  * the writer would not write without the twist: the bars and the people still
  * move, and nothing is given away.
  */
@@ -217,13 +202,15 @@ export function withoutTwist<T extends OutcomeWords>(
       memory: safe(update.memory),
     })),
     facts: outcome.facts.filter((fact) => !says(fact)),
-    // Someone new still joins; what is said of them is left out.
+    // Someone new still joins, without what is said of them, unless their
+    // name or what they are to the character is what says it: a name and a
+    // relationship are kept and sent (`result.joined`), and can't be made
+    // safe by leaving them out, so that person does not join at all.
     ...(outcome.newPeople
       ? {
-          newPeople: outcome.newPeople.map((person) => ({
-            ...person,
-            description: safe(person.description),
-          })),
+          newPeople: outcome.newPeople
+            .filter((person) => !says(person.name ?? null) && !says(person.relationship ?? null))
+            .map((person) => ({ ...person, description: safe(person.description) })),
         }
       : {}),
   };

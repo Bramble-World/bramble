@@ -82,7 +82,11 @@ export async function tabHistory(user: PublicUser, reading: Reading = {}): Promi
     reading.lives === false ? { lifeStorylineId: null } : await tabAccount(user.id);
   const beats = await tabBeats(user.id, account);
   const outcomes = await tabOutcomes(user.id, account);
-  const { balanceCents, entries } = tabLedger(beats, { ...account, outcomes });
+  const { balanceCents, entries } = tabLedger(beats, {
+    ...account,
+    outcomes,
+    overdraft: account.lifeStorylineId !== null,
+  });
   // In a life, every entry is on the life's own date (its beat's), never the
   // real day it was played.
   const lifeDates = account.lifeStorylineId ? await lifeDatesOf(entries) : null;
@@ -155,6 +159,7 @@ async function tabOutcomes(userId: string, account: TabAccount): Promise<TabOutc
         at: new Date(row.answeredAt ?? row.writtenAt),
         cents: outcome.moneyCents,
         reason: outcome.bars.find((bar) => bar.bar === 'money')?.reason ?? null,
+        cleared: outcome.debtCleared,
         dateLabel: row.lifeDate ? dateLabelOf(row.lifeDate) : null,
       },
     ];
@@ -188,6 +193,7 @@ export async function tabBalanceCents(userId: string): Promise<number> {
   return tabLedger(await tabBeats(userId, account), {
     ...account,
     outcomes: await tabOutcomes(userId, account),
+    overdraft: account.lifeStorylineId !== null,
   }).balanceCents;
 }
 

@@ -1,4 +1,4 @@
-import { clampStat, clampStatStep, MAX_STAT_STEP } from './your-life';
+import { clampStat, clampStatStep, MAX_STAT_STEP, statCells } from './your-life';
 
 /**
  * The bank and the money bar (the life game, unit B2b): the one place that
@@ -10,8 +10,13 @@ import { clampStat, clampStatStep, MAX_STAT_STEP } from './your-life';
  * - A bank beat that moved money (received, sent, a purchase, a request that
  *   was paid) is its own entry already, so it decides the step instead: the
  *   bar moves the way the money did, by at least one and at most five.
- * - The balance only goes below zero when the bar is at zero: while the bar
- *   is above it, a debit takes no more than the account holds.
+ * - The balance is below zero only while the bar shows no cells, and never
+ *   below a floor (`overdraftFloorCents`). When the bar comes back off zero
+ *   the debt is cleared with it: the credit is made big enough to bring the
+ *   account to zero, as one entry.
+ * - Overdrawn, the bank still works: what can be spent is whatever is left
+ *   down to the floor (`spendableCents`), which is what a bank beat's money
+ *   out is fitted to when it is written.
  */
 
 /**
@@ -48,19 +53,54 @@ export function stepForCents(cents: number, stage: number): number {
 }
 
 /**
+ * How far under zero a life's account may go, in steps of the stage's scale:
+ * three, so $45 at 16–17, $450 at 18–24, $1,200, $3,000, $4,500, and $3,000
+ * from 65. Being broke is a state the game shows, not a number that grows.
+ */
+export const OVERDRAFT_STEPS = 3;
+
+/** The lowest the balance may be taken to in this stage (negative). */
+export function overdraftFloorCents(stage: number): number {
+  return -OVERDRAFT_STEPS * centsPerStep(stage);
+}
+
+/**
+ * What the account can pay out now: what it holds, and, while the money bar
+ * shows no cells, whatever is left down to the floor. What a bank beat's
+ * money out is written no bigger than.
+ */
+export function spendableCents(input: {
+  stage: number;
+  bar: number;
+  balanceCents: number;
+}): number {
+  const least = statCells(input.bar) === 0 ? overdraftFloorCents(input.stage) : 0;
+  return Math.max(0, input.balanceCents - least);
+}
+
+/**
  * What a decision's outcome does to the money bar and the bank.
  *
- * `step` is the outcome's own money step (already fitted to the roll);
- * `bankCents` what a bank surface on the beat moved, signed (0 for none, a
- * request that wasn't paid included); `barBefore` the bar as it stands;
- * `balanceCents` the account before this.
+ * `step` is the outcome's own money step; `bankCents` what a bank surface on
+ * the beat moved, signed (0 for none, a request that wasn't paid included);
+ * `barBefore` the bar as it stands; `balanceCents` the account as it stands,
+ * the bank surface's own money already in it (the ledger counts a surface
+ * from the moment it is written or paid); `maxStep` the most the roll's tier
+ * lets a bar move (3 on an ordinary outcome), five when absent.
  *
  * Returns the step the bar is to take, and the entry to write in the ledger,
- * signed, or null for none. A bank beat's money decides the step and adds no
- * entry (its surface is the entry). Otherwise the entry is what the bar
- * really moves by, times the stage's scale: nothing when it had nowhere to go
- * up; the whole step when it ends on zero (the rest is owed: the overdraft);
- * and while the bar stays above zero, never more than the account holds.
+ * signed, or null for none.
+ *
+ * - A bank beat's money decides the step (its way round, sized for the
+ *   stage) and its surface is its entry.
+ * - Otherwise the entry is what the bar moves by, times the stage's scale:
+ *   nothing when it had nowhere to go up; the whole step when it ends on
+ *   zero. Money out takes no more than the account holds while the bar shows
+ *   cells, and no more than is left down to the floor when it shows none.
+ * - Then the rule that makes an overdraft a state and not a ratchet: if the
+ *   bar ends showing cells and the account would still be under zero, the
+ *   entry is raised by what is owed (`clearsDebt`). On a bank beat that is
+ *   the one entry written beside the surface.
  */
 export function moneyMove(input: {
   stage: number;
@@ -68,16 +108,31 @@ export function moneyMove(input: {
   barBefore: number;
   bankCents: number;
   balanceCents: number;
-}): { step: number; entryCents: number | null } {
-  if (input.bankCents !== 0) {
-    return { step: stepForCents(input.bankCents, input.stage), entryCents: null };
-  }
-  const step = clampStatStep(input.step);
-  if (step === 0) return { step: 0, entryCents: null };
+  maxStep?: number;
+}): { step: number; entryCents: number | null; clearsDebt: boolean } {
+  const most = Math.max(1, Math.min(MAX_STAT_STEP, input.maxStep ?? MAX_STAT_STEP));
+  const onBank = input.bankCents !== 0;
+  const asked = onBank ? stepForCents(input.bankCents, input.stage) : clampStatStep(input.step);
+  const step = Math.max(-most, Math.min(most, asked));
+  if (step === 0) return { step: 0, entryCents: null, clearsDebt: false };
+
   const after = clampStat(input.barBefore + step);
-  const moved = after - input.barBefore;
-  const steps = step < 0 && after === 0 ? step : moved;
-  let cents = steps * centsPerStep(input.stage);
-  if (cents < 0 && after > 0) cents = -Math.min(-cents, Math.max(0, input.balanceCents));
-  return { step, entryCents: cents === 0 ? null : cents };
+  const empty = statCells(after) === 0;
+  const scale = centsPerStep(input.stage);
+  let balance = input.balanceCents;
+  let entry = 0;
+  if (!onBank) {
+    if (step > 0) {
+      entry = (after - input.barBefore) * scale;
+    } else {
+      const owed = (after === 0 ? -step : input.barBefore - after) * scale;
+      const least = empty ? overdraftFloorCents(input.stage) : 0;
+      entry = -Math.min(owed, Math.max(0, balance - least));
+    }
+    balance += entry;
+  }
+  // Off zero, nothing is owed.
+  const clearsDebt = !empty && balance < 0;
+  if (clearsDebt) entry -= balance;
+  return { step, entryCents: entry === 0 ? null : entry, clearsDebt };
 }
