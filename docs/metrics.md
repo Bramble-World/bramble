@@ -777,6 +777,23 @@ Playing a life (unit B2a):
 | `life_outcome_rolled` | `tier` (`great`, `fine`, `bad`, `disaster`), `risk` (`safe`, `some`, `risky`), `long_shot` | A choice in a life is first saved, and rolled      |
 | `stat_moved`          | `bar` (`happiness`, `health`, `money`, `reputation`), `direction` (`up`, `down`)           | A choice's outcome moved a bar, once per bar moved |
 
+Unit B2b adds:
+
+| Event                | Properties                              | When                                                         |
+| -------------------- | --------------------------------------- | ------------------------------------------------------------ |
+| `beat_played`        | `fork: true` (absent on any other beat) | The situation written is a big fork                          |
+| `life_person_joined` | `n` (1 or 2)                            | An outcome brought that many new people into the life's cast |
+
+- `beat_played`'s `surface` can now be `group_messages` on a life's beat, and
+  any of a story's surfaces.
+- **Do forks land?** `beat_played` where `fork` over all life beats, per stage
+  of play: about 2–3 in every 12–16. Never which option, its hint or its fact.
+- **How fast do casts grow?** `life_person_joined` summed per person. Never a
+  name or what they are.
+- The log line `life_writing_rejected` gains two reasons: `child_romance` (a
+  romantic choice toward a child of the life) and `age_jump_held` (a third
+  try that jumped past 18, kept at 17).
+
 - `beat_played`, `guest_beat_played` and everything counted from them (DAU,
   retention, the new-player funnel) count a life's beats as beats. Split by
   `life` to tell the two games apart; it is absent on a story's beat.

@@ -149,7 +149,8 @@ describe('the life writer', () => {
 
   it('marks each choice with what the roll needs, and says how long passed', () => {
     const shape = lifeTurnOutputSchema.shape;
-    expect(Object.keys(shape)).toEqual([
+    const keys = Object.keys(shape);
+    expect(keys.slice(0, 8)).toEqual([
       'kind',
       'revealsTwist',
       'sinceAmount',
@@ -158,9 +159,25 @@ describe('the life writer', () => {
       'surfaceKind',
       'clockTime',
       'notifications',
-      'narrative',
-      'choices',
     ]);
+    // The writing comes after what it arrives on, and the choices last.
+    expect(keys.slice(-2)).toEqual(['narrative', 'choices']);
+    // Every surface a life can arrive on has its fields (unit B2b).
+    expect(keys).toEqual(
+      expect.arrayContaining([
+        'groupId',
+        'groupName',
+        'groupMemberCharacterIds',
+        'emailSubject',
+        'emailBody',
+        'tripInDays',
+        'inviteTitle',
+        'bankKind',
+        'bankAmount',
+        'bankNote',
+      ])
+    );
+    expect(shape.kind.options).toContain('fork');
     const choice = shape.choices.element.shape;
     expect(Object.keys(choice)).toEqual(
       expect.arrayContaining([
@@ -172,7 +189,37 @@ describe('the life writer', () => {
         'involvesCharacterId',
         'usesGift',
         'romance',
+        'hint',
+        'fact',
+        'act',
       ])
+    );
+  });
+
+  it('is told when the situation is a big fork, and that otherwise it is not', () => {
+    const plain = lifeTurnPrompt.render(varsAfter([], 16));
+    expect(plain.prompt).toContain('This situation is not a big fork');
+    expect(plain.prompt).not.toContain('This situation is a big fork');
+    const vars = varsAfter([], 16);
+    const fork = lifeTurnPrompt.render({ ...vars, decision: { ...vars.decision, fork: true } });
+    expect(fork.prompt).toContain('This situation is a big fork');
+    expect(fork.prompt).not.toContain('not a big fork');
+    // The rules are in the system prompt, the same words every beat.
+    expect(fork.system).toBe(plain.system);
+    expect(fork.system).toMatch(/never a real person/i);
+    expect(fork.system).toMatch(/never\s+a number/i);
+  });
+
+  it('is told a jump past 18 was thrown away only on the last try, with the exact date and age', () => {
+    const vars = varsAfter([], 17);
+    const first = lifeTurnPrompt.render(vars);
+    expect(first.prompt).not.toContain('was thrown away');
+    const last = lifeTurnPrompt.render({
+      ...vars,
+      decision: { ...vars.decision, overshot: true },
+    });
+    expect(last.prompt).toContain(
+      `This one is dated ${vars.decision.latest.date} exactly, and they are ${vars.decision.latest.age} in it`
     );
   });
 

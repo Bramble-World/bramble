@@ -27,7 +27,10 @@ import { LEGAL_ENTITY, LegalPage, Mail } from '@/components/legal/legal-page';
  * (blocks.ts, blocks.integration.test.ts), and a dealt life: random parts from our own lists, only
  * those sent to OpenAI, the sheet, re-rolls, age, four bars and opening balance kept, guests too,
  * tier and counts only in analytics (src/lib/life/deal, deal.service.ts,
- * life-deal.routes.integration.test.ts). The age question and the AI notice are the iPhone app's
+ * life-deal.routes.integration.test.ts), and what playing it keeps: fork picks as facts, people who
+ * join, group names and members, outcome money (which can overdraw), last-seen life dates, a
+ * count only in analytics (src/lib/life/forks.ts, joiners.ts, groups.ts, money.ts, fade.ts,
+ * life-forks.routes.integration.test.ts). The age question and the AI notice are the iPhone app's
  * (Onboarding/BeforeYouStart). Change the
  * behaviour and this page has to change with it, in the same PR.
  */
@@ -487,6 +490,21 @@ export default function Privacy() {
         them outside that life. Usage data records only that a situation was played in a life, how a
         choice turned out (one of four words) and which score moved which way, never a name, a place
         or a word of it.
+      </p>
+      <p>
+        As a life goes on we also keep, with it: what you picked at its big decisions (for example
+        which school the character went to), as facts about the made-up character that stay for the
+        whole life; the made-up people who join the character&rsquo;s life along the way, with a
+        first name and what they are to the character; the group chats the life writes, with each
+        chat&rsquo;s name and which of those made-up people are in it; what each choice did to the
+        character&rsquo;s pretend bank balance, which can go below zero; and the date in the
+        character&rsquo;s life when each of those people was last part of it, which we use to let
+        them grow more distant as years of that life go by. The life&rsquo;s emails, money and
+        calendar invites are dated in the character&rsquo;s life, not by your own calendar or time
+        zone. All of it is made up, written by the AI model and checked in the same way, shown only
+        to you, and deleted with your account. Usage data records only that a situation was a big
+        decision and how many people joined, never which option you picked, a name, an amount or a
+        word of it.
       </p>
 
       <h3>Your time zone and your phone&rsquo;s calendar (iPhone)</h3>

@@ -1128,14 +1128,16 @@ build that plays lives is always sent its life in progress as `current`,
 whatever story was played more recently on the account),
 and `GET /sessions/{id}`, `POST .../turn`, `.../answer`, `.../next`,
 `.../report`, `GET /storylines/{id}` and `POST /storylines/{id}/sessions` on
-the life answer `404 NOT_FOUND`. Nothing is written for them. The same client
+the life, and `GET /people/{id}` for someone who is only in the life, answer
+`404 NOT_FOUND`. Nothing is written for them. The same client
 is shown nothing of the life anywhere else: `GET /people` and
-`GET /people/{id}`'s `standing`, `GET /me/phone/texts` (and a thread, `404`
-for someone only in the life), `/me/phone/dms`, `/me/phone/tab` (the stories'
+`GET /people/{id}`'s `standing`, `GET /me/phone/texts` (no `groups` key; and
+a thread, `404` for someone only in the life, or for a group), `/me/phone/dms`, `/me/phone/tab` (the stories'
 balance and activity, not the life's account), `/me/phone/soon`, `/me/post`
 and `/me/life`'s `current` and `timeline` are their stories' alone.
 
-A life's beat is a `TurnView` with up to four more keys:
+A life's beat is a `TurnView` with up to four more keys (and `fork` and
+`hint` on a big fork, below):
 
 ```json
 {
@@ -1241,6 +1243,183 @@ A life's beat is a `TurnView` with up to four more keys:
 - An outcome given up after its attempts stays given up: a repeat of that
   `POST .../answer` returns `result: null` every time.
 - **Never sent:** the roll, its odds, a choice's risk, a bar's number or step.
+- A jump written past 18 that the server held at 17 is written again; when the
+  last of the three tries does the same, that one is kept at 17, as long as it
+  passes every check for a 17-year-old. The player doesn't lose the beat.
+
+#### Big forks
+
+About two or three times a stage the situation is a big fork: where to go to
+school, a job offer, whether to move, marry, have a kid. **The server decides
+when one is due** (from how many situations the stage has had), and a beat is
+a fork only when it was due and every option is a real, named thing with a
+hint.
+
+```json
+{
+  "turn": {
+    "id": "uuid",
+    "headline": "two letters came",
+    "narrative": "…",
+    "fork": true,
+    "typable": null,
+    "choices": [
+      {
+        "id": "uuid",
+        "label": "ohio state",
+        "description": null,
+        "reply": null,
+        "act": null,
+        "typed": false,
+        "hint": "close to home, and cheap"
+      },
+      {
+        "id": "uuid",
+        "label": "nyu",
+        "description": null,
+        "reply": null,
+        "act": null,
+        "typed": false,
+        "hint": "far, expensive, and everything you wanted"
+      }
+    ],
+    "surfaces": [],
+    "age": 17,
+    "date": "2027-12-02"
+  }
+}
+```
+
+| Field            | Notes                                                                                                                                                                            |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fork`           | `true` on a big fork; the key is absent on every other beat                                                                                                                      |
+| `choices[].hint` | Only on a fork, on every choice: one short lowercase line about what picking it leans toward, at most 80 characters. Words only: never a digit, a percent or odds. Not a promise |
+
+- A fork is answered like any beat and **still rolls**: `result` comes back as
+  above, and can be `bad`.
+- What was picked is kept by the server as a permanent fact of the life and
+  the writer is held to it. The fact itself is never sent.
+- A fork is never `typable`: it is answered by one of its options.
+- Options are ones the character has earned (their facts, bars and gift).
+  Places and schools can be real; employers, brands and anyone in a scandal
+  are invented; never a real person; US only.
+
+#### What a life's beats arrive on
+
+A life's situation can arrive on any surface a story's can, under the same
+gates (the reader's `phoneApps` for `dm_messages`, `bank_transaction` and
+`calendar_invite`; the laptop's rollout for `email` and `boarding_pass`), and
+on one that only a life has, `group_messages`. With a gate off, the life does
+what a story does: a DM is written as texts and the others aren't written.
+
+**Every date is the life's.** `dateLabel` on texts, DMs, group messages and
+money is the beat's `date`; a `calendar_invite`'s `date` is counted from the
+beat's `date` ("saturday" is the life's coming Saturday, decades from the
+real one), and a `boarding_pass`'s `dateLabel` is printed from it too. The
+reader's time zone plays no part.
+
+**`group_messages`** (a life only, and only to a build that plays lives):
+
+```json
+{
+  "type": "group_messages",
+  "clockTime": "9:41",
+  "dateLabel": "Thursday, March 4",
+  "group": { "id": "uuid", "name": "the reyes house" },
+  "messages": [
+    { "sender": { "id": "uuid", "name": "Nico", "isSelf": false }, "text": "not it" },
+    {
+      "sender": { "id": "uuid", "name": "Rosa", "isSelf": false },
+      "text": "who left the door open"
+    }
+  ]
+}
+```
+
+- 1–4 `messages`, **newest first**, each from someone in the life's cast,
+  never the reader. At least two people are in a group.
+- `group.id` is stable for the life: the same group on a later beat has the
+  same id, and `GET /me/phone/texts/groups/{id}` is its thread. `name` is
+  lowercase and can change.
+- A choice with a `reply` is the reader's message to the group.
+- A group beat is not `typable` yet.
+- Any other client is never sent the type: where a build below the gate could
+  be shown such a beat at all, it gets the same messages as
+  `imessage_notifications`.
+
+**Money.** The life's account in tab follows the money bar, and the bar
+follows the account:
+
+- An outcome that moves the money bar adds an entry to tab's activity: money
+  in when the bar went up, out when it went down, a set amount per step that
+  grows with the stage of life ($15 a step at 16 and 17, then $150, $400,
+  $1,000, $1,500 and $1,000). `result` still says only
+  `{ "bar": "money", "moved": "up" }`.
+- A `bank_transaction` on the beat is the money itself: once answered (a
+  request only when paid), the money bar moves the way the money did, by the
+  amount's size for that stage, whatever else the outcome says, and no second
+  entry is written.
+- The balance can't go under zero while the money bar has anything left. With
+  the bar at zero, what goes out is owed: **the balance goes negative**, tab's
+  `balance.label` reads `−$120.00` and `overdrawn` is `true`.
+
+A bank beat, received money at 16:
+
+```json
+{
+  "turn": {
+    "age": 16,
+    "date": "2026-12-19",
+    "surfaces": [
+      {
+        "type": "bank_transaction",
+        "kind": "received",
+        "person": { "id": "uuid", "name": "Rosa", "isSelf": false },
+        "merchant": null,
+        "amount": { "cents": 4000, "label": "$40.00" },
+        "note": "for the tickets",
+        "what": null,
+        "eventLabel": null,
+        "clockTime": "9:41",
+        "dateLabel": "Saturday, December 19"
+      }
+    ]
+  }
+}
+```
+
+and the answer's `result.bars` then has `{ "bar": "money", "moved": "up" }`.
+
+**New people.** An outcome can bring someone into the life (a partner, a
+boss, a roommate, a child): at most two a stage and fourteen people in all,
+never with a name already in the life. `result` then has `joined`:
+
+```json
+{
+  "result": {
+    "tier": "great",
+    "line": "you got the room. priya had already labelled the shelves.",
+    "bars": [{ "bar": "happiness", "moved": "up" }],
+    "people": [],
+    "empties": [],
+    "joined": [
+      { "person": { "id": "uuid", "name": "Priya", "isSelf": false }, "relationship": "roommate" }
+    ]
+  }
+}
+```
+
+`joined` is absent when nobody did. From then on they are in
+`GET /storylines/{id}`'s cast, `GET /people/{id}` and the life's beats, and
+can text, DM and be in a group.
+
+**Closeness fades with the life's years.** Someone who hasn't been in a
+situation for more than two years of the life loses a little closeness for
+each further year, down to a floor (higher for family). It is counted on the
+life's date when a beat is written, never from real time: a life left alone
+for a month is exactly where it was. Being on a beat, being who a choice
+turned on, or being in an outcome starts it over. The app sees it as
+`standing.cells` like any other change.
 
 Nothing of a story's real-time machinery happens in a life: no "replies
 later" (`waiting` is always null), no morning text, no episodes (`episode` is
@@ -1712,6 +1891,7 @@ types are added without a version bump.
 | `boarding_pass`          | `fromCode`, `fromCity`, `toCode`, `toCity` (`"JFK"`, `"new york"` → `"LIS"`, `"lisbon"`), `dateLabel` (`"FRI 10/03"`), `boardsLabel` (`"9:40 PM"`), `gate`, `seat`, `flight` (`"BR 214"`), `whenLabel` (how far off it is in the story: `"six days from now"`, or null)                                                               |
 | `dm_messages`            | DMs (gleam) from **one** person: `clockTime`, `dateLabel` (as on texts), `sender: PersonView`, `messages`: 1–3 `{ text }`, **newest first**, never empty. Only to an app that can show DMs (below)                                                                                                                                    |
 | `bank_transaction`       | Money in tab, the bank: `kind` (`received`, `sent`, `request`, `purchase`), `person: PersonView` (null for a purchase), `merchant` (a purchase's place, else null), `amount: { cents, label }`, `note`, `what` and `eventLabel` (tickets, else null), `clockTime`, `dateLabel`. Only to an app that can show phone apps ("The phone") |
+| `group_messages`         | A life's group chat (the life game), only on a life's beat and only to a build that plays lives: `clockTime`, `dateLabel` (the life's date), `group: { id, name }`, `messages`: 1–4 `{ sender: PersonView, text }`, **newest first**, never empty. See "What a life's beats arrive on"                                                |
 
 Senders are always people the reader has already met in this playthrough, and
 never the reader. A sender whose person has since been deleted is dropped, and a
@@ -1960,13 +2140,13 @@ header nothing changes (older builds and the Mac app keep the JSON above).
 
 Server-sent events, each `event: <name>` and one `data: <json>` line:
 
-| Event        | Data                                                       | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| ------------ | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `draft`      | `BeatDraftView`: `{ kind, headline, surfaces, narrative }` | The beat so far, **finished pieces only**, growing with each event: the headline, then each text (a whole one, never half), then the narrative. `surfaces` has the same shape as on `TurnView`. Show it as it grows; play a text's arrival when a new one appears. `kind` is `imessage_notifications`, `dm_messages`, `bank_transaction`, `email`, `boarding_pass` (each only for an app that can show it) or `none` once the model has written it (null before): show a plain beat (`none`) from its headline, a texts or DMs beat from its first message. An email, a boarding pass or money in tab is in `surfaces` only whole, once every field of it is written, never half (tab's amount is already the one that will be kept; money that fails its checks turns the draft's `kind` to `none` once it's whole). No choices yet. |
-| `restart`    | `{}`                                                       | The beat sent so far is being written again (it broke a rule only the finished beat shows, or the provider failed mid-way), or isn't the beat kept. Clear the draft; new `draft`s follow, or `done` alone.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `done`       | `{ turn: TurnView, energy }`                               | The finished beat, exactly the JSON response above. It replaces the draft and brings the choices.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `error`      | `{ status, error: { code, message, … } }`                  | What the JSON response's error would have been, with its HTTP status.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `remembered` | `{ remembered: [RememberedView] }`                         | **After `done`, optional.** "{name} will remember that" for the choice this beat led on from, sent as soon as that choice's consequences settle, at most about 15 s after `done`; then the stream closes. Never on a beat whose `done` already carries a note, never on an ending, never for a reader standing isn't shown to. The beat is complete at `done`: show it then and don't wait for this. Drop it if the reader has already answered the beat. A choice told here is never told again with a later beat.                                                                                                                                                                                                                                                                                                                   |
+| Event        | Data                                                       | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ------------ | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `draft`      | `BeatDraftView`: `{ kind, headline, surfaces, narrative }` | The beat so far, **finished pieces only**, growing with each event: the headline, then each text (a whole one, never half), then the narrative. `surfaces` has the same shape as on `TurnView`. Show it as it grows; play a text's arrival when a new one appears. `kind` is `imessage_notifications`, `dm_messages`, `bank_transaction`, `email`, `boarding_pass`, in a life `group_messages` or `calendar_invite` (each only for an app that can show it) or `none` once the model has written it (null before): show a plain beat (`none`) from its headline, a texts or DMs beat from its first message. An email, a boarding pass or money in tab is in `surfaces` only whole, once every field of it is written, never half (tab's amount is already the one that will be kept; money that fails its checks turns the draft's `kind` to `none` once it's whole). No choices yet. |
+| `restart`    | `{}`                                                       | The beat sent so far is being written again (it broke a rule only the finished beat shows, or the provider failed mid-way), or isn't the beat kept. Clear the draft; new `draft`s follow, or `done` alone.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `done`       | `{ turn: TurnView, energy }`                               | The finished beat, exactly the JSON response above. It replaces the draft and brings the choices.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `error`      | `{ status, error: { code, message, … } }`                  | What the JSON response's error would have been, with its HTTP status.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `remembered` | `{ remembered: [RememberedView] }`                         | **After `done`, optional.** "{name} will remember that" for the choice this beat led on from, sent as soon as that choice's consequences settle, at most about 15 s after `done`; then the stream closes. Never on a beat whose `done` already carries a note, never on an ending, never for a reader standing isn't shown to. The beat is complete at `done`: show it then and don't wait for this. Drop it if the reader has already answered the beat. A choice told here is never told again with a later beat.                                                                                                                                                                                                                                                                                                                                                                    |
 
 **The drafts since the last `restart` always belong to the beat in `done`.**
 The server may write a beat more than once before keeping one (a rule only the
@@ -2650,6 +2830,81 @@ the story the last message is in:
   `GET /api/me`'s `phoneApps` is true. An older server answers **404**; treat
   that as "no earlier texts".
 
+**A life's group chats** (the life game). To a build that plays lives, the
+same response has one more key, `groups`: the reader's group chats, newest
+first. Any other client gets no such key.
+
+```json
+{
+  "threads": [],
+  "groups": [
+    {
+      "group": { "id": "uuid", "name": "the reyes house" },
+      "people": [
+        { "id": "uuid", "name": "Rosa", "isSelf": false },
+        { "id": "uuid", "name": "Nico", "isSelf": false }
+      ],
+      "lastMessage": {
+        "from": "them",
+        "sender": { "id": "uuid", "name": "Nico", "isSelf": false },
+        "text": "not it",
+        "at": "2026-12-19T01:48:02.000Z",
+        "clockTime": "9:41",
+        "dateLabel": "Thursday, March 4",
+        "storylineId": "uuid",
+        "turnId": "uuid"
+      },
+      "unread": true,
+      "storyTitle": "…"
+    }
+  ]
+}
+```
+
+- `people` is everyone who has sent to the group so far. `lastMessage.sender`
+  is who sent it, null when `from` is `you`.
+- `unread`: the group's newest messages are on a beat not answered yet.
+- A group's messages are in no person's own thread.
+
+### `GET /api/v1/me/phone/texts/groups/{groupId}`
+
+One group chat, oldest first (the newest 200, `truncated` beyond): the
+summary above plus `messages`, each as `lastMessage`. The reader's replies to
+the group are `from: "you"`, `sender: null`, after the messages of the beat
+they answered. `groupId` is `group.id` from a `group_messages` surface.
+
+```json
+{
+  "thread": {
+    "group": { "id": "uuid", "name": "the reyes house" },
+    "people": [],
+    "lastMessage": { "…": "…" },
+    "unread": false,
+    "storyTitle": "…",
+    "messages": [
+      {
+        "from": "them",
+        "sender": { "id": "uuid", "name": "Rosa", "isSelf": false },
+        "text": "who left the door open",
+        "…": "…"
+      },
+      {
+        "from": "them",
+        "sender": { "id": "uuid", "name": "Nico", "isSelf": false },
+        "text": "not it",
+        "…": "…"
+      },
+      { "from": "you", "sender": null, "text": "it was me", "…": "…" }
+    ],
+    "truncated": false
+  }
+}
+```
+
+**404** for a group that isn't the reader's, for a client that doesn't play
+lives, and when the reader has no phone. Free and read-only; built from the
+beats and never stored again.
+
 ### `GET /api/v1/me/phone/texts/{personId}`
 
 One person's texts across every story, oldest first: the DM thread's shape
@@ -2780,6 +3035,50 @@ newest first, each with everything its detail screen shows.
   and a request opened from its notification is its beat (`turnId`), whose
   choices pay or decline it.
 
+**A life's account** (the life game, to a build that plays lives and a
+player living a life): the same shape, with three differences.
+
+```json
+{
+  "balance": { "cents": -12000, "label": "−$120.00" },
+  "overdrawn": true,
+  "activity": [
+    {
+      "id": "outcome:<turnId>",
+      "kind": "purchase",
+      "status": "paid",
+      "person": null,
+      "merchant": null,
+      "note": "rent",
+      "what": null,
+      "eventLabel": null,
+      "amount": { "cents": 60000, "label": "$600.00" },
+      "change": { "cents": -60000, "label": "−$600.00" },
+      "at": "…",
+      "settledAt": "…",
+      "clockTime": null,
+      "dateLabel": "Tuesday, March 4",
+      "lifeDate": "2041-03-04",
+      "plan": null,
+      "storylineId": "uuid",
+      "turnId": "uuid"
+    }
+  ],
+  "truncated": false
+}
+```
+
+- **`overdrawn`** (a boolean, only on a life's account): the balance is under
+  zero. Only then is `balance.cents` negative, with a real minus sign in
+  `label`. It happens only while the money bar is at zero.
+- **Entries from outcomes**: `id` is `outcome:<turnId>`, `kind` is `received`
+  (money in) or `purchase` (money out), with no person or merchant. `note` is
+  the outcome's one-word reason for the money bar ("wages", "rent"), or
+  `money in` / `money out`. `turnId` is the beat whose choice it came of.
+- **`lifeDate`** on every entry of a life's account: the date in the life it
+  happened on (`YYYY-MM-DD`), with `dateLabel` to match. `at` stays the real
+  time it was played; show `lifeDate`.
+
 What tab holds, and why:
 
 - **Worked out from the story, never stored again.** A transaction is a
@@ -2846,6 +3145,10 @@ month in their time zone. Anything else is a 400 (`VALIDATION_ERROR`, `fields.mo
 }
 ```
 
+- **A life's calendar** (the life game): for a build that plays lives and a
+  player living a life, `today` is the date in the life, `timeZone` is null,
+  and the plans are that life's alone, past once the life's date has gone by
+  them. A story's plans are not on it, and a life's are on no one else's.
 - **`today`** is the reader's local date: the calendar's red square.
   **`timeZone`** is their zone as last sent, or null (then every date is in UTC).
 - **`plans`**: the month's plans, by date and time. **`comingUp`**: from today on,
@@ -2988,6 +3291,7 @@ Not oversights. Each is a field a client might expect and must not get.
 | `mood`, `social` as numbers                                                    | "Your life"'s hidden 0–100 scales. `GET /api/v1/me/life` gives each as 10 cells, a word from a fixed scale and which way it moved                                                                                                        |
 | The reader's canon (love life and partner, home and household, school or work) | Facts the model wrote from the player's stories so every later story fits them (`player_canon`). Read into prompts only; no route returns them yet. The iOS "your life" page could show them later                                       |
 | A life's twist (its label and text) and its stage hooks                        | The life game's spoilers: written for the writer, never for the player, who gets `twist.tease` and the stages' ages                                                                                                                      |
+| A fork's fact, a group's members, what an outcome did to the bank in cents     | The life game: what a fork's pick is recorded as (the writer's, not the player's), who is in a group beyond who has sent to it, and `moneyCents` (tab shows the entry)                                                                   |
 | A life's roll, its odds, a choice's risk, a bar's step, life facts             | The life game's dice and bookkeeping. The app gets `result` (a tier in three words, directions, a line) and bars as cells                                                                                                                |
 | A life's bars as numbers, its ingredient ids, seed and opening balance         | The life game's hidden 0–100 bars (sent as 10 cells), and how a life was drawn. The balance is tab's to show                                                                                                                             |
 | `durationMinutes`, `coverImageUrl`, any progress denominator                   | No honest backing — a story's length is a soft budget the model may overrun, so "3 of 20" is both a lie and a spoiler                                                                                                                    |

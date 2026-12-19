@@ -108,6 +108,8 @@ export async function insertTurn(
         reply: choice.reply,
         act: choice.act ?? null,
         stakes: choice.stakes ?? null,
+        hint: choice.hint ?? null,
+        fact: choice.fact ?? null,
         orderIndex,
       }))
     );
@@ -241,6 +243,8 @@ export async function advanceLifeClock(
     revealsTwist?: boolean;
     /** The crisis record as of this beat (`crisisDue`). */
     crises?: Record<string, number>;
+    /** The life's group chats as of this beat (`placeGroup`), when it changed them. */
+    groups?: unknown;
   }
 ): Promise<void> {
   await tx
@@ -250,6 +254,7 @@ export async function advanceLifeClock(
       stage: clock.stage,
       lifeDate: clock.date,
       ...(clock.crises ? { lifeCrises: clock.crises } : {}),
+      ...(clock.groups ? { lifeGroups: clock.groups } : {}),
       ...(clock.revealsTwist
         ? { twistRevealedAt: sql`coalesce(${storylineSessions.twistRevealedAt}, now())` }
         : {}),
@@ -451,13 +456,18 @@ export const CONSEQUENCE_LEASE_MS = 90_000;
  * On `db`, never in a transaction: the work it counts either commits together or
  * rolls back together, so a count written inside that boundary would be undone
  * by the very failure it exists to count.
+ *
+ * What it returns is the lease it took (the moment stamped on the turn), or
+ * null when another attempt holds one: `takeBackConsequenceAttempt` gives back
+ * only the lease it is handed, never one a later attempt has taken since.
  */
-export async function startConsequenceAttempt(tx: Executor, turnId: string): Promise<boolean> {
+export async function startConsequenceAttempt(tx: Executor, turnId: string): Promise<Date | null> {
+  const lease = new Date();
   const [row] = await tx
     .update(storyTurns)
     .set({
       consequenceAttempts: sql`${storyTurns.consequenceAttempts} + 1`,
-      consequencesStartedAt: new Date(),
+      consequencesStartedAt: lease,
     })
     .where(
       and(
@@ -470,7 +480,7 @@ export async function startConsequenceAttempt(tx: Executor, turnId: string): Pro
       )
     )
     .returning({ id: storyTurns.id });
-  return row !== undefined;
+  return row !== undefined ? lease : null;
 }
 
 /**
@@ -479,8 +489,17 @@ export async function startConsequenceAttempt(tx: Executor, turnId: string): Pro
  * outcome. The count goes back down and the lease is given up, so an outage
  * can never use up a turn's attempts. Apart from `endCutOffConsequenceAttempt`:
  * it doesn't touch the forgiven-tries count.
+ *
+ * Only the attempt that started it: `lease` is what `startConsequenceAttempt`
+ * returned. An attempt that outlived its lease (a slow check) and comes back
+ * after another has started must not undo that one's count or give up its
+ * lease, so anything but its own lease still on the turn is left alone.
  */
-export async function takeBackConsequenceAttempt(tx: Executor, turnId: string): Promise<void> {
+export async function takeBackConsequenceAttempt(
+  tx: Executor,
+  turnId: string,
+  lease: Date
+): Promise<void> {
   await tx
     .update(storyTurns)
     .set({
@@ -490,6 +509,7 @@ export async function takeBackConsequenceAttempt(tx: Executor, turnId: string): 
     .where(
       and(
         eq(storyTurns.id, turnId),
+        eq(storyTurns.consequencesStartedAt, lease),
         isNull(storyTurns.consequencesGeneratedAt),
         isNull(storyTurns.consequencesAbandonedAt)
       )

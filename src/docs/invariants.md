@@ -613,6 +613,43 @@ not later. Age is derived from `life_started_on`, never counted up.
 days: `driftPeople` gives anyone cast in a life no tier, structurally, not by
 their `castTier` happening to be null.
 
+**A fork is the server's call, and its pick is for good.** A beat is a fork
+only when `forkDue` said so before it was written; `readFork` ignores a writer
+that calls one on its own. The picked option's fact is added to `life_facts`
+with `fork: true` in the answer's transaction, once (`keepForkFact`), and
+`capFacts` never drops it. A hint never carries a digit, a percent or odds
+(`tidyHint`), and neither `hint` nor `fork` is in a view for a client that
+doesn't play lives (`choiceView`, `turnView`).
+
+**`group_messages` never reaches a client that doesn't play lives.**
+`surfacesFor` runs every surface through `withoutLifeSurfaces` unless
+`client.lives`, the texts inbox has no `groups` key for them, and the group
+thread route is 404. A group's senders are always the life's cast.
+
+**The bank and the money bar agree, through one function.** `moneyMove` is
+the only place a money step becomes cents or cents become a step. A bank
+surface that moved money decides the bar's direction; an outcome's money step
+writes exactly one ledger entry (`outcome.moneyCents`, written with the
+outcome under the consequence claim, so once). The balance is negative only
+when the money bar ended that outcome at zero.
+
+**A life's cast only grows through `admitJoiners`.** Two a stage, fourteen in
+all, never a name already in the life; counted again under the outcome's
+lock. A child of the life is never a romantic subject (`romanceWithChild`).
+
+**Closeness in a life fades by life-years only.** `fadeLifePeople` reads the
+life's date and `life_seen_on`, never the real clock; it is idempotent per
+date (`life_faded`), and never takes anyone under their floor.
+
+**Every new word a life writes is checked.** `lifeBeatWords` is the one list
+of a beat's words (hints, facts, group names and messages, email, bank notes,
+invite titles, trip fields) and is what both the twist guard and moderation
+read; an outcome's words include each joiner's name, relationship and
+description. A field added to the life's schema is added there.
+
+**A consequence attempt takes back only its own lease.**
+`takeBackConsequenceAttempt` matches the lease it was handed.
+
 **A dealt character's facts stay in the life.** `life_facts` and `life_into`
 are on the life's session, never in `player_canon`, so nothing a made-up
 character did is read into the player's own stories.

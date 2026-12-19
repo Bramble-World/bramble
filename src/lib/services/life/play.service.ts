@@ -1,7 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import { and, asc, eq, inArray, isNull, or } from 'drizzle-orm';
 import { db } from '@/index';
 import {
   characters,
+  eventParticipants,
+  events,
   personRelationships,
   persons,
   personStandings,
@@ -26,6 +29,16 @@ import {
 } from '@/lib/ai/prompts/life-play.prompt';
 import { idResolver } from '@/lib/ai/prompts/short-ids';
 import type { TurnOutput } from '@/lib/ai/prompts/turn.prompt';
+import { forkDue, readFork } from '@/lib/life/forks';
+import { readGroups, type LifeGroup } from '@/lib/life/groups';
+import {
+  MAX_JOINERS_PER_STAGE,
+  MAX_LIFE_CAST,
+  admitJoiners,
+  type Joiner,
+} from '@/lib/life/joiners';
+import { moneyMove } from '@/lib/life/money';
+import { bankMovedCents, buildLifeSurfaces, lifeBeatWords, peopleOn } from '@/lib/life/surfaces';
 import { track } from '@/lib/analytics/analytics';
 import { advanceClock, ageAsked, dateLabelOf, latestStamp } from '@/lib/life/clock';
 import {
@@ -35,6 +48,7 @@ import {
   lifeContentRejection,
   mayRevealTwist,
   readCrises,
+  romanceWithChild,
   twistRevealDue,
   withoutTwist,
 } from '@/lib/life/guard';
@@ -48,6 +62,7 @@ import {
   addFacts,
   applyBarSteps,
   fitToTier,
+  withBankStep,
   leastJumpMonths,
   lifeResult,
   readFacts,
@@ -68,7 +83,18 @@ import { failureCode } from '@/lib/life/shown';
 import { stageForAge } from '@/lib/life/stages';
 import { baselineFor } from '@/lib/life/standing';
 import { STAT_MIDDLE, statCells } from '@/lib/life/your-life';
-import { surfacesFromModel, type SurfaceKind } from '@/lib/surfaces';
+import {
+  BANK_TYPE,
+  DM_TYPE,
+  EMAIL_TYPE,
+  GROUP_TYPE,
+  IMESSAGE_TYPE,
+  resolveSurfaces,
+  surfaceHistoryLine,
+  type LifeSurfaceKind,
+  type SurfacePerson,
+} from '@/lib/surfaces';
+import { receivableSurfaceKinds } from '@/lib/surfaces/receivable';
 import {
   GenerationInProgressError,
   GenerationUnusableError,
@@ -81,6 +107,8 @@ import * as sessionReader from '../sessions/sessions.reader';
 import * as sessions from '../sessions/sessions.service';
 import type { PublicSession, TurnWithChoices } from '../sessions/sessions.types';
 import * as sessionWriter from '../sessions/sessions.writer';
+import * as tab from '../phone/tab.service';
+import { fadeLifePeople, markSeenInLife } from './fade.service';
 import * as lifeState from './life.service';
 import { lockPlayerLife } from './your-life.service';
 
@@ -100,6 +128,11 @@ import { lockPlayerLife } from './your-life.service';
  * by `life.turn`, then the clock moved by however long the writer said passed
  * (`advanceClock`). A choice is rolled when it's picked (`roll.service.ts`),
  * and `life.consequence` is told the roll.
+ *
+ * Unit B2b adds, all of it here and in `src/lib/life`: big forks (`forks.ts`),
+ * every surface a story has plus group chats, all on the life's clock
+ * (`surfaces.ts`), the bank tied to the money bar (`money.ts`), people joining
+ * the cast (`joiners.ts`), and closeness fading by life-years (`fade.ts`).
  */
 
 type Deps = {
@@ -112,7 +145,28 @@ type Deps = {
   later?: (work: () => Promise<void>) => void;
   /** The moderation every beat and outcome goes through. Defaults to `getLifeCheck()`. */
   check?: LifeCheck;
+  /** The app asking can show phone apps (`clientShowsPhoneApps`). Absent, it can't. */
+  phoneApps?: boolean;
+  /** The app asking can show an email and a boarding pass. Absent, it can't. */
+  moreSurfaces?: boolean;
 };
+
+/**
+ * What a life's situation may arrive on for this reader: exactly what a
+ * story's beat may (`receivableSurfaceKinds`: texts for everyone; DMs, the
+ * bank and invites where `PHONE_APPS` covers them and their app shows them;
+ * an email and a boarding pass likewise under `MORE_SURFACES`), and a group
+ * chat, which every app that plays lives can show. A life is never the first
+ * story, and has no held first beat.
+ */
+export function lifeSurfaceKinds(audience: {
+  isAdmin: boolean;
+  isGuest: boolean;
+  phoneApps?: boolean;
+  moreSurfaces?: boolean;
+}): readonly LifeSurfaceKind[] {
+  return [...receivableSurfaceKinds({ ...audience, firstStory: false }), GROUP_TYPE];
+}
 
 /**
  * How many times a beat or an outcome is written before giving up, when what
@@ -130,7 +184,11 @@ export const LIFE_WRITE_ATTEMPTS = 3;
 export class LifeCheckUnavailableError extends UpstreamBusyError {}
 
 /** Someone in the life, with the person behind the character. */
-type CastMember = LifeCastMember & { personId: string };
+type CastMember = LifeCastMember & {
+  personId: string;
+  /** The character's age when they joined; null for the cast the life was dealt. */
+  joinedAtAge: number | null;
+};
 
 /** A life as it stands, read for one beat or one outcome. */
 type LifeState = {
@@ -150,6 +208,8 @@ type LifeState = {
   twistRevealed: boolean;
   /** Per empty bar, the beat its crisis was last announced on. */
   crises: Record<string, number>;
+  /** The life's group chats. */
+  groups: LifeGroup[];
   /** Everyone but the character. */
   cast: CastMember[];
   /** The character's own id in the cast, for surfaces. */
@@ -176,6 +236,7 @@ async function readLife(userId: string, sessionId: string): Promise<LifeState | 
       into: storylineSessions.lifeInto,
       twistRevealedAt: storylineSessions.twistRevealedAt,
       crises: storylineSessions.lifeCrises,
+      groups: storylineSessions.lifeGroups,
       happiness: playerLife.happiness,
       health: playerLife.health,
       money: playerLife.money,
@@ -197,6 +258,7 @@ async function readLife(userId: string, sessionId: string): Promise<LifeState | 
         characterId: characters.id,
         personId: characters.personId,
         description: characters.description,
+        joinedAtAge: characters.joinedAtAge,
         name: persons.name,
         pronouns: persons.pronouns,
         isSelf: persons.isSelf,
@@ -289,11 +351,13 @@ async function readLife(userId: string, sessionId: string): Promise<LifeState | 
     into: readInto(row.into),
     twistRevealed: row.twistRevealedAt !== null,
     crises: readCrises(row.crises),
+    groups: readGroups(row.groups),
     cast: others.map((p) => {
       const relationship = relationshipOf(p.personId);
       return {
         characterId: p.characterId,
         personId: p.personId,
+        joinedAtAge: p.joinedAtAge,
         name: p.name,
         pronouns:
           p.pronouns === 'she' || p.pronouns === 'he' || p.pronouns === 'they' ? p.pronouns : null,
@@ -334,10 +398,12 @@ function asBeat(
 ): LifeBeat & { id: string } {
   const offered = (full?.choices ?? []).filter((choice) => !choice.typed);
   const picked = full?.choices.find((choice) => choice.id === full.selectedChoiceId) ?? null;
+  // Texts as they were sent, oldest first; anything else the beat arrived on
+  // (a group chat, a DM, an email, money, an invite, a trip) as its one line.
   const texts = (full?.surfaces ?? []).flatMap((surface) =>
     surface.type === 'imessage_notifications'
       ? [...surface.notifications].reverse().map((n) => `${n.sender.name}: ${n.text}`)
-      : []
+      : [surfaceHistoryLine(surface)]
   );
   return {
     id: turn.id,
@@ -349,7 +415,10 @@ function asBeat(
     headline: turn.headline,
     narrative: turn.narrative,
     texts,
-    choices: offered.map((choice) => choice.label),
+    // A fork's options with their hints, as the reader saw them.
+    choices: offered.map((choice) =>
+      choice.hint ? `${choice.label} (${choice.hint})` : choice.label
+    ),
     picked: picked ? (picked.typed ? (picked.reply ?? '') : picked.label) : null,
     typed: picked?.typed === true,
     tier: readRoll((picked as { roll?: unknown } | null)?.roll)?.tier ?? null,
@@ -388,7 +457,7 @@ export async function generateLifeTurn(
 ): Promise<TurnWithChoices> {
   const waitFrom = Date.now();
   const sessionId = session.id;
-  const { guestBeat } = await assertMayPlay(userId);
+  const { guestBeat, isAdmin } = await assertMayPlay(userId);
 
   const life = await readLife(userId, sessionId);
   if (!life) throw new NotFoundError('Session', sessionId);
@@ -410,9 +479,29 @@ export async function generateLifeTurn(
   const mustReveal = !life.twistRevealed && twistRevealDue(life.stage, inStage.length + 1);
   const first = life.beats.length === 0;
   const least = leastJumpMonths(life.stage, inStage.length + 1);
+  // A big fork: the server's call, from how far into the stage this is and
+  // how many forks it has had. Never on a crisis or the twist's reveal, which
+  // are their own situations; it stays due and is asked for on the next.
+  const fork =
+    crisis.due.length === 0 &&
+    !mustReveal &&
+    forkDue(life.stage, inStage.length + 1, inStage.filter((beat) => beat.kind === 'fork').length);
+  // What this reader's phone can show, and so what the beat may arrive on.
+  const kinds = lifeSurfaceKinds({
+    isAdmin,
+    isGuest: guestBeat !== null,
+    phoneApps: deps.phoneApps,
+    moreSurfaces: deps.moreSurfaces,
+  });
+  // The life's own account, for a bank beat: what it may pay out of.
+  const balanceCents = kinds.includes(BANK_TYPE) ? await tab.tabBalanceCents(userId) : 0;
   const vars = {
     ...varsOf(life),
+    surfaces: kinds,
+    groups: life.groups,
+    ...(kinds.includes(BANK_TYPE) ? { balanceCents } : {}),
     decision: {
+      fork,
       inStage: inStage.length + 1,
       luckInStage: inStage.filter((beat) => beat.kind === 'luck').length,
       mayReveal: mayReveal || mustReveal,
@@ -438,7 +527,10 @@ export async function generateLifeTurn(
   ];
   /** The writer's fields as a story beat's, so a life's texts are built by the same code. */
   const asStoryFields = (
-    written: DeepPartial<LifeTurnOutput>,
+    written: Pick<
+      DeepPartial<LifeTurnOutput>,
+      'headline' | 'clockTime' | 'notifications' | 'narrative' | 'choices'
+    > & { surfaceKind?: 'none' | typeof IMESSAGE_TYPE },
     date: string
   ): DeepPartial<TurnOutput> => ({
     headline: written.headline,
@@ -477,18 +569,22 @@ export async function generateLifeTurn(
     clock: ReturnType<typeof clockAfter>;
     reveals: boolean;
   } | null = null;
+  /** A writing so far asked for a jump past the 18th birthday and was thrown away. */
+  let overshot = false;
   for (let attempt = 1; attempt <= LIFE_WRITE_ATTEMPTS && !accepted; attempt++) {
+    const lastTry = attempt === LIFE_WRITE_ATTEMPTS;
+    // On the last try after such a writing, the writer is told the exact date
+    // and age this beat is stamped with.
+    const told =
+      overshot && lastTry ? { ...vars, decision: { ...vars.decision, overshot: true } } : vars;
     const { value, meta } = await runOnceMore(
-      () => generator.run(lifeTurnPrompt, vars, options),
+      () => generator.run(lifeTurnPrompt, told, options),
       deps.signal
     );
     const clock = clockAfter(value.sinceAmount, value.sinceUnit);
-    const words = [
-      value.headline,
-      value.narrative,
-      ...value.notifications.map((n) => n.text),
-      ...value.choices.flatMap((choice) => [choice.label, choice.description, choice.reply]),
-    ];
+    // Every word that could reach a screen or be kept: hints, facts, a group's
+    // name, an email, a bank note, an invite, a trip (`lifeBeatWords`).
+    const words = lifeBeatWords(value);
     // The reveal: due now (stamped whatever was written), or the writer's
     // mark where the server said it may, and only on a beat that does say the
     // twist. A mark on a hint is no reveal, and the guard still applies to it.
@@ -501,28 +597,63 @@ export async function generateLifeTurn(
         ageAsked(life, { amount: value.sinceAmount, unit: value.sinceUnit }),
         clock.age
       );
-    const rejected = outran
-      ? 'age'
-      : !life.twistRevealed && !reveals && leaksTwist(tells, words)
-        ? 'twist'
-        : // By the age the beat is stamped with, after its jump.
-          await rejectedByCheck(check, words, clock.age);
+    // A choice that is a romantic move toward a child of the life: never.
+    const child = romanceWithChild(
+      value.choices.map((choice) => ({
+        romance: choice.romance,
+        involves: sender(choice.involvesCharacterId) ?? null,
+      })),
+      life.cast
+    );
+    // A writer that keeps jumping past the birthday doesn't cost the player
+    // the beat: on the last try the jump is held where the clock put it (still
+    // 17) and the beat is kept, but only if it passes everything at that age,
+    // the under-18 check included. Any earlier try is written again.
+    const rejected =
+      outran && !lastTry
+        ? 'age'
+        : child
+          ? 'child_romance'
+          : !life.twistRevealed && !reveals && leaksTwist(tells, words)
+            ? 'twist'
+            : // By the age the beat is stamped with, after its jump.
+              await rejectedByCheck(check, words, clock.age);
     if (rejected) {
+      if (rejected === 'age') overshot = true;
       logRejected(sessionId, 'beat', rejected, attempt);
       continue;
     }
+    if (outran) logRejected(sessionId, 'beat', 'age_jump_held', attempt);
     accepted = { value, meta, clock, reveals };
   }
   if (!accepted) throw new GenerationUnusableError();
   const { value, meta, clock, reveals } = accepted;
 
+  // What it arrives on, built by the code a story's surfaces are, on the
+  // life's date; and whether it is a fork (the server's call: `readFork`).
+  const built = buildLifeSurfaces(value, {
+    kinds,
+    cast: surfaceCast,
+    date: clock.date,
+    age: clock.age,
+    stage: clock.stage,
+    groups: life.groups,
+    balanceCents,
+    newId: randomUUID,
+  });
+  const { surfaces } = built;
+  const forkOptions = readFork(value.kind, fork, value.choices);
+  // Called a fork without being one: an ordinary situation, with no hints.
+  const kind = forkOptions ? 'fork' : value.kind === 'fork' ? 'temptation' : value.kind;
+
   // The same parts, in the order they'd have been written, for an app that
   // shows a beat arriving: the headline, each text, then the narrative. Sent
   // once the beat is saved, and only by the request that saved it.
   const drafts: BeatDraft[] = [];
-  if (deps.onDraft) {
-    const steps: Array<DeepPartial<LifeTurnOutput>> = [{ headline: value.headline }];
-    const base = { ...steps[0], surfaceKind: value.surfaceKind, clockTime: value.clockTime };
+  if (deps.onDraft && (built.kind === 'none' || built.kind === IMESSAGE_TYPE)) {
+    const surfaceKind = built.kind;
+    const steps: Array<Parameters<typeof asStoryFields>[0]> = [{ headline: value.headline }];
+    const base = { ...steps[0], surfaceKind, clockTime: value.clockTime };
     for (let shown = 1; shown <= value.notifications.length; shown++) {
       steps.push({ ...base, notifications: value.notifications.slice(0, shown) });
     }
@@ -536,22 +667,27 @@ export async function generateLifeTurn(
       last = key;
       drafts.push(draft);
     }
+  } else if (deps.onDraft) {
+    // Any other surface arrives whole: the headline, the surface, the narrative.
+    const people = new Map<string, SurfacePerson>(
+      surfaceCast.map((member) => [
+        member.personId,
+        { id: member.personId, name: member.name, isSelf: member.isSelf },
+      ])
+    );
+    const shown = resolveSurfaces(surfaces, people);
+    const headline = value.headline.trim() || null;
+    if (headline) drafts.push({ kind: null, headline, surfaces: [], narrative: null });
+    drafts.push({ kind: built.kind, headline, surfaces: shown, narrative: null });
+    drafts.push({ kind: built.kind, headline, surfaces: shown, narrative: value.narrative });
   }
   const firstDraftAt = drafts.length ? Date.now() : null;
 
-  const surfaces = surfacesFromModel(
-    {
-      surfaceKind: value.surfaceKind,
-      clockTime: value.clockTime,
-      dateLabel: dateLabelOf(clock.date),
-      notifications: value.notifications.map((n) => ({
-        ...n,
-        senderCharacterId: sender(n.senderCharacterId) ?? '',
-      })),
-    },
-    surfaceCast
+  // A reply only where there is something to reply to: texts, a group chat,
+  // DMs, or an email.
+  const repliable = surfaces.some((surface) =>
+    [IMESSAGE_TYPE, GROUP_TYPE, DM_TYPE, EMAIL_TYPE].includes(surface.type)
   );
-  const arrivedAsTexts = surfaces.length > 0;
 
   let wrote = false;
   const turn = await sessions.openTurn(
@@ -560,12 +696,20 @@ export async function generateLifeTurn(
     {
       headline: value.headline.trim() || null,
       narrativeContent: value.narrative,
-      life: { ...clock, kind: value.kind, revealsTwist: reveals, crises: crisis.announced },
-      choices: value.choices.map((choice) => ({
+      life: {
+        ...clock,
+        kind,
+        revealsTwist: reveals,
+        crises: crisis.announced,
+        // Only when this beat started a group or added someone to one.
+        ...(built.groups ? { groups: built.groups } : {}),
+      },
+      choices: value.choices.map((choice, i) => ({
         label: choice.label,
         description: choice.description ?? undefined,
-        // A reply only where there are texts to reply to.
-        reply: arrivedAsTexts ? choice.reply?.trim() || undefined : undefined,
+        reply: repliable ? choice.reply?.trim() || undefined : undefined,
+        // What it does in the bank or the calendar, on a beat that has one.
+        act: built.acts[i] ?? undefined,
         stakes: {
           risk: choice.risk,
           leansOn: choice.leansOn,
@@ -574,6 +718,8 @@ export async function generateLifeTurn(
           usesGift: choice.usesGift,
           romance: choice.romance === 'none' ? null : choice.romance,
         },
+        // A fork's option: its hint, and the fact picking it makes.
+        ...(forkOptions ? { hint: forkOptions[i].hint, fact: forkOptions[i].fact } : {}),
       })),
       surfaces,
     },
@@ -581,17 +727,16 @@ export async function generateLifeTurn(
       // Only when this call wrote the turn (see `OpenTurnDeps.onCreated`).
       onCreated: async (written) => {
         wrote = true;
-        const surface = (surfaces[0]?.type ?? 'none') as SurfaceKind;
         await track(userId, {
           name: 'beat_played',
           properties: {
             turn_order: written.turnOrder,
             // Types only, as for a story's beat.
             surfaces: surfaces.map((s) => s.type),
-            surface,
+            surface: built.kind,
             surface_written: value.surfaceKind,
-            more_surfaces: false,
-            phone_apps: false,
+            more_surfaces: kinds.includes(EMAIL_TYPE),
+            phone_apps: kinds.includes(DM_TYPE),
             // A life has no script to run out of.
             beyond_script: false,
             started_from_event: session.startedFromEventId !== null,
@@ -602,6 +747,7 @@ export async function generateLifeTurn(
               : {}),
             origin: 'none',
             life: true,
+            ...(forkOptions ? { fork: true as const } : {}),
           },
         });
         if (guestBeat !== null) {
@@ -611,6 +757,19 @@ export async function generateLifeTurn(
     }
   );
   if (wrote) for (const draft of drafts) deps.onDraft?.(draft);
+
+  // Time has passed: whoever the character hasn't had a situation with for
+  // years fades a little (`fade.ts`), on the life's clock. Never the beat's
+  // failure: a run that fails is caught up by the next.
+  if (wrote) {
+    await fadeLifePeople({
+      userId,
+      storylineId: life.storylineId,
+      startedOn: life.startedOn,
+      date: clock.date,
+      turnId: turn.id,
+    }).catch((error) => logLifeFailure('life_fade_failed', sessionId, error));
+  }
 
   // A stage the life has moved past is summed up once, after the response:
   // the next situations read its last lines until it is (`shapeHistory`).
@@ -723,6 +882,21 @@ export async function workOutLifeConsequences(
   // The life as it stood at this beat: nothing after it.
   const before = life.beats.filter((beat) => beat.turnOrder < answered.turnOrder);
 
+  // What a bank surface on the beat moved (a request only if the pick paid
+  // it): the money bar goes the same way (`moneyMove`).
+  const picked = turn.choices.find((c) => c.id === turn.selectedChoiceId);
+  const bankCents = bankMovedCents(turn.surfaces, picked?.act);
+  // How many people may still join: two a stage, fourteen in the life.
+  const joinedThisStage = (cast: ReadonlyArray<{ joinedAtAge: number | null }>) =>
+    cast.filter(
+      (member) =>
+        member.joinedAtAge !== null && stageForAge(member.joinedAtAge).stage === answered.stage
+    ).length;
+  const mayJoin = Math.max(
+    0,
+    Math.min(MAX_JOINERS_PER_STAGE - joinedThisStage(life.cast), MAX_LIFE_CAST - life.cast.length)
+  );
+
   const generator = deps.generator ?? getGenerator();
   const check = deps.check ?? getLifeCheck();
   const tells = twistPlayTells(life.sheet);
@@ -730,6 +904,8 @@ export async function workOutLifeConsequences(
     ...varsOf({ ...life, age: answered.age, stage: answered.stage, date: answered.date }, before),
     beat: answered,
     roll: { tier: roll.tier, longShot: roll.longShot },
+    mayJoin,
+    ...(bankCents !== 0 ? { bankMoved: bankCents > 0 ? ('in' as const) : ('out' as const) } : {}),
   };
   // Written, then checked like a beat (the twist unsaid until revealed, and
   // moderation by the age at the beat it answers), before anything is kept.
@@ -750,6 +926,12 @@ export async function workOutLifeConsequences(
       said.reputationReason,
       ...said.standing.flatMap((update) => [update.line, update.memory]),
       ...said.facts,
+      // Anyone it brings into the life: their name, what they are, who they are.
+      ...(said.newPeople ?? []).flatMap((person) => [
+        person.name,
+        person.relationship,
+        person.description,
+      ]),
     ];
     let rejected: string | null;
     try {
@@ -781,7 +963,7 @@ export async function workOutLifeConsequences(
   if (!value) throw new GenerationUnusableError();
   const outcomeWritten = value;
 
-  const steps = fitToTier(
+  const fitted = fitToTier(
     {
       happiness: value.happinessStep,
       health: value.healthStep,
@@ -818,6 +1000,9 @@ export async function workOutLifeConsequences(
     facts: [],
   }));
   const involved = life.cast.find((member) => member.characterId === stakes.involves);
+  // The life's account as it stands, for what this outcome may take from it.
+  // Read before the transaction: one life's outcomes are settled one at a time.
+  const balanceCents = await tab.tabBalanceCents(userId);
 
   const written = await db.transaction(async (tx) => {
     // The session first, as answering and the next beat take it.
@@ -850,6 +1035,17 @@ export async function workOutLifeConsequences(
       money: current.money ?? life.sheet.bars.money,
       reputation: current.reputation ?? life.sheet.bars.reputation,
     };
+    // The bank and the money bar agree (`money.ts`): a bank beat's money
+    // decides the step (and is its own entry); otherwise the step writes one.
+    const money = moneyMove({
+      stage: answered.stage,
+      step: fitted.money,
+      barBefore: bars.money,
+      bankCents,
+      balanceCents,
+    });
+    const steps =
+      bankCents !== 0 ? withBankStep(fitted, roll.tier, stakes.leansOn, money.step) : fitted;
     const { after, moved } = applyBarSteps(bars, steps);
     const anyMoved = BARS.some((bar) => moved[bar] !== 0);
     if (anyMoved) {
@@ -893,15 +1089,9 @@ export async function workOutLifeConsequences(
             memory: update.memory,
             facts: [],
           })),
-          // Whoever texted in the beat, and whoever the choice turned on.
-          seen: [
-            ...turn.surfaces.flatMap((surface) =>
-              surface.type === 'imessage_notifications'
-                ? surface.notifications.map((n) => n.sender.id)
-                : []
-            ),
-            ...(involved ? [involved.personId] : []),
-          ],
+          // Whoever the beat put in front of them (texts, a group chat, a
+          // DM, an email, money, an invite), and whoever the choice turned on.
+          seen: [...peopleOn(turn.surfaces), ...(involved ? [involved.personId] : [])],
           onMoved: (personId, delta) =>
             people.push({ personId, moved: delta > 0 ? 'closer' : 'further' }),
         },
@@ -912,7 +1102,51 @@ export async function workOutLifeConsequences(
       logLifeFailure('life_standings_failed', turn.sessionId, error);
     }
 
+    // Seen on the life's date: their fading starts again from here.
+    const seenIds = new Set([
+      ...peopleOn(turn.surfaces),
+      ...(involved ? [involved.personId] : []),
+      // Everyone the outcome is about, moved or not.
+      ...proposed.map(({ member }) => member.personId),
+    ]);
+    await markSeenInLife(tx, {
+      userId,
+      date: answered.date,
+      people: life.cast
+        .filter((member) => seenIds.has(member.personId))
+        .map((member) => ({ personId: member.personId, relationship: member.relationship })),
+    });
+
+    // Anyone the outcome brought into the life (`admitJoiners`): counted
+    // again under the lock, so two outcomes can't both fill the last place.
+    const castNow = await tx
+      .select({ name: persons.name, joinedAtAge: characters.joinedAtAge })
+      .from(characters)
+      .innerJoin(persons, eq(persons.id, characters.personId))
+      .where(and(eq(characters.storylineId, life.storylineId), eq(persons.isSelf, false)));
+    const joiners = life.self
+      ? admitJoiners(outcomeWritten.newPeople ?? [], {
+          names: [life.sheet.name, ...castNow.map((member) => member.name)],
+          castSize: castNow.length,
+          joinedThisStage: joinedThisStage(castNow),
+        })
+      : [];
+    const joined: LifeOutcome['joined'] = [];
+    for (const joiner of joiners) {
+      const personId = await addToCast(tx, {
+        userId,
+        storylineId: life.storylineId,
+        selfPersonId: life.self!.personId,
+        joiner,
+        age: answered.age,
+        date: answered.date,
+      });
+      joined.push({ personId, relationship: joiner.relationship });
+    }
+
     const outcome: LifeOutcome = {
+      joined,
+      moneyCents: money.entryCents,
       tier: roll.tier,
       line: tidyLine(outcomeWritten.line),
       bars: BARS.filter((bar) => moved[bar] !== 0).map((bar) => ({
@@ -939,9 +1173,14 @@ export async function workOutLifeConsequences(
       .update(storylineSessions)
       .set({ lifeFacts: facts })
       .where(eq(storylineSessions.id, turn.sessionId));
-    return { moved };
+    return { moved, joined: joined.length };
   });
   if (!written) return false;
+
+  // How many only: never who.
+  if (written.joined > 0) {
+    await track(userId, { name: 'life_person_joined', properties: { n: written.joined } });
+  }
 
   for (const bar of BARS) {
     if (written.moved[bar] === 0) continue;
@@ -952,6 +1191,69 @@ export async function workOutLifeConsequences(
     });
   }
   return true;
+}
+
+/**
+ * Someone new in the life: a person of the player's, what they are to "you",
+ * cast in this life from the age they joined, starting where that kind of
+ * relationship starts (`baselineFor`) and seen on the day they joined. The
+ * same rows a dealt cast member has (`writeLife`), so they text, are shown in
+ * the cast and standings, and go with the life when it is deleted.
+ */
+async function addToCast(
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  input: {
+    userId: string;
+    storylineId: string;
+    selfPersonId: string;
+    joiner: Joiner;
+    age: number;
+    date: string;
+  }
+): Promise<string> {
+  const { joiner } = input;
+  const [person] = await tx
+    .insert(persons)
+    .values({ userId: input.userId, name: joiner.name, pronouns: joiner.pronouns })
+    .returning({ id: persons.id });
+  const [a, b] = [input.selfPersonId, person.id].sort();
+  await tx.insert(personRelationships).values({
+    userId: input.userId,
+    personAId: a,
+    personBId: b,
+    relationshipType: joiner.relationship,
+  });
+  const [character] = await tx
+    .insert(characters)
+    .values({
+      storylineId: input.storylineId,
+      personId: person.id,
+      role: 'supporting',
+      description: joiner.description,
+      joinedAtAge: input.age,
+    })
+    .returning({ id: characters.id });
+  // Met, as the dealt cast is: in the life's one beat of canon. It is what
+  // the cast the app reads, and the phone's threads, take "met" from.
+  const [opening] = await tx
+    .select({ id: events.id })
+    .from(events)
+    .where(eq(events.storylineId, input.storylineId))
+    .orderBy(asc(events.narrativeOrder))
+    .limit(1);
+  if (opening) {
+    await tx
+      .insert(eventParticipants)
+      .values({ eventId: opening.id, characterId: character.id })
+      .onConflictDoNothing();
+  }
+  await tx.insert(personStandings).values({
+    userId: input.userId,
+    personId: person.id,
+    ...baselineFor(joiner.relationship),
+    lifeSeenOn: input.date,
+  });
+  return person.id;
 }
 
 /**
@@ -999,7 +1301,7 @@ export async function lifeResultOf(turnId: string): Promise<LifeResult | null> {
     .where(eq(storyTurns.id, turnId));
   const outcome = readOutcome(row?.outcome);
   if (!outcome) return null;
-  const ids = outcome.people.map((p) => p.personId);
+  const ids = [...outcome.people, ...outcome.joined].map((p) => p.personId);
   const people = ids.length
     ? await db
         .select({ id: persons.id, name: persons.name, isSelf: persons.isSelf })

@@ -1,4 +1,4 @@
-import type { SurfaceKind } from '@/lib/surfaces';
+import type { LifeSurfaceKind } from '@/lib/surfaces';
 
 /**
  * Every product event the server sends, and every property it may carry.
@@ -35,13 +35,13 @@ export type AnalyticsEvent =
          * plain beat (including one whose surface failed its checks). The type
          * only, never its text. Recorded whatever `MORE_SURFACES` says.
          */
-        surface: SurfaceKind;
+        surface: LifeSurfaceKind;
         /**
          * What the writer chose for this beat, before any check: differs from
          * `surface` when what it wrote failed its checks and played as none.
          * The kind only, never its text.
          */
-        surface_written: SurfaceKind;
+        surface_written: LifeSurfaceKind;
         /**
          * Whether an email and a boarding pass were on offer for this beat
          * (`MORE_SURFACES` covers the player, their app shows them, and it
@@ -82,6 +82,8 @@ export type AnalyticsEvent =
         reply_pending?: true;
         /** A life's beat (the life game), never a story's. Absent otherwise. */
         life?: true;
+        /** A life's beat that is a big fork (forks.ts). Absent otherwise. Never its options. */
+        fork?: true;
       };
     }
   | {
@@ -300,6 +302,18 @@ export type AnalyticsEvent =
         risk: 'safe' | 'some' | 'risky';
         /** Whether it was a risky choice's long shot coming off. */
         long_shot: boolean;
+      };
+    }
+  | {
+      /**
+       * A choice's outcome brought someone new into a life (a partner, a
+       * boss, a child, a friend). How many only: never who, never what they
+       * are to the character.
+       */
+      name: 'life_person_joined';
+      properties: {
+        /** How many joined with this outcome: 1 or 2. */
+        n: number;
       };
     }
   | {
@@ -635,6 +649,7 @@ export const ALLOWED_PROPERTY_KEYS = [
   'rerolls_used',
   'guest',
   'life',
+  'fork',
   'tier',
   'risk',
   'long_shot',

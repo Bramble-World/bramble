@@ -171,6 +171,59 @@ const stored = (kind: BankPayload['kind'], amountCents: number): NewTurnSurface 
 });
 const cents = (s: NewTurnSurface[]) => s.map((x) => (x.payload as BankPayload).amountCents);
 
+describe("a life's account and its outcomes", () => {
+  const outcome = (cents: number, minute: number, reason: string | null = 'rent') => ({
+    turnId: `o${minute}`,
+    sessionId: 'sess',
+    storylineId: 'story',
+    turnOrder: minute,
+    at: at(minute),
+    cents,
+    reason,
+    dateLabel: 'Thursday, March 4',
+  });
+
+  it('writes what an outcome moved as an entry, the same way round', () => {
+    const { balanceCents, entries } = tabLedger([], {
+      openingCents: 50_000,
+      outcomes: [outcome(-30_000, 1), outcome(15_000, 2, null), outcome(0, 3)],
+    });
+    expect(balanceCents).toBe(35_000);
+    expect(entries).toHaveLength(2);
+    expect(entries[0]).toMatchObject({
+      id: 'outcome:o1',
+      kind: 'purchase',
+      status: 'paid',
+      person: null,
+      merchant: null,
+      note: 'rent',
+      amountCents: 30_000,
+      changeCents: -30_000,
+      dateLabel: 'Thursday, March 4',
+      fromOutcome: true,
+    });
+    expect(entries[1]).toMatchObject({ kind: 'received', note: 'money in', changeCents: 15_000 });
+  });
+
+  it('can go below $0 by an outcome, and a bank surface never takes from an overdrawn account', () => {
+    const { balanceCents, entries } = tabLedger(
+      [
+        beat('purchase', 2_000, { writtenAt: at(5) }),
+        beat('received', 1_000, { writtenAt: at(6) }),
+      ],
+      { openingCents: 10_000, outcomes: [outcome(-45_000, 1)] }
+    );
+    // 100 − 450 = −350; the purchase takes nothing; the $10 in is added.
+    expect(entries.find((e) => e.kind === 'purchase' && !e.fromOutcome)!.changeCents).toBe(0);
+    expect(balanceCents).toBe(-34_000);
+  });
+
+  it('leaves the story game’s account exactly as it was: no outcomes, never below $0', () => {
+    const { balanceCents } = tabLedger([beat('sent', 999_999)]);
+    expect(balanceCents).toBe(0);
+  });
+});
+
 describe('fitting a beat to the balance', () => {
   it('writes what the reader pays no bigger than the balance', () => {
     for (const kind of ['sent', 'purchase', 'request'] as const) {

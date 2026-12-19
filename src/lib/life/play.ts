@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { BARS, type Bar, type Bars } from './deal/types';
 import { TIERS, wireTier, type Tier } from './roll';
-import { clampStat, clampStatStep, statCells } from './your-life';
+import { MAX_STAT_STEP, clampStat, clampStatStep, statCells } from './your-life';
 
 /**
  * Playing a life (the life game): the rules a life's beats and their outcomes
@@ -17,7 +17,9 @@ import { clampStat, clampStatStep, statCells } from './your-life';
 /**
  * What kind of situation the writer says a beat is. Mixed over a life: mostly
  * the first two, luck about twice a stage, a crisis only when a bar has run
- * out, a callback when an earlier choice comes due.
+ * out, a callback when an earlier choice comes due, and a fork (concrete
+ * named options, each with a hint) two or three times a stage, when the
+ * server says one is due.
  */
 export const LIFE_KINDS = [
   'temptation',
@@ -26,6 +28,9 @@ export const LIFE_KINDS = [
   'luck',
   'crisis',
   'callback',
+  // Only where the server said one is due (`forkDue`, forks.ts): a beat the
+  // writer calls a fork on its own is kept as a temptation.
+  'fork',
 ] as const;
 export type LifeKind = (typeof LIFE_KINDS)[number];
 
@@ -80,6 +85,41 @@ export function fitToTier(proposed: ProposedSteps, tier: Tier, leansOn: Bar | nu
   return steps;
 }
 
+/**
+ * The steps with a bank beat's money in place of the outcome's own money
+ * step (`moneyMove`, money.ts): the bank already moved, so the bar goes the
+ * way the money did. Then the roll is still the fact: a great outcome that
+ * this leaves behind is lifted on another bar, and a bad one or a disaster
+ * that it leaves ahead is taken down on another (the bar the choice leaned
+ * on, or happiness; never money, which is the bank's).
+ */
+export function withBankStep(steps: Bars, tier: Tier, leansOn: Bar | null, bankStep: number): Bars {
+  const next = { ...steps, money: clampStatStep(bankStep) };
+  const total = () => BARS.reduce((sum, bar) => sum + next[bar], 0);
+  const first: Bar = leansOn && leansOn !== 'money' ? leansOn : 'happiness';
+  // The other three bars, the one the choice leaned on first.
+  const others = [first, ...BARS.filter((bar) => bar !== 'money' && bar !== first)];
+  if (tier === 'great' && total() <= 0) {
+    // As `fitToTier`: steps down give way, then as much is added as it takes.
+    for (const bar of others) next[bar] = Math.max(0, next[bar]);
+    for (const bar of others) {
+      if (total() > 0) break;
+      const want = bar === first ? Math.max(NUDGE.great, 1 - total()) : 1 - total();
+      next[bar] = Math.min(MAX_STAT_STEP, next[bar] + want);
+    }
+  }
+  if ((tier === 'bad' || tier === 'disaster') && total() >= 0) {
+    const nudge = tier === 'disaster' ? -NUDGE.disaster : -NUDGE.bad;
+    for (const bar of others) next[bar] = Math.min(0, next[bar]);
+    for (const bar of others) {
+      if (total() < 0) break;
+      const want = bar === first ? Math.max(nudge, 1 + total()) : 1 + total();
+      next[bar] = Math.max(-MAX_STAT_STEP, next[bar] - want);
+    }
+  }
+  return next;
+}
+
 /** The bars after the steps, each held to 0–100, and what each really moved by. */
 export function applyBarSteps(bars: Bars, steps: Bars): { after: Bars; moved: Bars } {
   const after = Object.fromEntries(
@@ -118,6 +158,19 @@ const outcomeSchema = z.object({
   bars: z.array(z.object({ bar: z.enum(BARS), delta: z.number(), reason: z.string().nullable() })),
   people: z.array(z.object({ personId: z.string(), moved: z.enum(['closer', 'further']) })),
   empties: z.array(z.enum(BARS)),
+  /**
+   * Who this outcome brought into the life (`admitJoiners`, joiners.ts), and
+   * what each is to the character. Absent on an outcome stored before anyone
+   * could join: none.
+   */
+  joined: z.array(z.object({ personId: z.string(), relationship: z.string() })).default([]),
+  /**
+   * The entry this outcome wrote in the life's bank account, signed, in
+   * cents (`moneyMove`, money.ts): the money bar's step in dollars. Null when
+   * it wrote none (the bar didn't move, or a bank surface on the beat is the
+   * entry). The ledger reads it (`tab/ledger.ts`); never sent to the app here.
+   */
+  moneyCents: z.number().int().nullable().default(null),
 });
 
 /**
@@ -141,6 +194,8 @@ export type LifeResult = {
   bars: Array<{ bar: Bar; moved: 'up' | 'down'; reason?: string }>;
   people: Array<{ person: ResultPerson; moved: 'closer' | 'further' }>;
   empties: Bar[];
+  /** Who joined the life with this outcome. Absent when nobody did. */
+  joined?: Array<{ person: ResultPerson; relationship: string }>;
 };
 
 /**
@@ -151,7 +206,14 @@ export function lifeResult(
   outcome: LifeOutcome,
   people: ReadonlyMap<string, ResultPerson>
 ): LifeResult {
+  const joined = outcome.joined.flatMap(({ personId, relationship }) => {
+    const person = people.get(personId);
+    return person
+      ? [{ person: { id: person.id, name: person.name, isSelf: person.isSelf }, relationship }]
+      : [];
+  });
   return {
+    ...(joined.length ? { joined } : {}),
     tier: wireTier(outcome.tier),
     line: outcome.line,
     bars: outcome.bars.flatMap(({ bar, delta, reason }) =>
@@ -176,14 +238,25 @@ export function lifeResult(
 }
 
 /** Something permanently true of the life, and how old the character was. */
-export type LifeFact = { text: string; age: number };
+export type LifeFact = {
+  text: string;
+  age: number;
+  /** The pick of a big fork (forks.ts): never dropped, however many facts follow. */
+  fork?: boolean;
+};
 
-/** The most facts a life keeps. Past it the oldest go: their stage's summary has them. */
+/**
+ * The most facts a life keeps, a fork's picks aside (those are always kept:
+ * at most fifteen in a life). Past it the oldest go: their stage's summary
+ * has them.
+ */
 export const MAX_LIFE_FACTS = 40;
 /** The most one decision may add. */
 export const MAX_NEW_FACTS = 2;
 
-const factsSchema = z.array(z.object({ text: z.string(), age: z.number() }));
+const factsSchema = z.array(
+  z.object({ text: z.string(), age: z.number(), fork: z.literal(true).optional() })
+);
 
 /** Stored facts, or none when there are none or they can't be read. */
 export function readFacts(value: unknown): LifeFact[] {
@@ -205,7 +278,33 @@ export function addFacts(
     known.add(text);
     next.push({ text, age });
   }
-  return next.slice(-MAX_LIFE_FACTS);
+  return capFacts(next);
+}
+
+/** The newest `MAX_LIFE_FACTS` ordinary facts and every fork's pick, in the order they were added. */
+function capFacts(facts: readonly LifeFact[]): LifeFact[] {
+  const over = facts.filter((fact) => !fact.fork).length - MAX_LIFE_FACTS;
+  if (over <= 0) return [...facts];
+  let dropped = 0;
+  return facts.filter((fact) => fact.fork || ++dropped > over);
+}
+
+/**
+ * The facts with a fork's pick added: what the option picked makes
+ * permanently true (written with the option, `ForkOption.fact`). Marked, so
+ * it is never dropped; the same pick recorded twice is one fact.
+ */
+export function addForkFact(
+  facts: readonly LifeFact[],
+  fact: string | null | undefined,
+  age: number
+): LifeFact[] {
+  const text = tidyLine(fact, MAX_FACT);
+  if (!text) return [...facts];
+  if (facts.some((known) => known.text === text)) {
+    return facts.map((known) => (known.text === text ? { ...known, fork: true as const } : known));
+  }
+  return capFacts([...facts, { text, age, fork: true }]);
 }
 
 /** Stored stage summaries by stage number, or none. */
@@ -232,8 +331,9 @@ export type LifeBeat = {
   kind: string | null;
   headline: string | null;
   narrative: string;
-  /** Its texts, oldest first, as "name: text". */
+  /** What it arrived on, oldest first: texts as "name: text", anything else as one line. */
   texts: string[];
+  /** The choices offered; a fork's with their hint, "label (hint)". */
   choices: string[];
   /** The choice picked (its label, or the words typed). Null while it's open. */
   picked: string | null;

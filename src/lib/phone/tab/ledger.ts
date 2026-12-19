@@ -25,6 +25,14 @@ import { storedActSchema } from '../acts';
  * (`fitToBalance`), and the fold here clamps again, so two stories written at
  * once, or a story deleted from under later spending, still never take it
  * below $0.
+ *
+ * A life's account has one more kind of entry (the life game, unit B2b): what
+ * a decision's outcome did to the money bar, in dollars (`TabOutcome`, from
+ * `story_turns.outcome.moneyCents`, worked out once by `moneyMove`,
+ * src/lib/life/money.ts). Those are applied as they were written, so a life's
+ * balance can go below $0: the overdraft, which `moneyMove` only ever writes
+ * when the money bar is at zero. A bank surface still never takes more than
+ * the account holds.
  */
 
 /** The story game's account starts with this, once: a plausible, fixed balance of about $240. */
@@ -47,6 +55,25 @@ export type TabBeat = {
   /** The stored act of the choice picked on that beat, or null (none, or not answered). */
   pickedAct: unknown;
   surface: ResolvedBankTransaction;
+};
+
+/**
+ * What an outcome in a life did to the bank: the money bar's step, in cents,
+ * signed. One per answered beat at most, and only in a life's account.
+ */
+export type TabOutcome = {
+  turnId: string;
+  sessionId: string;
+  storylineId: string;
+  turnOrder: number;
+  /** When the beat was answered: when the money moved. */
+  at: Date;
+  /** Signed: in is positive. Never zero. */
+  cents: number;
+  /** The one word the outcome gave for it ("rent", "wages"), or null. */
+  reason: string | null;
+  /** The life's date at that beat, as the app shows it. */
+  dateLabel: string | null;
 };
 
 export type TabStatus = 'open' | 'paid' | 'declined';
@@ -79,7 +106,12 @@ export type TabEntry = {
   storylineId: string;
   sessionId: string;
   turnId: string;
+  /** Written by a decision's outcome in a life, not by a bank surface. Absent otherwise. */
+  fromOutcome?: true;
 };
+
+/** What an outcome's entry is called when the outcome gave no word for it. */
+export const OUTCOME_NOTES = { in: 'money in', out: 'money out' } as const;
 
 /** Whether the pick on that beat paid this request: a `bank_pay` act pointing at it. */
 function paidBy(pickedAct: unknown, position: number): boolean {
@@ -94,7 +126,14 @@ function paidBy(pickedAct: unknown, position: number): boolean {
  */
 export function tabLedger(
   beats: readonly TabBeat[],
-  { openingCents = STARTING_BALANCE_CENTS }: { openingCents?: number } = {}
+  {
+    openingCents = STARTING_BALANCE_CENTS,
+    outcomes = [],
+  }: {
+    openingCents?: number;
+    /** A life's account only: what its outcomes did to the money bar. */
+    outcomes?: readonly TabOutcome[];
+  } = {}
 ): {
   balanceCents: number;
   entries: TabEntry[];
@@ -134,9 +173,36 @@ export function tabLedger(
     };
   });
 
+  // What outcomes moved: money in is `received`, money out a `purchase` with
+  // nobody and nowhere on it, noted with the outcome's one word.
+  const moved = outcomes.filter((outcome) => outcome.cents !== 0);
+  const fromOutcomes: TabEntry[] = moved.map((outcome) => ({
+    id: `outcome:${outcome.turnId}`,
+    kind: outcome.cents > 0 ? 'received' : 'purchase',
+    status: 'paid',
+    person: null,
+    merchant: null,
+    note: outcome.reason ?? (outcome.cents > 0 ? OUTCOME_NOTES.in : OUTCOME_NOTES.out),
+    what: null,
+    eventLabel: null,
+    planId: null,
+    amountCents: Math.abs(outcome.cents),
+    changeCents: outcome.cents,
+    at: outcome.at,
+    settledAt: outcome.at,
+    clockTime: null,
+    dateLabel: outcome.dateLabel,
+    storylineId: outcome.storylineId,
+    sessionId: outcome.sessionId,
+    turnId: outcome.turnId,
+    fromOutcome: true,
+  }));
+  const orders = [...beats.map((beat) => beat.turnOrder), ...moved.map((o) => o.turnOrder)];
+  entries.push(...fromOutcomes);
+
   // Each movement once, in the order it happened.
   const moves = entries
-    .map((entry, i) => ({ entry, order: beats[i].turnOrder, i }))
+    .map((entry, i) => ({ entry, order: orders[i] ?? 0, i }))
     .filter(({ entry }) => entry.status === 'paid' && entry.settledAt !== null)
     .sort(
       (a, b) =>
@@ -148,11 +214,15 @@ export function tabLedger(
 
   let balance = Math.max(0, openingCents);
   for (const { entry } of moves) {
-    if (entry.kind === 'received') {
+    if (entry.fromOutcome) {
+      // As it was written: the only thing that can take a balance below $0.
+      balance += entry.changeCents ?? 0;
+    } else if (entry.kind === 'received') {
       entry.changeCents = entry.amountCents;
       balance += entry.amountCents;
     } else {
-      const taken = Math.min(entry.amountCents, balance);
+      // Never more than is there; from an overdrawn account, nothing.
+      const taken = Math.min(entry.amountCents, Math.max(0, balance));
       entry.changeCents = taken === 0 ? 0 : -taken;
       balance -= taken;
     }

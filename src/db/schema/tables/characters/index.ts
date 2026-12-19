@@ -1,5 +1,14 @@
 import type { TextingProfile } from '@/lib/voices/texting';
-import { pgTable, uuid, index, jsonb, text, pgEnum, uniqueIndex } from 'drizzle-orm/pg-core';
+import {
+  pgTable,
+  uuid,
+  index,
+  integer,
+  jsonb,
+  text,
+  pgEnum,
+  uniqueIndex,
+} from 'drizzle-orm/pg-core';
 import { timestamps } from '../../../util/timestamps';
 import { storylines } from '../storylines';
 import { persons } from '../persons';
@@ -50,6 +59,13 @@ export const characters = pgTable(
       quirks?: string[];
       texting?: TextingProfile;
     }>(),
+
+    /**
+     * A life only (the life game): the character's age when this person
+     * joined the life (`admitJoiners`, src/lib/life/joiners.ts). Null for
+     * everyone dealt with it, and for every story's character.
+     */
+    joinedAtAge: integer('joined_at_age'),
 
     ...timestamps,
   },

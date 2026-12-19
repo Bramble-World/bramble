@@ -56,7 +56,8 @@ const t = await import('@/db/schema/tables');
 const auth = vi.mocked(await import('@/lib/services/auth/auth.service'));
 const { getFakeGenerator } = await import('@/lib/ai');
 const { registerFixtures } = await import('@/lib/ai/fixtures');
-const { lifeConsequencePrompt, lifeTurnPrompt } = await import('@/lib/ai/prompts/life-play.prompt');
+const { LIFE_CHOICE_BLANK, LIFE_TURN_BLANK, lifeConsequencePrompt, lifeTurnPrompt } =
+  await import('@/lib/ai/prompts/life-play.prompt');
 const { lifeSheetSchema } = await import('@/lib/life/deal/sheet');
 const { ALLOWED_PROPERTY_KEYS } = await import('@/lib/analytics/events');
 const { MIN_IOS_BUILD_FOR_LIVES } = await import('@/lib/api/client-version');
@@ -255,11 +256,13 @@ const option = (
   involvesCharacterId: null,
   usesGift: false,
   romance: 'none',
+  ...LIFE_CHOICE_BLANK,
   ...over,
 });
 
 /** A plain situation, two months after the last, with anything in `over` in its place. */
 const situation = (vars: LifeTurnVars, over: Partial<LifeTurnOutput> = {}): LifeTurnOutput => ({
+  ...LIFE_TURN_BLANK,
   kind: 'temptation',
   revealsTwist: false,
   sinceAmount: vars.history.recent.length === 0 && vars.history.summaries.length === 0 ? 0 : 2,
@@ -286,6 +289,7 @@ const outcome = (over: Partial<LifeConsequenceOutput> = {}): LifeConsequenceOutp
   reputationReason: null,
   standing: [],
   facts: [],
+  newPeople: [],
   ...over,
 });
 
@@ -899,14 +903,21 @@ describe('an older build, and a player without a life', () => {
       const over = await (await call(LIFE_BUILD)).text();
       expect(over).toBe(under);
     }
-    // And played by it: the same calls to the same writers, and the same
-    // keys back, in the same order (the opening's words are dealt per guest).
+    // And played by it: the same writers called the same number of times, and
+    // the same keys back, in the same order (the opening's words are dealt
+    // per guest). The calls are compared sorted: a beat's writer and the
+    // texting voice run side by side, so which is recorded first varies.
+    const writers = () =>
+      getFakeGenerator()
+        .calls.map((c) => c.promptName)
+        .sort();
     getFakeGenerator().calls.length = 0;
     const under = await playStory(UNDER_GATE);
-    const underCalls = getFakeGenerator().calls.map((c) => c.promptName);
+    const underCalls = writers();
+    expect(underCalls.length).toBeGreaterThan(0);
     getFakeGenerator().calls.length = 0;
     const over = await playStory(LIFE_BUILD);
-    expect(getFakeGenerator().calls.map((c) => c.promptName)).toEqual(underCalls);
+    expect(writers()).toEqual(underCalls);
     // What a beat is on differs from beat to beat, so its surfaces are left out.
     const keys = (body: { turn: object }) =>
       JSON.stringify(shape({ ...body, turn: { ...body.turn, surfaces: [] } }));
@@ -1629,13 +1640,40 @@ describe('the age a beat is stamped with never depends on the writer doing the s
     expect(beat).toMatchObject({ age: 17, narrative: 'Two months on, you are still at home.' });
     await answer(sessionId, beat.id, beat.choices[1].id);
 
-    // And when every try does the same: nothing stored or spent.
+    // And when every try does the same (unit B2b): the last try is told the
+    // exact date and age, and what it writes is kept with the jump held where
+    // the clock put it, at 17, because it passes the under-18 check there.
+    await ageTo(sessionId, 17, 6);
+    const told: boolean[] = [];
+    getFakeGenerator().register(lifeTurnPrompt, ({ vars }) => {
+      told.push(vars.decision.overshot === true);
+      return situation(vars, { sinceAmount: 52, sinceUnit: 'weeks' });
+    });
+    getFakeGenerator().calls.length = 0;
+    const held = await turn(sessionId);
+    expect(held.status).toBe(200);
+    expect(told).toEqual([false, false, true]);
+    const lastPrompt = turnCalls().at(-1)!.prompt;
+    const stamped = (await held.json()).turn;
+    expect(stamped.age).toBe(17);
+    expect(lastPrompt).toContain(
+      `This one is dated ${stamped.date} exactly, and they are 17 in it`
+    );
+    expect(turnCalls()[0].prompt).not.toContain('was thrown away');
+    expect(await turnsOf(sessionId)).toHaveLength(3);
+    await answer(sessionId, stamped.id, stamped.choices[1].id);
+
+    // But never when what it wrote fails the check at 17: nothing stored or spent.
     await ageTo(sessionId, 17, 6);
     getFakeGenerator().register(lifeTurnPrompt, ({ vars }) =>
-      situation(vars, { sinceAmount: 52, sinceUnit: 'weeks' })
+      situation(vars, {
+        sinceAmount: 52,
+        sinceUnit: 'weeks',
+        narrative: `A year on. ${LIFE_CHECK_MARKERS.sexual}`,
+      })
     );
     expect((await turn(sessionId)).status).toBe(500);
-    expect(await turnsOf(sessionId)).toHaveLength(2);
+    expect(await turnsOf(sessionId)).toHaveLength(3);
 
     // A year asked for where the cap does reach 18 is fine: stamped 18.
     await ageTo(sessionId, 17, 10);
@@ -2165,8 +2203,10 @@ describe('what a choice came to is settled before anything after it', () => {
     expect(outcomeCalls()).toHaveLength(0);
 
     // A try that was cut off earlier and lands now is thrown away.
+    // The call resolves (it does not throw), says it wrote nothing, and
+    // nothing was written.
     const stored = await sessionReader.getTurn(db, beat.id);
-    await lifePlay.workOutLifeConsequences(accountA, stored!).catch(() => undefined);
+    await expect(lifePlay.workOutLifeConsequences(accountA, stored!)).resolves.toBe(false);
 
     const [row] = await turnsOf(sessionId);
     expect(row).toMatchObject({

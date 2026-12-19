@@ -210,8 +210,21 @@ export function timeLabel(time: string | null): string | null {
 export function resolveWhen(
   when: PlanWhen,
   now: Date,
-  timeZone: string | null
+  timeZone: string | null,
+  /**
+   * The date it is in a life (the life game), `YYYY-MM-DD`: "saturday" is the
+   * life's coming Saturday, never the real one. Given, `now` and `timeZone`
+   * are not read: a life's date has no zone (stored as `UTC`) and is exact.
+   */
+  lifeDate?: string
 ): ResolvedWhen | null {
+  if (lifeDate !== undefined) {
+    const date = dateFor(when, lifeDate);
+    if (date === null) return null;
+    const ahead = daysBetween(lifeDate, date);
+    if (ahead < 0 || ahead > MAX_DAYS_AHEAD) return null;
+    return { date, time: cleanTime(when.time), timeZone: 'UTC', approximate: false };
+  }
   const known = timeZone !== null && isTimeZone(timeZone);
   const zone = known ? timeZone : 'UTC';
   const today = localDate(now, zone);

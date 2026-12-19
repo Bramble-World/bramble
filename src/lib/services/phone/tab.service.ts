@@ -16,7 +16,9 @@ import {
 import { firstName, names, unmetNames } from '@/lib/life/shown';
 import { phoneAppsCovers } from '@/lib/phone/rollout';
 import { readLifeSheet } from '@/lib/life/deal/sheet';
-import { tabLedger, type TabBeat, type TabEntry } from '@/lib/phone/tab/ledger';
+import { tabLedger, type TabBeat, type TabEntry, type TabOutcome } from '@/lib/phone/tab/ledger';
+import { dateLabelOf } from '@/lib/life/clock';
+import { readOutcome } from '@/lib/life/play';
 import { BANK_TYPE } from '@/lib/surfaces/bank.surface';
 import {
   resolveSurfaces,
@@ -58,8 +60,13 @@ export type TabHistory = {
   /** Null when the player has no phone. */
   balanceCents: number | null;
   /** Newest first, each ticket with its plan, or null. */
-  activity: Array<TabEntry & { plan: TabPlan | null }>;
+  activity: Array<TabEntry & { plan: TabPlan | null; lifeDate?: string }>;
   truncated: boolean;
+  /**
+   * A life's account only (the life game): whether it is below $0. Absent for
+   * the story game's account, which never is.
+   */
+  overdrawn?: boolean;
 };
 
 function hasPhone(user: PublicUser): boolean {
@@ -74,7 +81,11 @@ export async function tabHistory(user: PublicUser, reading: Reading = {}): Promi
   const account: TabAccount =
     reading.lives === false ? { lifeStorylineId: null } : await tabAccount(user.id);
   const beats = await tabBeats(user.id, account);
-  const { balanceCents, entries } = tabLedger(beats, account);
+  const outcomes = await tabOutcomes(user.id, account);
+  const { balanceCents, entries } = tabLedger(beats, { ...account, outcomes });
+  // In a life, every entry is on the life's own date (its beat's), never the
+  // real day it was played.
+  const lifeDates = account.lifeStorylineId ? await lifeDatesOf(entries) : null;
   const unmet = await unmetBySession(user.id, beats);
   const shown = entries.filter((entry) => namesNoOneUnmet(entry, unmet)).reverse();
   const activity = shown.slice(0, MAX_TAB_ACTIVITY);
@@ -84,9 +95,70 @@ export async function tabHistory(user: PublicUser, reading: Reading = {}): Promi
     activity: activity.map((entry) => ({
       ...entry,
       plan: entry.planId ? (linked.get(entry.planId) ?? null) : null,
+      ...(lifeDates?.has(entry.turnId) ? { lifeDate: lifeDates.get(entry.turnId)! } : {}),
     })),
     truncated: shown.length > MAX_TAB_ACTIVITY,
+    ...(account.lifeStorylineId ? { overdrawn: balanceCents < 0 } : {}),
   };
+}
+
+/** The life's date of each entry's beat. */
+async function lifeDatesOf(entries: readonly TabEntry[]): Promise<Map<string, string>> {
+  const ids = [...new Set(entries.map((entry) => entry.turnId))];
+  if (ids.length === 0) return new Map();
+  const rows = await db
+    .select({ id: storyTurns.id, date: storyTurns.lifeDate })
+    .from(storyTurns)
+    .where(inArray(storyTurns.id, ids));
+  return new Map(rows.flatMap((row) => (row.date ? [[row.id, row.date] as const] : [])));
+}
+
+/**
+ * What a life's outcomes did to its bank (`story_turns.outcome.moneyCents`,
+ * written once with the outcome by `moneyMove`). None for the story game's
+ * account.
+ */
+async function tabOutcomes(userId: string, account: TabAccount): Promise<TabOutcome[]> {
+  if (!account.lifeStorylineId) return [];
+  const rows = await db
+    .select({
+      turnId: storyTurns.id,
+      sessionId: storylineSessions.id,
+      storylineId: storylineSessions.storylineId,
+      turnOrder: storyTurns.turnOrder,
+      answeredAt: storyTurns.respondedAt,
+      writtenAt: storyTurns.createdAt,
+      lifeDate: storyTurns.lifeDate,
+      outcome: storyTurns.outcome,
+    })
+    .from(storyTurns)
+    .innerJoin(storylineSessions, eq(storylineSessions.id, storyTurns.sessionId))
+    .where(
+      and(
+        eq(storylineSessions.userId, userId),
+        eq(storylineSessions.storylineId, account.lifeStorylineId),
+        isNotNull(storyTurns.outcome),
+        isNull(storyTurns.setAsideAt)
+      )
+    )
+    .orderBy(asc(storyTurns.turnOrder))
+    .limit(MAX_BEATS);
+  return rows.flatMap((row) => {
+    const outcome = readOutcome(row.outcome);
+    if (!outcome || !outcome.moneyCents) return [];
+    return [
+      {
+        turnId: row.turnId,
+        sessionId: row.sessionId,
+        storylineId: row.storylineId,
+        turnOrder: row.turnOrder,
+        at: new Date(row.answeredAt ?? row.writtenAt),
+        cents: outcome.moneyCents,
+        reason: outcome.bars.find((bar) => bar.bar === 'money')?.reason ?? null,
+        dateLabel: row.lifeDate ? dateLabelOf(row.lifeDate) : null,
+      },
+    ];
+  });
 }
 
 /**
@@ -113,7 +185,10 @@ async function plansById(
  */
 export async function tabBalanceCents(userId: string): Promise<number> {
   const account = await tabAccount(userId);
-  return tabLedger(await tabBeats(userId, account), account).balanceCents;
+  return tabLedger(await tabBeats(userId, account), {
+    ...account,
+    outcomes: await tabOutcomes(userId, account),
+  }).balanceCents;
 }
 
 /**

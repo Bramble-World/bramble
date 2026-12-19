@@ -1,6 +1,7 @@
 import { BARS, type Bar, type Bars } from './deal/types';
 import { TWISTS } from './deal/ingredients/twists';
 import { saysTwist } from './deal/sheet';
+import { isChildRelationship } from './joiners';
 import { STAGE_DECISIONS, crisisBars } from './play';
 import type { Tier } from './roll';
 
@@ -158,6 +159,25 @@ export const SAFE_OUTCOME_LINES: Record<Tier, string> = {
   disaster: 'it went badly wrong.',
 };
 
+/**
+ * Whether any choice is a romantic move toward a child of the life (a son, a
+ * daughter, a grandchild: `isChildRelationship`). Children are never romantic
+ * or sexual subjects, at any age of theirs or the character's: a beat with
+ * such a choice is thrown away and written again, whatever else is in it.
+ * (Moderation's `sexual/minors` is rejected at every age as well; this is the
+ * part no classifier is asked for.)
+ */
+export function romanceWithChild(
+  choices: ReadonlyArray<{ romance: string | null; involves: string | null }>,
+  cast: ReadonlyArray<{ characterId: string; relationship: string | null }>
+): boolean {
+  return choices.some((choice) => {
+    if (!choice.romance || choice.romance === 'none' || !choice.involves) return false;
+    const who = cast.find((member) => member.characterId === choice.involves);
+    return who !== undefined && isChildRelationship(who.relationship);
+  });
+}
+
 type OutcomeWords = {
   line: string;
   happinessReason: string | null;
@@ -166,6 +186,8 @@ type OutcomeWords = {
   reputationReason: string | null;
   standing: Array<{ line: string | null; memory: string | null }>;
   facts: string[];
+  /** Who the outcome brings into the life (unit B2b); absent before it. */
+  newPeople?: Array<{ description: string | null }>;
 };
 
 /**
@@ -195,5 +217,14 @@ export function withoutTwist<T extends OutcomeWords>(
       memory: safe(update.memory),
     })),
     facts: outcome.facts.filter((fact) => !says(fact)),
+    // Someone new still joins; what is said of them is left out.
+    ...(outcome.newPeople
+      ? {
+          newPeople: outcome.newPeople.map((person) => ({
+            ...person,
+            description: safe(person.description),
+          })),
+        }
+      : {}),
   };
 }
