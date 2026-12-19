@@ -1,6 +1,6 @@
-import { and, eq, inArray, or } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, or } from 'drizzle-orm';
 import { db } from '@/index';
-import { personRelationships, persons } from '@/db/schema/tables';
+import { characters, personRelationships, persons, storylines } from '@/db/schema/tables';
 import { driftedCloseness, type DriftedCloseness, type DriftPerson } from '@/lib/life/standing';
 import type { Executor } from '../executor';
 
@@ -63,8 +63,26 @@ export async function driftPeople(
     .from(persons)
     .where(and(eq(persons.userId, userId), inArray(persons.id, ids)));
   const relationships = await relationshipsToSelf(userId, ids, executor);
+  // People of a life (the life game) never drift by real days: a life's time
+  // is its own, and closeness there moves only by choices. Whatever tier one
+  // of them is ever given, they are read here as having none.
+  const inLife = new Set(
+    (
+      await executor
+        .selectDistinct({ id: characters.personId })
+        .from(characters)
+        .innerJoin(storylines, eq(storylines.id, characters.storylineId))
+        .where(and(inArray(characters.personId, ids), isNotNull(storylines.lifeSheet)))
+    ).map((row) => row.id)
+  );
   return new Map(
-    tiers.map((p) => [p.id, { tier: p.tier, relationshipType: relationships.get(p.id) ?? null }])
+    tiers.map((p) => [
+      p.id,
+      {
+        tier: inLife.has(p.id) ? null : p.tier,
+        relationshipType: relationships.get(p.id) ?? null,
+      },
+    ])
   );
 }
 

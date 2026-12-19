@@ -1,3 +1,4 @@
+import { clientPlaysLives } from '@/lib/api/client-version';
 import { withUser } from '@/lib/api/with-user';
 import { json } from '@/lib/api/respond';
 import { lifeView } from '@/lib/api/views';
@@ -10,7 +11,9 @@ import { peopleInLife } from '@/lib/services/life/your-people.service';
  * a reader the switches (`LIFE_SCREEN`, `LIFE_STATE`) don't cover, or a read
  * that failed. Read-only: nothing the reader does here changes who's in it.
  */
-export const GET = withUser(async (user) => {
-  const life = await peopleInLife(user);
+export const GET = withUser(async (user, request) => {
+  // Nothing of a life for an app that doesn't play lives (reading.ts).
+  const reading = { lives: clientPlaysLives(request) };
+  const life = await peopleInLife(user, reading);
   return json({ life: life ? lifeView(life) : null });
 });

@@ -1,3 +1,4 @@
+import { storiesOnly, type Reading } from '../life/reading';
 import { and, desc, eq, inArray, ne } from 'drizzle-orm';
 import { db } from '@/index';
 import { persons, planPeople, plans, storylines, storylineSessions } from '@/db/schema/tables';
@@ -45,7 +46,8 @@ function hasPhone(user: PublicUser): boolean {
 export async function soonMonth(
   user: PublicUser,
   month: string | undefined,
-  now: Date = new Date()
+  now: Date = new Date(),
+  reading: Reading = {}
 ): Promise<SoonMonth> {
   const timeZone = user.isGuest ? null : await storedTimeZone(user.id);
   const today = localDate(now, timeZone ?? 'UTC');
@@ -53,7 +55,7 @@ export async function soonMonth(
   const empty = { month: shownMonth, today, timeZone, plans: [], comingUp: [], earlier: [] };
   if (!hasPhone(user)) return empty;
 
-  const stored = await readPlans(user.id);
+  const stored = await readPlans(user.id, reading);
   if (stored.length === 0) return empty;
   await markPast(stored, now);
   const unmetIn = await unmetBySession(user.id, stored);
@@ -88,7 +90,7 @@ async function markPast(stored: StoredPlan[], now: Date): Promise<void> {
   }
 }
 
-async function readPlans(userId: string): Promise<StoredPlan[]> {
+async function readPlans(userId: string, reading: Reading = {}): Promise<StoredPlan[]> {
   const rows = await db
     .select({
       id: plans.id,
@@ -114,7 +116,7 @@ async function readPlans(userId: string): Promise<StoredPlan[]> {
       and(eq(storylineSessions.id, plans.sessionId), eq(storylineSessions.userId, userId))
     )
     .innerJoin(storylines, eq(storylines.id, plans.storylineId))
-    .where(and(eq(plans.userId, userId), ne(plans.status, 'declined')))
+    .where(and(eq(plans.userId, userId), ne(plans.status, 'declined'), storiesOnly(reading)))
     .orderBy(desc(plans.localDate), desc(plans.createdAt))
     .limit(MAX_PLANS);
   if (rows.length === 0) return [];

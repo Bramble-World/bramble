@@ -745,27 +745,16 @@ describe("the life's bank account (tab)", () => {
 });
 
 describe('a life session and POST .../turn', () => {
-  it('refuses a beat: nothing is written, spent or asked of a model', async () => {
+  it("writes the life's first situation, by the life's own writer (played in life-play.routes)", async () => {
     const dealt = (await (await deal()).json()).deal;
     const { session } = await (await start(dealt)).json();
     getFakeGenerator().calls.length = 0;
 
     const res = await turn(session.id);
-    expect(res.status).toBe(409);
-    expect((await res.json()).error.code).toBe('LIFE_NOT_PLAYABLE');
+    expect(res.status).toBe(200);
+    expect((await res.json()).turn).toMatchObject({ age: 16 });
     await Promise.allSettled(afterWork.splice(0));
-    expect(getFakeGenerator().calls).toHaveLength(0);
-    expect(
-      await db.select().from(t.storyTurns).where(eq(t.storyTurns.sessionId, session.id))
-    ).toHaveLength(0);
-
-    // The session still reads as it did.
-    const read = await sessionRoute.GET(
-      request('GET', `/api/v1/sessions/${session.id}`),
-      ctx({ sessionId: session.id })
-    );
-    expect(read.status).toBe(200);
-    expect((await read.json()).session).toMatchObject({ state: 'awaiting_turn', turn: null });
+    expect(getFakeGenerator().calls.map((c) => c.promptName)).toEqual(['life.turn']);
   });
 });
 
