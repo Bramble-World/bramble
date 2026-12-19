@@ -1036,9 +1036,8 @@ async function workOutConsequences(
   const inLife = await isLifeSession(turn.sessionId);
   if (inLife && (await sessionReader.turnHasAbandonedConsequences(db, turnId))) return empty;
 
-  if (!(await sessionWriter.startConsequenceAttempt(db, turnId))) {
-    return { ...empty, busy: true };
-  }
+  const lease = await sessionWriter.startConsequenceAttempt(db, turnId);
+  if (!lease) return { ...empty, busy: true };
 
   // A life's choice: what it came to is the life's own step, under the same
   // lease and claim. No timeline beats, no story canon.
@@ -1047,10 +1046,10 @@ async function workOutConsequences(
       await lifePlay.workOutLifeConsequences(userId, turn, deps);
     } catch (error) {
       // The check on what was written couldn't run. That is not the outcome
-      // failing: the attempt is taken back, and the caller is told to come
-      // back, as for a beat.
+      // failing: the attempt is taken back (this one's own lease only), and
+      // the caller is told to come back, as for a beat.
       if (error instanceof lifePlay.LifeCheckUnavailableError) {
-        await sessionWriter.takeBackConsequenceAttempt(db, turnId);
+        await sessionWriter.takeBackConsequenceAttempt(db, turnId, lease);
       }
       throw error;
     }

@@ -166,12 +166,21 @@ type OutcomeWords = {
   reputationReason: string | null;
   standing: Array<{ line: string | null; memory: string | null }>;
   facts: string[];
+  /** Who the outcome brings into the life (unit B2b); absent before it. */
+  newPeople?: Array<{
+    name?: string | null;
+    relationship?: string | null;
+    description: string | null;
+  }>;
+  /** Who it makes the character's partner, or an ex; absent before it. */
+  castChanges?: Array<{ relationship?: string | null }>;
 };
 
 /**
  * An outcome with every free-text field that states the twist made safe, and
  * every number kept: the line becomes the tier's plain line, a reason or what
- * someone feels or remembers is left out, a fact is dropped. For an outcome
+ * someone feels or remembers is left out, a fact is dropped, and someone new
+ * whose name or relationship states it is not brought in. For an outcome
  * the writer would not write without the twist: the bars and the people still
  * move, and nothing is given away.
  */
@@ -195,5 +204,23 @@ export function withoutTwist<T extends OutcomeWords>(
       memory: safe(update.memory),
     })),
     facts: outcome.facts.filter((fact) => !says(fact)),
+    // Someone new still joins, without what is said of them, unless their
+    // name or what they are to the character is what says it: a name and a
+    // relationship are kept and sent (`result.joined`), and can't be made
+    // safe by leaving them out, so that person does not join at all.
+    ...(outcome.newPeople
+      ? {
+          newPeople: outcome.newPeople
+            .filter((person) => !says(person.name ?? null) && !says(person.relationship ?? null))
+            .map((person) => ({ ...person, description: safe(person.description) })),
+        }
+      : {}),
+    // What someone already in the life is now said to be is kept too, so a
+    // change whose words say the twist is not made.
+    ...(outcome.castChanges
+      ? {
+          castChanges: outcome.castChanges.filter((change) => !says(change.relationship ?? null)),
+        }
+      : {}),
   };
 }

@@ -1,6 +1,6 @@
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { db } from '@/index';
-import { storylines } from '@/db/schema/tables';
+import { characters, persons, storylines } from '@/db/schema/tables';
 import { isLifeSession } from '@/lib/services/life/deal.service';
 import { NotFoundError } from '@/lib/utils/errors';
 import { clientPlaysLives } from './client-version';
@@ -34,4 +34,27 @@ export async function assertStorylineForClient(
     .where(eq(storylines.id, storylineId))
     .limit(1);
   if (row && row.sheet !== null) throw new NotFoundError('Storyline', storylineId);
+}
+
+/**
+ * `GET /people/{id}` for someone who is only in a life: not found for an app
+ * that doesn't play lives, exactly as someone who was never theirs. A life's
+ * people are new people of the player's, made for that life (the cast it was
+ * dealt, and whoever joined), so they are in no story; the player's own
+ * person, and anyone in any story, is answered as before.
+ */
+export async function assertPersonForClient(
+  request: Request,
+  userId: string,
+  personId: string
+): Promise<void> {
+  if (clientPlaysLives(request)) return;
+  const cast = await db
+    .select({ sheet: storylines.lifeSheet, isSelf: persons.isSelf })
+    .from(characters)
+    .innerJoin(persons, eq(persons.id, characters.personId))
+    .innerJoin(storylines, eq(storylines.id, characters.storylineId))
+    .where(and(eq(characters.personId, personId), eq(persons.userId, userId)));
+  if (cast.length === 0 || cast.some((row) => row.isSelf || row.sheet === null)) return;
+  throw new NotFoundError('Person', personId);
 }

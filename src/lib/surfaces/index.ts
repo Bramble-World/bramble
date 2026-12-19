@@ -58,6 +58,15 @@ import {
   type CalendarInviteModelFields,
   type PlanClock,
 } from './calendar-invite.surface';
+import {
+  GROUP_TYPE,
+  GROUP_VERSION,
+  groupFromModel,
+  groupHistoryLine,
+  groupPayloadSchema,
+  groupPersonIds,
+  resolveGroup,
+} from './group.surface';
 import type {
   NewTurnSurface,
   ResolvedSurface,
@@ -135,6 +144,14 @@ const REGISTRY: Record<string, ReturnType<typeof define>> = {
     personIds: calendarInvitePersonIds,
     resolve: resolveCalendarInvite,
   }),
+  // A life's group chats (the life game): readable everywhere, written only
+  // by a life's writer (`LIFE_ONLY_KINDS`), sent only to an app that plays lives.
+  [GROUP_TYPE]: define({
+    version: GROUP_VERSION,
+    schema: groupPayloadSchema,
+    personIds: groupPersonIds,
+    resolve: resolveGroup,
+  }),
 };
 
 /**
@@ -174,7 +191,25 @@ export const ALL_SURFACE_KINDS = [
 ] as const;
 export type SurfaceKind = (typeof ALL_SURFACE_KINDS)[number];
 
-export { EMAIL_TYPE, BOARDING_PASS_TYPE, DM_TYPE, BANK_TYPE, CALENDAR_INVITE_TYPE };
+export {
+  IMESSAGE_TYPE,
+  EMAIL_TYPE,
+  BOARDING_PASS_TYPE,
+  DM_TYPE,
+  BANK_TYPE,
+  CALENDAR_INVITE_TYPE,
+  GROUP_TYPE,
+};
+export { groupFromModel };
+
+/**
+ * Kinds only a life's writer is offered (the life game), beside whatever
+ * `receivableSurfaceKinds` gives the reader: never in `SURFACE_KINDS` or a
+ * group, so no story writer's schema or prompt has them.
+ */
+export const LIFE_ONLY_KINDS = [GROUP_TYPE] as const;
+/** Every kind a life's beat can be: a story's, and a life's own. */
+export type LifeSurfaceKind = SurfaceKind | (typeof LIFE_ONLY_KINDS)[number];
 export type { PlanClock };
 
 /**
@@ -345,7 +380,30 @@ export function surfaceHistoryLine(surface: ResolvedSurface): string {
       return bankHistoryLine(surface);
     case CALENDAR_INVITE_TYPE:
       return calendarInviteHistoryLine(surface);
+    case GROUP_TYPE:
+      return groupHistoryLine(surface);
   }
+}
+
+/**
+ * What an app that doesn't play lives is sent in place of a group chat: the
+ * same messages as ordinary texts, at most as many as a lock screen stacks.
+ * A life's beat is never served to such an app (its session isn't there for
+ * it, life-gate.ts), so this is the second lock on the same door: no path can
+ * hand an older build a surface type it doesn't know.
+ */
+export function withoutLifeSurfaces(surfaces: ResolvedSurface[]): ResolvedSurface[] {
+  return surfaces.map(
+    (surface): ResolvedSurface =>
+      surface.type !== GROUP_TYPE
+        ? surface
+        : {
+            type: IMESSAGE_TYPE,
+            clockTime: surface.clockTime,
+            dateLabel: surface.dateLabel,
+            notifications: surface.messages.slice(0, 3),
+          }
+  );
 }
 
 /**

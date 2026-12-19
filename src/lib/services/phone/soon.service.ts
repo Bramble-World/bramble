@@ -1,5 +1,5 @@
 import { storiesOnly, type Reading } from '../life/reading';
-import { and, desc, eq, inArray, ne } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, ne } from 'drizzle-orm';
 import { db } from '@/index';
 import { persons, planPeople, plans, storylines, storylineSessions } from '@/db/schema/tables';
 import { phoneAppsCovers } from '@/lib/phone/rollout';
@@ -49,13 +49,23 @@ export async function soonMonth(
   now: Date = new Date(),
   reading: Reading = {}
 ): Promise<SoonMonth> {
-  const timeZone = user.isGuest ? null : await storedTimeZone(user.id);
-  const today = localDate(now, timeZone ?? 'UTC');
+  // While the reader is living a life (the life game), on an app that plays
+  // lives, the calendar is that life's: "today" is the date it is in the
+  // life, only its plans are on it, and a plan is past by the life's date.
+  // Nothing of the real calendar is read: no zone, no real day.
+  const life = reading.lives === false || !hasPhone(user) ? null : await lifeNowDate(user.id);
+  if (life) now = new Date(`${life.date}T12:00:00Z`);
+  const timeZone = life || user.isGuest ? null : await storedTimeZone(user.id);
+  const today = life ? life.date : localDate(now, timeZone ?? 'UTC');
   const shownMonth = month ?? monthOf(today);
   const empty = { month: shownMonth, today, timeZone, plans: [], comingUp: [], earlier: [] };
   if (!hasPhone(user)) return empty;
 
-  const stored = await readPlans(user.id, reading);
+  const stored = (await readPlans(user.id, reading)).filter(
+    // In a life: its own plans. Otherwise never a life's, whose dates are not
+    // the real calendar's (a life that ended keeps its plans to itself).
+    (plan) => (life ? plan.storylineId === life.storylineId : !plan.inLife)
+  );
   if (stored.length === 0) return empty;
   await markPast(stored, now);
   const unmetIn = await unmetBySession(user.id, stored);
@@ -90,13 +100,35 @@ async function markPast(stored: StoredPlan[], now: Date): Promise<void> {
   }
 }
 
-async function readPlans(userId: string, reading: Reading = {}): Promise<StoredPlan[]> {
+/** The life being lived and the date it is in it, or null. */
+async function lifeNowDate(userId: string): Promise<{ storylineId: string; date: string } | null> {
+  const [row] = await db
+    .select({ storylineId: storylineSessions.storylineId, date: storylineSessions.lifeDate })
+    .from(storylineSessions)
+    .where(
+      and(
+        eq(storylineSessions.userId, userId),
+        isNotNull(storylineSessions.stage),
+        isNull(storylineSessions.endedAt),
+        isNull(storylineSessions.droppedAt)
+      )
+    )
+    .orderBy(desc(storylineSessions.createdAt))
+    .limit(1);
+  return row?.date ? { storylineId: row.storylineId, date: row.date } : null;
+}
+
+async function readPlans(
+  userId: string,
+  reading: Reading = {}
+): Promise<Array<StoredPlan & { inLife: boolean }>> {
   const rows = await db
     .select({
       id: plans.id,
       sessionId: plans.sessionId,
       storylineId: plans.storylineId,
       storyTitle: storylines.title,
+      stage: storylineSessions.stage,
       endedAt: storylineSessions.endedAt,
       source: plans.source,
       status: plans.status,
@@ -151,6 +183,7 @@ async function readPlans(userId: string, reading: Reading = {}): Promise<StoredP
       storylineId: row.storylineId,
       storyTitle: row.storyTitle,
       storyEnded: row.endedAt !== null,
+      inLife: row.stage !== null,
       source: row.source,
       status: row.status,
       title: row.title,

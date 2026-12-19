@@ -37,7 +37,7 @@ export type BeatDraft = {
    * beat). Null until then. Lets a client show a plain beat from its headline
    * without mistaking a beat whose surface is still coming for one.
    */
-  kind: SurfaceKind | null;
+  kind: SurfaceKind | 'group_messages' | null;
   headline: string | null;
   surfaces: ResolvedSurface[];
   narrative: string | null;

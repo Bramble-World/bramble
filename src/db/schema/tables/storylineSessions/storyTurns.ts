@@ -208,6 +208,13 @@ export const storyTurns = pgTable(
     jumpMonths: smallint('jump_months'),
     lifeKind: text('life_kind'),
     /**
+     * A life's beat only: the writer called it a big fork when one was due,
+     * and after every write its options still couldn't be used, so it was kept
+     * as an ordinary situation and the fork's slot is used (`forksUsed`,
+     * src/lib/life/forks.ts). Null on every other beat.
+     */
+    lifeForkSpent: boolean('life_fork_spent'),
+    /**
      * What the answer to a life's beat came to, written with its consequences
      * (`LifeOutcome`, src/lib/life/play.ts): the rolled tier, the one-line
      * "what happened", how each bar moved (the step, never shown as a

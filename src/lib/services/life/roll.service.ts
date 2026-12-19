@@ -13,6 +13,7 @@ import { track } from '@/lib/analytics/analytics';
 import { newSeed } from '@/lib/life/deal/rng';
 import { readLifeSheet } from '@/lib/life/deal/sheet';
 import { intoFromChoice } from '@/lib/life/guard';
+import { addForkFact, readFacts } from '@/lib/life/play';
 import { readRoll, readStakes, rollOutcome, rollTyped, type StoredRoll } from '@/lib/life/roll';
 import { baselineFor } from '@/lib/life/standing';
 import type { Executor } from '../executor';
@@ -43,7 +44,7 @@ import type { Executor } from '../executor';
 export async function rollForAnswer(
   tx: Executor,
   userId: string,
-  turn: { id: string; sessionId: string; age?: number | null },
+  turn: { id: string; sessionId: string; age?: number | null; lifeKind?: string | null },
   choiceId: string,
   seed: number = newSeed()
 ): Promise<StoredRoll | null> {
@@ -51,7 +52,12 @@ export async function rollForAnswer(
   if (turn.age === null || turn.age === undefined) return null;
 
   const [choice] = await tx
-    .select({ stakes: turnChoices.stakes, roll: turnChoices.roll, typed: turnChoices.typed })
+    .select({
+      stakes: turnChoices.stakes,
+      roll: turnChoices.roll,
+      typed: turnChoices.typed,
+      fact: turnChoices.fact,
+    })
     .from(turnChoices)
     .where(and(eq(turnChoices.id, choiceId), eq(turnChoices.turnId, turn.id)));
   if (!choice) return null;
@@ -116,8 +122,31 @@ export async function rollForAnswer(
   if (!choice.typed && stakes.romance) {
     await decideInto(tx, turn.sessionId, stakes.romance, stakes.involves);
   }
+  // A big fork's pick is a fact of the life from the moment it is picked,
+  // whatever the roll makes of it. Here, with the roll, so it is recorded
+  // once, and before the outcome is written (which is told it as a fact).
+  if (!choice.typed && turn.lifeKind === 'fork' && choice.fact) {
+    await keepForkFact(tx, turn.sessionId, choice.fact, turn.age);
+  }
 
   return roll;
+}
+
+/** Adds a fork's pick to the life's facts, under the session's lock the answer holds. */
+async function keepForkFact(
+  tx: Executor,
+  sessionId: string,
+  fact: string,
+  age: number
+): Promise<void> {
+  const [row] = await tx
+    .select({ facts: storylineSessions.lifeFacts })
+    .from(storylineSessions)
+    .where(eq(storylineSessions.id, sessionId));
+  await tx
+    .update(storylineSessions)
+    .set({ lifeFacts: addForkFact(readFacts(row?.facts), fact, age) })
+    .where(eq(storylineSessions.id, sessionId));
 }
 
 /**

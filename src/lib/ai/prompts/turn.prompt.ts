@@ -284,7 +284,7 @@ const emailReply = choiceSchema.shape.reply.describe(
  * (`turnOutputSchemaFor`), so every other reader's schema, and its cache, is
  * exactly what it was.
  */
-const emailFields = {
+export const emailFields = {
   emailFromCharacterId: z
     .string()
     .nullable()
@@ -313,7 +313,7 @@ const emailFields = {
     ),
 };
 
-const boardingPassFields = {
+export const boardingPassFields = {
   tripFromCode: z
     .string()
     .nullable()
@@ -338,7 +338,7 @@ const boardingPassFields = {
  * that say when, which the server resolves to a real date
  * (`src/lib/phone/soon/dates.ts`).
  */
-const calendarInviteFields = {
+export const calendarInviteFields = {
   inviteFromCharacterId: z
     .string()
     .nullable()
@@ -393,7 +393,7 @@ const calendarInviteFields = {
  * Only in the schema of a writer that offers it, after every other surface's
  * fields and before the narrative (beat-draft.ts reads this order).
  */
-const bankFields = {
+export const bankFields = {
   bankKind: z
     .enum(BANK_KINDS)
     .nullable()

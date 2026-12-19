@@ -777,6 +777,34 @@ Playing a life (unit B2a):
 | `life_outcome_rolled` | `tier` (`great`, `fine`, `bad`, `disaster`), `risk` (`safe`, `some`, `risky`), `long_shot` | A choice in a life is first saved, and rolled      |
 | `stat_moved`          | `bar` (`happiness`, `health`, `money`, `reputation`), `direction` (`up`, `down`)           | A choice's outcome moved a bar, once per bar moved |
 
+Unit B2b adds:
+
+| Event                | Properties                              | When                                                         |
+| -------------------- | --------------------------------------- | ------------------------------------------------------------ |
+| `beat_played`        | `fork: true` (absent on any other beat) | The situation written is a big fork                          |
+| `life_person_joined` | `n` (1 or 2)                            | An outcome brought that many new people into the life's cast |
+
+- `beat_played`'s `surface` can now be `group_messages` on a life's beat, and
+  any of a story's surfaces.
+- **Do forks land?** `beat_played` where `fork` over all life beats, per stage
+  of play: about 2–3 in every 12–16. Never which option, its hint or its fact.
+- **How fast do casts grow?** `life_person_joined` summed per person. Never a
+  name or what they are.
+- The log line `life_writing_rejected` gains reasons: `child_romance`,
+  `family_romance`, `minor_romance`, `adult_romance` and
+  `unknown_age_romance` (a romantic choice the server refused by who it was
+  toward, or, for a choice that named nobody in the life, by who the beat was
+  from: a child of the life, or only people the age rules forbid), and `fork_hint` / `fork_options` (a due fork written again because
+  a hint couldn't be shown, or its options couldn't be used). `attempt` can
+  pass 3: an overshoot on the last write earns one more, once, and so does a
+  fork fault first seen on the last write, in either order (5 at the very
+  most). An overshooting
+  beat is never kept.
+- Two more log lines, ids and a reason only: `life_fork_repaired` (a fork
+  kept with a hint dropped after the last write) and `life_fork_given_up` (a
+  fork whose options couldn't be used; its slot is used). Either one often
+  means the fork prompt needs work.
+
 - `beat_played`, `guest_beat_played` and everything counted from them (DAU,
   retention, the new-player funnel) count a life's beats as beats. Split by
   `life` to tell the two games apart; it is absent on a story's beat.
