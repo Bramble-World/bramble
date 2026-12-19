@@ -296,6 +296,12 @@ export const storylineSessions = pgTable(
      * (`crisisDue`): a crisis is announced once per emptying, not every beat.
      */
     lifeCrises: jsonb('life_crises').$type<unknown>(),
+    /**
+     * A life's group chats (`LifeGroup[]`, src/lib/life/groups.ts): each one's
+     * id, name and who is in it (character ids), so a group is the same thread
+     * beat after beat. Written with the beat that starts or adds to one.
+     */
+    lifeGroups: jsonb('life_groups').$type<unknown>(),
 
     ...timestamps,
   },

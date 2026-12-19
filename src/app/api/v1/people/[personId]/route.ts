@@ -1,4 +1,5 @@
 import { clientPlaysLives } from '@/lib/api/client-version';
+import { assertPersonForClient } from '@/lib/api/life-gate';
 import { withUser } from '@/lib/api/with-user';
 import { json } from '@/lib/api/respond';
 import { uuidParam } from '@/lib/api/params';
@@ -29,6 +30,10 @@ export const GET = withUser(async (user, request, { params }: Params) => {
   const reading = { lives: clientPlaysLives(request) };
 
   const personId = uuidParam((await params).personId, 'personId');
+
+  // Someone who is only in a life is not there for an app that doesn't play
+  // lives: the same 404 as someone who was never theirs (life-gate.ts).
+  await assertPersonForClient(request, user.id, personId);
 
   // Throws NotFoundError for someone else's person — 404, never 403.
   // Standing: only someone met in the reader's current story, and only for a

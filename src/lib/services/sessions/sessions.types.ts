@@ -1,3 +1,4 @@
+import type { LifeGroup } from '@/lib/life/groups';
 import type { NewTurnSurface, ResolvedSurface } from '@/lib/surfaces';
 import type { ChoiceAct } from '@/lib/phone/acts';
 import type { LifeResult } from '@/lib/life/play';
@@ -34,6 +35,8 @@ export type PublicChoice = {
   description: string | null;
   /** The text the reader sends by picking it. Null for an action. */
   reply: string | null;
+  /** A big fork's option only (the life game): its hint, in words. Null or absent otherwise. */
+  hint?: string | null;
   /**
    * What picking it does in a phone app, with `surface` as an index into the
    * turn's resolved `surfaces`; null when it does nothing there, or when what
@@ -77,6 +80,8 @@ export type PublicTurn = {
   age?: number | null;
   lifeDate?: string | null;
   jumpMonths?: number | null;
+  /** A life's beat only: what kind of situation it is (`LIFE_KINDS`); `fork` for a big fork. */
+  lifeKind?: string | null;
   /**
    * A life's beat only: what came of the choice answered just before it, as
    * the app is told (`lifeResult`). Set by the reader (`withLifeResults`);
@@ -123,10 +128,14 @@ export type NewTurn = {
     date: string;
     jumpMonths: number;
     kind: string;
+    /** A fork given up on: its slot is used (`story_turns.life_fork_spent`). */
+    forkSpent?: boolean;
     /** This beat reveals the life's twist (`twist_revealed_at`). */
     revealsTwist?: boolean;
     /** The crisis record as of this beat (`life_crises`). */
     crises?: Record<string, number>;
+    /** The life's group chats as of this beat (`life_groups`), when it started or added to one. */
+    groups?: LifeGroup[];
   };
   narrativeContent: string;
   choices: NewChoice[];
@@ -143,4 +152,7 @@ export type NewChoice = {
   act?: ChoiceAct;
   /** A life's choice: what the writer marked it as, for the roll (`roll.ts`). */
   stakes?: ChoiceStakes;
+  /** A big fork's option (the life game, forks.ts): its hint, when it has one, and the fact picking it makes. */
+  hint?: string | null;
+  fact?: string;
 };

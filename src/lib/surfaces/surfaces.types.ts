@@ -59,6 +59,22 @@ export type ResolvedDmMessages = {
 };
 
 /**
+ * A group chat in the texts app (`group.surface.ts`): several people's
+ * messages in one named thread. The life game only.
+ */
+export type ResolvedGroupMessages = {
+  type: 'group_messages';
+  /** As on texts: the lock screen's clock, e.g. "1:47", or null. */
+  clockTime: string | null;
+  /** As on texts: e.g. "Saturday, June 14", or null. */
+  dateLabel: string | null;
+  /** The thread: stable for the life, with its name. */
+  group: { id: string; name: string };
+  /** Newest first. Never empty. Senders are people in the life, never the reader. */
+  messages: Array<{ sender: SurfacePerson; text: string }>;
+};
+
+/**
  * Money moving in tab, the phone's bank app (`bank.surface.ts`): someone paid
  * the reader, the reader paid someone, someone asks to be paid back, or the
  * reader bought something.
@@ -154,7 +170,8 @@ export type ResolvedSurface =
   | ResolvedBankTransaction
   | ResolvedEmail
   | ResolvedBoardingPass
-  | ResolvedCalendarInvite;
+  | ResolvedCalendarInvite
+  | ResolvedGroupMessages;
 
 /** A cast member the model may name on a surface. A subset of `CharacterContext`. */
 export type SurfaceCastMember = {

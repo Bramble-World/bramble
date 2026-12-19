@@ -51,6 +51,18 @@ export const turnChoices = pgTable(
      * and never again: a re-read returns the same roll.
      */
     roll: jsonb().$type<unknown>(),
+    /**
+     * A big fork's option only (the life game, src/lib/life/forks.ts): the
+     * short hint shown under it, in words, never a number or odds. Null on
+     * every other choice.
+     */
+    hint: text(),
+    /**
+     * A big fork's option only: what picking it makes permanently true of the
+     * life ("you went to ohio state"). Added to the life's facts when it is
+     * picked (`rollForAnswer`). Never sent to the app.
+     */
+    fact: text(),
 
     ...timestamps,
   },

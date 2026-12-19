@@ -84,6 +84,11 @@ export type PlanClock = {
   now: Date;
   /** The reader's IANA zone, or null (then UTC, marked approximate). */
   timeZone: string | null;
+  /**
+   * In a life (the life game): the date it is in the life, which the invite
+   * is dated against in place of `now` (`resolveWhen`).
+   */
+  lifeDate?: string;
 };
 
 export { PLAN_DAYS, WEEKDAYS };
@@ -126,7 +131,8 @@ export function calendarInviteFromModel(
       time: fields.inviteTime,
     },
     clock.now,
-    clock.timeZone
+    clock.timeZone,
+    clock.lifeDate
   );
   if (!when) return null;
 

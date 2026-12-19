@@ -36,6 +36,12 @@ const WITH_A_PERSON: readonly BankKind[] = ['received', 'sent', 'request'];
  * tickets. Anything bigger is not written (players are 16+ and include minors).
  */
 export const MAX_AMOUNT_CENTS = 10_000;
+/**
+ * The most a stored transaction can be, whoever wrote it: a life's adult
+ * stages move hundreds and thousands (`maxBankCents`, src/lib/life/money.ts).
+ * A story's writer is still held to `MAX_AMOUNT_CENTS` (`bankFromModel`).
+ */
+export const MAX_STORED_AMOUNT_CENTS = 1_000_000;
 const MAX_NOTE = 60;
 const MAX_MERCHANT = 40;
 const MAX_WHAT = 60;
@@ -59,7 +65,7 @@ export const bankPayloadSchema = z
     characterId: z.string().min(1).nullable(),
     personId: z.string().min(1).nullable(),
     merchant: z.string().min(1).max(MAX_MERCHANT).nullable(),
-    amountCents: z.number().int().min(1).max(MAX_AMOUNT_CENTS),
+    amountCents: z.number().int().min(1).max(MAX_STORED_AMOUNT_CENTS),
     note: z.string().min(1).max(MAX_NOTE),
     what: z.string().min(1).max(MAX_WHAT).nullable(),
     eventLabel: z.string().min(1).max(MAX_EVENT).nullable(),
@@ -145,15 +151,25 @@ export function isEverydayMoney(text: string): boolean {
  */
 export function bankFromModel(
   fields: BankModelFields,
-  cast: SurfaceCastMember[]
+  cast: SurfaceCastMember[],
+  /**
+   * A life's beat (the life game): the most it may move at the character's
+   * stage, bigger amounts written down to it rather than dropped, and whether
+   * the everyday-money words still apply (they do while the character is
+   * under 18; an adult's bank has rent, loans and bar tabs in it).
+   */
+  life?: { maxCents: number; everydayOnly: boolean }
 ): NewTurnSurface | null {
   const kind = fields.bankKind;
   if (!kind || !BANK_KINDS.includes(kind)) return null;
 
   const amount = fields.bankAmount;
   if (typeof amount !== 'number' || !Number.isFinite(amount)) return null;
-  const amountCents = Math.round(amount * 100);
-  if (amountCents < 1 || amountCents > MAX_AMOUNT_CENTS) return null;
+  let amountCents = Math.round(amount * 100);
+  if (life) amountCents = Math.min(amountCents, life.maxCents, MAX_STORED_AMOUNT_CENTS);
+  if (amountCents < 1 || amountCents > (life ? MAX_STORED_AMOUNT_CENTS : MAX_AMOUNT_CENTS)) {
+    return null;
+  }
 
   const note = fields.bankNote?.trim() ?? '';
   if (!note || note.length > MAX_NOTE) return null;
@@ -185,7 +201,7 @@ export function bankFromModel(
   const lines = [note, who.merchant, who.what, who.eventLabel].filter(
     (line): line is string => line !== null
   );
-  if (!lines.every(isEverydayMoney)) return null;
+  if ((!life || life.everydayOnly) && !lines.every(isEverydayMoney)) return null;
 
   const payload: BankPayload = {
     kind,
