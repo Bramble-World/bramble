@@ -40,6 +40,12 @@ export type ChoiceStakes = {
    * (`intoFromChoice`). Null for every other choice.
    */
   romance: Romance | null;
+  /**
+   * The writer marked this a romantic move without saying who it was toward
+   * (`romanceUnstated`, cast-kind.ts), so the mark was dropped: `romance` is
+   * null. Kept so the next situation's writer can be told.
+   */
+  romanceDropped?: boolean;
 };
 
 /** Who a romantic move is toward, as the writer marks it. */
@@ -62,6 +68,7 @@ const stakesSchema = z.object({
   usesGift: z.boolean(),
   // Absent on stakes stored before it existed: no mark.
   romance: z.enum(ROMANCE).nullable().default(null),
+  romanceDropped: z.boolean().optional(),
 });
 
 /** Stored stakes, or `DEFAULT_STAKES` when there are none or they can't be read. */

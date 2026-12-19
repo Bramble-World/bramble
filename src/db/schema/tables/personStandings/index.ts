@@ -1,5 +1,6 @@
 import {
   check,
+  date,
   index,
   pgEnum,
   pgTable,
@@ -79,6 +80,15 @@ export const personStandings = pgTable(
      * `closeness` (a row from before drift, or one nothing has moved).
      */
     chosenCloseness: smallint('chosen_closeness'),
+    /**
+     * A life's person only (the life game): the date in the life they were
+     * last in a situation, `YYYY-MM-DD`. Closeness fades from here by
+     * life-years (src/lib/life/fade.ts), never by real days. Null for a
+     * story's person.
+     */
+    lifeSeenOn: date('life_seen_on'),
+    /** Closeness already taken by fading since `lifeSeenOn` (`fadeStep`). */
+    lifeFaded: smallint('life_faded').notNull().default(0),
 
     ...timestamps,
   },

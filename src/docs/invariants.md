@@ -613,6 +613,89 @@ not later. Age is derived from `life_started_on`, never counted up.
 days: `driftPeople` gives anyone cast in a life no tier, structurally, not by
 their `castTier` happening to be null.
 
+**A fork is the server's call, and its pick is for good.** A beat is a fork
+only when `forkDue` said so before it was written; `readFork` ignores a writer
+that calls one on its own. The picked option's fact is added to `life_facts`
+with `fork: true` in the answer's transaction, once (`keepForkFact`), and
+`capFacts` never drops it. A hint never carries a digit, a percent or odds
+(`tidyHint`), and neither `hint` nor `fork` is in a view for a client that
+doesn't play lives (`choiceView`, `turnView`). **A due fork never stays due
+because of how it was written**: a faulty one is written again, told why;
+after the last write a bad hint is dropped and the fork kept (its pick is
+still recorded), and one whose options can't be used is given up and its slot
+marked used (`life_fork_spent`, `forksUsed`). Only a writer that wrote some
+other kind leaves the fork due.
+
+**`group_messages` never reaches a client that doesn't play lives.**
+`surfacesFor` runs every surface through `withoutLifeSurfaces` unless
+`client.lives`, the texts inbox has no `groups` key for them, and the group
+thread route is 404. A group's senders are always the life's cast.
+
+**The bank and the money bar agree, through one function.** `moneyMove` is
+the only place a money step becomes cents or cents become a step. A bank
+surface that moved money decides the bar's direction; an outcome's money step
+writes exactly one ledger entry (`outcome.moneyCents`, written with the
+outcome under the consequence claim, so once). **The balance is negative
+only while the money bar is empty (`statCells` 0), and never under
+`overdraftFloorCents(stage)`**: an outcome that ends with the bar off empty
+clears any debt in its own entry (property-tested over random lives,
+`money.test.ts`). On a bank beat the bar's reason is the bank's word, and
+`withBankStep` keeps every tier's rules (table-tested, four tiers × in/out).
+
+**A life's cast only grows through `admitJoiners`.** Two a stage, fourteen in
+all, never a name already in the life; counted again under the outcome's
+lock. Nobody joins without an age, and nobody whose name or relationship
+states the twist.
+
+**Who is a child or a minor in a life is structured, never read from free
+text alone.** Every cast member has a kind and a birth (`life_kind`,
+`born_at_age`): from the outcome writer's schema for a joiner, from the
+deal's own fixed words for the dealt cast (`dealtCast`). The relationship's
+words correct the kind (`correctedKind`): words that say child always make a
+`child` (and someone joining under them at the character's age or older is
+not admitted at all, never let in as `other`), and a spouse or partner is
+`partner`, never `family`. Every romance-marked choice
+is checked by `romanceRefusal` before a beat is kept, against the person it
+says it is toward (someone in the life, or someone outside it
+by the age given): never a `child`, never `family`, never a minor for an
+adult character, never an adult for a minor character. A choice that names
+nobody in the life (an outside age, or nothing) also has a structured
+backstop, from the beat's own fields (who its surface is from, and each
+choice's `involvesCharacterId`) and never from names in its words: it is
+refused when a `child` of the life sends on the beat or is who any choice on
+it involves, and when there is at least one sender and every sender is
+someone the age rules forbid. Otherwise a mark that says
+nobody is dropped, never refused, and never sets `into`. An outcome can only
+change a kind to `partner` from `friend`, `work` or `other`, and from
+`partner` to `other`; never from `child` or `family`. Ages follow the life's
+clock.
+
+**A writing thrown away is always explained to the next write**, in the
+server's words, and nothing that was written is quoted into a prompt's
+explanation or a log.
+
+**No debit takes the balance under the floor in force when it is written.**
+A balance left under a floor that later shrank is never corrected by an
+entry. Whenever an outcome writes a debit, its result says money went down.
+
+**A beat written past the 18th birthday is never kept.** Every write is told
+the latest date and oldest age; an overshoot is thrown away, one further
+write is always told the exact limit, and if it still overshoots the beat
+fails (free, retryable).
+
+**Closeness in a life fades by life-years only.** `fadeLifePeople` reads the
+life's date and `life_seen_on`, never the real clock; it is idempotent per
+date (`life_faded`), and never takes anyone under their floor.
+
+**Every new word a life writes is checked.** `lifeBeatWords` is the one list
+of a beat's words (hints, facts, group names and messages, email, bank notes,
+invite titles, trip fields) and is what both the twist guard and moderation
+read; an outcome's words include each joiner's name, relationship and
+description. A field added to the life's schema is added there.
+
+**A consequence attempt takes back only its own lease.**
+`takeBackConsequenceAttempt` matches the lease it was handed.
+
 **A dealt character's facts stay in the life.** `life_facts` and `life_into`
 are on the life's session, never in `player_canon`, so nothing a made-up
 character did is read into the player's own stories.

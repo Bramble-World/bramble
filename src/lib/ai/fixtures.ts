@@ -29,6 +29,8 @@ import { cardPrompt } from './prompts/card.prompt';
 import { lifeDealPrompt } from './prompts/life-deal.prompt';
 import { fakeLifeWriting } from '@/lib/life/deal/fake';
 import {
+  LIFE_CHOICE_BLANK,
+  LIFE_TURN_BLANK,
   lifeConsequencePrompt as lifeOutcomePrompt,
   lifeStagePrompt,
   lifeTurnPrompt,
@@ -70,6 +72,7 @@ export function registerFixtures(fake: FakeGenerator): void {
     const asTexts = texter !== undefined && n % 2 === 1;
     const handle = texter ? shortId(texter.characterId) : null;
     return {
+      ...LIFE_TURN_BLANK,
       kind: vars.crisis.length ? 'crisis' : LIFE_KINDS[(n - 1) % 4],
       revealsTwist: false,
       sinceAmount: first ? 0 : 2,
@@ -94,6 +97,7 @@ export function registerFixtures(fake: FakeGenerator): void {
           involvesCharacterId: handle,
           usesGift: false,
           romance: 'none' as const,
+          ...LIFE_CHOICE_BLANK,
         },
         {
           label: 'say no',
@@ -104,6 +108,7 @@ export function registerFixtures(fake: FakeGenerator): void {
           involvesCharacterId: null,
           usesGift: false,
           romance: 'none' as const,
+          ...LIFE_CHOICE_BLANK,
         },
         {
           label: 'do it your way',
@@ -114,6 +119,7 @@ export function registerFixtures(fake: FakeGenerator): void {
           involvesCharacterId: null,
           usesGift: true,
           romance: 'none' as const,
+          ...LIFE_CHOICE_BLANK,
         },
       ],
     };
@@ -168,6 +174,8 @@ export function registerFixtures(fake: FakeGenerator): void {
         : [],
       facts:
         seed % 3 === 0 ? [`you made a call at ${vars.beat.age} that stuck (${seed % 997})`] : [],
+      newPeople: [],
+      castChanges: [],
     };
   });
   // A finished stage of a life, summed up.

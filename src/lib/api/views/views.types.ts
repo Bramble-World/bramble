@@ -187,6 +187,12 @@ export type ChoiceView = {
    * for every other choice.
    */
   typed: boolean;
+  /**
+   * On a big fork in a life (`TurnView.fork`): one short lowercase line under
+   * the option, in words ("close to home, and cheap"), never a number or odds.
+   * Absent on every other choice, and for an app that doesn't play lives.
+   */
+  hint?: string;
 };
 
 /**
@@ -239,6 +245,8 @@ export type BeatDraftView = {
     | 'email'
     | 'boarding_pass'
     | 'calendar_invite'
+    // In a life only, and only for an app that plays lives (the life game).
+    | 'group_messages'
     | 'none'
     | null;
   headline: string | null;
@@ -306,6 +314,13 @@ export type TurnView = {
    */
   jump?: { months: number };
   /**
+   * With `age`: this situation is a big fork (which school, which job, who to
+   * marry): its choices are concrete named options, each with a `hint`, and
+   * the one picked becomes a permanent fact of the life. It is still rolled.
+   * `true`, or absent.
+   */
+  fork?: true;
+  /**
    * With `age`: what came of the choice answered just before this beat. The
    * same object `POST .../answer` returned for that choice. Absent on a
    * life's first beat, and when that choice's outcome could not be written.
@@ -332,6 +347,11 @@ export type LifeResultView = {
   people: Array<{ person: PersonView; moved: 'closer' | 'further' }>;
   /** Bars this choice took to no cells at all: the next situation is a crisis about one. */
   empties: Array<'happiness' | 'health' | 'money' | 'reputation'>;
+  /**
+   * Who joined the life with this outcome (a partner, a boss, a child, a new
+   * friend), and what each is to the character, lowercase. Absent when nobody did.
+   */
+  joined?: Array<{ person: PersonView; relationship: string }>;
 };
 
 /** A life stage: which of the six, and the ages it covers (`toAge` null for the last). */
@@ -511,6 +531,38 @@ export type PhoneDmThreadView = PhoneDmThreadSummaryView & {
 export type PhoneTextThreadSummaryView = PhoneDmThreadSummaryView & {
   /** The title of the story the last message is in. */
   storyTitle: string;
+};
+
+/**
+ * One message in a life's group chat (the life game): the DM message's shape,
+ * and who sent it.
+ */
+export type PhoneGroupMessageView = PhoneDmMessageView & {
+  /** Who sent it: someone in the life. Null when `from` is `you`. */
+  sender: PersonView | null;
+};
+
+/**
+ * A group chat as the texts app's inbox lists it: `GET /api/v1/me/phone/texts`'s
+ * `groups`, only for an app that plays lives.
+ */
+export type PhoneGroupThreadSummaryView = {
+  /** `id` is the one on the beat's `group_messages` surface: stable for the life. */
+  group: { id: string; name: string };
+  /** Everyone who has sent to it, never the reader. */
+  people: PersonView[];
+  lastMessage: PhoneGroupMessageView;
+  /** The group's newest messages are on a beat not answered yet. */
+  unread: boolean;
+  /** The title of the life it is in. */
+  storyTitle: string;
+};
+
+/** One group chat (`GET /api/v1/me/phone/texts/groups/{groupId}`). */
+export type PhoneGroupThreadView = PhoneGroupThreadSummaryView & {
+  /** Oldest first: the newest 200. The reader's replies to the group are `from: "you"`. */
+  messages: PhoneGroupMessageView[];
+  truncated: boolean;
 };
 
 /** One person's texts, across every story: the DM thread's shape. */
@@ -707,7 +759,24 @@ export type SurfaceView =
   | BankTransactionView
   | EmailView
   | BoardingPassView
-  | CalendarInviteView;
+  | CalendarInviteView
+  | GroupMessagesView;
+
+/**
+ * A group chat in the texts app (the life game): several people's messages in
+ * one named thread. Only ever in a life, and only sent to an app that plays
+ * lives; any other is sent the same messages as `imessage_notifications`.
+ */
+export type GroupMessagesView = {
+  type: 'group_messages';
+  clockTime: string | null;
+  /** The life's date, as on its texts. */
+  dateLabel: string | null;
+  /** The thread: `id` is stable for the life, so the same group is the same thread. */
+  group: { id: string; name: string };
+  /** Newest first, 1–4. Senders are people in the life, never the reader. */
+  messages: Array<{ sender: PersonView; text: string }>;
+};
 
 /** tab, the phone's bank (`GET /api/v1/me/phone/tab`): the balance and every transaction. */
 export type PhoneTabView = {
@@ -717,6 +786,13 @@ export type PhoneTabView = {
   activity: PhoneTabEntryView[];
   /** True when older transactions were left out of `activity` (never out of `balance`). */
   truncated: boolean;
+  /**
+   * Only while the reader is living a life, on an app that plays lives: whether
+   * that life's account is below $0. `balance` is then negative (`cents` below
+   * zero, `label` "−$120.00"). It only goes below zero when the life's money
+   * bar is at nothing. Absent for the story game's account, which never does.
+   */
+  overdrawn?: boolean;
 };
 
 /** One transaction in tab's activity, with everything its detail screen shows. */
@@ -761,6 +837,15 @@ export type PhoneTabEntryView = {
   /** Which story, and which beat: the request is that beat's surface. */
   storylineId: string;
   turnId: string;
+  /**
+   * Only in a life's account: the date in the life it happened on
+   * (`YYYY-MM-DD`). Show it in place of `at`, which is the real moment the
+   * beat was played. In a life an entry can also be what a decision's outcome
+   * did to the money bar: `kind` `received` or `purchase`, `person` and
+   * `merchant` both null, `note` one lowercase word ("rent", "wages") or
+   * "money in" / "money out", and an `id` that starts `outcome:`.
+   */
+  lifeDate?: string;
 };
 
 /**
