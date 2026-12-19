@@ -150,10 +150,14 @@ export function beatIsTypable(
   turn: Pick<
     TurnWithChoices,
     'isEnding' | 'selectedChoiceId' | 'setAsideAt' | 'choices' | 'surfaces'
-  >,
+  > &
+    Pick<Partial<TurnWithChoices>, 'lifeKind'>,
   { phoneApps }: { phoneApps: boolean }
 ): boolean {
   if (turn.isEnding || turn.selectedChoiceId !== null || turn.setAsideAt) return false;
+  // A big fork in a life (the life game) is answered by one of its named
+  // options: the pick becomes a permanent fact, which a typed reply has none of.
+  if (turn.lifeKind === 'fork') return false;
   const [first] = turn.surfaces;
   const opensOn =
     first?.type === 'imessage_notifications' || (first?.type === 'dm_messages' && phoneApps);

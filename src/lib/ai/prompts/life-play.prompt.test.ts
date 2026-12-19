@@ -149,7 +149,8 @@ describe('the life writer', () => {
 
   it('marks each choice with what the roll needs, and says how long passed', () => {
     const shape = lifeTurnOutputSchema.shape;
-    expect(Object.keys(shape)).toEqual([
+    const keys = Object.keys(shape);
+    expect(keys.slice(0, 8)).toEqual([
       'kind',
       'revealsTwist',
       'sinceAmount',
@@ -158,9 +159,25 @@ describe('the life writer', () => {
       'surfaceKind',
       'clockTime',
       'notifications',
-      'narrative',
-      'choices',
     ]);
+    // The writing comes after what it arrives on, and the choices last.
+    expect(keys.slice(-2)).toEqual(['narrative', 'choices']);
+    // Every surface a life can arrive on has its fields (unit B2b).
+    expect(keys).toEqual(
+      expect.arrayContaining([
+        'groupId',
+        'groupName',
+        'groupMemberCharacterIds',
+        'emailSubject',
+        'emailBody',
+        'tripInDays',
+        'inviteTitle',
+        'bankKind',
+        'bankAmount',
+        'bankNote',
+      ])
+    );
+    expect(shape.kind.options).toContain('fork');
     const choice = shape.choices.element.shape;
     expect(Object.keys(choice)).toEqual(
       expect.arrayContaining([
@@ -172,8 +189,87 @@ describe('the life writer', () => {
         'involvesCharacterId',
         'usesGift',
         'romance',
+        'hint',
+        'fact',
+        'act',
       ])
     );
+  });
+
+  it('is told when the situation is a big fork, and that otherwise it is not', () => {
+    const plain = lifeTurnPrompt.render(varsAfter([], 16));
+    expect(plain.prompt).toContain('This situation is not a big fork');
+    expect(plain.prompt).not.toContain('This situation is a big fork');
+    const vars = varsAfter([], 16);
+    const fork = lifeTurnPrompt.render({ ...vars, decision: { ...vars.decision, fork: true } });
+    expect(fork.prompt).toContain('This situation is a big fork');
+    expect(fork.prompt).not.toContain('not a big fork');
+    // The rules are in the system prompt, the same words every beat.
+    expect(fork.system).toBe(plain.system);
+    expect(fork.system).toMatch(/never a real person/i);
+    expect(fork.system).toMatch(/never\s+a number/i);
+  });
+
+  it('is told the jump itself must end by the latest date, in months, and after an overshoot is told so again', () => {
+    const vars = varsAfter([], 17);
+    const first = lifeTurnPrompt.render(vars);
+    expect(first.prompt).not.toContain('was thrown away');
+    // Every write: the date the jump must end by, and the most months.
+    expect(first.prompt).toContain(
+      `The jump you write must itself end on or before ${vars.decision.latest.date}: at most 4 months`
+    );
+    expect(first.prompt).toContain('Write them at the age they are on the date your jump lands');
+    // Nothing tells the writer the size of its jump doesn't matter.
+    expect(first.prompt).not.toMatch(/whatever jump you/i);
+    const last = lifeTurnPrompt.render({
+      ...vars,
+      decision: { ...vars.decision, overshot: true },
+    });
+    expect(last.prompt).toContain(
+      `Your last writing asked for a jump that ends after ${vars.decision.latest.date} and was thrown away`
+    );
+    expect(last.prompt).toMatch(/jump of at most 4 months/);
+    expect(last.prompt).not.toMatch(/whatever jump you/i);
+  });
+
+  it('is told why its last writing was thrown away', () => {
+    const vars = varsAfter([], 19);
+    expect(lifeTurnPrompt.render(vars).prompt).not.toContain('was thrown away');
+    const again = lifeTurnPrompt.render({
+      ...vars,
+      decision: { ...vars.decision, refused: 'Ivy is 17 and the character is 19.' },
+    });
+    expect(again.prompt).toContain(
+      'Your last writing was thrown away: Ivy is 17 and the character is 19.'
+    );
+  });
+
+  it('is told a romantic choice last time said nobody, so it was not counted', () => {
+    const vars = varsAfter([], 19);
+    expect(lifeTurnPrompt.render(vars).prompt).not.toContain('was not counted as romantic');
+    const told = lifeTurnPrompt.render({
+      ...vars,
+      decision: { ...vars.decision, romanceUnstated: true },
+    });
+    expect(told.prompt).toContain('was not counted as romantic');
+    // The rule is in the system prompt.
+    expect(told.system).toMatch(/romanceOutsideAge/);
+    expect(told.system).toMatch(/says who it is toward/i);
+  });
+
+  it('lists nobody at an impossible age: past 100 there is no age, and they are likely gone', () => {
+    const vars = varsAfter([], 70);
+    const [first, second] = vars.cast;
+    const { prompt } = lifeTurnPrompt.render({
+      ...vars,
+      cast: [{ ...first, age: 145 }, { ...second, age: 100 }, ...vars.cast.slice(2)],
+    });
+    expect(prompt).not.toContain('145');
+    const line = prompt.split('\n').find((l) => l.includes(`] ${first.name}`))!;
+    expect(line).toMatch(/likely no longer living unless/);
+    const other = prompt.split('\n').find((l) => l.includes(`] ${second.name}`))!;
+    expect(other).toContain(', 100');
+    expect(other).not.toMatch(/no longer living/);
   });
 
   it('is told the birthday, and which rules apply at 17 and at 18', () => {
@@ -182,7 +278,7 @@ describe('the life writer', () => {
     // Started 2027-03-04 at 16: 18 on 2029-03-04.
     expect(at17.prompt).toMatch(/turn 18 on 2029-03-04/);
     expect(at17.prompt).toMatch(/under 18/i);
-    expect(at17.prompt).toMatch(/after the jump/i);
+    expect(at17.prompt).toMatch(/on the date your jump lands/i);
     const at18 = lifeTurnPrompt.render({ ...varsAfter([], 18), date: '2029-06-01' });
     expect(at18.prompt).toContain('Age: 18');
     expect(at18.prompt).toMatch(/turn 19 on 2030-03-04/);
@@ -208,18 +304,16 @@ describe('the life writer', () => {
     expect(early.system).toMatch(/revealsTwist/);
   });
 
-  it('is told the oldest the character can be in this situation, and that under 18 the 16 and 17 rules hold whatever jump it writes', () => {
+  it('is told the oldest the character can be in this situation, and that under 18 the 16 and 17 rules hold', () => {
     const base = varsAfter([], 17);
     const held = lifeTurnPrompt.render({
       ...base,
       date: '2028-09-04',
       decision: { ...base.decision, latest: { date: '2029-01-04', age: 17 } },
     });
-    expect(held.prompt).toMatch(/dated 2029-01-04 at the latest/);
+    expect(held.prompt).toMatch(/end on or before 2029-01-04/);
     expect(held.prompt).toMatch(/17 at the oldest/);
-    expect(held.prompt).toMatch(
-      /under 18 in this situation whatever jump you write: the rules for 16 and 17 apply/i
-    );
+    expect(held.prompt).toMatch(/under 18 in this situation: the rules for 16 and 17 apply/i);
     // No way round it is offered any more.
     expect(held.prompt).not.toMatch(/unless this situation's jump/i);
 
@@ -228,9 +322,9 @@ describe('the life writer', () => {
       date: '2029-01-04',
       decision: { ...base.decision, latest: { date: '2029-05-04', age: 18 } },
     });
-    expect(crossing.prompt).toMatch(/dated 2029-05-04 at the latest/);
+    expect(crossing.prompt).toMatch(/end on or before 2029-05-04/);
     expect(crossing.prompt).toMatch(/18 at the oldest/);
-    expect(crossing.prompt).not.toMatch(/under 18 in this situation whatever jump/i);
+    expect(crossing.prompt).not.toMatch(/under 18 in this situation:/i);
     expect(crossing.prompt).toMatch(/only if the date it lands on is on or after 2029-03-04/i);
   });
 

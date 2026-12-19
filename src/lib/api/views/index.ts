@@ -1,9 +1,10 @@
+import type { GroupMessage, GroupThread } from '@/lib/phone/group-texts';
 import { env } from '@/env';
 import type { PublicPerson } from '@/lib/services/persons/persons.types';
 import type { CharacterRole, PublicStoryline } from '@/lib/services/storylines/storylines.types';
 import type { TurnWithChoices } from '@/lib/services/sessions/sessions.types';
 import type { BeatDraft } from '@/lib/services/generation/beat-draft';
-import { withoutPhoneApps, type ResolvedSurface } from '@/lib/surfaces';
+import { withoutLifeSurfaces, withoutPhoneApps, type ResolvedSurface } from '@/lib/surfaces';
 import type { LifeSheet } from '@/lib/life/deal/sheet';
 import type { Life, LifeNow, OpenDeal } from '@/lib/services/life/deal.service';
 import type { LifeResult } from '@/lib/life/play';
@@ -46,6 +47,9 @@ import type {
   PhoneDmThreadView,
   PhoneTextThreadSummaryView,
   PhoneTextThreadView,
+  PhoneGroupMessageView,
+  PhoneGroupThreadSummaryView,
+  PhoneGroupThreadView,
   PostEmailView,
   MoneyView,
   PhoneTabView,
@@ -119,6 +123,9 @@ export function choiceView(
         ? { type: choice.act.type, surface: choice.act.surface }
         : null,
     typed: choice.typed ?? false,
+    // A big fork's option (the life game): its hint, only on a fork and only
+    // for an app that plays lives. Every other choice has no such key.
+    ...(client?.lives && choice.hint ? { hint: choice.hint } : {}),
   };
   // orderIndex is absent: the array order IS the order. Shipping both invites a
   // client that sorts by one and renders the other.
@@ -214,6 +221,21 @@ export function surfaceView(surface: ResolvedSurface): SurfaceView {
         })),
         clockTime: surface.clockTime,
       };
+    case 'group_messages':
+      return {
+        type: surface.type,
+        clockTime: surface.clockTime,
+        dateLabel: surface.dateLabel,
+        group: { id: surface.group.id, name: surface.group.name },
+        messages: surface.messages.map((message) => ({
+          sender: {
+            id: message.sender.id,
+            name: message.sender.name,
+            isSelf: message.sender.isSelf,
+          },
+          text: message.text,
+        })),
+      };
   }
   // No version and no character ids: the version is a storage concern, and a
   // character id is a per-storyline casting the client has no use for.
@@ -246,14 +268,17 @@ export type ClientSurfaces = {
  * for any other, a DM as the same person's texts (`withoutPhoneApps`).
  */
 function surfacesFor(surfaces: ResolvedSurface[], client?: ClientSurfaces): SurfaceView[] {
-  return (client?.phoneApps ? surfaces : withoutPhoneApps(surfaces)).map(surfaceView);
+  // A life's own surface types (a group chat) only ever reach an app that
+  // plays lives: any other is sent the same messages as texts.
+  const known = client?.lives ? surfaces : withoutLifeSurfaces(surfaces);
+  return (client?.phoneApps ? known : withoutPhoneApps(known)).map(surfaceView);
 }
 
 /**
  * A draft's kind for an app that can't show phone apps, as its surfaces are
  * sent (`withoutPhoneApps`): DMs as texts, money and an invite as a plain beat.
  */
-function withoutPhoneAppsKind(kind: BeatDraft['kind']): BeatDraftView['kind'] {
+function withoutPhoneAppsKind(kind: BeatDraftView['kind']): BeatDraftView['kind'] {
   if (kind === 'dm_messages') return 'imessage_notifications';
   // Sent without its surface: the beat reads from its headline, as a plain one.
   if (kind === 'bank_transaction' || kind === 'calendar_invite') return 'none';
@@ -261,8 +286,11 @@ function withoutPhoneAppsKind(kind: BeatDraft['kind']): BeatDraftView['kind'] {
 }
 
 export function beatDraftView(draft: BeatDraft, client?: ClientSurfaces): BeatDraftView {
+  // A group chat's draft, for an app that doesn't play lives: texts, as its surfaces are sent.
+  const kind: BeatDraftView['kind'] =
+    draft.kind === 'group_messages' && !client?.lives ? 'imessage_notifications' : draft.kind;
   return {
-    kind: client?.phoneApps ? draft.kind : withoutPhoneAppsKind(draft.kind),
+    kind: client?.phoneApps ? kind : withoutPhoneAppsKind(kind),
     headline: draft.headline,
     surfaces: surfacesFor(draft.surfaces, client),
     narrative: draft.narrative,
@@ -296,6 +324,8 @@ export function turnView(
   if (client?.lives && typeof turn.age === 'number' && turn.lifeDate) {
     view.age = turn.age;
     view.date = turn.lifeDate;
+    // A big fork: its choices are named options, each with a `hint`.
+    if (turn.lifeKind === 'fork') view.fork = true;
     if ((turn.jumpMonths ?? 0) >= 1) view.jump = { months: turn.jumpMonths! };
     if (turn.result) view.result = lifeResultView(turn.result);
   }
@@ -744,6 +774,50 @@ export function phoneTextThreadView(
   return { ...phoneDmThreadView(thread, truncated), storyTitle };
 }
 
+const groupMessageView = (message: GroupMessage): PhoneGroupMessageView => ({
+  from: message.from,
+  sender: message.sender
+    ? { id: message.sender.id, name: message.sender.name, isSelf: message.sender.isSelf }
+    : null,
+  text: message.text,
+  at: message.at.toISOString(),
+  clockTime: message.clockTime,
+  dateLabel: message.dateLabel,
+  storylineId: message.storylineId,
+  turnId: message.turnId,
+});
+
+/** A life's group chat as the texts app's inbox lists it (the life game). */
+export function phoneGroupThreadSummaryView(
+  thread: GroupThread,
+  storyTitle: string
+): PhoneGroupThreadSummaryView {
+  return {
+    group: { id: thread.group.id, name: thread.group.name },
+    people: thread.senders.map((person) => ({
+      id: person.id,
+      name: person.name,
+      isSelf: person.isSelf,
+    })),
+    lastMessage: groupMessageView(thread.lastMessage),
+    unread: thread.unread,
+    storyTitle,
+  };
+}
+
+/** One group chat, oldest first. */
+export function phoneGroupThreadView(
+  thread: GroupThread,
+  storyTitle: string,
+  truncated: boolean
+): PhoneGroupThreadView {
+  return {
+    ...phoneGroupThreadSummaryView(thread, storyTitle),
+    messages: thread.messages.map(groupMessageView),
+    truncated,
+  };
+}
+
 /** One past email in post's inbox. */
 export function postEmailView(email: PostEmail): PostEmailView {
   return {
@@ -770,13 +844,18 @@ export function moneyView(cents: number, signed = false): MoneyView {
 /** tab: the balance, and the newest transactions first. Empty for a reader with no phone. */
 export function phoneTabView(tab: TabHistory): PhoneTabView {
   return {
-    balance: tab.balanceCents === null ? null : moneyView(tab.balanceCents),
+    balance: tab.balanceCents === null ? null : moneyView(tab.balanceCents, tab.balanceCents < 0),
     activity: tab.activity.map(phoneTabEntryView),
     truncated: tab.truncated,
+    // A life's account only: it can be below $0 (the balance's label then
+    // reads "−$120.00"). The story game's account has no such key.
+    ...(tab.overdrawn !== undefined ? { overdrawn: tab.overdrawn } : {}),
   };
 }
 
-export function phoneTabEntryView(entry: TabEntry & { plan: TabPlan | null }): PhoneTabEntryView {
+export function phoneTabEntryView(
+  entry: TabEntry & { plan: TabPlan | null; lifeDate?: string }
+): PhoneTabEntryView {
   return {
     id: entry.id,
     kind: entry.kind,
@@ -797,6 +876,8 @@ export function phoneTabEntryView(entry: TabEntry & { plan: TabPlan | null }): P
     plan: entry.plan ? { id: entry.plan.id, title: entry.plan.title, date: entry.plan.date } : null,
     storylineId: entry.storylineId,
     turnId: entry.turnId,
+    // In a life: the life's date it happened on, to show in place of `at`.
+    ...(entry.lifeDate ? { lifeDate: entry.lifeDate } : {}),
   };
   // No session id: the story is what's shown, and a session is a storage detail.
 }
@@ -980,6 +1061,15 @@ export function lifeResultView(result: LifeResult): LifeResultView {
       moved,
     })),
     empties: [...result.empties],
+    // Who joined the life with this outcome; the key is absent when nobody did.
+    ...(result.joined?.length
+      ? {
+          joined: result.joined.map(({ person, relationship }) => ({
+            person: { id: person.id, name: person.name, isSelf: person.isSelf },
+            relationship,
+          })),
+        }
+      : {}),
   };
 }
 

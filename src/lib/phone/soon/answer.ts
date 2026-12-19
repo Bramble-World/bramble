@@ -25,7 +25,10 @@ export async function answerInvite(
   if (surface.type !== CALENDAR_INVITE_TYPE) return;
   // Answered after its day had gone by (a beat left open for days): nothing
   // to put on the calendar.
-  if (surface.date < localDate(new Date(), surface.timeZone)) return;
+  // In a life (the life game) the day is the life's own: the invite was dated
+  // against the beat's date, and it is answered on that same date.
+  const today = turn.lifeDate ?? localDate(new Date(), surface.timeZone);
+  if (surface.date < today) return;
   const added = await insertPlan(tx, {
     userId,
     storylineId,
