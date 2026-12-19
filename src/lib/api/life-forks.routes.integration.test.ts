@@ -1523,12 +1523,12 @@ describe('new people join the life', () => {
       .where(eq(t.turnChoices.id, named.beat.choices[0].id));
     expect(stored.stakes).toMatchObject({ romance: 'women' });
 
-    // A permitted bystander sends (family, an adult): judged on the stated age. Kept.
-    const adult = (await castOf(storylineId)).find(
-      (c) => c.lifeKind === 'family' && c.bornAtAge !== null && c.bornAtAge < -17
-    )!;
+    // A permitted bystander sends (family): judged on the stated age. Kept.
+    // Family is never who the age rules are about, whatever their age, and
+    // every deal has some: taken from the cast the writer is shown.
+    const kin = (vars: LifeTurnVars) => vars.cast.find((c) => c.kind === 'family')!.name;
     const bystander = await romance(sessionId, (vars) => ({
-      ...texts(vars, adult.name),
+      ...texts(vars, kin(vars)),
       choices: outside,
     }));
     expect(bystander).toMatchObject({ writes: 1, reason: null, kept: true });
@@ -1570,10 +1570,10 @@ describe('new people join the life', () => {
       surfaceKind: 'group_messages',
       clockTime: '9:41',
       groupName: 'the office',
-      groupMemberCharacterIds: [id(vars, 'Chase'), id(vars, adult.name)],
+      groupMemberCharacterIds: [id(vars, 'Chase'), id(vars, kin(vars))],
       notifications: [
         { senderCharacterId: id(vars, 'Chase'), text: 'lunch?' },
-        { senderCharacterId: id(vars, adult.name), text: 'yes' },
+        { senderCharacterId: id(vars, kin(vars)), text: 'yes' },
       ],
       choices: outside,
     }));
