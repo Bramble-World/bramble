@@ -83,6 +83,8 @@ export async function claimCastAttempt(
     .where(
       and(
         eq(storylineSessions.id, sessionId),
+        // Never a life (the life game): its cast is never judged as a story's.
+        isNull(storylineSessions.stage),
         castOwed(),
         counts ? lt(storylineSessions.castAttempts, CAST_MAX_ATTEMPTS) : undefined,
         or(

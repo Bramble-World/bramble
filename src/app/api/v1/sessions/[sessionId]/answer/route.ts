@@ -3,7 +3,10 @@ import { z } from 'zod';
 import { withUser } from '@/lib/api/with-user';
 import { json } from '@/lib/api/respond';
 import { parseBody, uuidParam } from '@/lib/api/params';
-import { turnView } from '@/lib/api/views';
+import { after } from 'next/server';
+import { lifeEndView, stageBreakView, turnView } from '@/lib/api/views';
+import { scheduleEnding } from '@/lib/api/session-response';
+import { endedLifeOf, stageBreakFor } from '@/lib/services/life/ending.service';
 import * as sessions from '@/lib/services/sessions/sessions.service';
 import { NotFoundError, ValidationError } from '@/lib/utils/errors';
 import {
@@ -12,7 +15,7 @@ import {
   readerTypesReplies,
 } from '@/lib/api/client-version';
 import { settleLifeAnswer } from '@/lib/services/generation/turns.service';
-import { lifeResultOf } from '@/lib/services/life/play.service';
+import { lifeResultOf, lifeTail, summariseFinishedStages } from '@/lib/services/life/play.service';
 import type { TurnWithChoices } from '@/lib/services/sessions/sessions.types';
 
 type Params = { params: Promise<{ sessionId: string }> };
@@ -73,12 +76,34 @@ export const POST = withUser(async (user, request, { params }: Params) => {
    * answer that waits on a model call (`settleLifeAnswer`, at most 20 s);
    * `result` is null when it couldn't be written in time, and the next beat
    * settles it and carries it. A story's answer is exactly what it was.
+   *
+   * Two more keys, each only when it applies (unit B3): `stageBreak` when the
+   * answer was its stage's turning point, and `lifeEnd` when it ended the life.
    */
   const answered = async (turn: TurnWithChoices) => {
     const view = { turn: turnView(turn, undefined, client) };
     if (!client.lives || turn.age === null || turn.age === undefined) return json(view);
     await settleLifeAnswer(user.id, turn.id);
-    return json({ ...view, result: await lifeResultOf(turn.id) });
+    const [result, tail] = await Promise.all([lifeResultOf(turn.id), lifeTail(sessionId)]);
+    // The answer ended the life: its page is written after the response, as a
+    // story's is, and the app is told how it ended now.
+    if (tail?.ended) {
+      scheduleEnding(user.id, sessionId, 'turn');
+      const ended = await endedLifeOf(user.id, sessionId);
+      return json({ ...view, result, lifeEnd: ended ? lifeEndView(ended) : null });
+    }
+    // The answer was the stage's turning point: the break, and the stage's
+    // summary written after the response, while they read the recap.
+    if (tail?.atBreak) {
+      after(() => summariseFinishedStages(user.id, sessionId).catch(() => {}));
+      const stageBreak = await stageBreakFor(user.id, sessionId);
+      return json({
+        ...view,
+        result,
+        stageBreak: stageBreak ? stageBreakView(stageBreak) : null,
+      });
+    }
+    return json({ ...view, result });
   };
 
   if ((body.choiceId === undefined) === (body.text === undefined)) {

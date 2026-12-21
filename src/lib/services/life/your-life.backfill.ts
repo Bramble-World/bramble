@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { db } from '@/index';
 import {
   characters,
@@ -61,7 +61,15 @@ async function candidates(rollout?: LifeScreenRollout, lifeState?: LifeStateRoll
     .selectDistinct({ userId: storylineSessions.userId })
     .from(storylineSessions)
     .innerJoin(users, eq(users.id, storylineSessions.userId))
-    .where(and(covered, isNotNull(storylineSessions.endedAt), isNotNull(storylineSessions.ending)))
+    .where(
+      and(
+        covered,
+        isNotNull(storylineSessions.endedAt),
+        isNotNull(storylineSessions.ending),
+        // Never a life (the life game): stories only.
+        isNull(storylineSessions.stage)
+      )
+    )
     .orderBy(storylineSessions.userId);
   return rows.map((r) => r.userId);
 }
@@ -91,7 +99,9 @@ export async function owedFor(userId: string): Promise<Owed | null> {
         and(
           eq(storylineSessions.userId, userId),
           isNotNull(storylineSessions.endedAt),
-          isNotNull(storylineSessions.ending)
+          isNotNull(storylineSessions.ending),
+          // Never a life (the life game): stories only.
+          isNull(storylineSessions.stage)
         )
       )
       .orderBy(desc(storylineSessions.endedAt))

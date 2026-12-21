@@ -1,8 +1,10 @@
+import { HEALTH_CRISIS_AGAIN_AFTER } from './life-end';
 import { BARS, type Bar, type Bars } from './deal/types';
 import { TWISTS } from './deal/ingredients/twists';
 import { saysTwist } from './deal/sheet';
 import { STAGE_DECISIONS, crisisBars } from './play';
 import type { Tier } from './roll';
+import { TURNING_POINT_FROM } from './stage-end';
 
 /**
  * The checks on what a life writes (the life game), before any of it is
@@ -77,18 +79,31 @@ export const CRISIS_AGAIN_AFTER = 6;
  * announced on. A crisis is announced once when a bar empties, and again only
  * if it is still empty `CRISIS_AGAIN_AFTER` beats later. A bar that recovers
  * is forgotten, so emptying again is announced at once.
+ *
+ * Health's comes again sooner (`HEALTH_CRISIS_AGAIN_AFTER`, life-end.ts),
+ * because a second health crisis in a row is what ends a life, and only an
+ * adult's life can end early: so only from 18 (`adultFrom`, the beat of the
+ * life's first situation at 18 or older; null while the character is under
+ * it). Before that health's comes back like any bar's, and at 18 its count
+ * starts fresh: a health crisis announced before 18 is forgotten, so the
+ * first situation at 18 with health still empty is a first crisis.
  */
 export function crisisDue(
   bars: Bars,
   announced: Readonly<Record<string, number>>,
-  order: number
+  order: number,
+  adultFrom: number | null
 ): { due: Bar[]; announced: Record<string, number> } {
   const empty = crisisBars(bars);
   const kept: Record<string, number> = {};
   const due: Bar[] = [];
   for (const bar of empty) {
-    const last = announced[bar];
-    if (last === undefined || order - last >= CRISIS_AGAIN_AFTER) {
+    const adultHealth = bar === 'health' && adultFrom !== null;
+    // Health's record from before 18 doesn't carry into adulthood.
+    const last =
+      adultHealth && (announced[bar] ?? Infinity) < adultFrom ? undefined : announced[bar];
+    const again = adultHealth ? HEALTH_CRISIS_AGAIN_AFTER : CRISIS_AGAIN_AFTER;
+    if (last === undefined || order - last >= again) {
       due.push(bar);
       kept[bar] = order;
     } else {
@@ -96,6 +111,20 @@ export function crisisDue(
     }
   }
   return { due, announced: kept };
+}
+
+/**
+ * Whether health's last crisis is on record and counts toward a run
+ * (`healthCrisisRun`): it hasn't recovered since, and, once the character is
+ * 18 (`adultFrom`), it was announced at 18 or older. The run starts fresh at 18.
+ */
+export function healthStillEmpty(
+  announced: Readonly<Record<string, number>>,
+  adultFrom: number | null
+): boolean {
+  const last = announced.health;
+  if (last === undefined) return false;
+  return adultFrom === null || last >= adultFrom;
 }
 
 /** A stored crisis record, or none when it can't be read. */
@@ -131,23 +160,43 @@ export function twistTells(sheet: { twist: { id: string } }): readonly RegExp[] 
 }
 
 /**
- * Whether the twist must come out in this situation: by the last planned
- * situation of the second stage, and in any situation after that while it is
- * still unsaid. The writer is told this one must reveal it; whether or not it
+ * Whether the twist must come out in this situation: by the second stage's
+ * 12th situation, the first that could be its turning point (so it is always
+ * out before the second stage can end), and in any situation after that
+ * while it is still unsaid. The writer is told this one must reveal it; whether or not it
  * does, the reveal is stamped here, so the guard can never last a whole life.
  */
 export function twistRevealDue(stage: number, inStage: number): boolean {
-  return stage > 2 || (stage === 2 && inStage >= STAGE_DECISIONS[1]);
+  return stage > 2 || (stage === 2 && inStage >= TURNING_POINT_FROM);
 }
 
 /**
- * Whether a beat was written for an adult and stamped a minor: the writer
- * asked for a jump that reaches 18, and the cap held the clock under it. Such
- * a beat is written again, whatever is in it: its facts were chosen for an
- * age the character isn't.
+ * How far past the 18th birthday a writer's jump has to reach, in whole
+ * months, before a beat stamped under 18 counts as written for an adult.
  */
-export function jumpOutranAdulthood(askedAge: number, stampedAge: number): boolean {
-  return askedAge >= ADULT_AGE && stampedAge < ADULT_AGE;
+export const ADULT_OVERSHOOT_MONTHS = 3;
+
+/**
+ * Whether a beat was written for an adult and stamped a minor: the writer
+ * asked for a jump that reaches well into 18 (`ADULT_OVERSHOOT_MONTHS` past
+ * the birthday or more), and the stage held the clock under it. Such a beat
+ * is written again, whatever is in it: its facts were chosen for an age the
+ * character isn't.
+ *
+ * A jump that only just crosses the birthday is not: the first stage's clock
+ * never reaches 18 (a stage ends at its break), the server holds the date
+ * whatever was asked, and the beat is checked by the age it is stamped with.
+ * So a life never stalls at the stage's edge on the writer's arithmetic.
+ */
+export function jumpOutranAdulthood(
+  askedAge: number,
+  stampedAge: number,
+  /** Whole months from the 18th birthday to the date the writer's jump would have reached. */
+  monthsPastAdulthood: number
+): boolean {
+  return (
+    askedAge >= ADULT_AGE && stampedAge < ADULT_AGE && monthsPastAdulthood >= ADULT_OVERSHOOT_MONTHS
+  );
 }
 
 /** What an outcome's line says when the writer's own can't be used: by tier, giving nothing away. */
@@ -157,6 +206,12 @@ export const SAFE_OUTCOME_LINES: Record<Tier, string> = {
   bad: "it didn't go your way.",
   disaster: 'it went badly wrong.',
 };
+
+/**
+ * The line in place of a fatal outcome's own when that can't be used: it
+ * still says the choice ended the life (`disasterIsFatal`), and nothing more.
+ */
+export const FATAL_SAFE_LINE = 'it went badly wrong, and it was the end.';
 
 type OutcomeWords = {
   line: string;
@@ -187,13 +242,15 @@ type OutcomeWords = {
 export function withoutTwist<T extends OutcomeWords>(
   outcome: T,
   tells: readonly RegExp[],
-  tier: Tier
+  tier: Tier,
+  /** The server decided the outcome was fatal: the safe line still says so (`FATAL_SAFE_LINE`). */
+  { fatal = false }: { fatal?: boolean } = {}
 ): T {
   const says = (text: string | null) => leaksTwist(tells, [text]);
   const safe = (text: string | null) => (says(text) ? null : text);
   return {
     ...outcome,
-    line: says(outcome.line) ? SAFE_OUTCOME_LINES[tier] : outcome.line,
+    line: says(outcome.line) ? (fatal ? FATAL_SAFE_LINE : SAFE_OUTCOME_LINES[tier]) : outcome.line,
     happinessReason: safe(outcome.happinessReason),
     healthReason: safe(outcome.healthReason),
     moneyReason: safe(outcome.moneyReason),

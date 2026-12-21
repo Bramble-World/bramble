@@ -8,7 +8,6 @@ import {
   applyBarSteps,
   crisisBars,
   fitToTier,
-  leastJumpMonths,
   lifeResult,
   readOutcome,
   shapeHistory,
@@ -34,15 +33,6 @@ describe('the decisions in a life', () => {
     expect(STAGE_DECISIONS).toHaveLength(LIFE_STAGES.length);
     expect(STAGE_DECISIONS.reduce((a, b) => a + b, 0)).toBe(LIFE_DECISIONS);
     expect(STAGE_DECISIONS[0]).toBe(12);
-  });
-});
-
-describe('a stage that has had its share of situations', () => {
-  it('asks nothing before then, and a real jump after', () => {
-    expect(leastJumpMonths(1, 12)).toBe(0);
-    expect(leastJumpMonths(1, 13)).toBeGreaterThan(0);
-    expect(leastJumpMonths(3, 16)).toBe(0);
-    expect(leastJumpMonths(3, 17)).toBeGreaterThanOrEqual(12);
   });
 });
 

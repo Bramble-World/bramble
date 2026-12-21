@@ -149,6 +149,8 @@ async function readCastFacts(
       kind: characters.lifeKind,
       bornAtAge: characters.bornAtAge,
       joinedAtAge: characters.joinedAtAge,
+      diedAtAge: characters.diedAtAge,
+      diedOn: characters.diedOn,
     })
     .from(characters)
     .innerJoin(persons, eq(persons.id, characters.personId))
@@ -238,6 +240,10 @@ async function readCastFacts(
               relationship,
               lifeFaded: standings.find((row) => row.personId === member.personId)?.lifeFaded ?? 0,
               met: met.has(member.personId),
+              died:
+                member.diedAtAge !== null && member.diedOn
+                  ? { atAge: member.diedAtAge, year: Number(member.diedOn.slice(0, 4)) }
+                  : null,
             },
             events: events.get(member.personId) ?? [],
             twistSealed: session.twistRevealedAt === null,

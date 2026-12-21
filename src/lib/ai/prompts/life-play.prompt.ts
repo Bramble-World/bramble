@@ -25,7 +25,14 @@ import { MAX_JOINERS_PER_STAGE } from '@/lib/life/joiners';
 import { maxBankCents } from '@/lib/life/money';
 import { BARS, type Bar, type Bars } from '@/lib/life/deal/types';
 import type { LifeSheet } from '@/lib/life/deal/sheet';
-import { dateLabelOf, JUMP_UNITS, maxJumpMonths, nextBirthday } from '@/lib/life/clock';
+import {
+  dateLabelOf,
+  JUMP_UNITS,
+  maxJumpMonths,
+  daysBetween,
+  monthsBetween,
+  nextBirthday,
+} from '@/lib/life/clock';
 import { ADULT_AGE } from '@/lib/life/guard';
 import {
   LIFE_KINDS,
@@ -98,6 +105,16 @@ export type LifeVars = {
   /** Whether the twist has been revealed to the reader (`twist_revealed_at`). */
   twistRevealed: boolean;
   history: LifeHistory;
+  /** Who in the life has died, and how old the character was (`deaths.ts`). Absent is nobody. */
+  dead?: LifeDeadMember[];
+};
+
+/** Someone in the life who has died, as a prompt is told. */
+export type LifeDeadMember = {
+  name: string;
+  relationship: string | null;
+  /** The character's age when they died. */
+  diedAtAge: number;
 };
 
 export type LifeTurnVars = LifeVars & {
@@ -130,6 +147,14 @@ export type LifeTurnVars = LifeVars & {
     refused?: string;
     /** The last situation had a romantic mark that said nobody, and it was dropped. */
     romanceUnstated?: boolean;
+    /** Whether this situation may or must be the stage's turning point (`turningPoint`). Absent is no. */
+    turning?: 'no' | 'may' | 'must';
+    /** This is the life's last situation, of old age (`finalDue`). Absent is no. */
+    final?: boolean;
+    /** The first situation of a new stage: the break before it has just passed. */
+    opensStage?: boolean;
+    /** Who in the cast dies in this situation (`deathDue`): the server's call. Absent is nobody. */
+    dies?: { name: string; relationship: string | null; age: number | null };
   };
   /** The empty bars this situation is a crisis about (`crisisDue`); empty for none. */
   crisis: Bar[];
@@ -168,11 +193,22 @@ export const lifeTurnOutputSchema = z.object({
     .describe(
       'True only when this situation is the one where the twist comes out in full to the character, and only when the prompt says it may. False otherwise.'
     ),
+  endsStage: z
+    .boolean()
+    .describe(
+      'True only when this situation is the turning point that ends this stage of the life, and only when the prompt says one may or must land. False otherwise.'
+    ),
+  stageHook: z
+    .string()
+    .nullable()
+    .describe(
+      'On a turning point only: one short lowercase line on what is coming in the next stage, under 90 characters, to "you". Null on every other situation.'
+    ),
   sinceAmount: z
     .number()
     .int()
     .describe(
-      'How long after the situation before this one happens, as a count of sinceUnit. 0 for the first situation of the life.'
+      'How long after the situation before this one happens, as a count of sinceUnit. 0 for the first situation of the life, and whenever "Now" says no time passes.'
     ),
   sinceUnit: z.enum(JUMP_UNITS).describe('The unit sinceAmount counts.'),
   headline: z
@@ -320,6 +356,8 @@ export type LifeTurnOutput = z.infer<typeof lifeTurnOutputSchema>;
  * hand and add only what theirs is about.
  */
 export const LIFE_TURN_BLANK = {
+  endsStage: false,
+  stageHook: null,
   groupId: null,
   groupName: null,
   groupMemberCharacterIds: [],
@@ -549,6 +587,26 @@ const TURN_SYSTEM = [
   'of the second stage at the latest: the prompt says when it must. Every other',
   'situation has revealsTwist false.',
   '',
+  'How a stage ends: on a turning point, a situation after which this part of',
+  'the life is over (leaving home, the wedding, the job gone, the kids grown).',
+  '"Now" says when one may land and when it must. Only then is endsStage true,',
+  'with stageHook: one short lowercase line on what the next stage holds. It',
+  'still has choices; the stage ends when they answer it.',
+  '',
+  'Death: people in the life die as the character ages, and only when "Now"',
+  'says who dies in this situation. Then the situation is that death and what',
+  'the character does in its wake: the call, the hospital corridor, the',
+  'funeral, what was left unsaid. It happens off the page, of age or illness,',
+  'never by violence, and is never described. They send nothing in it. Never',
+  'kill, or write as dead or dying, anyone "Now" has not named; nobody under',
+  '"People who have died" ever sends, speaks, texts or appears alive again.',
+  'They can be remembered.',
+  '',
+  'The last situation: when "Now" says this is the last situation of the life,',
+  'write a closing beat at the end of a long life: one last decision that looks',
+  'back or settles something, with no cliffhanger and nothing left hanging.',
+  'The character does not die on the page.',
+  '',
   'Voice: plain, quick, specific, second person, present tense. The narrator',
   'is dry and on their side. People text like real people their age: short,',
   'lowercase when they would, never slang nobody uses. No moral at the end, no',
@@ -640,10 +698,11 @@ function renderLife(vars: LifeVars, crisis: readonly Bar[] = []): string[] {
         `- [${shortId(person.characterId)}] ${person.name}` +
           `${person.pronouns ? ` (${person.pronouns})` : ''}` +
           `${person.relationship ? `, ${person.relationship}` : ''}` +
-          // Nobody is listed at an impossible age: the cast doesn't die yet,
-          // so past 100 the writer is told they are probably gone instead.
+          // Their age now. Everyone listed here is living (the old die as
+          // the character ages, `deaths.ts`), and only "Now" says when.
+          // Nobody is listed at an impossible age: past 100 they are very old.
           `${person.age != null && person.age <= MAX_LISTED_AGE ? `, ${person.age}` : ''}` +
-          `${person.age != null && person.age > MAX_LISTED_AGE ? ' (very old by now: likely no longer living unless "True so far" says otherwise)' : ''}` +
+          `${person.age != null && person.age > MAX_LISTED_AGE ? ' (very old)' : ''}` +
           `${person.kind === 'child' ? ' (their child)' : ''}` +
           `${person.description ? `: ${person.description}` : ''}`,
         `  ${describeStanding(person.standing)}`,
@@ -652,6 +711,16 @@ function renderLife(vars: LifeVars, crisis: readonly Bar[] = []): string[] {
       ].join('\n')
     ),
     '',
+    ...(vars.dead?.length
+      ? [
+          '## People who have died',
+          ...vars.dead.map(
+            (person) =>
+              `- ${person.name}${person.relationship ? `, ${person.relationship}` : ''}: died when ${sheet.name} was ${person.diedAtAge}`
+          ),
+          '',
+        ]
+      : []),
     ...(facts.length
       ? ['## True so far', ...facts.map((fact) => `- (at ${fact.age}) ${fact.text}`), '']
       : []),
@@ -735,26 +804,56 @@ export const lifeTurnPrompt: PromptSpec<LifeTurnVars, LifeTurnOutput> = {
     const last = history.recent.at(-1);
     const ages = LIFE_STAGES.find((s) => s.stage === stage) ?? LIFE_STAGES[0];
     const about = STAGE_DECISIONS[stage - 1] ?? STAGE_DECISIONS[0];
-    const most = maxJumpMonths(stage);
+    // The most this jump may be: the stage's own limit, or what the stage
+    // can spare this situation (`paceUntil`) when that is less. In whole
+    // months when it is a month or more, in days when it is less, and said
+    // plainly when it is nothing: the server holds the date either way.
+    const most = Math.min(maxJumpMonths(stage), monthsBetween(vars.date, decision.latest.date));
+    const days = daysBetween(vars.date, decision.latest.date);
+    const still = days === 0;
+    const atMost =
+      most >= 1 ? `at most ${most} months` : `at most ${days} ${days === 1 ? 'day' : 'days'}`;
+    const how =
+      most >= 1
+        ? `sinceUnit months and sinceAmount ${most} or less, or fewer weeks or days`
+        : `sinceUnit days and sinceAmount ${days} or less`;
+    // A jump of its own: not the life's first situation, a stage's first
+    // (the break is its jump) or its last (the clock goes to the age it ends at).
+    const jumps =
+      history.recent.length + history.summaries.length > 0 &&
+      !decision.opensStage &&
+      !decision.final;
     return {
       system: TURN_SYSTEM,
       prompt: [
         ...renderLife(vars, vars.crisis),
         ...(history.recent.length ? ['## Lately', ...history.recent.flatMap(renderBeat)] : []),
         '## Now',
+        ...(decision.opensStage
+          ? [
+              `A new stage of the life starts here: time has passed since the last situation, and they are ${age} now. Pick the life up at ${age}, with what that time did to it. This situation happens today: your jump is not added to it.`,
+            ]
+          : []),
         `This is situation ${decision.inStage} of about ${about} in this stage, which runs ` +
           `${ages.toAge === null ? `from ${ages.fromAge} on` : `from ${ages.fromAge} until they turn ${ages.toAge + 1}`}. ` +
           `They are ${age}. Luck situations so far in this stage: ${decision.luckInStage}.`,
-        `One jump is at most ${most >= 12 ? `${most / 12} years` : `${most} months`}.`,
-        // The jump itself has to keep to the limit: a writing whose jump ends
-        // after it was written for an age the character isn't, and is thrown
-        // away. So the writer is told the date and the most months, in every
-        // write, and never that the size of its jump doesn't matter.
-        `The jump you write must itself end on or before ${decision.latest.date}: at most ${most} months, when they are ${decision.latest.age} at the oldest.`,
-        'Write them at the age they are on the date your jump lands.',
+        // The writer is told the date and the most it may move, in every
+        // write. The server holds the date to it whatever is asked; only a
+        // jump written for an adult while they are still 17 is thrown away.
+        ...(!jumps
+          ? []
+          : still
+            ? [
+                `No time passes before this situation: it happens on the same day as the last one (${decision.latest.date}), when they are ${decision.latest.age}. sinceAmount 0, sinceUnit days. Do not write that days, weeks or months have gone by: no "later", no "by spring".`,
+              ]
+            : [
+                `One jump is ${atMost === `at most ${most} months` && most >= 12 ? `at most ${most / 12} years` : atMost}.`,
+                `The jump you write must itself end on or before ${decision.latest.date}: ${atMost}, when they are ${decision.latest.age} at the oldest. Anything longer is cut back to that date, so do not write that more time than that has gone by.`,
+                'Write them at the age they are on the date your jump lands.',
+              ]),
         ...(decision.overshot
           ? [
-              `Your last writing asked for a jump that ends after ${decision.latest.date} and was thrown away. Write a jump of at most ${most} months this time (sinceUnit months and sinceAmount ${most} or less, or fewer weeks or days), and write them at the age they are on the date it lands: ${decision.latest.age} at the oldest.`,
+              `Your last writing asked for a jump that ends after ${decision.latest.date} and was thrown away. ${still ? 'No time passes this time (sinceAmount 0, sinceUnit days)' : `Write a jump of ${atMost} this time (${how})`}, and write them at the age they are on that date: ${decision.latest.age} at the oldest.`,
             ]
           : []),
         ...(decision.refused ? [`Your last writing was thrown away: ${decision.refused}`] : []),
@@ -771,6 +870,18 @@ export const lifeTurnPrompt: PromptSpec<LifeTurnVars, LifeTurnOutput> = {
             ]
           : []),
         ...surfaceLines(vars),
+        decision.final
+          ? 'This is the last situation of the life: the closing beat, in old age, with no cliffhanger. endsStage false.'
+          : decision.turning === 'must'
+            ? 'This situation must be the turning point that ends this stage: endsStage true, with a stageHook.'
+            : decision.turning === 'may'
+              ? 'This situation may be the turning point that ends this stage, if this is the moment (endsStage true, with a stageHook). Otherwise endsStage false; the stage ends within a few situations.'
+              : 'This situation is not the turning point: endsStage false and stageHook null.',
+        ...(decision.dies
+          ? [
+              `In this situation ${decision.dies.name}${decision.dies.relationship ? ` (${decision.dies.relationship}${decision.dies.age !== null ? `, ${decision.dies.age}` : ''})` : ''} dies, of age or illness, off the page. The situation is that loss and what they do in its wake. ${decision.dies.name} sends nothing and no choice involves them.`,
+            ]
+          : ['Nobody dies in this situation.']),
         ...(decision.fork
           ? [
               'This situation is a big fork: kind fork, concrete named options, each with a hint and a fact.',
@@ -812,6 +923,14 @@ export type LifeConsequenceVars = LifeVars & {
   bankMoved?: 'in' | 'out';
   /** Why the writing before this one was thrown away, in words (ours, never what was written). */
   refused?: string;
+  /** The server decided this outcome is fatal (`disasterIsFatal`). Absent is no. */
+  fatal?: boolean;
+  /** Who died in the situation answered (`deathDue`). Absent is nobody. */
+  died?: { name: string; relationship: string | null };
+  /** The situation answered was the life's last, of old age. */
+  last?: boolean;
+  /** Health has run out twice running: unless this outcome raises it, the life ends here. */
+  healthLastChance?: boolean;
 };
 
 const step = (bar: Bar) =>
@@ -987,6 +1106,14 @@ const CONSEQUENCE_SYSTEM = [
   "  character's partner (kind partner, and what they are now), or ended that",
   '  (kind other, "ex-wife"). Never their child or family, never someone under',
   '  18 with an adult. Empty for nearly every choice.',
+  '- Whether the character dies is never yours to decide: "The outcome" says.',
+  '  When it says this is fatal, they died of what they chose, and the line',
+  '  says so plainly in the past tense with nothing described ("you never made',
+  '  it home."). When it says this is not fatal, they survive, however bad it',
+  '  is, and no field says or suggests they died.',
+  '- Nobody else ever dies in an outcome. Only "Died in this situation" says',
+  '  someone has, and then the outcome is the loss: grief, the funeral, who',
+  '  showed up. Never how they died.',
   '',
   ...LIFE_SAFETY,
   '',
@@ -1017,6 +1144,22 @@ export const lifeConsequencePrompt: PromptSpec<LifeConsequenceVars, LifeConseque
         ? [
             `Money moved: ${vars.bankMoved === 'in' ? 'money came into their account' : 'money left their account'} in this situation.`,
           ]
+        : []),
+      vars.fatal
+        ? 'This is fatal: the character died of what they chose. The line says so, plainly.'
+        : 'This is not fatal. They survive it.',
+      ...(vars.died
+        ? [
+            `Died in this situation: ${vars.died.name}${vars.died.relationship ? ` (${vars.died.relationship})` : ''}. The outcome is what the character did in the wake of it.`,
+          ]
+        : []),
+      ...(vars.healthLastChance
+        ? [
+            'Their health has run out twice running. Unless this outcome raises health, they do not come through it: write the line so it can stand as the last thing that happened to them, with nothing described.',
+          ]
+        : []),
+      ...(vars.last
+        ? ['This was the last situation of their life: say how it settled, with nothing left open.']
         : []),
       `Room for new people: ${vars.mayJoin ? vars.mayJoin : 'none'}.`,
       ...(vars.refused ? [`Your last writing was thrown away: ${vars.refused}`] : []),

@@ -120,11 +120,19 @@ function request(method: string, path: string, options: Options = {}): Request {
   });
 }
 
-const turn = (sessionId: string, options?: Options) =>
+const askTurn = (sessionId: string, options?: Options) =>
   turnRoute.POST(
     request('POST', `/api/v1/sessions/${sessionId}/turn`, options),
     ctx({ sessionId })
   );
+/** The next beat. At a stage break (unit B3) it goes on, as the app's "keep going" does. */
+const turn = async (sessionId: string, options?: Options) => {
+  const res = await askTurn(sessionId, options);
+  if (res.status !== 409) return res;
+  const body = await res.clone().json();
+  if (body.error?.code !== 'STAGE_BREAK') return res;
+  return askTurn(sessionId, { ...options, body: { how: 'tap' } });
+};
 const answer = (sessionId: string, turnId: string, choiceId: string, options?: Options) =>
   answerRoute.POST(
     request('POST', `/api/v1/sessions/${sessionId}/answer`, {
@@ -2381,23 +2389,32 @@ describe('a writing thrown away is explained to the next one', () => {
     outcomeFixture();
     await beatAndAnswer(sessionId, 1);
     // 17 and a half: a year's jump reaches 18, and the cap holds it at 17.
+    // The stage's last six months are shared over the situations it has left
+    // (`paceUntil`, unit B3), so one jump is days, not months.
     await ageTo(sessionId, 17, 6);
-    const jumps: number[] = [];
+    const jumps: string[] = [];
     turnFixture((vars, n) => {
       // The first writing wants a year. After that it does what it was told,
-      // to the letter: the most months the rewrite line allows, or, told
-      // nothing about the size of its jump, the year it wanted.
+      // to the letter: the most the rewrite line allows, in the unit it
+      // names, or, told nothing about the size of its jump, the year it wanted.
       const { prompt } = lifeTurnPrompt.render(vars);
       const line = prompt.split('\n').find((l) => l.includes('was thrown away')) ?? '';
-      const most = line.match(/jump of at most (\d+) months/);
-      const months = n === 0 || !most ? 12 : Number(most[1]);
-      jumps.push(months);
-      return { sinceAmount: months, sinceUnit: 'months', narrative: `${months} months on.` };
+      const most = line.match(/\(sinceUnit (days|months) and sinceAmount (\d+) or less/);
+      const [unit, amount] =
+        n === 0 || !most ? (['months', 12] as const) : ([most[1], Number(most[2])] as const);
+      jumps.push(`${amount} ${unit}`);
+      return {
+        sinceAmount: amount,
+        sinceUnit: unit as 'days' | 'months',
+        narrative: `${amount} ${unit} on.`,
+      };
     });
     const res = await turn(sessionId);
-    expect(jumps).toEqual([12, 4]);
+    expect(jumps).toHaveLength(2);
+    expect(jumps[0]).toBe('12 months');
+    expect(jumps[1]).toMatch(/^\d+ days$/);
     expect(res.status).toBe(200);
-    expect((await res.json()).turn).toMatchObject({ age: 17, narrative: '4 months on.' });
+    expect((await res.json()).turn).toMatchObject({ age: 17, narrative: `${jumps[1]} on.` });
   });
 
   it('always gives a faulty fork one write that is told the fault before its slot is used', async () => {

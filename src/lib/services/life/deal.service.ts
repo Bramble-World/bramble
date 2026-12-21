@@ -169,6 +169,32 @@ function isAsSeen(row: { rerollsUsed: number }, seen: SeenDeal): boolean {
 }
 
 /**
+ * What the next deal must not repeat: the hometown and the twist of the life
+ * this player ended last (ingredient ids). Empty before any life has ended.
+ * Never the same hometown or twist twice in a row, re-rolls included.
+ */
+export async function lastLifeDealt(
+  userId: string,
+  executor: Executor = db
+): Promise<ReadonlySet<string>> {
+  const [last] = await executor
+    .select({ sheet: storylines.lifeSheet })
+    .from(storylineSessions)
+    .innerJoin(storylines, eq(storylines.id, storylineSessions.storylineId))
+    .where(
+      and(
+        eq(storylineSessions.userId, userId),
+        isNotNull(storylineSessions.stage),
+        isNotNull(storylineSessions.endedAt)
+      )
+    )
+    .orderBy(desc(storylineSessions.endedAt))
+    .limit(1);
+  const sheet = readLifeSheet(last?.sheet);
+  return new Set(sheet ? [sheet.hometown.id, sheet.twist.id] : []);
+}
+
+/**
  * Draws a life and has it written: one draw, one model call, the safety
  * check. Outside any transaction, as every model call is.
  *
@@ -179,14 +205,22 @@ function isAsSeen(row: { rerollsUsed: number }, seen: SeenDeal): boolean {
  */
 export async function dealSheet(
   avoid: ReadonlySet<string>,
-  deps: DealDeps = {}
+  deps: DealDeps = {},
+  /** Never dealt, whatever is left: the last life's hometown and twist (`lastLifeDealt`). */
+  never: ReadonlySet<string> = new Set()
 ): Promise<{ sheet: LifeSheet; seed: number; dealt: string[] }> {
   const generator = deps.generator ?? getGenerator();
   const safety = deps.safety ?? getSafetyCheck();
 
   for (let attempt = 1; attempt <= DEAL_ATTEMPTS; attempt++) {
     const seed = (deps.seed ?? newSeed)();
-    const draw = drawLife(seed, { avoid });
+    const draw = drawLife(seed, { avoid, never });
+    // Held here too: a draw that could deal nothing else is thrown away
+    // before it is written, never shown.
+    if (never.has(draw.where.id) || never.has(draw.twist.id)) {
+      logUnusable(attempt, 'repeat');
+      continue;
+    }
     const { value } = await withDeadline(
       (signal) => generator.run(lifeDealPrompt, { draw }, { signal }),
       DEAL_DEADLINE_MS,
@@ -255,7 +289,7 @@ export async function getOrCreateDeal(
   const open = existing ? asOpenDeal(existing) : null;
   if (open) return { deal: open, created: false };
 
-  const written = await dealSheet(new Set(), deps);
+  const written = await dealSheet(new Set(), deps, await lastLifeDealt(player.id));
 
   const result = await db.transaction(async (tx) => {
     await lockPlayer(tx, player.id);
@@ -323,7 +357,7 @@ export async function rerollDeal(
   if (!isAsSeen(current, seen)) throw new DealChangedError();
   if (current.rerollsUsed >= REROLLS_PER_DEAL) throw new NoRerollsLeftError();
 
-  const written = await dealSheet(new Set(current.seen), deps);
+  const written = await dealSheet(new Set(current.seen), deps, await lastLifeDealt(player.id));
 
   const [updated] = await db
     .update(lifeDeals)

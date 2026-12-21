@@ -9,7 +9,7 @@ import type { GroupThread } from '@/lib/phone/group-texts';
 import { drawLife } from '@/lib/life/deal/draw';
 import { fakeLifeWriting } from '@/lib/life/deal/fake';
 import { sheetFrom } from '@/lib/life/deal/sheet';
-import { lifeResult, readOutcome } from '@/lib/life/play';
+import { lifeResult, outcomePersonIds, readOutcome } from '@/lib/life/play';
 import {
   lifeCharacterView,
   lifeResultView,
@@ -18,6 +18,7 @@ import {
   personDetailView,
   personLifeFactsView,
   phoneGroupThreadSummaryView,
+  phoneGroupThreadView,
   phoneTabView,
   storylineDetailView,
   turnView,
@@ -252,6 +253,31 @@ describe('what a choice came to', () => {
     );
     expect(JSON.stringify(view)).not.toMatch(/moneyCategory|category|home/);
   });
+
+  it('looks up everyone it names, the dead included, once each', () => {
+    const outcome = stored({
+      people: [{ personId: 'p-mom', moved: 'closer' }],
+      joined: [{ personId: 'p-new', relationship: 'coworker' }],
+      drifted: ['p-ex'],
+      changed: [{ personId: 'p-new', kind: 'partner', relationship: 'boyfriend' }],
+      died: [{ personId: 'p-grandpa', relationship: 'grandpa', bornYear: 1950, diedYear: 2031 }],
+    });
+    expect(outcomePersonIds(outcome).sort()).toEqual(['p-ex', 'p-grandpa', 'p-mom', 'p-new']);
+    // Looked up with the rest, the dead are on the result by name.
+    const named = new Map(people).set('p-grandpa', {
+      id: 'p-grandpa',
+      name: 'Walt',
+      isSelf: false,
+    });
+    expect(lifeResult(outcome, named).died).toEqual([
+      {
+        person: { id: 'p-grandpa', name: 'Walt', isSelf: false },
+        relationship: 'grandpa',
+        bornYear: 1950,
+        diedYear: 2031,
+      },
+    ]);
+  });
 });
 
 const groupTurn = (over: Partial<TurnWithChoices> = {}): TurnWithChoices =>
@@ -365,6 +391,14 @@ describe('a group chat', () => {
     expect(view.people.map((p) => p.name)).toEqual(['Rosa']);
     expect(view.members).toEqual([
       { id: 'p-mom', name: 'Rosa', isSelf: false },
+      { id: 'p-new', name: 'Kai', isSelf: false },
+    ]);
+    // Someone who has died leaves the members; what they sent stays theirs.
+    const deaths = new Map([['p-mom', { died: { year: 2070, month: 3 }, bornYear: 1982 }]]);
+    const after = phoneGroupThreadSummaryView(thread, 'the pastor’s kid', deaths);
+    expect(after.people.map((p) => p.name)).toEqual(['Rosa']);
+    expect(after.members).toEqual([{ id: 'p-new', name: 'Kai', isSelf: false }]);
+    expect(phoneGroupThreadView(thread, 'the pastor’s kid', false, deaths).members).toEqual([
       { id: 'p-new', name: 'Kai', isSelf: false },
     ]);
   });

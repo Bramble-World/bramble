@@ -1,3 +1,5 @@
+import { isLifeSession } from '../life/deal.service';
+import { composeLifeEnding } from '../life/ending.service';
 import { and, eq, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import { db } from '@/index';
 import { storylineSessions } from '@/db/schema/tables';
@@ -169,6 +171,13 @@ export async function writeEnding(
   if (attempt === null) return storedEnding(sessionId);
 
   try {
+    // A life (the life game) has its own ending writer, under the same claim,
+    // attempts and status: the story ending's prompt is never run on a life.
+    if (await isLifeSession(sessionId)) {
+      return await composeLifeEnding(userId, sessionId, {
+        generator: deps.generator ?? getGenerator(),
+      });
+    }
     return await composeEnding(userId, sessionId, session, deps.generator ?? getGenerator());
   } catch (error) {
     // The code, never the message: a generation error can carry the playthrough.

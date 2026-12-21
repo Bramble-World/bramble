@@ -1,3 +1,8 @@
+import { readMarks } from '@/lib/life/marks';
+import type { StageBreak } from '@/lib/life/stage-end';
+import { START_AGE } from '@/lib/life/stages';
+import type { EndedLife } from '@/lib/services/life/ending.service';
+import type { CastDeath } from '@/lib/services/life/deaths.service';
 import type { GroupMessage, GroupThread } from '@/lib/phone/group-texts';
 import { env } from '@/env';
 import type { PublicPerson } from '@/lib/services/persons/persons.types';
@@ -62,7 +67,12 @@ import type {
   EpisodeBreakView,
   EpisodeView,
   LifeCharacterView,
+  DiedView,
+  LifeEndView,
+  LifeEndingView,
   LifeResultView,
+  PastLifeView,
+  StageBreakView,
   LifeStageView,
 } from './views.types';
 import type { DmMessage, DmThread } from '@/lib/phone/dms';
@@ -343,6 +353,11 @@ export function turnView(
     if (turn.revealsTwist) view.revealsTwist = true;
     if ((turn.jumpMonths ?? 0) >= 1) view.jump = { months: turn.jumpMonths! };
     if (turn.result) view.result = lifeResultView(turn.result);
+    // What the server decided this situation is: a stage's turning point, or
+    // the life's last. Never the rest of the marks.
+    const marks = readMarks(turn.lifeMarks);
+    if (marks.endsStage) view.endsStage = true;
+    if (marks.last) view.last = true;
   }
   return view;
   // No selectedChoiceId or respondedAt: an open turn has neither by definition,
@@ -605,7 +620,7 @@ export function currentPlaythroughView(current: {
    * The life's clock, when the playthrough is a life and the app plays lives
    * (the route decides): absent for every story and every older app.
    */
-  life?: { age: number; stage: number; date: string } | null;
+  life?: { age: number; stage: number; date: string; atBreak?: boolean; ended?: boolean } | null;
 }): CurrentPlaythroughView {
   const waiting = waitingView(current.replyDueAt, current.replyDueKind);
   return {
@@ -622,6 +637,9 @@ export function currentPlaythroughView(current: {
             age: current.life.age,
             stage: lifeStageView(current.life.stage),
             date: current.life.date,
+            // Only when so: between two stages, or over.
+            ...(current.life.atBreak ? { stageBreak: true as const } : {}),
+            ...(current.life.ended ? { ended: true as const } : {}),
           },
         }
       : {}),
@@ -682,6 +700,12 @@ export function sessionView(input: {
   };
   /** Who will remember an earlier decision, for the turn on screen. Absent: not shown. */
   remembered?: Remembered[];
+  /**
+   * A life, for an app that plays lives (the route decides): its stage break
+   * if it is at one, and how it ended once it has. Absent for every story
+   * and every older app, which are sent none of these keys.
+   */
+  life?: { stageBreak: StageBreak | null; ended: EndedLife | null };
   /** What the requesting app can show (`ClientSurfaces`). */
   client?: ClientSurfaces;
 }): SessionView {
@@ -710,6 +734,13 @@ export function sessionView(input: {
     next: input.next ? nextStoryView(input.next) : null,
     nextStatus: input.nextStatus ?? null,
     history: input.history.map((turn) => answeredTurnView(turn, input.client)),
+    ...(input.life
+      ? {
+          stageBreak: input.life.stageBreak ? stageBreakView(input.life.stageBreak) : null,
+          lifeEnd: input.life.ended ? lifeEndView(input.life.ended) : null,
+          lifeEnding: input.life.ended ? lifeEndingView(input.life.ended) : null,
+        }
+      : {}),
   };
   // playheadOrder is absent: it is an internal key over events.narrativeOrder,
   // meaningless to a reader. Likewise there is no "beats left": a story's
@@ -838,7 +869,9 @@ const groupMessageView = (message: GroupMessage): PhoneGroupMessageView => ({
 /** A life's group chat as the texts app's inbox lists it (the life game). */
 export function phoneGroupThreadSummaryView(
   thread: GroupThread,
-  storyTitle: string
+  storyTitle: string,
+  /** Who has died in a life (`castDeaths`): they leave the members, and keep what they sent. */
+  deaths: ReadonlyMap<string, unknown> = new Map()
 ): PhoneGroupThreadSummaryView {
   return {
     group: { id: thread.group.id, name: thread.group.name },
@@ -847,12 +880,14 @@ export function phoneGroupThreadSummaryView(
       name: person.name,
       isSelf: person.isSelf,
     })),
-    // Everyone in it, whether or not they have sent anything.
-    members: thread.members.map((person) => ({
-      id: person.id,
-      name: person.name,
-      isSelf: person.isSelf,
-    })),
+    // Everyone in it, whether or not they have sent anything; never the dead.
+    members: thread.members
+      .filter((person) => !deaths.has(person.id))
+      .map((person) => ({
+        id: person.id,
+        name: person.name,
+        isSelf: person.isSelf,
+      })),
     lastMessage: groupMessageView(thread.lastMessage),
     unread: thread.unread,
     storyTitle,
@@ -863,10 +898,11 @@ export function phoneGroupThreadSummaryView(
 export function phoneGroupThreadView(
   thread: GroupThread,
   storyTitle: string,
-  truncated: boolean
+  truncated: boolean,
+  deaths: ReadonlyMap<string, unknown> = new Map()
 ): PhoneGroupThreadView {
   return {
-    ...phoneGroupThreadSummaryView(thread, storyTitle),
+    ...phoneGroupThreadSummaryView(thread, storyTitle, deaths),
     messages: thread.messages.map(groupMessageView),
     truncated,
   };
@@ -1149,6 +1185,136 @@ export function lifeResultView(result: LifeResult): LifeResultView {
           })),
         }
       : {}),
+    ...(result.died?.length
+      ? {
+          died: result.died.map(({ person, relationship, bornYear, diedYear }) => ({
+            person: { id: person.id, name: person.name, isSelf: person.isSelf },
+            relationship,
+            bornYear,
+            diedYear,
+          })),
+        }
+      : {}),
+    ...(result.loss ? { loss: true as const } : {}),
+    ...(result.ended ? { ended: { reason: result.ended.reason } } : {}),
+  };
+}
+
+/**
+ * Marks whoever has died (the life game): `died` and `bornYear` on the view
+ * of someone in `deaths`, nothing on anyone else. `idOf` says whose view it is.
+ */
+export function withDeath<T extends object>(
+  view: T,
+  personId: string,
+  deaths: ReadonlyMap<string, CastDeath>
+): T & DiedView {
+  const death = deaths.get(personId);
+  if (!death) return view;
+  return {
+    ...view,
+    died: { year: death.died.year, month: death.died.month },
+    bornYear: death.bornYear,
+  };
+}
+
+/** A phone thread with someone who has died: marked, and read only. */
+export function withDeadThread<T extends { person: PersonView }>(
+  thread: T,
+  deaths: ReadonlyMap<string, CastDeath>
+): T & DiedView & { readOnly?: true } {
+  if (!deaths.has(thread.person.id)) return thread;
+  return { ...withDeath(thread, thread.person.id, deaths), readOnly: true as const };
+}
+
+/** A life's stage break, field by field. */
+export function stageBreakView(stageBreak: StageBreak): StageBreakView {
+  return {
+    stage: lifeStageView(stageBreak.stage),
+    nextStage: lifeStageView(stageBreak.nextStage),
+    nextAge: stageBreak.nextAge,
+    hook: stageBreak.hook,
+    recap: {
+      choices: stageBreak.recap.choices.map(({ label, line, age }) => ({ label, line, age })),
+      bars: {
+        happiness: stageBreak.recap.bars.happiness,
+        health: stageBreak.recap.bars.health,
+        money: stageBreak.recap.bars.money,
+        reputation: stageBreak.recap.bars.reputation,
+      },
+    },
+  };
+}
+
+/** A bar set in cells: never the numbers behind them. */
+function barCells(bars: Record<'happiness' | 'health' | 'money' | 'reputation', number>) {
+  return {
+    happiness: statCells(bars.happiness),
+    health: statCells(bars.health),
+    money: statCells(bars.money),
+    reputation: statCells(bars.reputation),
+  };
+}
+
+/** How a life ended. */
+export function lifeEndView(life: EndedLife): LifeEndView {
+  return {
+    reason: life.end.reason,
+    age: life.end.age,
+    stage: lifeStageView(life.end.stage),
+    bars: barCells(life.end.bars),
+  };
+}
+
+/** A finished life's page, or null until it is written. Never the twist itself. */
+export function lifeEndingView(life: EndedLife): LifeEndingView | null {
+  const { ending, end, sheet } = life;
+  if (!ending) return null;
+  const bars = barCells(end.bars);
+  return {
+    title: ending.title,
+    summary: ending.summary,
+    ambition: {
+      label: ending.ambition.label,
+      met: ending.ambition.met,
+      line: ending.ambition.line,
+    },
+    reason: end.reason,
+    cause: ending.cause,
+    age: end.age,
+    stage: lifeStageView(end.stage),
+    bars,
+    keyChoices: ending.keyChoices.map(({ label, line, age }) => ({ label, line, age })),
+    closest: ending.closest
+      ? {
+          person: { id: ending.closest.personId, name: ending.closest.name, isSelf: false },
+          relationship: ending.closest.relationship,
+          died: ending.closest.died,
+        }
+      : null,
+    twist: { tease: sheet.twist.tease, revealed: life.twistRevealed },
+    share: {
+      name: sheet.name,
+      age: end.age,
+      hometown: { city: sheet.hometown.city, state: sheet.hometown.state },
+      ambitionMet: ending.ambition.met,
+      bars,
+      line: ending.line,
+    },
+  };
+}
+
+/** A finished life as one row. */
+export function pastLifeView(life: EndedLife): PastLifeView {
+  return {
+    sessionId: life.sessionId,
+    name: life.sheet.name,
+    fromAge: START_AGE,
+    toAge: life.end.age,
+    reason: life.end.reason,
+    cause: life.ending?.cause ?? life.end.phrase,
+    line: life.ending?.line || null,
+    endedAt: life.endedAt.toISOString(),
   };
 }
 

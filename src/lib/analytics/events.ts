@@ -318,6 +318,51 @@ export type AnalyticsEvent =
     }
   | {
       /**
+       * A life stage ended (the life game, unit B3): its turning point was
+       * answered and its outcome settled. Which stage and how many
+       * situations it held: never what happened in it.
+       */
+      name: 'stage_ended';
+      properties: { stage: number; situations: number };
+    }
+  | {
+      /** The next life stage started from its break: which, and how the player went on. */
+      name: 'stage_started';
+      properties: { stage: number; how: 'countdown' | 'tap' };
+    }
+  | {
+      /**
+       * A life ended. Why (a fixed code), the age and stage reached, and how
+       * many situations it held: never the cause in words.
+       */
+      name: 'life_ended';
+      properties: {
+        reason: 'old_age' | 'health' | 'accident';
+        age: number;
+        stage: number;
+        situations: number;
+      };
+    }
+  | {
+      /**
+       * A life's ending page was written: why it ended, and whether the dealt
+       * ambition was judged met. Never a word of the page.
+       */
+      name: 'life_ending_written';
+      properties: {
+        reason: 'old_age' | 'health' | 'accident';
+        age: number;
+        stage: number;
+        ambition_met: boolean;
+      };
+    }
+  | {
+      /** Someone in a life's cast died as the character aged. How many only: never who. */
+      name: 'life_cast_died';
+      properties: { n: number };
+    }
+  | {
+      /**
        * One of a life's four bars moved with a choice's consequences: one
        * event per bar that moved. Which bar and which way only: never by how
        * much, and never why.
@@ -564,7 +609,8 @@ export type AnalyticsEvent =
           | 'story_ready'
           | 'reply_arrived'
           | 'duet_moved'
-          | 'invite_accepted';
+          | 'invite_accepted'
+          | 'life_waiting';
         /**
          * For story_waiting: which wording went (push.policy.ts). Never the
          * words or a count. `texts` and `choice` only until 2026-12-08, when
@@ -655,4 +701,9 @@ export const ALLOWED_PROPERTY_KEYS = [
   'long_shot',
   'bar',
   'direction',
+  // A life's stages and its end (unit B3): numbers and a yes or no, never words.
+  'stage',
+  'situations',
+  'age',
+  'ambition_met',
 ] as const;

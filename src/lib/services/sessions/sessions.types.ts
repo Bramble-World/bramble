@@ -1,4 +1,5 @@
 import type { LifeGroup } from '@/lib/life/groups';
+import type { LifeMarks } from '@/lib/life/marks';
 import type { NewTurnSurface, ResolvedSurface } from '@/lib/surfaces';
 import type { ChoiceAct } from '@/lib/phone/acts';
 import type { LifeResult } from '@/lib/life/play';
@@ -82,6 +83,8 @@ export type PublicTurn = {
   jumpMonths?: number | null;
   /** A life's beat only: what kind of situation it is (`LIFE_KINDS`); `fork` for a big fork. */
   lifeKind?: string | null;
+  /** A life's beat only: what the server decided it is (`LifeMarks`, src/lib/life/marks.ts). */
+  lifeMarks?: unknown;
   /**
    * A life's beat only: what came of the choice answered just before it, as
    * the app is told (`lifeResult`). Set by the reader (`withLifeResults`);
@@ -141,6 +144,10 @@ export type NewTurn = {
     crises?: Record<string, number>;
     /** The life's group chats as of this beat (`life_groups`), when it started or added to one. */
     groups?: LifeGroup[];
+    /** What the server decided this situation is (`story_turns.life_marks`). */
+    marks?: LifeMarks | null;
+    /** Who in the cast dies in this situation (`deathDue`): stamped with the beat. */
+    died?: { characterId: string };
   };
   narrativeContent: string;
   choices: NewChoice[];

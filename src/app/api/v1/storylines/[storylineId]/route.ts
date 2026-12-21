@@ -3,7 +3,8 @@ import { assertStorylineForClient } from '@/lib/api/life-gate';
 import { withUser } from '@/lib/api/with-user';
 import { json } from '@/lib/api/respond';
 import { uuidParam } from '@/lib/api/params';
-import { storylineDetailView } from '@/lib/api/views';
+import { storylineDetailView, withDeath } from '@/lib/api/views';
+import { castDeathsFor } from '@/lib/services/life/deaths.service';
 import * as storylines from '@/lib/services/storylines/storylines.service';
 import * as persons from '@/lib/services/persons/persons.service';
 import * as sessions from '@/lib/services/sessions/sessions.service';
@@ -62,5 +63,10 @@ export const GET = withUser(async (user, request, { params }: Params) => {
       .map((character) => persons.getPerson(user.id, character.personId))
   );
 
-  return json({ storyline: storylineDetailView(storyline, metPeople, standings, lifeFacts) });
+  // Who in a life's cast has died, for an app that plays lives.
+  const deaths = await castDeathsFor(user.id, { lives: clientPlaysLives(request) });
+  const view = storylineDetailView(storyline, metPeople, standings, lifeFacts);
+  return json({
+    storyline: { ...view, cast: view.cast.map((member) => withDeath(member, member.id, deaths)) },
+  });
 });

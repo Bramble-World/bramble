@@ -1,3 +1,4 @@
+import { lifeTail } from '@/lib/services/life/play.service';
 import { db } from '@/index';
 import { dropMorningTextNotDue, markSeen } from '@/lib/services/sessions/sessions.writer';
 import { withUser } from '@/lib/api/with-user';
@@ -69,14 +70,27 @@ export const GET = withUser(async (user, request) => {
   //
   // When that playthrough is a life (the life game) and the app plays lives,
   // `current.life` carries its clock. Never read for an older app.
+  // It says too when the life is between two stages or has ended: a finished
+  // life stays `current` until the next is started, so the app coming back
+  // lands on its ending and then the next deal.
   const life = current && playsLives ? await lifeOf(user.id, current.sessionId) : null;
+  const tail = life ? await lifeTail(life.sessionId) : null;
   return json({
     events,
     truncated: world.truncated,
     current: current
       ? currentPlaythroughView(
           life
-            ? { ...current, life: { age: life.age, stage: life.stage, date: life.date } }
+            ? {
+                ...current,
+                life: {
+                  age: life.age,
+                  stage: life.stage,
+                  date: life.date,
+                  atBreak: tail?.atBreak === true,
+                  ended: tail?.ended === true,
+                },
+              }
             : current
         )
       : null,

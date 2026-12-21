@@ -5,16 +5,19 @@ import {
   intoFromChoice,
   leaksTwist,
   lifeContentRejection,
+  ADULT_OVERSHOOT_MONTHS,
   jumpOutranAdulthood,
   mayRevealTwist,
   SAFE_OUTCOME_LINES,
   twistRevealDue,
   twistTells,
   withoutTwist,
+  FATAL_SAFE_LINE,
 } from './guard';
 import { TIERS } from './roll';
 import { TWISTS } from './deal/ingredients/twists';
 import { STAGE_DECISIONS } from './play';
+import { TURNING_POINT_FROM } from './stage-end';
 
 describe('what a life may say, by the age of the character', () => {
   it('passes writing that moderation flags nothing in, at any age', () => {
@@ -85,28 +88,28 @@ describe('a crisis', () => {
   const broke = { ...fine, money: 2 };
 
   it('is announced once when a bar empties, not on every beat it stays empty', () => {
-    const first = crisisDue(broke, {}, 7);
+    const first = crisisDue(broke, {}, 7, null);
     expect(first.due).toEqual(['money']);
     expect(first.announced).toEqual({ money: 7 });
     for (let order = 8; order < 7 + CRISIS_AGAIN_AFTER; order++) {
-      expect(crisisDue(broke, first.announced, order).due).toEqual([]);
+      expect(crisisDue(broke, first.announced, order, null).due).toEqual([]);
     }
   });
 
   it('is announced again when the bar is still empty that many beats on', () => {
-    const again = crisisDue(broke, { money: 7 }, 7 + CRISIS_AGAIN_AFTER);
+    const again = crisisDue(broke, { money: 7 }, 7 + CRISIS_AGAIN_AFTER, null);
     expect(again.due).toEqual(['money']);
     expect(again.announced).toEqual({ money: 7 + CRISIS_AGAIN_AFTER });
   });
 
   it('is forgotten once the bar recovers, so the next emptying is announced at once', () => {
-    const recovered = crisisDue(fine, { money: 7 }, 8);
+    const recovered = crisisDue(fine, { money: 7 }, 8, null);
     expect(recovered).toEqual({ due: [], announced: {} });
-    expect(crisisDue(broke, recovered.announced, 9).due).toEqual(['money']);
+    expect(crisisDue(broke, recovered.announced, 9, null).due).toEqual(['money']);
   });
 
   it('is nothing when no bar is empty', () => {
-    expect(crisisDue(fine, {}, 1)).toEqual({ due: [], announced: {} });
+    expect(crisisDue(fine, {}, 1, null)).toEqual({ due: [], announced: {} });
   });
 });
 
@@ -130,12 +133,12 @@ describe('who the character is into', () => {
 });
 
 describe('when the twist must come out', () => {
-  it('is due by the end of the second stage, and from then on', () => {
+  it('is due before the second stage can end (its 12th situation), and from then on', () => {
     expect(twistRevealDue(1, 12)).toBe(false);
     expect(twistRevealDue(2, 1)).toBe(false);
-    expect(twistRevealDue(2, STAGE_DECISIONS[1] - 1)).toBe(false);
-    expect(twistRevealDue(2, STAGE_DECISIONS[1])).toBe(true);
-    expect(twistRevealDue(2, STAGE_DECISIONS[1] + 3)).toBe(true);
+    expect(twistRevealDue(2, TURNING_POINT_FROM - 1)).toBe(false);
+    expect(twistRevealDue(2, TURNING_POINT_FROM)).toBe(true);
+    expect(twistRevealDue(2, TURNING_POINT_FROM + 3)).toBe(true);
     expect(twistRevealDue(3, 1)).toBe(true);
     expect(twistRevealDue(6, 9)).toBe(true);
   });
@@ -143,11 +146,19 @@ describe('when the twist must come out', () => {
 
 describe('a jump written past 18 that the cap held back', () => {
   it('is caught: asked for 18, stamped under it', () => {
-    expect(jumpOutranAdulthood(18, 17)).toBe(true);
-    expect(jumpOutranAdulthood(19, 16)).toBe(true);
-    expect(jumpOutranAdulthood(17, 17)).toBe(false);
-    expect(jumpOutranAdulthood(18, 18)).toBe(false);
-    expect(jumpOutranAdulthood(30, 28)).toBe(false);
+    expect(jumpOutranAdulthood(18, 17, 6)).toBe(true);
+    expect(jumpOutranAdulthood(19, 16, 14)).toBe(true);
+    expect(jumpOutranAdulthood(17, 17, 0)).toBe(false);
+    expect(jumpOutranAdulthood(18, 18, 6)).toBe(false);
+    expect(jumpOutranAdulthood(30, 28, 144)).toBe(false);
+  });
+
+  it('is not caught when it only just crosses the birthday: the server holds the date, and the life never stalls on a sum', () => {
+    // Two weeks or two months asked for on the eve of 18: stamped 17, kept.
+    expect(jumpOutranAdulthood(18, 17, 0)).toBe(false);
+    expect(jumpOutranAdulthood(18, 17, ADULT_OVERSHOOT_MONTHS - 1)).toBe(false);
+    // A season or more into adulthood was written for an adult.
+    expect(jumpOutranAdulthood(18, 17, ADULT_OVERSHOOT_MONTHS)).toBe(true);
   });
 });
 
@@ -194,5 +205,18 @@ describe('an outcome that would not stop saying the twist', () => {
     }
     const clean = { ...outcome, line: 'you got the job.', standing: [], facts: [] };
     expect(withoutTwist(clean, tells, 'great')).toEqual(clean);
+  });
+
+  it('still says the outcome was fatal when the server decided it was', () => {
+    const kept = withoutTwist(outcome, tells, 'disaster', { fatal: true });
+    expect(kept.line).toBe(FATAL_SAFE_LINE);
+    expect(kept.line).not.toBe(SAFE_OUTCOME_LINES.disaster);
+    expect(FATAL_SAFE_LINE).toMatch(/^[a-z][a-z ,.']+\.$/);
+    expect(FATAL_SAFE_LINE).toMatch(/died|end/);
+    expect(leaksTwist(tells, [kept.line])).toBe(false);
+    // Not fatal: the tier's plain line, as ever.
+    expect(withoutTwist(outcome, tells, 'disaster', { fatal: false }).line).toBe(
+      SAFE_OUTCOME_LINES.disaster
+    );
   });
 });

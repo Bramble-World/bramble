@@ -172,6 +172,45 @@ describe('when they joined, and how old they are', () => {
   });
 });
 
+describe('someone who has died', () => {
+  // Died in 2070, when the character was 60.
+  const died = { atAge: 60, year: 2070 };
+
+  it('is never quiet: they are gone, not drifting', () => {
+    expect(
+      facts({ kind: 'family', relationship: 'mom', bornAtAge: -28, lifeFaded: 30, died })
+    ).not.toHaveProperty('quiet');
+  });
+
+  it('stays the age they died at, however old the character gets', () => {
+    const mom = { kind: 'family', relationship: 'mom', bornAtAge: -28, died };
+    expect(facts(mom, { age: 60 }).age).toBe(88);
+    expect(facts(mom, { age: 75 }).age).toBe(88);
+  });
+
+  it('ends a partner’s years together in the year they died', () => {
+    expect(
+      facts(
+        { kind: 'partner', relationship: 'husband', joinedAtAge: 22, bornAtAge: -2, died },
+        { age: 64, events: [{ what: 'joined', year: 2032, relationship: 'husband' }] }
+      )
+    ).toMatchObject({ kind: 'partner', together: { fromYear: 2032, toYear: 2070 } });
+    // An ex keeps the year it ended, before they died.
+    expect(
+      facts(
+        { kind: 'other', relationship: 'ex-husband', bornAtAge: -2, died },
+        {
+          age: 64,
+          events: [
+            { what: 'partner', year: 2033 },
+            { what: 'ex', year: 2040 },
+          ],
+        }
+      )
+    ).toMatchObject({ kind: 'ex', together: { fromYear: 2033, toYear: 2040 } });
+  });
+});
+
 describe('someone never met on screen', () => {
   it('is never quiet, however long the life has run past them', () => {
     expect(

@@ -315,6 +315,14 @@ export async function openTurn(
     if (turn.isEnding) await writer.markSessionEnded(tx, sessionId);
     // A life's beat moves the life's clock with it (the life game).
     if (turn.life) await writer.advanceLifeClock(tx, sessionId, turn.life);
+    // Someone in the cast dies in this situation (the life game, deaths.ts).
+    if (turn.life?.died) {
+      await writer.markCastDied(tx, sessionId, {
+        characterId: turn.life.died.characterId,
+        age: turn.life.age,
+        date: turn.life.date,
+      });
+    }
     // A beat written is the reply that was owed, whoever wrote it: the reply
     // sweep, or the reader asking once it was due and before the sweep ran.
     if (!deps.keepsReplyDue) await writer.clearReplyDue(tx, sessionId);

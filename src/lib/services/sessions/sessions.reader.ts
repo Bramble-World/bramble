@@ -109,8 +109,10 @@ async function withLifeResults<T>(tx: Executor, turns: T[]): Promise<T[]> {
     )
     .orderBy(asc(storyTurns.turnOrder));
   const read = outcomes.map((row) => ({ ...row, outcome: readOutcome(row.outcome) }));
+  // Everyone an outcome names: moved, joined, drifted, a new partner or an
+  // ex, and whoever died.
   const personIds = [
-    ...new Set(read.flatMap((row) => row.outcome?.people.map((p) => p.personId) ?? [])),
+    ...new Set(read.flatMap((row) => (row.outcome ? outcomePersonIds(row.outcome) : []))),
   ];
   const people = new Map<string, SurfacePerson>();
   if (personIds.length) {
@@ -120,18 +122,7 @@ async function withLifeResults<T>(tx: Executor, turns: T[]): Promise<T[]> {
       .where(inArray(persons.id, personIds));
     for (const person of rows) people.set(person.id, person);
   }
-  // Unit B2c: whoever else an outcome names (someone who drifted, a new
-  // partner or an ex), and the beat each life's twist came out on.
-  const alsoNamed = [
-    ...new Set(read.flatMap((row) => (row.outcome ? outcomePersonIds(row.outcome) : []))),
-  ].filter((id) => !people.has(id));
-  if (alsoNamed.length) {
-    const rows = await tx
-      .select({ id: persons.id, name: persons.name, isSelf: persons.isSelf })
-      .from(persons)
-      .where(inArray(persons.id, alsoNamed));
-    for (const person of rows) people.set(person.id, person);
-  }
+  // Unit B2c: the beat each life's twist came out on.
   const reveals = await twistReveals(tx, [...new Set(lifeTurns.map((turn) => turn.sessionId))]);
   return turns.map((turn) => {
     if (!isLifeTurn(turn)) return turn;
@@ -411,7 +402,15 @@ export async function findIdleSessionOwners(
     })
     .from(storylineSessions)
     .innerJoin(users, eq(users.id, storylineSessions.userId))
-    .where(and(lt(storylineSessions.lastActiveAt, idleSince), eq(users.isGuest, false)));
+    .where(
+      and(
+        lt(storylineSessions.lastActiveAt, idleSince),
+        eq(users.isGuest, false),
+        // Never a life (the life game): it has no arc; its stages are
+        // summarised by its own writer (`summariseStage`).
+        isNull(storylineSessions.stage)
+      )
+    );
 }
 
 /** Whether a choice was one of the options offered on that turn: never a typed reply. */
@@ -643,7 +642,14 @@ export async function currentPlaythrough(
       )
     )
     .orderBy(
-      ...(lives === 'first' ? [sql`(${storylineSessions.stage} is not null) desc`] : []),
+      // A life first, and of lives the one still going: a finished life stays
+      // the current one only until the next is started.
+      ...(lives === 'first'
+        ? [
+            sql`(${storylineSessions.stage} is not null) desc`,
+            sql`(${storylineSessions.endedAt} is null) desc`,
+          ]
+        : []),
       desc(storylineSessions.lastActiveAt)
     )
     .limit(1);

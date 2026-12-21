@@ -105,7 +105,10 @@ export type CastFacts = {
   quiet?: true;
   /** The character's child, too young to text (`CHILD_TEXTS_FROM_AGE`). Absent otherwise. */
   texts?: false;
-  /** A partner or an ex: the years it lasted, each null when not known; `toYear` null while it lasts. */
+  /**
+   * A partner or an ex: the years it lasted, each null when not known; `toYear`
+   * null while it lasts, and a partner who died the year they died.
+   */
   together?: { fromYear: number | null; toYear: number | null };
 };
 
@@ -125,6 +128,12 @@ export function castFacts(input: {
      * beat, in a choice or in an outcome. Someone never met is never `quiet`.
      */
     met: boolean;
+    /**
+     * They have died in the life (`deaths.ts`): the character's age then and
+     * the life's year. Absent or null while they live. The dead are never
+     * quiet, stay the age they died at, and a partner's years end then.
+     */
+    died?: { atAge: number; year: number } | null;
   };
   /** What the life's outcomes said of them, oldest first. */
   events: readonly CastEvent[];
@@ -167,15 +176,19 @@ export function castFacts(input: {
       ? 'ex'
       : standing.kind;
 
-  const age = ageNow(standing.bornAtAge, characterAge);
+  const died = member.died ?? null;
+  // The dead don't age: their clock stopped at the character's age then.
+  const ageAt = died ? Math.min(died.atAge, characterAge) : characterAge;
+  const age = ageNow(standing.bornAtAge, ageAt);
   return {
     kind,
     sinceYear,
     ...(age !== null && age >= 0 && age <= MAX_SHOWN_AGE ? { age } : {}),
-    ...(member.met && isQuiet(member.lifeFaded) ? { quiet: true as const } : {}),
+    // Gone, not drifting: the dead are never quiet.
+    ...(!died && member.met && isQuiet(member.lifeFaded) ? { quiet: true as const } : {}),
     // (By the kind shown: someone not shown as a child is not said to be too young.)
-    ...(textsYet(standing, characterAge) ? {} : { texts: false as const }),
-    ...(kind === 'partner' ? { together: { fromYear, toYear: null } } : {}),
+    ...(textsYet(standing, ageAt) ? {} : { texts: false as const }),
+    ...(kind === 'partner' ? { together: { fromYear, toYear: died?.year ?? null } } : {}),
     ...(kind === 'ex' ? { together: { fromYear, toYear: ended?.year ?? null } } : {}),
   };
 }
