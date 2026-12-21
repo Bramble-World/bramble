@@ -2,13 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   ENDING_CANDIDATES,
   ENDING_LIMITS,
-  agesLived,
   closestOf,
   endingCandidates,
   endingChoices,
   readLifeEnd,
   readLifeEnding,
-  tidyEndingLine,
+  heldLine,
   type EndingPerson,
 } from './ending';
 import type { RecapBeat } from './stage-end';
@@ -55,12 +54,27 @@ describe('who was closest at the end', () => {
 describe('the three choices that mattered', () => {
   const beats = Array.from({ length: 20 }, (_, i) => beat(i + 1));
 
-  it('offers the writer at most fourteen, in the order they were made', () => {
-    const candidates = endingCandidates(beats);
-    expect(candidates).toHaveLength(ENDING_CANDIDATES);
-    expect(candidates.map((c) => c.age)).toEqual(
-      [...candidates.map((c) => c.age)].sort((a, b) => a - b)
+  it('offers the writer at most fourteen: the ones that mattered most, in the order they were made', () => {
+    // Twenty choices, the ones that mattered scattered among them out of order.
+    const mixed = beats.map((b, i) =>
+      [3, 17].includes(i + 1)
+        ? { ...b, fork: true }
+        : [19, 6].includes(i + 1)
+          ? { ...b, tier: 'disaster' as const }
+          : [11].includes(i + 1)
+            ? { ...b, tier: 'great' as const }
+            : b
     );
+    const candidates = endingCandidates(mixed);
+    expect(candidates).toHaveLength(ENDING_CANDIDATES);
+    // In the order made, not the order they were ranked in.
+    const order = candidates.map((c) => Number(c.turnId.slice(1)));
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    // The ones that mattered are all kept, late ones too; plain ones are what is left out.
+    for (const n of [3, 6, 11, 17, 19]) expect(order).toContain(n);
+    const left = mixed.filter((b) => !order.includes(Number(b.turnId.slice(1))));
+    expect(left).toHaveLength(mixed.length - ENDING_CANDIDATES);
+    for (const b of left) expect(b).toMatchObject({ fork: false, tier: 'fine' });
   });
 
   it("keeps the writer's three, each once, in the order made", () => {
@@ -106,19 +120,33 @@ describe('what is stored', () => {
     bars: { health: 20, happiness: 60, money: 55, reputation: 70 },
   };
 
+  const ending = {
+    title: 'a quiet life',
+    summary: 'You stayed. You were loved. It was enough.',
+    ambition: { label: 'see the world', met: false, line: 'you never left the county.' },
+    keyChoices: [{ turnId: 't2', label: 'stay', line: 'you stayed.', age: 18 }],
+    closest: { personId: 'p1', name: 'Ana', relationship: 'sister', died: true },
+    cause: 'in your sleep, at 84',
+    line: 'you stayed, and it was enough.',
+  };
+
   it('reads an end and an ending back, and nothing from anything else', () => {
     expect(readLifeEnd(end)).toEqual(end);
     expect(readLifeEnd({ ...end, reason: 'boredom' })).toBeNull();
     expect(readLifeEnd(null)).toBeNull();
+    expect(readLifeEnding(ending)).toEqual(ending);
+    // Nobody close at the end is a page too.
+    expect(readLifeEnding({ ...ending, closest: null })).toEqual({ ...ending, closest: null });
     expect(readLifeEnding({ title: 'a life' })).toBeNull();
+    expect(readLifeEnding({ ...ending, keyChoices: [{ turnId: 't2' }] })).toBeNull();
     expect(readLifeEnding(null)).toBeNull();
   });
 
-  it('says the ages lived, and keeps a line only when it fits', () => {
-    expect(agesLived(84)).toBe('16–84');
-    expect(tidyEndingLine('  a  quiet   life. ', ENDING_LIMITS.title)).toBe('a quiet life.');
-    expect(tidyEndingLine('x'.repeat(ENDING_LIMITS.title + 1), ENDING_LIMITS.title)).toBeNull();
-    expect(tidyEndingLine('   ', ENDING_LIMITS.title)).toBeNull();
-    expect(tidyEndingLine(null, ENDING_LIMITS.title)).toBeNull();
+  it('holds a line of the page to its length: tidied, cut and never thrown away, with a fallback for none', () => {
+    expect(heldLine('  a  quiet   life. ', ENDING_LIMITS.title, 'x')).toBe('a quiet life.');
+    const long = heldLine('word '.repeat(40), ENDING_LIMITS.title, 'x');
+    expect(long.length).toBeLessThanOrEqual(ENDING_LIMITS.title);
+    expect(long).toBe('word '.repeat(40).trim().slice(0, ENDING_LIMITS.title).trimEnd());
+    expect(heldLine('   ', ENDING_LIMITS.title, 'the sheet title')).toBe('the sheet title');
   });
 });

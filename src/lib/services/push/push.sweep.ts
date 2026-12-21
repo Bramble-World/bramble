@@ -18,6 +18,7 @@ import {
 } from './push.policy';
 import { playWindowFor } from './play-window';
 import { sendToUser } from './push.service';
+import { lifeInProgress } from '../life/deal.service';
 import { crossingWaitingFor } from '../duets/crossings.service';
 import type { PushKind } from './push.types';
 
@@ -177,6 +178,12 @@ export async function sweepPush(now = new Date()): Promise<Record<string, number
     // A life is sent its own two notifications and no story's.
     const forLife = found.life ? lifePush(decision.kind) : null;
     if (found.life && !forLife) continue;
+    // The block is the account's, not the session's: an account with a life
+    // in progress is never sent a story's notification, even when its latest
+    // beat is a story's (a life just dealt, with no beat yet). Decided here,
+    // before a row is claimed, so nothing is ever recorded as sent that
+    // `sendToUser` would refuse.
+    if (!forLife && (await lifeInProgress(id))) continue;
     const kind: PushKind = forLife?.kind ?? decision.kind;
     result.due += 1;
 

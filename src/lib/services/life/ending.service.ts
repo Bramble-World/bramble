@@ -15,6 +15,7 @@ import { BARS, type Bars } from '@/lib/life/deal/types';
 import { readLifeSheet, type LifeSheet } from '@/lib/life/deal/sheet';
 import {
   ENDING_LIMITS,
+  heldLine,
   closestOf,
   endingCandidates,
   endingChoices,
@@ -37,9 +38,11 @@ import { LIFE_WRITE_ATTEMPTS, readLife, rejectedByCheck, type ReadBeat } from '.
  *
  * The page is written through the story ending's own machinery
  * (`writeEnding`, endings/ending.service.ts): the same claim, lease, attempts
- * and status, so a life's ending is retried by reads and by the ending sweep
- * exactly as a story's is. Only the writer differs: `writeEnding` hands a
- * life's session here, and the story ending prompt is never run on a life.
+ * and status. It is written when the life ends and tried again by each read
+ * of the finished life, until its attempts are used up. The ending sweep
+ * never touches a life: it is the story game's (ending.sweep.ts leaves out
+ * every session with a stage). Only the writer differs: `writeEnding` hands
+ * a life's session here, and the story ending prompt is never run on a life.
  */
 
 /** One model call's deadline, as the story ending's. */
@@ -174,13 +177,6 @@ export async function pastLives(userId: string): Promise<EndedLife[]> {
   return rows.flatMap((row) => asEndedLife(row) ?? []);
 }
 
-/** A line of the page, held to its length: cut, never thrown away. */
-function held(text: string, max: number, fallback: string): string {
-  const tidied = text.replace(/\s+/g, ' ').trim();
-  if (!tidied) return fallback;
-  return tidied.length <= max ? tidied : tidied.slice(0, max).trimEnd();
-}
-
 /**
  * Writes a finished life's ending page, once. Called by `writeEnding` with
  * the attempt already claimed; a failure is its to log and count.
@@ -285,12 +281,12 @@ export async function composeLifeEnding(
     console.log(JSON.stringify({ event: 'life_ending_key_choices_fell_back', sessionId }));
   }
   const lifeEnding: LifeEnding = {
-    title: held(value.title, ENDING_LIMITS.title, sheet.title).toLowerCase(),
-    summary: held(value.summary, ENDING_LIMITS.summary, ''),
+    title: heldLine(value.title, ENDING_LIMITS.title, sheet.title).toLowerCase(),
+    summary: heldLine(value.summary, ENDING_LIMITS.summary, ''),
     ambition: {
       label: sheet.ambition.label,
       met: value.ambitionMet,
-      line: held(value.ambitionLine, ENDING_LIMITS.line, '').toLowerCase(),
+      line: heldLine(value.ambitionLine, ENDING_LIMITS.line, '').toLowerCase(),
     },
     keyChoices: choices,
     closest: closest
@@ -301,8 +297,8 @@ export async function composeLifeEnding(
           died: closest.died,
         }
       : null,
-    cause: held(value.cause, ENDING_LIMITS.line, end.phrase).toLowerCase(),
-    line: held(value.line, ENDING_LIMITS.line, '').toLowerCase(),
+    cause: heldLine(value.cause, ENDING_LIMITS.line, end.phrase).toLowerCase(),
+    line: heldLine(value.line, ENDING_LIMITS.line, '').toLowerCase(),
   };
   // The story ending's shape beside it: what the claim, the status and the
   // session's `ending` read.

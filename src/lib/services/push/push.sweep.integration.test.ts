@@ -370,6 +370,35 @@ describe('a player in a life', () => {
     expect(await sent()).toEqual([]);
   });
 
+  it("is not recorded as sent a story's notification the account's life holds back: nothing is due, and no row is written", async () => {
+    // The session with the latest beat is a story's again, and the account
+    // has a life of its own, just dealt, with no beat yet: the block is the
+    // account's, not the session's.
+    await asLife(false);
+    const life = await storylines.createStoryline(userId, {
+      title: 'A life',
+      sourceSurface: 'imessage',
+      tone: 'wistful',
+    });
+    await db.update(storylinesTable).set({ lifeSheet: {} }).where(eq(storylinesTable.id, life.id));
+    await db
+      .insert(storylineSessions)
+      .values({ storylineId: life.id, userId, stage: 1, age: 16, lifeDate: '2030-03-01' });
+    await addTurn(new Date(NOW.getTime() - 30 * HOUR), 1);
+    // Not due at all: no row is claimed, so none has to be taken back.
+    try {
+      expect(await sweepPush(NOW)).toEqual({ due: 0, delivered: 0, undelivered: 0 });
+    } finally {
+      await db.delete(storylinesTable).where(eq(storylinesTable.id, life.id));
+    }
+    expect(apns.sendPush).not.toHaveBeenCalled();
+    expect(await sent()).toEqual([]);
+
+    // Without the life, the same beat is "story waiting", as ever.
+    expect(await sweepPush(NOW)).toEqual({ due: 1, delivered: 1, undelivered: 0 });
+    expect(await sent()).toMatchObject([{ kind: 'story_waiting' }]);
+  });
+
   it("is never sent a story's notification, whoever asks", async () => {
     const story = [
       'story_waiting',

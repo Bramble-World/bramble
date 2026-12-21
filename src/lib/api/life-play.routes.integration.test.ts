@@ -63,7 +63,8 @@ const { ALLOWED_PROPERTY_KEYS } = await import('@/lib/analytics/events');
 const { MIN_IOS_BUILD_FOR_LIVES } = await import('@/lib/api/client-version');
 const { readRoll, wireTier, TIERS } = await import('@/lib/life/roll');
 const { readOutcome } = await import('@/lib/life/play');
-const { dateLabelOf } = await import('@/lib/life/clock');
+const { dateLabelOf, daysBetween, monthsBetween } = await import('@/lib/life/clock');
+const { paceUntil, stageEndsOn } = await import('@/lib/life/stage-end');
 const { stageForAge } = await import('@/lib/life/stages');
 const { MAX_STAT_STEP, statCells } = await import('@/lib/life/your-life');
 const { sweepMorningTexts } = await import('@/lib/services/generation/morning-text.sweep');
@@ -286,7 +287,6 @@ const situation = (vars: LifeTurnVars, over: Partial<LifeTurnOutput> = {}): Life
 
 /** A plain outcome that agrees with any tier closely enough for `fitToTier` to finish. */
 const outcome = (over: Partial<LifeConsequenceOutput> = {}): LifeConsequenceOutput => ({
-  fatal: false,
   line: 'It went how it went.',
   happinessStep: 1,
   happinessReason: 'relief',
@@ -436,7 +436,14 @@ describe('a life, beat by beat', () => {
       // Time only moves forward, and the age follows the date.
       expect(beat.age).toBeGreaterThanOrEqual(last.age);
       expect(beat.date >= last.date).toBe(true);
-      if (n > 1) expect(beat.jump).toEqual({ months: 2 });
+      // The jump shown is the time that passed on the life's clock, whatever
+      // the writer asked for (two months, every time): the stage's last
+      // situations are days apart, and say nothing (unit B3's pacing).
+      if (n > 1) {
+        const months = monthsBetween(last.date, beat.date);
+        expect(beat.jump).toEqual(months >= 1 ? { months } : undefined);
+        if (n <= 10) expect(beat.jump).toEqual({ months: 2 });
+      }
       // What came of the last choice rides on the beat after it, as it was told at the answer.
       if (n > 1) expect(beat.result).toEqual(lastResult);
 
@@ -1621,12 +1628,18 @@ describe('the age a beat is stamped with never depends on the writer doing the s
     const prompt = turnCalls().at(-1)!.prompt;
     expect(prompt).toMatch(/17 at the oldest/);
     expect(prompt).toMatch(/under 18 in this situation: the rules for 16 and 17 apply/i);
-    // A month on from the life's date, exactly: the stage's last six months,
-    // shared over the situations it has left (`paceFor`, unit B3).
-    const [y, m, d] = row.lifeDate!.split('-').map(Number);
-    const total = y * 12 + (m - 1) + 1;
-    const latest = `${Math.floor(total / 12)}-${String((total % 12) + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-    expect(prompt).toContain(`end on or before ${latest}`);
+    // The stage's last six months, less the days kept back for its last
+    // situations, shared over the ones before its 12th (`paceUntil`, unit B3).
+    const latest = paceUntil({
+      date: row.lifeDate!,
+      endsOn: stageEndsOn(row.lifeStartedOn!, 1, null),
+      stage: 1,
+      inStage: 2,
+    })!;
+    expect(latest > row.lifeDate!).toBe(true);
+    expect(prompt).toContain(
+      `end on or before ${latest}: at most ${daysBetween(row.lifeDate!, latest)} days`
+    );
   });
 
   it('writes again a beat whose jump was meant to reach 18 and was stamped 17', async () => {
@@ -1672,10 +1685,10 @@ describe('the age a beat is stamped with never depends on the writer doing the s
     const limit = (await sessionRow(sessionId)).lifeDate!;
     expect(turnCalls()[0].prompt).not.toContain('was thrown away');
     expect(turnCalls()[0].prompt).toMatch(
-      /The jump you write must itself end on or before \d{4}-\d\d-\d\d: at most 1 months/
+      /The jump you write must itself end on or before \d{4}-\d\d-\d\d: at most \d+ days/
     );
     expect(turnCalls().at(-1)!.prompt).toMatch(
-      /asked for a jump that ends after \d{4}-\d\d-\d\d and was thrown away\. Write a jump of at most 1 months/
+      /asked for a jump that ends after \d{4}-\d\d-\d\d and was thrown away\. Write a jump of at most \d+ days/
     );
     expect(limit).toBeDefined();
     expect(await turnsOf(sessionId)).toHaveLength(2);

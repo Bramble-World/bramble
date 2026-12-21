@@ -1,6 +1,6 @@
 import { BARS, type Bar, type Bars } from './deal/types';
-import { monthsBetween } from './clock';
-import { LAST_STAGE, LIFE_STAGES, START_AGE } from './stages';
+import { addDays, daysBetween } from './clock';
+import { LAST_STAGE, LIFE_STAGES, START_AGE, stageForAge } from './stages';
 import type { Tier } from './roll';
 
 /**
@@ -15,8 +15,9 @@ import type { Tier } from './roll';
  * The last stage has no turning point: it ends with the life (`finalDue`).
  *
  * Inside a stage the clock is held to the stage's ages (`stageEndsOn`) and
- * paced (`paceMonths`), so a stage's time is spread over its situations and
- * the character is never too old for the stage they are in.
+ * paced (`paceUntil`), so a stage's time is spread over its situations, the
+ * character is never too old for the stage they are in, and there is always
+ * time left for a situation still to come.
  */
 
 /** The first situation of a stage that may be its turning point. */
@@ -92,37 +93,57 @@ export function stageEndsOn(
 }
 
 /**
- * The most months this situation may jump, so the stage's time lasts until
- * its turning point may land: what is left of the stage, shared evenly over
- * the situations up to the 12th. From the 12th on, all that is left. Never
- * more than `mostJump` (the stage's own cap on one jump).
+ * The days of a stage kept back for the situations after its 12th: the
+ * turning point may land anywhere from the 12th to the 16th, and each of
+ * those situations has to have time of its own to happen in.
  */
-export function paceMonths(input: {
+export const TAIL_RESERVE_DAYS = (stage: number): number => (stage <= 1 ? 28 : 120);
+
+/**
+ * The latest day this situation may be stamped with, so a stage's time lasts
+ * as long as the stage can: the server's limit on the writer's jump, in days,
+ * so no sum of the writer's is ever needed for the date to be legal. Null
+ * when the stage has no end (the last stage before its age is rolled).
+ *
+ * - Before the 12th situation: what is left of the stage, less the days kept
+ *   back (`TAIL_RESERVE_DAYS`), shared evenly over the situations before the
+ *   12th.
+ * - From the 12th to the 15th: what is left, shared evenly over the
+ *   situations up to the 16th, so the clock never stands on the stage's last
+ *   day while another situation may come.
+ * - The 16th, the forced turning point: all that is left.
+ *
+ * The last stage ends with the life, at the age rolled: its years are shared
+ * to the 12th with nothing kept back, and from the 12th all that is left, so
+ * the clock reaches that age between the 12th situation and the 16th.
+ *
+ * Never before `date`: with nothing left to share, no time passes.
+ */
+export function paceUntil(input: {
+  /** The date the clock stands on. */
+  date: string;
+  /** The stage's last day (`stageEndsOn`). */
+  endsOn: string | null;
+  stage: number;
   /** Which situation of the stage this one is, from 1. */
   inStage: number;
-  /** Whole months from the clock's date to the stage's last day. */
-  monthsLeft: number;
-  /** The stage's cap on one jump (`maxJumpMonths`). */
-  mostJump: number;
-}): number {
-  const left = Math.max(0, Math.floor(input.monthsLeft));
-  const situations = Math.max(1, TURNING_POINT_FROM - input.inStage + 1);
-  return Math.min(input.mostJump, Math.ceil(left / situations));
-}
-
-/** `paceMonths` from the clock itself. With no end to the stage, the stage's own cap. */
-export function paceFor(input: {
-  date: string;
-  endsOn: string | null;
-  inStage: number;
-  mostJump: number;
-}): number {
-  if (input.endsOn === null) return input.mostJump;
-  return paceMonths({
-    inStage: input.inStage,
-    monthsLeft: monthsBetween(input.date, input.endsOn),
-    mostJump: input.mostJump,
-  });
+}): string | null {
+  const { date, endsOn, stage, inStage } = input;
+  if (endsOn === null) return null;
+  const left = daysBetween(date, endsOn);
+  const last = stage >= LAST_STAGE;
+  let share: number;
+  if (inStage < TURNING_POINT_FROM) {
+    const usable = Math.max(0, left - (last ? 0 : TAIL_RESERVE_DAYS(stage)));
+    // The last stage's 12th takes a share too: nothing is kept back for after it.
+    const situations = TURNING_POINT_FROM - inStage + (last ? 1 : 0);
+    share = Math.ceil(usable / situations);
+  } else if (last || inStage >= TURNING_POINT_BY) {
+    share = left;
+  } else {
+    share = Math.floor(left / (TURNING_POINT_BY - inStage + 1));
+  }
+  return addDays(date, Math.min(share, left));
 }
 
 /**
@@ -251,4 +272,34 @@ export function stageBreakOf(input: {
       bars: barMovements(input.beats.map((beat) => beat.steps)),
     },
   };
+}
+
+/**
+ * Whether a life is at the break between two stages: its latest situation
+ * was the stage's turning point, it has been answered, and the next stage
+ * has not begun (the session is still in the stage the beat was in). Never
+ * after the last stage, which ends with the life, and never in a life that
+ * has ended.
+ *
+ * The one rule, read in both places a break is checked: before anything is
+ * spent on a beat (`lifeTail`) and by the beat's writer (`generateLifeTurn`).
+ */
+export function stageBreakDue(input: {
+  /** The life has ended. */
+  ended: boolean;
+  /** The stage the session is in (`storyline_sessions.stage`). */
+  sessionStage: number;
+  /** The life's latest situation; null when it has none. */
+  last: { endsStage: boolean; answered: boolean; age: number | null } | null;
+}): boolean {
+  const { last } = input;
+  return (
+    !input.ended &&
+    last !== null &&
+    last.endsStage &&
+    last.answered &&
+    last.age !== null &&
+    stageForAge(last.age).stage === input.sessionStage &&
+    input.sessionStage < LAST_STAGE
+  );
 }

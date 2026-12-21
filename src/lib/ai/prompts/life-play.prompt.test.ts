@@ -214,7 +214,8 @@ describe('the life writer', () => {
   });
 
   it('is told the jump itself must end by the latest date, in months, and after an overshoot is told so again', () => {
-    const vars = varsAfter([], 17);
+    // Not the life's first situation: that one has no jump of its own.
+    const vars = varsAfter([beat(1, 16)], 17);
     const first = lifeTurnPrompt.render(vars);
     expect(first.prompt).not.toContain('was thrown away');
     // Every write: the date the jump must end by, and the most months.
@@ -233,6 +234,43 @@ describe('the life writer', () => {
     );
     expect(last.prompt).toMatch(/jump of at most 4 months/);
     expect(last.prompt).not.toMatch(/whatever jump you/i);
+  });
+
+  it('is told the most it may move in days when the stage can spare less than a month, and plainly when no time passes', () => {
+    const base = varsAfter([beat(1, 16)], 17);
+    const days = lifeTurnPrompt.render({
+      ...base,
+      date: '2029-02-10',
+      decision: { ...base.decision, latest: { date: '2029-02-21', age: 17 } },
+    }).prompt;
+    expect(days).toContain('end on or before 2029-02-21: at most 11 days');
+    expect(days).toContain('Anything longer is cut back to that date');
+    expect(days).not.toMatch(/less than a month|No time passes/);
+
+    const still = lifeTurnPrompt.render({
+      ...base,
+      date: '2029-03-03',
+      decision: { ...base.decision, latest: { date: '2029-03-03', age: 17 } },
+    }).prompt;
+    expect(still).toContain('No time passes before this situation');
+    expect(still).toContain('sinceAmount 0, sinceUnit days');
+    expect(still).not.toMatch(/The jump you write must itself end/);
+    // And a writing thrown away for its jump is told the same, not a number of months.
+    const again = lifeTurnPrompt.render({
+      ...base,
+      date: '2029-03-03',
+      decision: { ...base.decision, overshot: true, latest: { date: '2029-03-03', age: 17 } },
+    }).prompt;
+    expect(again).toMatch(/was thrown away\. No time passes this time/);
+
+    // A stage's first situation and the life's last have no jump of their own.
+    for (const over of [{ opensStage: true }, { final: true }] as const) {
+      const none = lifeTurnPrompt.render({
+        ...base,
+        decision: { ...base.decision, ...over, latest: { date: base.date, age: 17 } },
+      }).prompt;
+      expect(none).not.toMatch(/No time passes|The jump you write must itself end/);
+    }
   });
 
   it('is told why its last writing was thrown away', () => {
@@ -278,7 +316,12 @@ describe('the life writer', () => {
   });
 
   it('is told the birthday, and which rules apply at 17 and at 18', () => {
-    const at17 = lifeTurnPrompt.render({ ...varsAfter([], 17), date: '2029-01-10' });
+    const base17 = varsAfter([beat(1, 16)], 17);
+    const at17 = lifeTurnPrompt.render({
+      ...base17,
+      date: '2029-01-10',
+      decision: { ...base17.decision, latest: { date: '2029-02-10', age: 17 } },
+    });
     expect(at17.prompt).toContain('Age: 17');
     // Started 2027-03-04 at 16: 18 on 2029-03-04.
     expect(at17.prompt).toMatch(/turn 18 on 2029-03-04/);
@@ -310,7 +353,7 @@ describe('the life writer', () => {
   });
 
   it('is told the oldest the character can be in this situation, and that under 18 the 16 and 17 rules hold', () => {
-    const base = varsAfter([], 17);
+    const base = varsAfter([beat(1, 16)], 17);
     const held = lifeTurnPrompt.render({
       ...base,
       date: '2028-09-04',

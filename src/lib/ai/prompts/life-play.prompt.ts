@@ -27,6 +27,7 @@ import {
   dateLabelOf,
   JUMP_UNITS,
   maxJumpMonths,
+  daysBetween,
   monthsBetween,
   nextBirthday,
 } from '@/lib/life/clock';
@@ -205,7 +206,7 @@ export const lifeTurnOutputSchema = z.object({
     .number()
     .int()
     .describe(
-      'How long after the situation before this one happens, as a count of sinceUnit. 0 for the first situation of the life.'
+      'How long after the situation before this one happens, as a count of sinceUnit. 0 for the first situation of the life, and whenever "Now" says no time passes.'
     ),
   sinceUnit: z.enum(JUMP_UNITS).describe('The unit sinceAmount counts.'),
   headline: z
@@ -795,10 +796,25 @@ export const lifeTurnPrompt: PromptSpec<LifeTurnVars, LifeTurnOutput> = {
     const last = history.recent.at(-1);
     const ages = LIFE_STAGES.find((s) => s.stage === stage) ?? LIFE_STAGES[0];
     const about = STAGE_DECISIONS[stage - 1] ?? STAGE_DECISIONS[0];
-    // The most whole months this jump may be: the stage's own limit, or what
-    // is left of the stage (`paceFor`, `stageEndsOn`) when that is less.
+    // The most this jump may be: the stage's own limit, or what the stage
+    // can spare this situation (`paceUntil`) when that is less. In whole
+    // months when it is a month or more, in days when it is less, and said
+    // plainly when it is nothing: the server holds the date either way.
     const most = Math.min(maxJumpMonths(stage), monthsBetween(vars.date, decision.latest.date));
-    const atMost = most >= 1 ? `at most ${most} months` : 'less than a month (days or weeks only)';
+    const days = daysBetween(vars.date, decision.latest.date);
+    const still = days === 0;
+    const atMost =
+      most >= 1 ? `at most ${most} months` : `at most ${days} ${days === 1 ? 'day' : 'days'}`;
+    const how =
+      most >= 1
+        ? `sinceUnit months and sinceAmount ${most} or less, or fewer weeks or days`
+        : `sinceUnit days and sinceAmount ${days} or less`;
+    // A jump of its own: not the life's first situation, a stage's first
+    // (the break is its jump) or its last (the clock goes to the age it ends at).
+    const jumps =
+      history.recent.length + history.summaries.length > 0 &&
+      !decision.opensStage &&
+      !decision.final;
     return {
       system: TURN_SYSTEM,
       prompt: [
@@ -813,16 +829,23 @@ export const lifeTurnPrompt: PromptSpec<LifeTurnVars, LifeTurnOutput> = {
         `This is situation ${decision.inStage} of about ${about} in this stage, which runs ` +
           `${ages.toAge === null ? `from ${ages.fromAge} on` : `from ${ages.fromAge} until they turn ${ages.toAge + 1}`}. ` +
           `They are ${age}. Luck situations so far in this stage: ${decision.luckInStage}.`,
-        `One jump is at most ${most >= 12 ? `${most / 12} years` : `${most} months`}.`,
-        // The jump itself has to keep to the limit: a writing whose jump ends
-        // after it was written for an age the character isn't, and is thrown
-        // away. So the writer is told the date and the most months, in every
-        // write, and never that the size of its jump doesn't matter.
-        `The jump you write must itself end on or before ${decision.latest.date}: ${atMost}, when they are ${decision.latest.age} at the oldest.`,
-        'Write them at the age they are on the date your jump lands.',
+        // The writer is told the date and the most it may move, in every
+        // write. The server holds the date to it whatever is asked; only a
+        // jump written for an adult while they are still 17 is thrown away.
+        ...(!jumps
+          ? []
+          : still
+            ? [
+                `No time passes before this situation: it happens on the same day as the last one (${decision.latest.date}), when they are ${decision.latest.age}. sinceAmount 0, sinceUnit days. Do not write that days, weeks or months have gone by: no "later", no "by spring".`,
+              ]
+            : [
+                `One jump is ${atMost === `at most ${most} months` && most >= 12 ? `at most ${most / 12} years` : atMost}.`,
+                `The jump you write must itself end on or before ${decision.latest.date}: ${atMost}, when they are ${decision.latest.age} at the oldest. Anything longer is cut back to that date, so do not write that more time than that has gone by.`,
+                'Write them at the age they are on the date your jump lands.',
+              ]),
         ...(decision.overshot
           ? [
-              `Your last writing asked for a jump that ends after ${decision.latest.date} and was thrown away. Write a jump of ${atMost} this time (${most >= 1 ? `sinceUnit months and sinceAmount ${most} or less, or fewer weeks or days` : 'sinceUnit days or weeks'}), and write them at the age they are on the date it lands: ${decision.latest.age} at the oldest.`,
+              `Your last writing asked for a jump that ends after ${decision.latest.date} and was thrown away. ${still ? 'No time passes this time (sinceAmount 0, sinceUnit days)' : `Write a jump of ${atMost} this time (${how})`}, and write them at the age they are on that date: ${decision.latest.age} at the oldest.`,
             ]
           : []),
         ...(decision.refused ? [`Your last writing was thrown away: ${decision.refused}`] : []),
@@ -892,8 +915,8 @@ export type LifeConsequenceVars = LifeVars & {
   bankMoved?: 'in' | 'out';
   /** Why the writing before this one was thrown away, in words (ours, never what was written). */
   refused?: string;
-  /** The server permits this outcome to be fatal (`fatalPermitted`). Absent is no. */
-  mayBeFatal?: boolean;
+  /** The server decided this outcome is fatal (`disasterIsFatal`). Absent is no. */
+  fatal?: boolean;
   /** Who died in the situation answered (`deathDue`). Absent is nobody. */
   died?: { name: string; relationship: string | null };
   /** The situation answered was the life's last, of old age. */
@@ -918,11 +941,6 @@ const reason = (bar: Bar) =>
 
 /** Flat nullable fields: structured output has no absent, and nesting costs retries. */
 export const lifeConsequenceOutputSchema = z.object({
-  fatal: z
-    .boolean()
-    .describe(
-      'True only when "The outcome" says this may be fatal and the character dies of what happened. False otherwise, always.'
-    ),
   line: z
     .string()
     .describe(
@@ -1067,11 +1085,11 @@ const CONSEQUENCE_SYSTEM = [
   "  character's partner (kind partner, and what they are now), or ended that",
   '  (kind other, "ex-wife"). Never their child or family, never someone under',
   '  18 with an adult. Empty for nearly every choice.',
-  '- fatal: false, unless "The outcome" says this may be fatal. Then, and only',
-  '  if what they chose would plausibly kill someone, the character dies of it:',
-  '  fatal true, and the line says so plainly in the past tense with nothing',
-  '  described ("you never made it home."). When it does not say so, they',
-  '  survive, however bad it is.',
+  '- Whether the character dies is never yours to decide: "The outcome" says.',
+  '  When it says this is fatal, they died of what they chose, and the line',
+  '  says so plainly in the past tense with nothing described ("you never made',
+  '  it home."). When it says this is not fatal, they survive, however bad it',
+  '  is, and no field says or suggests they died.',
   '- Nobody else ever dies in an outcome. Only "Died in this situation" says',
   '  someone has, and then the outcome is the loss: grief, the funeral, who',
   '  showed up. Never how they died.',
@@ -1106,9 +1124,9 @@ export const lifeConsequencePrompt: PromptSpec<LifeConsequenceVars, LifeConseque
             `Money moved: ${vars.bankMoved === 'in' ? 'money came into their account' : 'money left their account'} in this situation.`,
           ]
         : []),
-      vars.mayBeFatal
-        ? 'This may be fatal: if what they chose would plausibly kill them, fatal true.'
-        : 'This is not fatal: fatal false. They survive it.',
+      vars.fatal
+        ? 'This is fatal: the character died of what they chose. The line says so, plainly.'
+        : 'This is not fatal. They survive it.',
       ...(vars.died
         ? [
             `Died in this situation: ${vars.died.name}${vars.died.relationship ? ` (${vars.died.relationship})` : ''}. The outcome is what the character did in the wake of it.`,

@@ -14,6 +14,12 @@ const marksSchema = z.object({
   last: z.literal(true).optional(),
   /** Which health crisis in a row this situation is (`healthCrisisRun`); absent when none. */
   healthRun: z.number().int().positive().optional(),
+  /**
+   * The server decided this situation's outcome was fatal (`disasterIsFatal`):
+   * set with the outcome, when the choice is settled, so the decision can be
+   * read back afterwards and not only worked out again from the roll's seed.
+   */
+  fatal: z.literal(true).optional(),
   /** Who in the cast died in this situation (a character id), by `deathDue`. */
   died: z.string().optional(),
 });

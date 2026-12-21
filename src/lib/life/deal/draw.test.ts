@@ -308,14 +308,25 @@ describe('what is never dealt twice running (the next life)', () => {
     }
   }, 60_000);
 
-  it('holds even when it is the only one of its rarity, and still deals a twist that fits', () => {
-    for (const lone of WHERE.filter(
-      (w) => WHERE.filter((other) => other.rarity === w.rarity).length === 1
-    )) {
-      for (const seed of SEEDS.slice(0, 500)) {
-        expect(drawLife(seed, { never: new Set([lone.id]) }).where.id).not.toBe(lone.id);
+  it('holds even when it is the only one of its rarity left, and still deals a twist that fits', () => {
+    // Every hometown of a rarity but one kept out along with the life's own:
+    // the one left is the only one of its rarity, and it is kept out too.
+    const rarities = [...new Set(WHERE.map((w) => w.rarity))];
+    let lone = 0;
+    for (const rarity of rarities) {
+      const [last, ...others] = WHERE.filter((w) => w.rarity === rarity);
+      const never = new Set([last.id, ...others.map((w) => w.id)]);
+      const seeds = SEEDS.slice(0, 2000).filter((seed) => drawLife(seed).where.rarity === rarity);
+      // The test means nothing unless deals of this rarity are among them.
+      expect(seeds.length).toBeGreaterThan(0);
+      for (const seed of seeds) {
+        lone += 1;
+        const draw = drawLife(seed, { never });
+        expect(never.has(draw.where.id)).toBe(false);
+        expect(fits(draw.twist.needs, draw.where, draw.family)).toBe(true);
       }
     }
+    expect(lone).toBeGreaterThan(rarities.length);
     for (const seed of SEEDS.slice(0, 500)) {
       const first = drawLife(seed);
       const next = drawLife(seed, { never: new Set([first.where.id, first.twist.id]) });

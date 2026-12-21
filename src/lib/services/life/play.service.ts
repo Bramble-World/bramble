@@ -55,6 +55,8 @@ import { track } from '@/lib/analytics/analytics';
 import {
   advanceClock,
   ageAsked,
+  dateAsked,
+  nextBirthday,
   ageOn,
   dateLabelOf,
   latestStamp,
@@ -62,6 +64,7 @@ import {
   monthsBetween,
 } from '@/lib/life/clock';
 import {
+  ADULT_AGE,
   crisisDue,
   jumpOutranAdulthood,
   leaksTwist,
@@ -70,7 +73,6 @@ import {
   readCrises,
   twistRevealDue,
   withoutTwist,
-  SAFE_OUTCOME_LINES,
 } from '@/lib/life/guard';
 import { twistPlayTells } from '@/lib/life/twist-play-tells';
 import { getLifeCheck, type LifeCheck } from '@/lib/onboarding/safety';
@@ -84,7 +86,6 @@ import {
   applyBarSteps,
   fitToTier,
   withBankStep,
-  leastJumpMonths,
   lifeResult,
   readFacts,
   readInto,
@@ -101,13 +102,13 @@ import {
 } from '@/lib/life/play';
 import { readRoll, readStakes, type StoredRoll } from '@/lib/life/roll';
 import { marksToStore, readMarks, type LifeMarks } from '@/lib/life/marks';
-import { bornYear, deathDue, situationSeed } from '@/lib/life/deaths';
+import { bornYear, deathDue, situationSeed, situationTaken } from '@/lib/life/deaths';
 import {
   END_PHRASES,
-  FATAL_PERMIT_CHANCE,
+  FATAL_CHANCE,
   HEALTH_CRISES_TO_END,
   earlyEnd,
-  fatalPermitted,
+  disasterIsFatal,
   healthCrisisRun,
   rollFinalAge,
   type LifeEndReason,
@@ -115,7 +116,8 @@ import {
 import {
   finalDue,
   landsTurningPoint,
-  paceFor,
+  paceUntil,
+  stageBreakDue,
   stageEndsOn,
   stageStartsOn,
   tidyHook,
@@ -601,11 +603,17 @@ export async function generateLifeTurn(
   }
   // A stage break: the turning point is answered, and the next stage starts
   // only when the app asks for it (`how`). Nothing is written or spent before.
-  const atBreak =
-    !!lastBeat?.marks.endsStage &&
-    lastBeat.answered &&
-    lastBeat.stage === life.stage &&
-    life.stage < LAST_STAGE;
+  const atBreak = stageBreakDue({
+    ended: life.ended,
+    sessionStage: life.stage,
+    last: lastBeat
+      ? {
+          endsStage: lastBeat.marks.endsStage === true,
+          answered: lastBeat.answered,
+          age: lastBeat.age,
+        }
+      : null,
+  });
   if (atBreak && !deps.episodeStart) throw new StageBreakError();
   // The stage this situation is in, and where its clock starts from: the
   // next stage's first day after a break, if the life isn't there yet.
@@ -640,7 +648,7 @@ export async function generateLifeTurn(
     stillEmpty: life.crises.health !== undefined,
     lastRun: life.beats.findLast((beat) => beat.marks.healthRun)?.marks.healthRun ?? 0,
   });
-  const mayReveal = !life.twistRevealed && mayRevealTwist(stage, n);
+  const mayRevealHere = !life.twistRevealed && mayRevealTwist(stage, n);
   // The latest it can come out: this situation is told it must reveal it, and
   // the reveal is stamped with it whatever the writer does.
   const mustReveal = !life.twistRevealed && twistRevealDue(stage, n);
@@ -649,7 +657,6 @@ export async function generateLifeTurn(
   // own situation and always comes first.
   const due = final ? 'no' : turningPoint(stage, n);
   const turning: TurningPoint = due === 'may' && mustReveal ? 'no' : due;
-  const least = leastJumpMonths(stage, n);
   // A big fork: the server's call, from how far into the stage this is and
   // how many forks it has had. Never on a crisis or the twist's reveal, which
   // are their own situations; it stays due and is asked for on the next.
@@ -662,7 +669,7 @@ export async function generateLifeTurn(
     forkDue(stage, n, forksUsed(inStage));
   // Someone in the cast dies in this situation (`deathDue`): the server's
   // call, by their age on the life's clock, and never in a situation that is
-  // already something else. Never in a guest's life.
+  // already something else (`situationTaken`). Never in a guest's life.
   const everyone = [...life.cast, ...life.dead];
   const dyingId =
     guestBeat !== null
@@ -674,10 +681,20 @@ export async function generateLifeTurn(
           deathsInStage: life.dead.filter(
             (member) => stageForAge(member.diedAtAge!).stage === stage
           ).length,
-          taken: first || final || fork || mustReveal || crisis.due.length > 0,
+          taken: situationTaken({
+            first,
+            opensStage: atBreak,
+            final,
+            fork,
+            mustReveal,
+            crisis: crisis.due.length > 0,
+            turning,
+          }),
           seed: situationSeed(sessionId, order),
         });
   const dying = life.cast.find((member) => member.characterId === dyingId) ?? null;
+  // A death is its own situation: the twist doesn't come out in it.
+  const mayReveal = mayRevealHere && dying === null;
   // Whether the last situation had a romantic mark that said nobody, which
   // was dropped (`romanceUnstated`): this one's writer is told.
   const lastUnstated = lastBeat
@@ -697,16 +714,13 @@ export async function generateLifeTurn(
   });
   // The life's own account, for a bank beat: what it may pay out of.
   const balanceCents = kinds.includes(BANK_TYPE) ? await tab.tabBalanceCents(userId) : 0;
-  // What the stage allows of this jump: paced so its time lasts until the
-  // turning point may land, and never past its last day.
+  // What the stage allows of this jump: paced so its time lasts as long as
+  // the stage can (`paceUntil`), and never past its last day.
+  // In days, and the server's: whatever jump the writer asks for is held to
+  // it, so the date is legal without the writer doing a sum.
   const limit = {
-    mostMonths: paceFor({
-      date: base.date,
-      endsOn,
-      inStage: n,
-      mostJump: maxJumpMonths(stage),
-    }),
-    notAfter: endsOn,
+    mostMonths: maxJumpMonths(stage),
+    notAfter: paceUntil({ date: base.date, endsOn, stage, inStage: n }),
   };
   /** The clock on a date, as the beat is stamped: the months since the last beat's date. */
   const stamped = (date: string) => ({
@@ -749,7 +763,7 @@ export async function generateLifeTurn(
           ? { date: base.date, age: baseAge }
           : final
             ? { date: finalDate, age: ageOn(life.startedOn, finalDate) }
-            : latestStamp(base, stage, least, limit),
+            : latestStamp(base, stage, 0, limit),
     },
     crisis: crisis.due,
   };
@@ -761,7 +775,7 @@ export async function generateLifeTurn(
         ? stamped(base.date)
         : final
           ? stamped(finalDate)
-          : stamped(advanceClock(base, { amount, unit }, stage, least, limit).date);
+          : stamped(advanceClock(base, { amount, unit }, stage, 0, limit).date);
 
   // Whoever dies in this situation sends nothing in it.
   const present = life.cast.filter((member) => member.characterId !== dyingId);
@@ -864,14 +878,17 @@ export async function generateLifeTurn(
     // twist. A mark on a hint is no reveal, and the guard still applies to it.
     const reveals = mustReveal || (value.revealsTwist && mayReveal && leaksTwist(tells, words));
     // Written for an adult, stamped a minor: the writer asked for a jump that
-    // reaches 18 and the cap held the clock under it.
+    // reaches well into 18 and the stage held the clock under it. A jump
+    // that only just crosses the birthday is held and kept.
+    const asked = { amount: value.sinceAmount, unit: value.sinceUnit };
     const outran =
       !first &&
       !final &&
       !opens &&
       jumpOutranAdulthood(
-        ageAsked(base, { amount: value.sinceAmount, unit: value.sinceUnit }),
-        clock.age
+        ageAsked(base, asked),
+        clock.age,
+        monthsBetween(nextBirthday(life.startedOn, ADULT_AGE - 1), dateAsked(base, asked))
       );
     const faulty: ForkFault | null = readFork(value.kind, fork, value.choices)?.fault ?? null;
     // Who a romantic choice may be toward (`romanceRefusal`): only the
@@ -1305,25 +1322,28 @@ export async function workOutLifeConsequences(
       MAX_LIFE_CAST - life.cast.length
     )
   );
-  // Whether this outcome may be fatal: the server's call (`fatalPermitted`),
-  // only for a risky choice that rolled a disaster, never before 18, never
-  // for a guest, and never on the life's first disaster.
+  // Whether this outcome is fatal: the server's decision alone
+  // (`disasterIsFatal`), only for a risky choice the player picked from what
+  // was offered that rolled a disaster, never before 18, never for a guest,
+  // and never on the life's first disaster. The writer is told and has no
+  // say. Kept on the beat with the outcome (`life_marks.fatal`).
   const [owner] = await db
     .select({ isGuest: users.isGuest })
     .from(users)
     .where(eq(users.id, userId));
   const early = { age: answered.age, guest: owner?.isGuest !== false };
-  const permit =
+  const fatal =
     !answered.marks.last &&
-    fatalPermitted(
+    disasterIsFatal(
       {
         ...early,
+        typed: answered.typed,
         risk: roll.risk,
         tier: roll.tier,
         disastersBefore: before.filter((beat) => beat.outcome?.tier === 'disaster').length,
         seed: roll.seed,
       },
-      lifeEndOdds.fatalPermit
+      lifeEndOdds.fatal
     );
   // Who died in the situation answered: stamped with the beat (`deathDue`).
   const died = life.dead.find((member) => member.characterId === answered.marks.died) ?? null;
@@ -1337,7 +1357,7 @@ export async function workOutLifeConsequences(
     roll: { tier: roll.tier, longShot: roll.longShot },
     mayJoin,
     ...(bankCents !== 0 ? { bankMoved: bankCents > 0 ? ('in' as const) : ('out' as const) } : {}),
-    ...(permit ? { mayBeFatal: true } : {}),
+    ...(fatal ? { fatal: true } : {}),
     ...(died ? { died: { name: died.name, relationship: died.relationship } } : {}),
     ...(answered.marks.last ? { last: true } : {}),
     ...(!early.guest && early.age >= 18 && (answered.marks.healthRun ?? 0) >= HEALTH_CRISES_TO_END
@@ -1349,8 +1369,6 @@ export async function workOutLifeConsequences(
   let value: LifeConsequenceOutput | null = null;
   /** The last writing that passed moderation and only said the twist. */
   let saysTwistOnly: LifeConsequenceOutput | null = null;
-  /** The last writing whose only fault was a fatal mark the server had not permitted. */
-  let fatalOnly: LifeConsequenceOutput | null = null;
   /** Why the last writing was thrown away, in words, told to the next write. */
   let refused: string | null = null;
   for (let attempt = 1; attempt <= LIFE_WRITE_ATTEMPTS && !value; attempt++) {
@@ -1389,12 +1407,6 @@ export async function workOutLifeConsequences(
       rejected = 'twist';
       saysTwistOnly = said;
     }
-    // A fatal mark the server did not permit is never kept: written again,
-    // told they survive.
-    if (!rejected && said.fatal && !permit) {
-      rejected = 'fatal';
-      fatalOnly = said;
-    }
     if (rejected) {
       refused = refusalLine(rejected, answered.age);
       logRejected(turn.sessionId, 'outcome', rejected, attempt);
@@ -1402,23 +1414,11 @@ export async function workOutLifeConsequences(
     }
     value = said;
   }
-  // A writer that won't stop marking it fatal doesn't cost the player their
-  // outcome or their life: the last such writing is kept as what it rolled,
-  // with the mark ignored and its line, which may say they died, replaced by
-  // the tier's plain one.
-  if (!value && fatalOnly && !saysTwistOnly) {
-    value = { ...fatalOnly, fatal: false, line: SAFE_OUTCOME_LINES[roll.tier] };
-    logRejected(turn.sessionId, 'outcome', 'fatal_ignored', LIFE_WRITE_ATTEMPTS);
-  }
   // A writer that won't stop saying the twist doesn't cost the player their
   // outcome: the last such writing is kept, with the words that say it made
   // safe (`withoutTwist`). The bars and the people move as it said.
   if (!value && saysTwistOnly) {
-    value = withoutTwist(
-      { ...saysTwistOnly, fatal: saysTwistOnly.fatal && permit },
-      tells,
-      roll.tier
-    );
+    value = withoutTwist(saysTwistOnly, tells, roll.tier);
     logRejected(turn.sessionId, 'outcome', 'twist_made_safe', LIFE_WRITE_ATTEMPTS);
   }
   // Anything else (moderation's verdict every time) is a failed attempt at
@@ -1663,8 +1663,7 @@ export async function workOutLifeConsequences(
       ? 'old_age'
       : earlyEnd({
           ...early,
-          markedFatal: outcomeWritten.fatal,
-          fatalPermitted: permit,
+          fatal,
           healthCrisisRun: answered.marks.healthRun ?? 0,
           healthCells: statCells(after.health),
         });
@@ -1700,7 +1699,14 @@ export async function workOutLifeConsequences(
       // A bar this took to nothing on screen: what the next crisis is about.
       empties: BARS.filter((bar) => statCells(bars[bar]) > 0 && statCells(after[bar]) === 0),
     };
-    await tx.update(storyTurns).set({ outcome }).where(eq(storyTurns.id, turn.id));
+    await tx
+      .update(storyTurns)
+      .set({
+        outcome,
+        // The server's decision, kept where it can be read back afterwards.
+        ...(fatal ? { lifeMarks: marksToStore({ ...answered.marks, fatal: true }) } : {}),
+      })
+      .where(eq(storyTurns.id, turn.id));
 
     // Facts and who they're into are read again under the lock, so two
     // outcomes settling in turn each add to the other's.
@@ -1769,10 +1775,10 @@ export async function workOutLifeConsequences(
 }
 
 /**
- * How often the server permits a risky disaster to be fatal (`fatalPermitted`).
+ * How often a disaster the rules allow to be fatal is (`disasterIsFatal`).
  * The constant, held where a test can turn it to certain or never.
  */
-export const lifeEndOdds = { fatalPermit: FATAL_PERMIT_CHANCE };
+export const lifeEndOdds = { fatal: FATAL_CHANCE };
 
 /** How a life ended, as kept on its session (`life_end`). */
 function lifeEndOf(input: {
@@ -1838,13 +1844,11 @@ export async function lifeTail(
   return {
     ended: session.endedAt !== null,
     lastAnswered: answered && marks.last === true,
-    atBreak:
-      session.endedAt === null &&
-      answered &&
-      marks.endsStage === true &&
-      latest.age !== null &&
-      stageForAge(latest.age).stage === session.stage &&
-      session.stage < LAST_STAGE,
+    atBreak: stageBreakDue({
+      ended: session.endedAt !== null,
+      sessionStage: session.stage,
+      last: latest ? { endsStage: marks.endsStage === true, answered, age: latest.age } : null,
+    }),
   };
 }
 
@@ -1953,9 +1957,6 @@ async function addToCast(
  * rule it broke. Ours: never a word of what was written.
  */
 function refusalLine(reason: string, age: number): string {
-  if (reason === 'fatal') {
-    return 'it marked the outcome fatal where "The outcome" says it is not. They survive this: fatal false, and the line never says or suggests they died.';
-  }
   if (reason === 'twist') {
     return 'it stated or gave away the twist before it may come out. Leave the twist unsaid in every field: no word of it, and nothing that points at it.';
   }

@@ -462,14 +462,3 @@ export function shapeHistory(
     recent,
   };
 }
-
-/**
- * The least a jump must be, in months, once a stage has had its share of
- * situations (`STAGE_DECISIONS`): the writer paces a stage, but a life can't
- * stall in one. Nothing before that.
- */
-export function leastJumpMonths(stage: number, inStage: number): number {
-  const about = STAGE_DECISIONS[stage - 1] ?? STAGE_DECISIONS[0];
-  if (inStage <= about) return 0;
-  return stage <= 1 ? 2 : 12;
-}

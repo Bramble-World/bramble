@@ -514,8 +514,12 @@ write also needs.
 **A life's stage only moves at its break, and its clock never leaves the stage.**
 `storyline_sessions.stage` is written only by a beat asked for with `how` at a
 break (`generateLifeTurn`); every other beat's date is capped at the stage's
-last day (`stageEndsOn`) and paced (`paceFor`), so a beat's age is always one
-of its stage's. A break spends nothing until it is left: `advanceLife` throws
+last day (`stageEndsOn`) and paced (`paceUntil`), so a beat's age is always one
+of its stage's. The date is the server's: a writer's jump is cut back to what
+the stage can spare and kept, never refused for its size, so no life stalls at
+a stage's edge (the one exception is a jump written for an adult while the
+character is 17, `jumpOutranAdulthood`). `jump_months` is the time between the
+stamped dates, never what the writer asked for. A break spends nothing until it is left: `advanceLife` throws
 `StageBreakError` before `assertMayPlay`.
 
 **A life ends only with an answer, only once, and only by the rules.** The one
@@ -524,9 +528,11 @@ guarded on `ended_at IS NULL`, in the transaction that stores the outcome (or
 `finishLifeIfDue` when the last beat's outcome was given up on). The reasons
 are `old_age` (the beat marked `last`), `health` and `accident`, decided by
 `earlyEnd` from facts the server holds: never under 18, never for a guest
-(`mayEndEarly`), never on a life's first disaster, and an outcome's `fatal`
-counts only with the server's permit. The writer cannot end a life on its own,
-and nothing is written into a life that has ended.
+(`mayEndEarly`), never on a life's first disaster, and never from a reply the
+player typed. Whether a disaster is fatal is the server's roll alone
+(`disasterIsFatal`), kept on the beat (`life_marks.fatal`); the outcome writer
+is told and has no field to say it with. No writer can end a life, and nothing
+is written into a life that has ended.
 
 **The age a life ends at is the server's secret.** `life_final_age` is rolled
 once (guarded on null), read only by `play.service.ts`, and is in no view, no
@@ -536,7 +542,15 @@ prompt before the last situation, no log and no event.
 field by which a situation or an outcome can make someone die, and
 `markCastDied` only ever sets `died_at_age` once, on a character of the
 session's own storyline. Someone dead never sends, is never `involves`, and is
-never a guest's. Never the last person living.
+never a guest's. Never the last person living, and never in a situation that
+is already something else (`situationTaken`): a first or opening beat, a
+crisis, a fork, the twist's reveal, a turning point (may or must) or the last
+beat.
+
+**An account with a life in progress is sent no story's notification, and
+none is recorded as sent.** The block is the account's (`lifeInProgress`):
+`sendToUser` refuses, and the push sweep decides the same before it claims a
+`push_sends` row.
 
 **A finished life's page never says an unrevealed twist, and never a bar's
 number.** `composeLifeEnding` checks every field against the twist's tells

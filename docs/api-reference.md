@@ -1181,12 +1181,12 @@ A life's beat is a `TurnView` with up to four more keys (and `fork` and
 }
 ```
 
-| Field    | Notes                                                                                                                                                                                                |
-| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `age`    | The character's age when this situation happens. Its presence is what says "this beat is a life's"                                                                                                   |
-| `date`   | The date in the life, `YYYY-MM-DD`. Texts on the beat carry the same day as their `dateLabel`                                                                                                        |
-| `jump`   | Whole months since the beat before ("eight months later"; 12 or more reads as years). Absent on the first beat and when under a month passed                                                         |
-| `result` | What came of the choice answered just before this beat: the same object `POST .../answer` returned. Absent on the first beat, and in the rare case that choice's outcome could not be written at all |
+| Field    | Notes                                                                                                                                                                                                                                                                                                                 |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `age`    | The character's age when this situation happens. Its presence is what says "this beat is a life's"                                                                                                                                                                                                                    |
+| `date`   | The date in the life, `YYYY-MM-DD`. Texts on the beat carry the same day as their `dateLabel`                                                                                                                                                                                                                         |
+| `jump`   | Whole months since the beat before ("eight months later"; 12 or more reads as years). Absent on the first beat and when under a month passed. Always the time between the two beats' dates as the server stamped them, never what the writer asked for: a stage's last situations are often days apart and carry none |
+| `result` | What came of the choice answered just before this beat: the same object `POST .../answer` returned. Absent on the first beat, and in the rare case that choice's outcome could not be written at all                                                                                                                  |
 
 `result`:
 
@@ -1438,7 +1438,16 @@ mid-choice: it ends with an answer, and that answer says so.
   crisis in a row) or `accident` (a risky choice rolled a disaster that was
   fatal). An early end has no `last` beat before it: the answer that ends it
   is the first the app hears. Never before 18, never for a guest, never on a
-  life's first disaster.
+  life's first disaster, and never from a reply the player typed: only a
+  choice they picked from the ones offered can be fatal. Whether it is, is
+  the server's roll alone; no writer decides it.
+- A **health crisis** is a situation (`kind: "crisis"`) the server makes about
+  the health bar being empty (0 cells). The first comes on the situation
+  right after an outcome empties it; if health is still empty, the second
+  comes two situations after the first, with one ordinary situation between
+  them. The life ends when health is still at 0 after the second one's
+  outcome. Any outcome that lifts health off 0 in between starts the count
+  again.
 - The age a life ends at of old age (78 to 95) is rolled once on the server
   and **never sent**.
 - After it, `POST .../turn` returns the ended beat (`isEnding: true`), free,
@@ -1564,7 +1573,10 @@ is going, dealing answers as it always did (`409 LIFE_IN_PROGRESS`).
 takes `story_waiting`'s place with its rules and timing. Never a name. No
 `story_waiting`, `story_ready`, `reply_arrived`, `duet_moved` or
 `invite_accepted` reaches a player while a life is going, and nothing is sent
-about a life that has ended. A tap on `life_waiting` should open the desk.
+about a life that has ended. The block is the **account's**, not the
+session's: while an account has a life in progress, none of those is sent or
+recorded as sent, whichever of its stories or sessions it would have been
+about. A tap on `life_waiting` should open the desk.
 
 #### What a life's beats arrive on
 

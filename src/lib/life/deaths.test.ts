@@ -4,6 +4,7 @@ import {
   bornYear,
   deathChance,
   deathDue,
+  situationTaken,
   diedWhen,
   maxDeathsInStage,
   mayDie,
@@ -99,6 +100,30 @@ describe('a death coming due', () => {
   it('never comes in a situation that is already something else', () => {
     const cast = [member({ characterId: 'a', bornAtAge: -80 }), friend];
     expect(deaths({ stage: 5, characterAge: 60, cast, deathsInStage: 0, taken: true })).toBe(0);
+  });
+
+  it('never shares a situation with anything else the situation already is', () => {
+    const plain = {
+      first: false,
+      opensStage: false,
+      final: false,
+      fork: false,
+      mustReveal: false,
+      crisis: false,
+      turning: 'no' as const,
+    };
+    expect(situationTaken(plain)).toBe(false);
+    // The life's first situation, a stage's opening one, and the life's last.
+    expect(situationTaken({ ...plain, first: true })).toBe(true);
+    expect(situationTaken({ ...plain, opensStage: true })).toBe(true);
+    expect(situationTaken({ ...plain, final: true })).toBe(true);
+    // A fork, the twist's reveal, a crisis.
+    expect(situationTaken({ ...plain, fork: true })).toBe(true);
+    expect(situationTaken({ ...plain, mustReveal: true })).toBe(true);
+    expect(situationTaken({ ...plain, crisis: true })).toBe(true);
+    // A situation the stage's turning point may land on, or must (the 16th).
+    expect(situationTaken({ ...plain, turning: 'may' })).toBe(true);
+    expect(situationTaken({ ...plain, turning: 'must' })).toBe(true);
   });
 
   it('takes one at a time, the oldest asked first', () => {

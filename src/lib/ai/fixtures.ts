@@ -135,7 +135,6 @@ export function registerFixtures(fake: FakeGenerator): void {
   fake.register(lifeOutcomePrompt, ({ vars, seed }) => {
     const { tier } = vars.roll;
     const none = {
-      fatal: false,
       happinessStep: null,
       happinessReason: null,
       healthStep: null,

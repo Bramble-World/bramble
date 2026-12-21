@@ -31,7 +31,8 @@ import { LEGAL_ENTITY, LegalPage, Mail } from '@/components/legal/legal-page';
  * join (with a kind and a made-up age, cast-kind.ts), group names and members, outcome money (which can overdraw), last-seen life dates, a
  * count only in analytics (src/lib/life/forks.ts, joiners.ts, groups.ts, money.ts, fade.ts,
  * life-forks.routes.integration.test.ts), and how it ends: stage turning points, cast deaths, the
- * rolled final age (never sent), how the life ended and its page, past lives kept until the account
+ * rolled final age (never sent), the fatal decision kept on its beat (life_marks.fatal, the
+ * server's roll alone, never a typed reply's), how the life ended and its page, past lives kept until the account
  * is deleted, two notifications only, codes and counts in analytics (src/lib/life/stage-end.ts,
  * life-end.ts, deaths.ts, ending.ts, life/ending.service.ts, push.sweep.ts,
  * life-endings.routes.integration.test.ts). The age question and the AI notice are the iPhone app's
@@ -514,7 +515,9 @@ export default function Privacy() {
       </p>
       <p>
         A life has stages and an end, and we keep those too, with the life: which situation each
-        stage turned on; when one of the made-up people around the character dies (the
+        stage turned on; if a risky choice went so badly that it ended the life, which situation
+        that was (we decide that with a roll of our own, never from what an AI model wrote or from
+        anything you typed); when one of the made-up people around the character dies (the
         character&rsquo;s age and the date in their life, so they stay in the life as someone who
         has died); the age the life will end at if the character grows old, which we pick at random
         and don&rsquo;t show you; and, when the life ends, how it ended, the character&rsquo;s age

@@ -40,7 +40,7 @@ const pad = (n: number, width = 2) => String(n).padStart(width, '0');
 const format = (day: Day) => `${pad(day.y, 4)}-${pad(day.m)}-${pad(day.d)}`;
 const daysIn = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
 
-function addDays(day: string, days: number): string {
+export function addDays(day: string, days: number): string {
   const { y, m, d } = parse(day);
   const at = new Date(Date.UTC(y, m - 1, d + days));
   return format({ y: at.getUTCFullYear(), m: at.getUTCMonth() + 1, d: at.getUTCDate() });
@@ -66,6 +66,14 @@ export function monthsBetween(from: string, to: string): number {
   return Math.max(0, months);
 }
 
+/** Whole days from one day to a later one (0 for the same or an earlier day). */
+export function daysBetween(from: string, to: string): number {
+  if (to <= from) return 0;
+  const a = parse(from);
+  const b = parse(to);
+  return Math.round((Date.UTC(b.y, b.m - 1, b.d) - Date.UTC(a.y, a.m - 1, a.d)) / 86_400_000);
+}
+
 /** The character's age on a day of the life: 16 on the day it started. */
 export function ageOn(startedOn: string, date: string): number {
   return START_AGE + Math.floor(monthsBetween(startedOn, date) / 12);
@@ -80,12 +88,12 @@ export function advanceClock(
   clock: { startedOn: string; date: string },
   jump: Jump,
   stage: number,
-  /** The least it must move, in months (`leastJumpMonths`): a stage that has run long. */
+  /** The least it must move, in months. Nothing asks for one now: a stage's time is paced by `limit`. */
   atLeastMonths = 0,
   /**
-   * What the stage itself allows (stage-end.ts): the most months this
-   * situation may jump (`paceFor`), and the last day the clock may reach in
-   * the stage (`stageEndsOn`), which outranks everything else here.
+   * What the stage itself allows (stage-end.ts): the most months one jump
+   * may be, and the last day this situation may be stamped with (`paceUntil`,
+   * never past `stageEndsOn`), which outranks everything else here.
    */
   limit: ClockLimit = {}
 ): { date: string; age: number; stage: number; jumpMonths: number } {
@@ -170,15 +178,18 @@ export function latestStamp(
   return { date, age };
 }
 
+/** The date the writer's jump would have reached with no cap on it. */
+export function dateAsked(clock: { startedOn: string; date: string }, jump: Jump): string {
+  const amount = Number.isFinite(jump.amount) ? Math.max(0, Math.floor(jump.amount)) : 0;
+  return jump.unit === 'years' || jump.unit === 'months'
+    ? addMonths(clock.date, Math.min(jump.unit === 'years' ? amount * 12 : amount, 1200))
+    : addDays(clock.date, Math.min(jump.unit === 'weeks' ? amount * 7 : amount, 36_600));
+}
+
 /**
  * The age the writer's jump would have reached with no cap on it: what it had
  * in mind when it wrote the beat, as against what the beat is stamped with.
  */
 export function ageAsked(clock: { startedOn: string; date: string }, jump: Jump): number {
-  const amount = Number.isFinite(jump.amount) ? Math.max(0, Math.floor(jump.amount)) : 0;
-  const date =
-    jump.unit === 'years' || jump.unit === 'months'
-      ? addMonths(clock.date, Math.min(jump.unit === 'years' ? amount * 12 : amount, 1200))
-      : addDays(clock.date, Math.min(jump.unit === 'weeks' ? amount * 7 : amount, 36_600));
-  return ageOn(clock.startedOn, date);
+  return ageOn(clock.startedOn, dateAsked(clock, jump));
 }

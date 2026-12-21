@@ -5,6 +5,7 @@ import {
   intoFromChoice,
   leaksTwist,
   lifeContentRejection,
+  ADULT_OVERSHOOT_MONTHS,
   jumpOutranAdulthood,
   mayRevealTwist,
   SAFE_OUTCOME_LINES,
@@ -144,11 +145,19 @@ describe('when the twist must come out', () => {
 
 describe('a jump written past 18 that the cap held back', () => {
   it('is caught: asked for 18, stamped under it', () => {
-    expect(jumpOutranAdulthood(18, 17)).toBe(true);
-    expect(jumpOutranAdulthood(19, 16)).toBe(true);
-    expect(jumpOutranAdulthood(17, 17)).toBe(false);
-    expect(jumpOutranAdulthood(18, 18)).toBe(false);
-    expect(jumpOutranAdulthood(30, 28)).toBe(false);
+    expect(jumpOutranAdulthood(18, 17, 6)).toBe(true);
+    expect(jumpOutranAdulthood(19, 16, 14)).toBe(true);
+    expect(jumpOutranAdulthood(17, 17, 0)).toBe(false);
+    expect(jumpOutranAdulthood(18, 18, 6)).toBe(false);
+    expect(jumpOutranAdulthood(30, 28, 144)).toBe(false);
+  });
+
+  it('is not caught when it only just crosses the birthday: the server holds the date, and the life never stalls on a sum', () => {
+    // Two weeks or two months asked for on the eve of 18: stamped 17, kept.
+    expect(jumpOutranAdulthood(18, 17, 0)).toBe(false);
+    expect(jumpOutranAdulthood(18, 17, ADULT_OVERSHOOT_MONTHS - 1)).toBe(false);
+    // A season or more into adulthood was written for an adult.
+    expect(jumpOutranAdulthood(18, 17, ADULT_OVERSHOOT_MONTHS)).toBe(true);
   });
 });
 

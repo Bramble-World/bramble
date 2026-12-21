@@ -1,20 +1,24 @@
 import { describe, expect, it } from 'vitest';
 import { createRng } from './deal/rng';
-import { CRISIS_AGAIN_AFTER } from './guard';
+import { CRISIS_AGAIN_AFTER, crisisDue } from './guard';
 import {
   DISASTERS_BEFORE_FATAL,
-  FATAL_PERMIT_CHANCE,
+  FATAL_CHANCE,
   FINAL_AGE_MAX,
   FINAL_AGE_MIN,
   HEALTH_CRISES_TO_END,
+  HEALTH_CRISIS_AGAIN_AFTER,
+  disasterIsFatal,
   earlyEnd,
-  fatalPermitted,
   healthCrisisRun,
   mayEndEarly,
   rollFinalAge,
   type LifeEndReason,
 } from './life-end';
-import { RISKS, TIERS, oddsAt, type Tier } from './roll';
+import { RISKS, TIERS, oddsAt, tiltOf } from './roll';
+import { drawLife } from './deal/draw';
+import { BARS } from './deal/types';
+import { fitToTier } from './play';
 import { LIFE_STAGES } from './stages';
 import { TURNING_POINT_BY, TURNING_POINT_FROM } from './stage-end';
 import { statCells } from './your-life';
@@ -62,34 +66,24 @@ describe('the age a life ends at', () => {
 
 describe('ending early', () => {
   const adult = { age: 30, guest: false };
-  const base = {
-    ...adult,
-    markedFatal: false,
-    fatalPermitted: false,
-    healthCrisisRun: 0,
-    healthCells: 5,
-  };
+  const base = { ...adult, fatal: false, healthCrisisRun: 0, healthCells: 5 };
 
   it('has two causes and nothing else', () => {
     expect(earlyEnd(base)).toBeNull();
-    expect(earlyEnd({ ...base, markedFatal: true, fatalPermitted: true })).toBe('accident');
+    expect(earlyEnd({ ...base, fatal: true })).toBe('accident');
     expect(earlyEnd({ ...base, healthCrisisRun: 2, healthCells: 0 })).toBe('health');
   });
 
   it('never ends a life before 18', () => {
     expect(mayEndEarly({ age: 17, guest: false })).toBe(false);
-    expect(earlyEnd({ ...base, age: 17, markedFatal: true, fatalPermitted: true })).toBeNull();
+    expect(earlyEnd({ ...base, age: 17, fatal: true })).toBeNull();
     expect(earlyEnd({ ...base, age: 17, healthCrisisRun: 3, healthCells: 0 })).toBeNull();
     expect(earlyEnd({ ...base, age: 18, healthCrisisRun: 2, healthCells: 0 })).toBe('health');
   });
 
   it("never ends a guest's life", () => {
-    expect(earlyEnd({ ...base, guest: true, markedFatal: true, fatalPermitted: true })).toBeNull();
+    expect(earlyEnd({ ...base, guest: true, fatal: true })).toBeNull();
     expect(earlyEnd({ ...base, guest: true, healthCrisisRun: 2, healthCells: 0 })).toBeNull();
-  });
-
-  it("ignores the writer's fatal mark without the server's permit", () => {
-    expect(earlyEnd({ ...base, markedFatal: true, fatalPermitted: false })).toBeNull();
   });
 
   it('needs a second health crisis in a row, with health still at zero after it', () => {
@@ -107,134 +101,220 @@ describe('ending early', () => {
   });
 });
 
-describe('the fatal permit', () => {
-  const facts = { age: 30, guest: false, risk: 'risky', tier: 'disaster', disastersBefore: 1 };
-  /** How many of 2,000 seeds are permitted. */
-  const permitted = (over: Partial<typeof facts>, chance?: number) => {
+describe('a health crisis, and how soon the second follows', () => {
+  const empty = { happiness: 50, health: 0, money: 50, reputation: 50 };
+  const back = { ...empty, health: 30 };
+
+  it('is the situation after health empties, and again two situations later if it is still empty', () => {
+    expect(HEALTH_CRISIS_AGAIN_AFTER).toBe(2);
+    const first = crisisDue(empty, {}, 10);
+    expect(first.due).toEqual(['health']);
+    // The situation between them is an ordinary one: a chance to recover.
+    expect(crisisDue(empty, first.announced, 11).due).toEqual([]);
+    const second = crisisDue(empty, first.announced, 12);
+    expect(second.due).toEqual(['health']);
+    expect(healthCrisisRun({ healthDue: true, stillEmpty: true, lastRun: 1 })).toBe(2);
+  });
+
+  it('starts again from one when health came back between them', () => {
+    const first = crisisDue(empty, {}, 10);
+    const recovered = crisisDue(back, first.announced, 11);
+    expect(recovered).toEqual({ due: [], announced: {} });
+    const next = crisisDue(empty, recovered.announced, 12);
+    expect(next.due).toEqual(['health']);
+    expect(
+      healthCrisisRun({
+        healthDue: true,
+        stillEmpty: recovered.announced.health !== undefined,
+        lastRun: 1,
+      })
+    ).toBe(1);
+  });
+
+  it("leaves every other bar's crisis as it was: once, and again six situations later", () => {
+    const broke = { happiness: 50, health: 50, money: 0, reputation: 50 };
+    const first = crisisDue(broke, {}, 10);
+    for (let order = 11; order < 10 + CRISIS_AGAIN_AFTER; order++) {
+      expect(crisisDue(broke, first.announced, order).due).toEqual([]);
+    }
+    expect(crisisDue(broke, first.announced, 10 + CRISIS_AGAIN_AFTER).due).toEqual(['money']);
+  });
+});
+
+describe("whether a disaster is fatal: the server's call", () => {
+  const facts = {
+    age: 30,
+    guest: false,
+    risk: 'risky',
+    tier: 'disaster',
+    typed: false,
+    disastersBefore: 1,
+  };
+  /** How many of 2,000 seeds are fatal. */
+  const fatal = (over: Partial<typeof facts>, chance?: number) => {
     let n = 0;
     for (let seed = 1; seed <= 2000; seed++) {
-      if (fatalPermitted({ ...facts, ...over, seed }, chance)) n += 1;
+      if (disasterIsFatal({ ...facts, ...over, seed }, chance)) n += 1;
     }
     return n;
   };
 
-  it('is given at about its stated chance', () => {
-    const share = permitted({}) / 2000;
-    expect(share).toBeGreaterThan(FATAL_PERMIT_CHANCE * 0.6);
-    expect(share).toBeLessThan(FATAL_PERMIT_CHANCE * 1.4);
-    expect(permitted({}, 1)).toBe(2000);
+  it('happens at about its stated chance', () => {
+    const share = fatal({}) / 2000;
+    expect(share).toBeGreaterThan(FATAL_CHANCE * 0.6);
+    expect(share).toBeLessThan(FATAL_CHANCE * 1.4);
+    expect(fatal({}, 1)).toBe(2000);
   });
 
   it('is only for a risky choice that rolled a disaster', () => {
-    expect(permitted({ risk: 'some' }, 1)).toBe(0);
-    expect(permitted({ risk: 'safe' }, 1)).toBe(0);
-    expect(permitted({ tier: 'bad' }, 1)).toBe(0);
+    expect(fatal({ risk: 'some' }, 1)).toBe(0);
+    expect(fatal({ risk: 'safe' }, 1)).toBe(0);
+    expect(fatal({ tier: 'bad' }, 1)).toBe(0);
   });
 
-  it('is never given on the first disaster of a life', () => {
+  it('is never for a reply the player typed, whatever it was rolled as', () => {
+    expect(fatal({ typed: true }, 1)).toBe(0);
+  });
+
+  it('is never the first disaster of a life', () => {
     expect(DISASTERS_BEFORE_FATAL).toBe(1);
-    expect(permitted({ disastersBefore: 0 }, 1)).toBe(0);
+    expect(fatal({ disastersBefore: 0 }, 1)).toBe(0);
   });
 
-  it('is never given before 18 or to a guest', () => {
-    expect(permitted({ age: 17 }, 1)).toBe(0);
-    expect(permitted({ guest: true }, 1)).toBe(0);
+  it('is never before 18 or for a guest', () => {
+    expect(fatal({ age: 17 }, 1)).toBe(0);
+    expect(fatal({ guest: true }, 1)).toBe(0);
   });
 
   it('says the same for the same roll', () => {
     for (let seed = 1; seed <= 100; seed++) {
-      expect(fatalPermitted({ ...facts, seed })).toBe(fatalPermitted({ ...facts, seed }));
+      expect(disasterIsFatal({ ...facts, seed })).toBe(disasterIsFatal({ ...facts, seed }));
     }
   });
 });
 
 /**
- * A simulation of whole lives over the roll and the rules, to tune the rates
- * toward about one life in five ending before old age. No model: the writer
- * is a coin that marks a permitted disaster fatal at `WRITER_FATAL_RATE`, the
- * player picks a risk at random with nothing tilting the odds, and health
- * moves by a simple step per tier (`HEALTH_STEPS`), a crisis's own outcome
- * included. The real shares depend on how real writers and players behave.
+ * A simulation of whole lives, to tune `FATAL_CHANCE` toward about one life
+ * in five ending before old age. No model and no writer's judgement: every
+ * rule that ends a life is the server's, and the ones here are the real ones
+ * (`drawLife`'s starting bars, `tiltOf` and `oddsAt`, `fitToTier`,
+ * `crisisDue`, `healthCrisisRun`, `disasterIsFatal`, `earlyEnd`).
+ *
+ * What is assumed is the play, and it is the plainest there is: every
+ * situation offers the three risks and the player picks one at random; each
+ * choice leans on one of the four bars at random (a health crisis's on
+ * health); and the outcome moves the bars by the server's own default for
+ * its tier when the writer moves nothing (`fitToTier` of no steps: a great
+ * +3, a bad -2, a disaster -5 on the bar leaned on, an ordinary one nothing).
+ * Real shares depend on how real players pick and how the writer moves bars.
  */
-const WRITER_FATAL_RATE = 0.5;
-/** How far health moves on an outcome of each tier, when the outcome touches health at all. */
-const HEALTH_STEPS: Record<Tier, number> = { great: 3, fine: 1, bad: -2, disaster: -5 };
-/** The share of outcomes that touch health. */
-const TOUCHES_HEALTH = 0.3;
+const NO_STEPS = { happiness: null, health: null, money: null, reputation: null };
 
-function simulateLife(seed: number, permitChance: number): LifeEndReason {
+/** How one simulated life ended, and whether an adult's health ever emptied in it. */
+function simulateLife(seed: number, chance: number): { ended: LifeEndReason; emptied: boolean } {
   const rng = createRng(seed);
-  let health = rng.int(30, 70);
+  const bars = { ...drawLife(seed).bars };
   let disasters = 0;
-  let crisisAt: number | null = null;
+  let announced: Record<string, number> = {};
   let run = 0;
   let order = 0;
+  let emptied = false;
   for (const stage of LIFE_STAGES) {
     const situations = rng.int(TURNING_POINT_FROM, TURNING_POINT_BY);
     const years = (stage.toAge ?? 84) - stage.fromAge + 1;
     for (let n = 1; n <= situations; n++) {
       order += 1;
       const age = stage.fromAge + Math.floor(((n - 1) * years) / situations);
-      const empty = statCells(health) === 0;
-      if (!empty) crisisAt = null;
-      const healthDue = empty && (crisisAt === null || order - crisisAt >= CRISIS_AGAIN_AFTER);
-      const thisRun = healthCrisisRun({ healthDue, stillEmpty: crisisAt !== null, lastRun: run });
-      if (healthDue) {
-        crisisAt = order;
-        run = thisRun;
-      }
+      const stillEmpty = announced.health !== undefined;
+      const crisis = crisisDue(bars, announced, order);
+      const healthDue = crisis.due.includes('health');
+      const thisRun = healthCrisisRun({ healthDue, stillEmpty, lastRun: run });
+      announced = crisis.announced;
+      if (healthDue) run = thisRun;
+      if (healthDue && age >= 18) emptied = true;
       const risk = rng.pick(RISKS);
-      const odds = oddsAt(risk, 0);
+      const leansOn = healthDue ? 'health' : rng.pick(BARS);
+      const tilt = tiltOf(
+        { risk, leansOn, involves: null, usesGift: false, romance: null },
+        { bars, closeness: null }
+      );
+      const odds = oddsAt(risk, tilt);
       const tier = rng.weighted(TIERS, (t) => odds[t]);
-      // A health crisis is about health; any other outcome touches it sometimes.
-      if (healthDue || rng.next() < TOUCHES_HEALTH) {
-        health = Math.max(0, Math.min(100, health + HEALTH_STEPS[tier]));
-      }
-      const permitted = fatalPermitted(
-        { age, guest: false, risk, tier, disastersBefore: disasters, seed: rng.int(0, 2 ** 31) },
-        permitChance
+      const steps = fitToTier(NO_STEPS, tier, leansOn);
+      for (const bar of BARS) bars[bar] = Math.max(0, Math.min(100, bars[bar] + steps[bar]));
+      const fatal = disasterIsFatal(
+        {
+          age,
+          guest: false,
+          risk,
+          tier,
+          typed: false,
+          disastersBefore: disasters,
+          seed: rng.int(0, 2 ** 31),
+        },
+        chance
       );
       if (tier === 'disaster') disasters += 1;
       const ended = earlyEnd({
         age,
         guest: false,
-        markedFatal: permitted && rng.next() < WRITER_FATAL_RATE,
-        fatalPermitted: permitted,
+        fatal,
         healthCrisisRun: thisRun,
-        healthCells: statCells(health),
+        healthCells: statCells(bars.health),
       });
-      if (ended) return ended;
+      if (ended) return { ended, emptied };
     }
   }
-  return 'old_age';
+  return { ended: 'old_age', emptied };
 }
 
-function shares(permitChance: number, lives = 4000): Record<LifeEndReason, number> {
+function shares(chance: number, lives = 4000) {
   const counts: Record<LifeEndReason, number> = { old_age: 0, health: 0, accident: 0 };
-  for (let seed = 1; seed <= lives; seed++) counts[simulateLife(seed, permitChance)] += 1;
+  let emptied = 0;
+  for (let seed = 1; seed <= lives; seed++) {
+    const life = simulateLife(seed, chance);
+    counts[life.ended] += 1;
+    if (life.emptied) emptied += 1;
+  }
   return {
     old_age: counts.old_age / lives,
     health: counts.health / lives,
     accident: counts.accident / lives,
+    /** Lives in which an adult's health emptied at all. */
+    emptied: emptied / lives,
   };
 }
 
 describe('how many lives end early (a simulation)', () => {
-  it('is about one in five at the rates set', () => {
-    const share = shares(FATAL_PERMIT_CHANCE);
+  it('is about one in five at the chance set', () => {
+    const share = shares(FATAL_CHANCE);
     const early = share.health + share.accident;
-    // Reported, so the rates can be tuned against it.
+    // Reported, so the chance can be tuned against it.
     console.log(
       `life-end simulation: ${(early * 100).toFixed(1)}% end early ` +
-        `(accident ${(share.accident * 100).toFixed(1)}%, health ${(share.health * 100).toFixed(1)}%), ` +
-        `permit ${FATAL_PERMIT_CHANCE}, writer marks ${WRITER_FATAL_RATE}`
+        `(accident ${(share.accident * 100).toFixed(1)}%, health ${(share.health * 100).toFixed(1)}%; ` +
+        `health emptied in ${(share.emptied * 100).toFixed(1)}% of lives), fatal chance ${FATAL_CHANCE}`
     );
-    expect(early).toBeGreaterThan(0.15);
-    expect(early).toBeLessThan(0.25);
-  }, 60_000);
+    expect(early).toBeGreaterThan(0.17);
+    expect(early).toBeLessThan(0.23);
+  }, 120_000);
 
-  it('has no accidents with no permits, and more with more', () => {
+  it('ends by health most of the lives in which health empties and no accident comes first', () => {
+    // With no accidents at all, every early end is health's.
+    const share = shares(0);
+    console.log(
+      `life-end simulation, no accidents: health ${(share.health * 100).toFixed(1)}% of lives, ` +
+        `emptied in ${(share.emptied * 100).toFixed(1)}%`
+    );
+    expect(share.accident).toBe(0);
+    expect(share.emptied).toBeGreaterThan(0);
+    // The rule is reachable as written: once an adult's health has emptied,
+    // the second crisis comes two situations later and usually ends it.
+    expect(share.health / share.emptied).toBeGreaterThan(0.5);
+  }, 120_000);
+
+  it('has no accidents at no chance, and more with more', () => {
     expect(shares(0, 1500).accident).toBe(0);
     expect(shares(0.4, 1500).accident).toBeGreaterThan(shares(0.1, 1500).accident);
-  }, 60_000);
+  }, 120_000);
 });

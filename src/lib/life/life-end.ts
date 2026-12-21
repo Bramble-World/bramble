@@ -7,12 +7,14 @@ import { createRng } from './deal/rng';
  * (`rollFinalAge`), or **early**, from two causes only (`earlyEnd`):
  *
  * - `health`: the health bar is at zero after a second health crisis in a row;
- * - `accident`: a risky choice rolled a disaster, the server permitted it to
- *   be fatal (`fatalPermitted`) and the writer marked it fatal.
+ * - `accident`: a risky choice the player picked from what was offered rolled
+ *   a disaster, and the server decided it was fatal (`disasterIsFatal`).
  *
- * Never before the character is 18, never for a guest, and an accident never
- * on the first disaster of a life. Every rate is a constant here, and the
- * simulation in `life-end.test.ts` reports the share of lives they end early.
+ * Both are the server's decisions alone: no writer chooses whether a life
+ * ends, it is told. Never before the character is 18, never for a guest, an
+ * accident never on the first disaster of a life and never from a reply the
+ * player typed. Every rate is a constant here, and the simulation in
+ * `life-end.test.ts` reports the share of lives they end early.
  */
 
 /** Why a life ended. Fixed codes: safe to log and to send. */
@@ -38,16 +40,33 @@ export function rollFinalAge(health: number, seed: number): number {
   return Math.max(FINAL_AGE_MIN, Math.min(FINAL_AGE_MAX, FINAL_AGE_MIN + fromHealth + luck));
 }
 
-/** How many health crises in a row, health never recovering between them, end a life. */
+/**
+ * A **health crisis** is a situation the server makes about the health bar
+ * being empty: zero cells of ten, which is under 5 of 100 (`crisisDue`).
+ *
+ * - The first comes on the very next situation after an outcome empties it.
+ * - If the bar is still empty, the second comes `HEALTH_CRISIS_AGAIN_AFTER`
+ *   situations after the first: one ordinary situation between them, whose
+ *   outcome is a chance to recover.
+ * - If any outcome in between lifts the bar off zero, the count starts again:
+ *   the next time it empties is a first crisis.
+ * - The life ends when the bar is still at zero after the outcome of the
+ *   `HEALTH_CRISES_TO_END`th crisis in a row (the second).
+ *
+ * Every other bar's crisis is said once and again six situations later
+ * (`CRISIS_AGAIN_AFTER`), and never ends a life.
+ */
 export const HEALTH_CRISES_TO_END = 2;
+/** How many situations after a health crisis the next one comes, while health is still empty. */
+export const HEALTH_CRISIS_AGAIN_AFTER = 2;
 
 /**
- * The chance the server permits a risky choice's disaster to be fatal, where
- * the rules allow one at all. The writer then decides whether it fits; a mark
- * without the permit is ignored. Tuned by the simulation toward about one
- * life in five ending before old age.
+ * The chance a disaster is fatal, where the rules allow one at all. **A
+ * tuning number**, with no meaning of its own: it is set so that about one
+ * life in five ends before old age in the simulation (`life-end.test.ts`),
+ * and is the one constant to turn if real play comes out differently.
  */
-export const FATAL_PERMIT_CHANCE = 0.1;
+export const FATAL_CHANCE = 0.05;
 
 /** How many disasters a life must already have had before one can be fatal. */
 export const DISASTERS_BEFORE_FATAL = 1;
@@ -69,23 +88,28 @@ export function mayEndEarly(facts: EarlyEndFacts): boolean {
 }
 
 /**
- * Whether the server permits this disaster to be fatal: only a risky choice
- * that rolled a disaster, in a life that may end early and has had a disaster
- * before, and then only on the permit's own draw (seeded by the roll's seed,
- * so asking again says the same).
+ * Whether this outcome is fatal: the server's decision, and the only one.
+ * Only a risky choice the player picked from what was offered (never a reply
+ * they typed, which is rolled as risky but is their own words) that rolled a
+ * disaster, in a life that may end early and has had a disaster before, and
+ * then on its own draw (seeded by the roll's seed, so asking again says the
+ * same). The writer is told and writes it as such; it has no say.
  */
-export function fatalPermitted(
+export function disasterIsFatal(
   facts: EarlyEndFacts & {
     risk: string;
     tier: string;
+    /** The answer was a reply the player typed, not a choice offered. */
+    typed: boolean;
     /** Disasters rolled in the life before this one. */
     disastersBefore: number;
     /** The roll's seed. */
     seed: number;
   },
-  chance: number = FATAL_PERMIT_CHANCE
+  chance: number = FATAL_CHANCE
 ): boolean {
   if (!mayEndEarly(facts)) return false;
+  if (facts.typed) return false;
   if (facts.risk !== 'risky' || facts.tier !== 'disaster') return false;
   if (facts.disastersBefore < DISASTERS_BEFORE_FATAL) return false;
   // Its own stream: never the draws the roll itself made from this seed.
@@ -96,16 +120,14 @@ export function fatalPermitted(
  * Whether a settled outcome ends the life early, and why. The two causes and
  * nothing else:
  *
- * - `accident`: the writer marked it fatal and the server had permitted it;
+ * - `accident`: the server decided the disaster was fatal (`disasterIsFatal`);
  * - `health`: the beat was at least the second health crisis in a row
  *   (`healthCrisisRun`) and health is still at zero cells after its outcome.
  */
 export function earlyEnd(
   facts: EarlyEndFacts & {
-    /** The writer marked the outcome fatal. */
-    markedFatal: boolean;
-    /** `fatalPermitted` for this outcome. */
-    fatalPermitted: boolean;
+    /** `disasterIsFatal` for this outcome, as kept on the beat. */
+    fatal: boolean;
     /** Which health crisis in a row the beat answered was; 0 when it was none. */
     healthCrisisRun: number;
     /** Health's cells (0–10) after the outcome. */
@@ -113,7 +135,7 @@ export function earlyEnd(
   }
 ): LifeEndReason | null {
   if (!mayEndEarly(facts)) return null;
-  if (facts.markedFatal && facts.fatalPermitted) return 'accident';
+  if (facts.fatal) return 'accident';
   if (facts.healthCrisisRun >= HEALTH_CRISES_TO_END && facts.healthCells === 0) return 'health';
   return null;
 }

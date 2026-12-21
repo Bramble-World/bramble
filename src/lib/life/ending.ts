@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { BARS, type Bars } from './deal/types';
 import { LIFE_END_REASONS } from './life-end';
-import { START_AGE } from './stages';
 import { keyChoicesOf, type RecapBeat } from './stage-end';
 
 /**
@@ -119,18 +118,17 @@ export function closestOf(people: readonly EndingPerson[]): EndingPerson | null 
   return living[0] ?? [...people].sort(by)[0] ?? null;
 }
 
-/** The ages a life was lived over, as its row says them: "16–84". */
-export function agesLived(age: number): string {
-  return `${START_AGE}–${age}`;
-}
-
 /** The longest an ending's title, one of its lines and its summary may be. */
 export const ENDING_LIMITS = { title: 60, line: 120, summary: 420 } as const;
 
-/** One line of an ending, trimmed; null when empty or too long to use. */
-export function tidyEndingLine(text: string | null | undefined, max: number): string | null {
-  const tidied = (text ?? '').replace(/\s+/g, ' ').trim();
-  return tidied && tidied.length <= max ? tidied : null;
+/**
+ * A line of the ending page, held to its length: whitespace tidied, cut at
+ * `max` and never thrown away; `fallback` when there is nothing in it.
+ */
+export function heldLine(text: string, max: number, fallback: string): string {
+  const tidied = text.replace(/\s+/g, ' ').trim();
+  if (!tidied) return fallback;
+  return tidied.length <= max ? tidied : tidied.slice(0, max).trimEnd();
 }
 
 export type { Bars };

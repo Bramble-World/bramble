@@ -78,7 +78,7 @@ export function deathDue(input: {
   cast: readonly MortalCastMember[];
   /** How many of the cast have already died in this stage. */
   deathsInStage: number;
-  /** The situation is already a crisis, a reveal, a fork or the life's last. */
+  /** The situation is already something else (`situationTaken`). */
   taken: boolean;
   seed: number;
 }): string | null {
@@ -117,4 +117,42 @@ export function bornYear(startedOn: string, bornAtAge: number | null): number | 
 /** When someone died, as the app is told: the year and month of the life's date. */
 export function diedWhen(diedOn: string): { year: number; month: number } {
   return { year: Number(diedOn.slice(0, 4)), month: Number(diedOn.slice(5, 7)) };
+}
+
+/**
+ * Whether a situation is already something else, so nobody dies in it: a
+ * death is its own situation, and never shares a beat with
+ *
+ * - the life's first situation, a stage's opening one, or the life's last;
+ * - a fork, the twist's reveal, or a crisis;
+ * - a situation the stage's turning point may land on (from the 12th) or
+ *   must (the 16th).
+ *
+ * A death is not lost by it: whoever was due is asked again on the next
+ * situation that is free.
+ */
+export function situationTaken(input: {
+  /** The life's first situation. */
+  first: boolean;
+  /** The first situation of a stage, after its break. */
+  opensStage: boolean;
+  /** The life's last situation, of old age. */
+  final: boolean;
+  fork: boolean;
+  /** The twist must come out in this situation. */
+  mustReveal: boolean;
+  /** An empty bar's crisis is due in it. */
+  crisis: boolean;
+  /** Whether the stage's turning point may or must land on it (`turningPoint`). */
+  turning: 'no' | 'may' | 'must';
+}): boolean {
+  return (
+    input.first ||
+    input.opensStage ||
+    input.final ||
+    input.fork ||
+    input.mustReveal ||
+    input.crisis ||
+    input.turning !== 'no'
+  );
 }

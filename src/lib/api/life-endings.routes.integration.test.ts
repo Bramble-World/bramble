@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
 import { and, asc, eq, inArray, isNotNull } from 'drizzle-orm';
 
 /**
@@ -19,6 +20,13 @@ vi.mock('next/server', async (importOriginal) => ({
     afterWork.push(Promise.resolve().then(work));
   },
 }));
+// The seed an answer is rolled from, when a test needs a typed reply to roll
+// a tier (a typed reply's roll can't be stored before it is answered).
+const nextSeed = vi.hoisted(() => ({ value: null as number | null }));
+vi.mock('@/lib/life/deal/rng', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/lib/life/deal/rng')>();
+  return { ...real, newSeed: () => nextSeed.value ?? real.newSeed() };
+});
 vi.mock('@/env', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/env')>();
   // The phone's apps on, so a life's texts have their threads.
@@ -72,16 +80,22 @@ const { lifeSheetSchema } = await import('@/lib/life/deal/sheet');
 const { MIN_IOS_BUILD_FOR_LIVES } = await import('@/lib/api/client-version');
 const { readOutcome } = await import('@/lib/life/play');
 const { readMarks } = await import('@/lib/life/marks');
+const { readRoll } = await import('@/lib/life/roll');
+const { createRng } = await import('@/lib/life/deal/rng');
 const { stageForAge, LIFE_STAGES } = await import('@/lib/life/stages');
 const { monthsBetween } = await import('@/lib/life/clock');
+const { stageEndsOn } = await import('@/lib/life/stage-end');
 const { shortId } = await import('@/lib/ai/prompts/short-ids');
 const { TURNING_POINT_BY, TURNING_POINT_FROM } = await import('@/lib/life/stage-end');
 const { FINAL_AGE_MAX, FINAL_AGE_MIN } = await import('@/lib/life/life-end');
-const { CRISIS_AGAIN_AFTER } = await import('@/lib/life/guard');
+const { HEALTH_CRISIS_AGAIN_AFTER } = await import('@/lib/life/life-end');
 const { leaksTwist } = await import('@/lib/life/guard');
 const { twistPlayTells } = await import('@/lib/life/twist-play-tells');
 const { GUEST_BEAT_LIMIT } = await import('@/lib/services/sessions/energy.service');
 const lifePlay = await import('@/lib/services/life/play.service');
+const sessionsService = await import('@/lib/services/sessions/sessions.service');
+const { StageBreakError } = await import('@/lib/utils/errors');
+const { readLifeEnd } = await import('@/lib/life/ending');
 const turnsService = await import('@/lib/services/generation/turns.service');
 const endingService = await import('@/lib/services/endings/ending.service');
 const { endingsOwed, sweepEndings } = await import('@/lib/services/endings/ending.sweep');
@@ -318,7 +332,6 @@ const situation = (vars: LifeTurnVars, over: Partial<LifeTurnOutput> = {}): Life
 
 /** A plain outcome that agrees with any tier closely enough for `fitToTier` to finish. */
 const outcome = (over: Partial<LifeConsequenceOutput> = {}): LifeConsequenceOutput => ({
-  fatal: false,
   line: 'It went how it went.',
   happinessStep: 1,
   happinessReason: 'relief',
@@ -480,6 +493,7 @@ beforeEach(async () => {
   getFakeGenerator().calls.length = 0;
   Object.assign(turnsService.lifeSettleTimes, settleDefaults);
   Object.assign(lifePlay.lifeEndOdds, oddsDefaults);
+  nextSeed.value = null;
   accountA = await makeAccount(CLERK_A);
   signInAs(CLERK_A);
 });
@@ -642,6 +656,50 @@ describe('how a stage ends', () => {
       expect(leaksTwist(twistPlayTells(sheet), [readMarks(row.lifeMarks).hook ?? ''])).toBe(false);
     }
   }, 120_000);
+});
+
+describe('the break, as the two places that check it see it', () => {
+  it("agrees at every step: what `lifeTail` says is a break is what the beat's writer refuses, and nothing else", async () => {
+    const { sessionId } = await startLife();
+    turnFixture((vars) => ({ endsStage: (vars.decision.turning ?? 'no') !== 'no' }));
+    const sessionOf = async () => (await sessionsService.getSession(accountA, sessionId)) as never;
+    /** What the writer itself does when asked with no `how`. */
+    const writerRefuses = async () => {
+      try {
+        await lifePlay.generateLifeTurn(accountA, await sessionOf());
+        return false;
+      } catch (error) {
+        if (error instanceof StageBreakError) return true;
+        throw error;
+      }
+    };
+    const seen: boolean[] = [];
+    // A whole stage, its break, and into the next: asked before every beat.
+    for (let i = 0; i < TURNING_POINT_FROM + 3; i++) {
+      const tail = await lifePlay.lifeTail(sessionId);
+      const refused = await writerRefuses();
+      expect(refused).toBe(tail!.atBreak);
+      seen.push(refused);
+      // Not refused: the writer wrote the beat, which is now open. Answer it.
+      // Refused: start the next stage, as the app does.
+      const res = await nextBeat(sessionId);
+      expect(res.status).toBe(200);
+      const { turn: beat } = await res.json();
+      await answer(sessionId, beat.id, beat.choices[0].id);
+    }
+    // One break in it, after the 12th situation, and none before or after.
+    expect(seen).toEqual([...Array(TURNING_POINT_FROM).fill(false), true, false, false]);
+
+    // The last stage's turning point is never a break, for either.
+    await ageTo(sessionId, 70);
+    const rows = await turnsOf(sessionId);
+    await db
+      .update(t.storyTurns)
+      .set({ lifeMarks: { endsStage: true }, age: 70 })
+      .where(eq(t.storyTurns.id, rows.at(-1)!.id));
+    expect((await lifePlay.lifeTail(sessionId))!.atBreak).toBe(false);
+    expect(await writerRefuses()).toBe(false);
+  }, 240_000);
 });
 
 describe('deaths in the cast', () => {
@@ -843,6 +901,73 @@ describe('deaths in the cast', () => {
     expect(kept.closeness).toBe(95);
   }, 120_000);
 
+  it("never shares a beat with a turning point (the forced 16th too), a stage's opening beat, or the twist coming out", async () => {
+    const { sessionId, storylineId } = await startLife();
+    // A writer that never lands the turning point, and says the twist is out
+    // whenever it is allowed to.
+    turnFixture((vars) => ({
+      endsStage: false,
+      stageHook: null,
+      sinceAmount: 1,
+      sinceUnit: 'days',
+      revealsTwist: vars.decision.mayReveal === true,
+    }));
+    // Eleven situations with nobody old enough to die.
+    await db
+      .update(t.characters)
+      .set({ bornAtAge: 0 })
+      .where(
+        inArray(
+          t.characters.id,
+          (await castOf(storylineId)).map((c) => c.characterId)
+        )
+      );
+    // Keep the twist in until the stage is over, so the reveal is still to come.
+    for (let i = 0; i < TURNING_POINT_FROM - 1; i++) await playOne(sessionId);
+    if ((await sessionRow(sessionId)).twistRevealedAt !== null) {
+      await db
+        .update(t.storylineSessions)
+        .set({ twistRevealedAt: null })
+        .where(eq(t.storylineSessions.id, sessionId));
+    }
+    // Now someone is certain to die in the first situation that may hold it.
+    const dying = await veryOld(storylineId);
+    const diedOnBeat = async () =>
+      (await turnsOf(sessionId)).findIndex((r) => readMarks(r.lifeMarks).died !== undefined) + 1;
+
+    // The 12th to the 15th, where the turning point may land, and the forced 16th.
+    for (let n = TURNING_POINT_FROM; n <= TURNING_POINT_BY; n++) {
+      getFakeGenerator().calls.length = 0;
+      await playOne(sessionId);
+      expect(turnCalls().at(-1)!.prompt).not.toContain(`In this situation ${dying.name}`);
+      expect(await diedOnBeat()).toBe(0);
+    }
+    expect((await sessionRow(sessionId)).stage).toBe(1);
+    // The next stage's opening beat.
+    getFakeGenerator().calls.length = 0;
+    const opening = await playOne(sessionId);
+    expect((await sessionRow(sessionId)).stage).toBe(2);
+    expect(turnCalls().at(-1)!.prompt).not.toContain(`In this situation ${dying.name}`);
+    expect(await diedOnBeat()).toBe(0);
+    expect(opening.told!.result!.died).toBeUndefined();
+
+    // The first plain situation after it: now.
+    await db
+      .update(t.storylineSessions)
+      .set({ twistRevealedAt: null })
+      .where(eq(t.storylineSessions.id, sessionId));
+    getFakeGenerator().calls.length = 0;
+    const death = await playOne(sessionId);
+    const prompt = turnCalls().at(-1)!.prompt;
+    expect(prompt).toContain(`In this situation ${dying.name}`);
+    expect(await diedOnBeat()).toBe(TURNING_POINT_BY + 2);
+    expect(death.told!.result!.died).toHaveLength(1);
+    // And the twist may not come out on it: the writer wasn't offered it, and
+    // its own mark counted for nothing.
+    expect((turnCalls().at(-1)!.vars as LifeTurnVars).decision.mayReveal).toBe(false);
+    expect((await sessionRow(sessionId)).twistRevealedAt).toBeNull();
+  }, 240_000);
+
   it('never takes the whole cast: the last one living is left', async () => {
     const { sessionId, storylineId } = await startLife();
     const cast = await castOf(storylineId);
@@ -994,6 +1119,60 @@ describe('the end of a life, of old age', () => {
     expect(played.at(-1)!.told!.lifeEnd!.reason).toBe('old_age');
   }, 180_000);
 
+  it('is ended by finishLifeIfDue only once the last outcome has been given up on, with the bars as they stand, and once', async () => {
+    // Nothing that isn't a life's session.
+    expect(await lifePlay.finishLifeIfDue(accountA, randomUUID())).toBe(false);
+    const { sessionId } = await startLife();
+    // Mid-life: an answered beat that isn't the last.
+    await playOne(sessionId);
+    expect(await lifePlay.finishLifeIfDue(accountA, sessionId)).toBe(false);
+    await db
+      .update(t.storylineSessions)
+      .set({ lifeFinalAge: 78 })
+      .where(eq(t.storylineSessions.id, sessionId));
+    await ageTo(sessionId, 78);
+    const { turn: beat } = await (await turn(sessionId)).json();
+    expect(beat.last).toBe(true);
+    // The last situation, still open.
+    expect(await lifePlay.finishLifeIfDue(accountA, sessionId)).toBe(false);
+    // Answered, its outcome failing but not yet given up on.
+    getFakeGenerator().register(lifeConsequencePrompt, () => {
+      throw new Error('no');
+    });
+    const told = await (await answer(sessionId, beat.id, beat.choices[0].id)).json();
+    expect(told.result).toBeNull();
+    await settleAfterWork();
+    expect(await lifePlay.finishLifeIfDue(accountA, sessionId)).toBe(false);
+    expect((await sessionRow(sessionId)).endedAt).toBeNull();
+    expect(props('life_ended')).toEqual([]);
+
+    // Given up on: the life ends, of old age, where the bars stand.
+    await db
+      .update(t.storyTurns)
+      .set({ consequencesAbandonedAt: new Date() })
+      .where(eq(t.storyTurns.id, beat.id));
+    const [bars] = await db
+      .select({
+        happiness: t.playerLife.happiness,
+        health: t.playerLife.health,
+        money: t.playerLife.money,
+        reputation: t.playerLife.reputation,
+      })
+      .from(t.playerLife)
+      .where(eq(t.playerLife.userId, accountA));
+    expect(await lifePlay.finishLifeIfDue(accountA, sessionId)).toBe(true);
+    const row = await sessionRow(sessionId);
+    expect(row.endedAt).not.toBeNull();
+    expect(readLifeEnd(row.lifeEnd)).toMatchObject({ reason: 'old_age', age: 78, stage: 6, bars });
+    expect((await turnsOf(sessionId)).at(-1)).toMatchObject({ id: beat.id, isEnding: true });
+    expect(props('life_ended')).toMatchObject([{ reason: 'old_age', age: 78, stage: 6 }]);
+    // Asked again: already ended, and nothing is counted twice.
+    expect(await lifePlay.finishLifeIfDue(accountA, sessionId)).toBe(true);
+    expect(props('life_ended')).toHaveLength(1);
+    // Never someone else's.
+    expect(await lifePlay.finishLifeIfDue(randomUUID(), sessionId)).toBe(false);
+  }, 180_000);
+
   it('still ends when the last outcome could not be written', async () => {
     const { sessionId } = await startLife();
     await ageTo(sessionId, 65);
@@ -1033,15 +1212,20 @@ describe('a life that ends early', () => {
   async function adultWithADisaster(options?: Options) {
     const { sessionId, storylineId } = await startLife(options);
     await ageTo(sessionId, 30);
-    lifePlay.lifeEndOdds.fatalPermit = 1;
-    // A writer that marks every outcome fatal.
-    outcomeFixture(() => ({ fatal: true, line: 'you never made it home.' }));
+    // Every disaster the rules allow to be fatal is. The writer says nothing
+    // about it: it has no say.
+    lifePlay.lifeEndOdds.fatal = 1;
+    outcomeFixture(() => ({ line: 'you never made it home.' }));
     return { sessionId, storylineId };
   }
 
-  it('by a risky choice that rolls a disaster the writer marks fatal, permitted by the server', async () => {
+  /** The beats the server decided were fatal. */
+  const fatalBeats = async (sessionId: string) =>
+    (await turnsOf(sessionId)).filter((row) => readMarks(row.lifeMarks).fatal).map((row) => row.id);
+
+  it('by a risky choice that rolls a disaster, when the server decides it is fatal: the writer is told, and has no say', async () => {
     const { sessionId } = await adultWithADisaster();
-    // The first disaster of a life is never fatal, whatever the writer marks.
+    // The first disaster of a life is never fatal.
     const first = await playRolled(sessionId, 'disaster');
     expect(first.told.result!.ended).toBeUndefined();
     expect(first.told.lifeEnd).toBeUndefined();
@@ -1055,9 +1239,13 @@ describe('a life that ends early', () => {
       expect(outcomeCalls().at(-1)!.prompt).toContain('This is not fatal');
     }
 
-    // The second disaster may be: permitted, marked, and the life ends.
+    // The second disaster is: the server decided, the writer was told, and
+    // the life ends without the writer marking anything.
+    getFakeGenerator().calls.length = 0;
     const second = await playRolled(sessionId, 'disaster');
-    expect(outcomeCalls().at(-1)!.prompt).toContain('This may be fatal');
+    expect(outcomeCalls()).toHaveLength(1);
+    expect(outcomeCalls()[0].prompt).toContain('This is fatal');
+    expect(outcomeCalls()[0].prompt).not.toContain('This is not fatal');
     expect(second.told.result).toMatchObject({ tier: 'bad', ended: { reason: 'accident' } });
     expect(second.told.lifeEnd).toMatchObject({
       reason: 'accident',
@@ -1070,6 +1258,8 @@ describe('a life that ends early', () => {
     expect(props('life_ended')).toMatchObject([
       { reason: 'accident', age: second.beat.age, stage: 3 },
     ]);
+    // The decision is kept on the beat it was made for, and on no other.
+    expect(await fatalBeats(sessionId)).toEqual([second.beat.id]);
 
     // Like an ended story: the ending turn, free, and no more answers.
     const again = await (await turn(sessionId)).json();
@@ -1080,21 +1270,73 @@ describe('a life that ends early', () => {
     expect(read.lifeEnd.reason).toBe('accident');
   }, 180_000);
 
-  it('never by a fatal mark the server did not permit: written again, then kept as survived', async () => {
+  it('never when the server decides it is not, whatever the writer says: nothing is written again', async () => {
     const { sessionId } = await adultWithADisaster();
-    lifePlay.lifeEndOdds.fatalPermit = 0;
+    lifePlay.lifeEndOdds.fatal = 0;
+    // A writer that still marks it fatal, as one could before the server decided.
+    outcomeFixture(() => ({ fatal: true }) as never);
     await playRolled(sessionId, 'disaster');
     getFakeGenerator().calls.length = 0;
     const second = await playRolled(sessionId, 'disaster');
-    // Told it survived, each time it was written again.
-    expect(outcomeCalls().length).toBeGreaterThan(1);
-    expect(outcomeCalls().at(-1)!.prompt).toMatch(/marked the outcome fatal/);
+    expect(outcomeCalls()).toHaveLength(1);
+    expect(outcomeCalls()[0].prompt).toContain('This is not fatal');
     expect(second.told.result!.ended).toBeUndefined();
-    // The line that said they died is never kept.
-    expect(second.told.result!.line).not.toMatch(/never made it home/);
     expect((await sessionRow(sessionId)).endedAt).toBeNull();
     const stored = readOutcome((await turnsOf(sessionId)).at(-1)!.outcome);
     expect(stored).toMatchObject({ ended: null, tier: 'disaster' });
+    expect(await fatalBeats(sessionId)).toEqual([]);
+  }, 180_000);
+
+  it('never by a reply the player typed, though it is rolled as risky and rolls a disaster', async () => {
+    const { sessionId } = await adultWithADisaster();
+    await playRolled(sessionId, 'disaster');
+    // A beat of texts, so there is something to type back to.
+    turnFixture((vars) => ({
+      surfaceKind: 'imessage_notifications',
+      clockTime: '9:41',
+      notifications: [{ senderCharacterId: shortId(vars.cast[0].characterId), text: 'well?' }],
+      choices: [
+        option('say yes', { reply: 'ok', risk: 'risky' }),
+        option('say no', { reply: 'no', risk: 'safe' }),
+      ],
+    }));
+    const { turn: beat } = await (await nextBeat(sessionId)).json();
+    expect(beat.typable).not.toBeNull();
+    // A seed whose roll is no long shot and lands at the very top of the
+    // odds, where the disaster is, whatever the tilt.
+    let seed = 1;
+    for (; ; seed++) {
+      const rng = createRng(seed);
+      if (rng.next() >= 0.04 && rng.next() > 0.995) break;
+    }
+    nextSeed.value = seed;
+    getFakeGenerator().calls.length = 0;
+    const res = await answerRoute.POST(
+      request('POST', `/api/v1/sessions/${sessionId}/answer`, {
+        body: { turnId: beat.id, text: 'i floor it and close my eyes' },
+      }),
+      ctx({ sessionId })
+    );
+    expect(res.status).toBe(200);
+    const told = (await res.json()) as Told;
+    // It was rolled as the fatal rule reads a risky disaster…
+    const [typed] = await db
+      .select({ roll: t.turnChoices.roll })
+      .from(t.turnChoices)
+      .where(and(eq(t.turnChoices.turnId, beat.id), eq(t.turnChoices.typed, true)));
+    expect(readRoll(typed.roll)).toMatchObject({ risk: 'risky', tier: 'disaster', seed });
+    // …and is not fatal: their own words never end the life.
+    expect(told.result).toMatchObject({ tier: 'bad' });
+    expect(told.result!.ended).toBeUndefined();
+    expect(told.lifeEnd).toBeUndefined();
+    expect(outcomeCalls().at(-1)!.prompt).toContain('This is not fatal');
+    expect((await sessionRow(sessionId)).endedAt).toBeNull();
+    expect(await fatalBeats(sessionId)).toEqual([]);
+
+    // The same roll on the choice offered would have been.
+    nextSeed.value = null;
+    const offered = await playRolled(sessionId, 'disaster');
+    expect(offered.told.result!.ended).toEqual({ reason: 'accident' });
   }, 180_000);
 
   it('never by a choice that was not risky', async () => {
@@ -1112,8 +1354,8 @@ describe('a life that ends early', () => {
 
   it('never before 18', async () => {
     const { sessionId } = await startLife();
-    lifePlay.lifeEndOdds.fatalPermit = 1;
-    outcomeFixture(() => ({ fatal: true }));
+    lifePlay.lifeEndOdds.fatal = 1;
+    outcomeFixture(() => ({}));
     for (let i = 0; i < 4; i++) {
       const played = await playRolled(sessionId, 'disaster');
       expect(played.beat.age).toBeLessThan(18);
@@ -1161,13 +1403,23 @@ describe('a life that ends early', () => {
     expect(first.told!.result!.ended).toBeUndefined();
     expect(readMarks((await turnsOf(sessionId)).at(-1)!.lifeMarks).healthRun).toBe(1);
 
-    // Still empty when its crisis comes round again: the second in a row.
+    // Still empty two situations later: the second crisis in a row, with one
+    // ordinary situation between them (a chance to recover, not taken).
+    getFakeGenerator().calls.length = 0;
     const between = await playUntil(
       sessionId,
       (p) => p.told?.result?.ended !== undefined,
-      CRISIS_AGAIN_AFTER + 2
+      HEALTH_CRISIS_AGAIN_AFTER + 4
     );
-    expect(between).toHaveLength(CRISIS_AGAIN_AFTER);
+    expect(HEALTH_CRISIS_AGAIN_AFTER).toBe(2);
+    expect(between).toHaveLength(HEALTH_CRISIS_AGAIN_AFTER);
+    expect(turnCalls().map((call) => /health has run out/.test(call.prompt))).toEqual([
+      false,
+      true,
+    ]);
+    expect(
+      (await turnsOf(sessionId)).slice(-3).map((r) => readMarks(r.lifeMarks).healthRun)
+    ).toEqual([1, undefined, 2]);
     const last = between.at(-1)!;
     expect(outcomeCalls().at(-1)!.prompt).toMatch(/health has run out twice running/);
     expect(last.told!.result!.ended).toEqual({ reason: 'health' });
@@ -1192,7 +1444,7 @@ describe('a life that ends early', () => {
     expect((await sessionRow(sessionId)).endedAt).toBeNull();
 
     // The second in a row, but its outcome raises health: they come through.
-    for (let i = 0; i < CRISIS_AGAIN_AFTER - 1; i++) await playOne(sessionId);
+    for (let i = 0; i < HEALTH_CRISIS_AGAIN_AFTER - 1; i++) await playOne(sessionId);
     outcomeFixture(() => ({
       healthStep: 5,
       healthReason: 'rest',
@@ -1213,7 +1465,7 @@ describe('a life that ends early', () => {
     turnFixture(() => ({ sinceAmount: 1, sinceUnit: 'days' }));
     await playOne(sessionId);
     await db.update(t.playerLife).set({ health: 0 }).where(eq(t.playerLife.userId, accountA));
-    for (let i = 0; i < CRISIS_AGAIN_AFTER + 2; i++) {
+    for (let i = 0; i < HEALTH_CRISIS_AGAIN_AFTER + 4; i++) {
       const played = await playOne(sessionId);
       expect(played.beat.age).toBeLessThan(18);
       expect(played.told!.result!.ended).toBeUndefined();
@@ -1244,8 +1496,8 @@ describe("a finished life's page", () => {
     // A life cut short at 18, before its twist had to come out.
     const { sessionId, storylineId } = await startLife();
     await ageTo(sessionId, 18);
-    lifePlay.lifeEndOdds.fatalPermit = 1;
-    outcomeFixture(() => ({ fatal: true, line: 'you never made it home.' }));
+    lifePlay.lifeEndOdds.fatal = 1;
+    outcomeFixture(() => ({ line: 'you never made it home.' }));
     await playRolled(sessionId, 'disaster');
     const end = await playRolled(sessionId, 'disaster');
     expect(end.told.lifeEnd).toMatchObject({ reason: 'accident' });
@@ -1633,6 +1885,51 @@ describe('guests', () => {
 });
 
 describe('a whole life', () => {
+  it("never stalls at a stage's edge: a writer that never lands a turning point and always asks for two months lives all six stages, and nothing is refused for the date", async () => {
+    const { sessionId } = await startLife();
+    // Two months, every time, whatever it is told; and never a turning point.
+    turnFixture((vars) => ({
+      sinceAmount: vars.history.recent.length === 0 && vars.history.summaries.length === 0 ? 0 : 2,
+      sinceUnit: 'months',
+      endsStage: false,
+      stageHook: null,
+    }));
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const all = await playUntil(sessionId, () => false, 6 * TURNING_POINT_BY + 4);
+    const refusals = warned.mock.calls
+      .map(([line]) => String(line))
+      .filter((line) => line.includes('life_writing_rejected'));
+    warned.mockRestore();
+
+    expect(all.at(-1)!.told!.lifeEnd!.reason).toBe('old_age');
+    // Nothing was thrown away, for the date or anything else: one write a situation.
+    expect(refusals).toEqual([]);
+    expect(turnCalls()).toHaveLength(all.length);
+
+    const row = await sessionRow(sessionId);
+    const rows = await turnsOf(sessionId);
+    const started = row.lifeStartedOn!;
+    for (const { stage, toAge } of LIFE_STAGES) {
+      const inStage = rows.filter((r) => stageForAge(r.age!).stage === stage);
+      // Forced at the 16th, every stage.
+      expect(inStage).toHaveLength(TURNING_POINT_BY);
+      if (toAge === null) continue;
+      // The clock stays inside the stage, and only its 16th situation may
+      // stand on the stage's last day: there is always time left to move in.
+      const lastDay = stageEndsOn(started, stage)!;
+      for (const [i, r] of inStage.entries()) {
+        expect(r.lifeDate! <= lastDay).toBe(true);
+        if (i < TURNING_POINT_BY - 1) expect(r.lifeDate! < lastDay).toBe(true);
+      }
+    }
+    // What the player is shown of each jump is what the server stamped.
+    for (const [i, { beat }] of all.entries()) {
+      if (i === 0) continue;
+      const months = monthsBetween(all[i - 1].beat.date, beat.date);
+      expect(beat.jump?.months ?? 0).toBe(months);
+    }
+  }, 600_000);
+
   it('is lived from 16 through six stages to old age, and the next is dealt', async () => {
     const started = Date.now();
     const { sessionId, storylineId } = await startLife();

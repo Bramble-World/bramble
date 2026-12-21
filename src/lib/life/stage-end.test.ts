@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { daysBetween } from './clock';
+import { LIFE_STAGES } from './stages';
 import {
   TURNING_POINT_BY,
   TURNING_POINT_FROM,
@@ -8,8 +10,9 @@ import {
   finalDue,
   keyChoicesOf,
   landsTurningPoint,
-  paceFor,
-  paceMonths,
+  TAIL_RESERVE_DAYS,
+  stageBreakDue,
+  paceUntil,
   stageBreakOf,
   stageEndsOn,
   stageStartsOn,
@@ -72,21 +75,67 @@ describe("a stage's days", () => {
 });
 
 describe('pacing', () => {
-  it("shares the stage's time over the situations up to the 12th", () => {
-    expect(paceMonths({ inStage: 1, monthsLeft: 24, mostJump: 4 })).toBe(2);
-    expect(paceMonths({ inStage: 7, monthsLeft: 12, mostJump: 4 })).toBe(2);
-    expect(paceMonths({ inStage: 1, monthsLeft: 84, mostJump: 36 })).toBe(7);
+  const started = '2026-12-19';
+
+  it("shares a stage's days over the situations up to the 12th, keeping some back for the four after", () => {
+    // 730 days left, 28 kept back, 10 situations before the 12th: 71 days each.
+    expect(paceUntil({ date: started, endsOn: '2028-12-18', stage: 1, inStage: 2 })).toBe(
+      '2027-02-28'
+    );
+    // A later stage keeps 120 days back.
+    const until = paceUntil({ date: '2028-12-19', endsOn: '2035-12-18', stage: 2, inStage: 2 })!;
+    expect(daysBetween('2028-12-19', until)).toBe(
+      Math.ceil((daysBetween('2028-12-19', '2035-12-18') - TAIL_RESERVE_DAYS(2)) / 10)
+    );
   });
 
-  it('gives all that is left from the 12th on, never more than one jump', () => {
-    expect(paceMonths({ inStage: 12, monthsLeft: 9, mostJump: 36 })).toBe(9);
-    expect(paceMonths({ inStage: 14, monthsLeft: 90, mostJump: 36 })).toBe(36);
-    expect(paceMonths({ inStage: 14, monthsLeft: 0, mostJump: 36 })).toBe(0);
+  it("never lets the clock reach the stage's last day while a situation may still come, whatever is asked", () => {
+    for (const { stage, toAge } of LIFE_STAGES) {
+      if (toAge === null) continue;
+      const endsOn = stageEndsOn(started, stage)!;
+      let date = stageStartsOn(started, stage);
+      for (let n = 2; n <= TURNING_POINT_BY; n++) {
+        // A writer that always takes everything it is allowed.
+        const until = paceUntil({ date, endsOn, stage, inStage: n })!;
+        expect(until >= date).toBe(true);
+        if (n < TURNING_POINT_BY) {
+          expect(until < endsOn).toBe(true);
+          // And every situation from the 12th on has days of its own to move in.
+          if (n >= TURNING_POINT_FROM) expect(daysBetween(date, until)).toBeGreaterThanOrEqual(1);
+        } else {
+          expect(until).toBe(endsOn);
+        }
+        date = until;
+      }
+    }
   });
 
-  it('reads the months left from the clock, and is the cap of one jump with no end', () => {
-    expect(paceFor({ date: '2026-12-19', endsOn: '2028-12-18', inStage: 1, mostJump: 4 })).toBe(2);
-    expect(paceFor({ date: '2091-01-01', endsOn: null, inStage: 3, mostJump: 36 })).toBe(36);
+  it('lets no time pass when the stage has none left to share, and never goes back', () => {
+    // On the last day already (a clock from before pacing): the same day.
+    expect(paceUntil({ date: '2028-12-18', endsOn: '2028-12-18', stage: 1, inStage: 14 })).toBe(
+      '2028-12-18'
+    );
+    // Three days left for four situations: none for this one, all for the 16th.
+    expect(paceUntil({ date: '2028-12-15', endsOn: '2028-12-18', stage: 1, inStage: 13 })).toBe(
+      '2028-12-15'
+    );
+    expect(paceUntil({ date: '2028-12-15', endsOn: '2028-12-18', stage: 1, inStage: 16 })).toBe(
+      '2028-12-18'
+    );
+    // Past the last day: where it is.
+    expect(paceUntil({ date: '2029-01-05', endsOn: '2028-12-18', stage: 1, inStage: 3 })).toBe(
+      '2029-01-05'
+    );
+  });
+
+  it('in the last stage shares the years to the 12th and then gives all that is left; no limit before an age is rolled', () => {
+    const endsOn = '2094-12-19';
+    const until = paceUntil({ date: '2075-12-19', endsOn, stage: 6, inStage: 2 })!;
+    expect(daysBetween('2075-12-19', until)).toBe(
+      Math.ceil(daysBetween('2075-12-19', endsOn) / 11)
+    );
+    expect(paceUntil({ date: '2090-01-01', endsOn, stage: 6, inStage: 12 })).toBe(endsOn);
+    expect(paceUntil({ date: '2090-01-01', endsOn: null, stage: 6, inStage: 3 })).toBeNull();
   });
 });
 
@@ -164,5 +213,43 @@ describe('the break', () => {
 
   it('has none after the last stage', () => {
     expect(stageBreakOf({ stage: 6, hook: null, beats: [] })).toBeNull();
+  });
+});
+
+describe('whether a life is at the break between two stages', () => {
+  const turningPoint = { endsStage: true, answered: true, age: 17 };
+
+  it("is when the stage's turning point has been answered and the next stage has not begun", () => {
+    expect(stageBreakDue({ ended: false, sessionStage: 1, last: turningPoint })).toBe(true);
+  });
+
+  it('is not before the turning point is answered, or on any other beat', () => {
+    expect(
+      stageBreakDue({ ended: false, sessionStage: 1, last: { ...turningPoint, answered: false } })
+    ).toBe(false);
+    expect(
+      stageBreakDue({ ended: false, sessionStage: 1, last: { ...turningPoint, endsStage: false } })
+    ).toBe(false);
+    expect(stageBreakDue({ ended: false, sessionStage: 1, last: null })).toBe(false);
+  });
+
+  it('is over once the next stage has begun, and never in a life that has ended', () => {
+    // The session has moved on to stage 2; the beat was stage 1's.
+    expect(stageBreakDue({ ended: false, sessionStage: 2, last: turningPoint })).toBe(false);
+    expect(stageBreakDue({ ended: true, sessionStage: 1, last: turningPoint })).toBe(false);
+    expect(
+      stageBreakDue({ ended: false, sessionStage: 1, last: { ...turningPoint, age: null } })
+    ).toBe(false);
+  });
+
+  it('never comes after the last stage: that one ends with the life', () => {
+    const last = LIFE_STAGES.at(-1)!;
+    expect(
+      stageBreakDue({
+        ended: false,
+        sessionStage: last.stage,
+        last: { ...turningPoint, age: last.fromAge + 3 },
+      })
+    ).toBe(false);
   });
 });
