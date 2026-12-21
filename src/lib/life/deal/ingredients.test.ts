@@ -10,6 +10,8 @@ import {
   TWISTS,
   WHERE,
 } from './ingredients';
+import { dealtCast } from '../cast-kind';
+import { dealtStanding } from './dealt-age';
 import { fits } from './draw';
 import { BARS, FACT_LABEL_MAX, PLACE_SIZES, RARITIES, type Ingredient } from './types';
 
@@ -263,5 +265,29 @@ describe('what a life’s card shows of each fact', () => {
       expect(item.detail).not.toMatch(/\btown\b/);
       expect(item.detail).not.toMatch(/older than you|younger than|barely|your age who is/i);
     }
+  });
+
+  it('says what the set-up says: a short label never turns one family into another', () => {
+    const family = (id: string) => FAMILY.find((item) => item.id === id)!;
+    // Her mom is there: the sister half raised her, she did not raise her.
+    expect(family('single-mom-two-jobs').label).toMatch(/half raised/);
+    expect(family('single-mom-two-jobs').label).toMatch(/mom/);
+    // The cousin whose room it is: the set-up's own detail, so the card says so.
+    expect(family('aunt-and-uncle').label).toMatch(/cousin/);
+    // The win was two years ago: it is new.
+    expect(MONEY.find((item) => /new money/.test(item.label))!.label).toMatch(/two years ago/);
+  });
+
+  it('gives a sister who got custody at nineteen an age that fits: she is no teenager now', () => {
+    const sister = FAMILY.find((item) => item.id === 'raised-by-sister')!;
+    expect(sister.label).toMatch(/nineteen/);
+    const dealt = dealtStanding(sister.id, 'older sister');
+    expect(dealt.kind).toBe('family');
+    // At 16 she is well past the nineteen she was when she took you in.
+    expect(16 - dealt.bornAtAge!).toBeGreaterThanOrEqual(25);
+    // Any other older sister is a few years older, as before.
+    expect(dealtStanding('single-mom-two-jobs', 'older sister')).toEqual(dealtCast('older sister'));
+    expect(dealtStanding('no-such-family', 'mom')).toEqual(dealtCast('mom'));
+    expect(dealtStanding(sister.id, 'best friend')).toEqual(dealtCast('best friend'));
   });
 });

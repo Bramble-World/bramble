@@ -298,7 +298,7 @@ export const lifeTurnOutputSchema = z.object({
           .string()
           .nullable()
           .describe(
-            'On a big fork only: what picking this makes permanently true of the life, lowercase, starting with "you": "you went to ohio state". Null on every other situation.'
+            'On a big fork only: what picking this makes permanently true of the life, short and lowercase, starting with "you": "you went to ohio state". It is shown to the player once it is picked, so only what the option itself says, and never the twist. Null on every other situation.'
           ),
         act: z
           .enum(MODEL_ACTS)
@@ -468,6 +468,8 @@ const TURN_SYSTEM = [
   '- Every option has a fact: what picking it makes permanently true, lowercase,',
   '  starting with "you" ("you went to ohio state"). It is kept for the rest of',
   '  the life, however the roll goes.',
+  "- A fork's fact is shown to the player on their page once they pick it: a",
+  '  few plain words, only what the option itself says, and never the twist.',
   '- A fork is still rolled: mark risk, leansOn, involvesCharacterId and usesGift',
   '  as honestly as on any choice.',
   '- Real places and real schools may be options. Employers, brands and anyone',
@@ -874,7 +876,7 @@ export const lifeConsequenceOutputSchema = z.object({
   facts: z
     .array(z.string())
     .describe(
-      'What is now permanently true of the life that a later situation must not contradict, lowercase, starting with "you": "you dropped out of state in your second year". At most two; empty for most choices.'
+      'What is now permanently true of the life that a later situation must not contradict, short and lowercase, starting with "you": "you dropped out of state in your second year". Each is shown to the player on their page, so only what they did or what the line above already told them. At most two; empty for most choices.'
     ),
   newPeople: z
     .array(
@@ -963,8 +965,12 @@ const CONSEQUENCE_SYSTEM = [
   '- standing: who this reached, and how much closer or further they are now.',
   '  Only people who saw it, heard it or were part of it.',
   '- facts: what is now permanently true of the life (a job taken, a move, a',
-  '  breakup, a secret someone knows). Most choices add none. Never repeat one',
-  '  under "True so far". A big fork\'s pick is already kept: do not add it.',
+  '  breakup). Most choices add none. Never repeat one under "True so far". A',
+  "  big fork's pick is already kept: do not add it.",
+  '- Each of the facts is shown to the player on their page, as written. Keep',
+  '  it short and lowercase, about their own doings ("you moved in with',
+  '  jordan"). It holds nothing the player has not been told in the line or the',
+  '  situations so far. It is never the twist, however it is worded.',
   '- When the situation moved money in their bank app ("Money moved" below),',
   '  the money bar goes the way the money did.',
   '- newPeople: only when this outcome really brought someone new into the life',

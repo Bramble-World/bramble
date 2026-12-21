@@ -1,4 +1,3 @@
-import { dealtCast } from '@/lib/life/cast-kind';
 import { and, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { db } from '@/index';
 import {
@@ -47,6 +46,7 @@ import { lockPlayerLife } from './your-life.service';
 import { twistRevealOf } from './twist-reveal.service';
 import { readFacts } from '@/lib/life/play';
 import { soFar } from '@/lib/life/so-far';
+import { dealtStanding } from '@/lib/life/deal/dealt-age';
 import { twistPlayTells } from '@/lib/life/twist-play-tells';
 
 /**
@@ -522,9 +522,9 @@ async function writeLife(
         role: member.relationship === 'rival' ? 'antagonist' : 'supporting',
         description: member.description,
         // What kind of person they are and how old, from the deal's own words
-        // (`dealtCast`): what the romance rules read.
-        lifeKind: dealtCast(member.relationship).kind,
-        bornAtAge: dealtCast(member.relationship).bornAtAge,
+        // (`dealtStanding`): what the romance rules read.
+        lifeKind: dealtStanding(sheet.family.id, member.relationship).kind,
+        bornAtAge: dealtStanding(sheet.family.id, member.relationship).bornAtAge,
       })
       .returning({ id: characters.id });
     castIds.push(character.id);

@@ -82,7 +82,7 @@ export const MONEY: readonly Money[] = [
     id: 'new-money',
     level: 'rich',
     rarity: 'rare',
-    label: 'new money: your family won big, and it still shows',
+    label: 'new money: your family won big two years ago',
     detail: 'new money: two years ago your family won big, and it still shows',
     bars: { money: 30, reputation: -5, happiness: 3 },
   },

@@ -504,15 +504,16 @@ export default function Privacy() {
         character&rsquo;s pretend bank balance, which can go a little below zero; and the date in
         the character&rsquo;s life when each of those people was last part of it, which we use to
         let them grow more distant as years of that life go by. With each choice&rsquo;s result we
-        also keep which of those made-up people had grown distant, which of them became the
-        character&rsquo;s partner or stopped being it, and what kind of pretend money it was (for
-        example home, work or shopping), so the app can show them. A reply you type yourself can go
-        to one of the life&rsquo;s group chats, and is kept, checked and sent to the AI model in the
-        same way as any reply you type. The life&rsquo;s emails, money and calendar invites are
-        dated in the character&rsquo;s life, not by your own calendar or time zone. All of it is
-        made up, written by the AI model and checked in the same way, shown only to you, and deleted
-        with your account. Usage data records only that a situation was a big decision and how many
-        people joined, never which option you picked, a name, an amount or a word of it.
+        also keep which of those made-up people were part of that situation, which had grown
+        distant, which of them became the character&rsquo;s partner or stopped being it, and what
+        kind of pretend money it was (for example home, work or shopping), so the app can show them.
+        A reply you type yourself can go to one of the life&rsquo;s group chats, and is kept,
+        checked and sent to the AI model in the same way as any reply you type. The life&rsquo;s
+        emails, money and calendar invites are dated in the character&rsquo;s life, not by your own
+        calendar or time zone. All of it is made up, written by the AI model and checked in the same
+        way, shown only to you, and deleted with your account. Usage data records only that a
+        situation was a big decision and how many people joined, never which option you picked, a
+        name, an amount or a word of it.
       </p>
 
       <h3>Your time zone and your phone&rsquo;s calendar (iPhone)</h3>

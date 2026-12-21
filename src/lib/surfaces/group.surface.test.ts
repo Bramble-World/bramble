@@ -101,7 +101,8 @@ describe('a group chat surface', () => {
     })!;
     expect((lone.payload as { memberIds: string[] }).memberIds).toEqual(['p-mom', 'p-bro']);
     // A surface stored before membership was kept reads as its senders.
-    const { memberIds: _gone, ...old } = surface.payload as { memberIds: string[] };
+    const old: Record<string, unknown> = { ...(surface.payload as object) };
+    delete old.memberIds;
     const [before] = resolveSurfaces([{ ...surface, payload: old }], everyone);
     expect(before.type === 'group_messages' && before.members).toEqual([everyone.get('p-bro')]);
   });

@@ -124,6 +124,8 @@ import { fadeLifePeople, markSeenInLife } from './fade.service';
 import * as lifeState from './life.service';
 import { lockPlayerLife } from './your-life.service';
 import {
+  childLeftOutLine,
+  childOnlyListed,
   childSenders,
   childTextsLine,
   tooYoungToText,
@@ -630,6 +632,9 @@ export async function generateLifeTurn(
   // A fork fault first seen on the last write earns one more too, so the
   // writer is always told the fault once before the slot is used. One, ever.
   let forkExtra = false;
+  // A small child still sending on the last write, in a way that can't be
+  // taken out cleanly, earns one more too, told to leave them out. One, ever.
+  let childExtra = false;
   /** Why the last writing was thrown away, in words, told to the next write. */
   let refused: string | null = null;
   for (let attempt = 1; attempt <= writes && !accepted; attempt++) {
@@ -695,9 +700,17 @@ export async function generateLifeTurn(
     });
     // A small child of the character's who sends something, or is put in a
     // group chat (`child-texts.ts`): written again, told why, while a write
-    // is left. Never an extra write; the last is kept with theirs taken out.
+    // is left. On the last write: someone only listed in a group is taken
+    // off it and the beat kept; someone who sent something earns the beat one
+    // more write, told to leave them out altogether (the narrative and the
+    // choices of a beat they texted in are about that), and only if that one
+    // still has them send is the beat kept with theirs taken out, as a plain
+    // beat with nothing to reply to.
     const tooYoung = tooYoungToText(life.cast, clock.age);
     const childSent = childSenders(value, sender, tooYoung);
+    const childAgain: boolean =
+      childSent.length > 0 &&
+      (attempt < writes || (!childExtra && !childOnlyListed(value, sender, tooYoung)));
     // A fork with something wrong with it is written again, told why, while
     // there is a write left; and if this is the last and it was never told,
     // it earns one more. After that it is repaired or given up on below,
@@ -715,7 +728,7 @@ export async function generateLifeTurn(
           ? 'twist'
           : forkAgain
             ? `fork_${faulty}`
-            : childSent.length > 0 && attempt < writes
+            : childAgain
               ? 'child_texts'
               : // By the age the beat is stamped with, after its jump.
                 await rejectedByCheck(check, words, clock.age);
@@ -740,10 +753,14 @@ export async function generateLifeTurn(
                 unnamed: romance.unnamed,
               })
             : rejected === 'child_texts'
-              ? childTextsLine(
+              ? (attempt === writes ? childLeftOutLine : childTextsLine)(
                   life.cast.filter((m) => childSent.includes(m.characterId)).map((m) => m.name)
                 )
               : refusalLine(rejected, clock.age);
+      if (rejected === 'child_texts' && attempt === writes) {
+        childExtra = true;
+        writes += 1;
+      }
       if (rejected === 'age') {
         // Whichever order the two extras come in: three writes, one more for
         // an overshoot, one more for a fork fault. Five at the very most.
@@ -1288,6 +1305,8 @@ export async function workOutLifeConsequences(
     const fadedNow = await driftSaidOn(tx, {
       userId,
       storylineId: life.storylineId,
+      sessionId: turn.sessionId,
+      startedOn: life.startedOn,
       turnId: turn.id,
     }).catch((error) => {
       logLifeFailure('life_drift_said_failed', turn.sessionId, error);
@@ -1409,6 +1428,10 @@ export async function workOutLifeConsequences(
         (personId) => !seenIds.has(personId) && !people.some((p) => p.personId === personId)
       ),
       changed: changedNow,
+      // Who was in this situation: the record of who has been met on screen.
+      seen: life.cast
+        .filter((member) => seenIds.has(member.personId))
+        .map((member) => member.personId),
       // What kind of money the entry was: the writer's pick, for an entry
       // this outcome wrote (a bank beat's entry follows its surface).
       moneyCategory: money.entryCents ? tabCategory(outcomeWritten.moneyCategory) : null,

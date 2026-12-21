@@ -1,6 +1,5 @@
-import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 
 /**
  * The fields the second design handoff needs (the life game, unit B2c),
@@ -67,20 +66,16 @@ const { lifeSheetSchema } = await import('@/lib/life/deal/sheet');
 const { MIN_IOS_BUILD_FOR_LIVES } = await import('@/lib/api/client-version');
 const { readRoll } = await import('@/lib/life/roll');
 const { readOutcome } = await import('@/lib/life/play');
-const { dateLabelOf } = await import('@/lib/life/clock');
 const { stageForAge } = await import('@/lib/life/stages');
 const { shortId } = await import('@/lib/ai/prompts/short-ids');
-const { leaksTwist, twistTells } = await import('@/lib/life/guard');
+const { leaksTwist } = await import('@/lib/life/guard');
 const { twistPlayTells } = await import('@/lib/life/twist-play-tells');
 const { env } = await import('@/env');
 const sessionReader = await import('@/lib/services/sessions/sessions.reader');
 const lifePlay = await import('@/lib/services/life/play.service');
-const sessionWriter = await import('@/lib/services/sessions/sessions.writer');
 const personRoute = await import('@/app/api/v1/people/[personId]/route');
 const textsRoute = await import('@/app/api/v1/me/phone/texts/route');
 const tabRoute = await import('@/app/api/v1/me/phone/tab/route');
-const soonRoute = await import('@/app/api/v1/me/phone/soon/route');
-const { LIFE_CHECK_MARKERS } = await import('@/lib/onboarding/safety');
 const turnsService = await import('@/lib/services/generation/turns.service');
 type LifeTurnVars = import('@/lib/ai/prompts/life-play.prompt').LifeTurnVars;
 type LifeTurnOutput = import('@/lib/ai/prompts/life-play.prompt').LifeTurnOutput;
@@ -98,7 +93,6 @@ const CLERKS = [CLERK_A, CLERK_B];
 
 const LIFE_BUILD = `ios/2.0 (${MIN_IOS_BUILD_FOR_LIVES})`;
 const UNDER_GATE = `ios/2.0 (${MIN_IOS_BUILD_FOR_LIVES - 1})`;
-const OLD_BUILD = 'ios/1.3 (61)';
 
 const BASE = 'http://api.test';
 const ctx = <T extends object>(params: T) => ({ params: Promise.resolve(params) });
@@ -169,14 +163,6 @@ async function makeAccount(clerkId: string): Promise<string> {
 const only = (name: string) => captured.filter((c) => c.event.name === name);
 const sessionRow = async (sessionId: string) =>
   (await db.select().from(t.storylineSessions).where(eq(t.storylineSessions.id, sessionId)))[0];
-const turnsOf = (sessionId: string) =>
-  db
-    .select()
-    .from(t.storyTurns)
-    .where(eq(t.storyTurns.sessionId, sessionId))
-    .orderBy(asc(t.storyTurns.turnOrder));
-const barsOf = async (userId: string) =>
-  (await db.select().from(t.playerLife).where(eq(t.playerLife.userId, userId)))[0];
 
 async function cleanUp() {
   await Promise.allSettled(afterWork.splice(0));
@@ -293,19 +279,12 @@ beforeEach(async () => {
   signInAs(CLERK_A);
 });
 
-const { forkSlots } = await import('@/lib/life/forks');
 const { readFacts } = await import('@/lib/life/play');
 const { readGroups } = await import('@/lib/life/groups');
-const { centsPerStep, overdraftFloorCents } = await import('@/lib/life/money');
-const { FADE_PER_YEAR, FADE_FLOOR, FAMILY_FADE_FLOOR, fadeFloor } = await import('@/lib/life/fade');
-const { MAX_JOINERS_PER_STAGE } = await import('@/lib/life/joiners');
-const { baselineFor } = await import('@/lib/life/standing');
-const { weekdayOf, daysBetween, addDays, localDate } = await import('@/lib/phone/soon/dates');
 const { turnView } = await import('@/lib/api/views');
 const groupThreadRoute = await import('@/app/api/v1/me/phone/texts/groups/[groupId]/route');
 const storylineRoute = await import('@/app/api/v1/storylines/[storylineId]/route');
 
-const BARS = ['happiness', 'health', 'money', 'reputation'] as const;
 const mutableEnv = env as {
   PHONE_APPS: 'admins' | 'on' | 'off';
   MORE_SURFACES: 'admins' | 'on' | 'off';
@@ -328,8 +307,6 @@ const get = (
 ) => route.GET(request('GET', path, options), ctx(params) as never);
 const tabOf = async (options?: Options) =>
   (await get(tabRoute as never, '/api/v1/me/phone/tab', options)).json();
-const soonOf = async (options?: Options) =>
-  (await get(soonRoute as never, '/api/v1/me/phone/soon', options)).json();
 const textsOf = async (options?: Options) =>
   (await get(textsRoute as never, '/api/v1/me/phone/texts', options)).json();
 const standingOf = async (personId: string) =>
@@ -558,10 +535,35 @@ describe('drift is said once', () => {
   it('says who time lowered on the first result after the jump, never again while they stay unseen, and marks them quiet', async () => {
     const { sessionId, storylineId } = await startLife();
     const cast = await castOf(storylineId);
-    turnFixture(() => ({}));
+    // The first situation is a group chat: two of the cast are in it, so the
+    // player has met them. Nobody else has been on screen yet.
+    turnFixture((vars, n) =>
+      n === 0
+        ? {
+            surfaceKind: 'group_messages',
+            clockTime: '9:41',
+            notifications: [
+              { senderCharacterId: handle(vars, 2), text: 'not it' },
+              { senderCharacterId: handle(vars, 1), text: 'who left the door open' },
+            ],
+            groupName: 'The House',
+            groupMemberCharacterIds: [handle(vars, 1), handle(vars, 2)],
+            choices: [option('own up', { reply: 'it was me' }), option('say nothing')],
+          }
+        : {}
+    );
     outcomeFixture();
     const first = await beatAndAnswer(sessionId, 1);
     expect(first.result.people.some((p: { drifted?: boolean }) => p.drifted)).toBe(false);
+    expect(readOutcome(first.row.outcome)!.seen.sort()).toEqual(
+      [cast[1].personId, cast[2].personId].sort()
+    );
+    const met = [cast[1].personId, cast[2].personId];
+    // (Well above their floors, so that time has something to take.)
+    await db
+      .update(t.personStandings)
+      .set({ closeness: 80 })
+      .where(and(eq(t.personStandings.userId, accountA), inArray(t.personStandings.personId, met)));
     // Nobody is quiet in a life that has only just started.
     for (const member of await castView(storylineId)) expect(member).not.toHaveProperty('quiet');
 
@@ -576,8 +578,13 @@ describe('drift is said once', () => {
     captured.length = 0;
     const later = await beatAndAnswer(sessionId, 1);
     const faded = (await driftRows(later.beat.id)).map((row) => row.personId);
-    expect(faded.length).toBeGreaterThan(1);
-    const expected = faded.filter((id) => id !== cast[0].personId).sort();
+    expect(faded.length).toBeGreaterThan(2);
+    // Said of the two the player has met, and of nobody else: the rest of the
+    // dealt cast faded too, and has never been on screen.
+    const expected = [...met].sort();
+    for (const id of met) expect(faded).toContain(id);
+    const neverMet = faded.filter((id) => !met.includes(id) && id !== cast[0].personId);
+    expect(neverMet.length).toBeGreaterThan(0);
     const drifted = later.result.people.filter((p: { drifted?: boolean }) => p.drifted);
     expect(drifted.map((p: { person: Person }) => p.person.id).sort()).toEqual(expected);
     for (const entry of drifted) {
@@ -621,9 +628,14 @@ describe('drift is said once', () => {
     const view = everyone.filter((member) => !member.isSelf);
     expect(view.length).toBe(cast.length);
     for (const member of view) {
-      const quiet = standings.get(member.id)! >= QUIET_FADE;
+      const quiet = standings.get(member.id)! >= QUIET_FADE && met.includes(member.id);
       if (quiet) expect(member.quiet).toBe(true);
       else expect(member).not.toHaveProperty('quiet');
+    }
+    // Someone never on screen has faded as far, and is not quiet: nobody to miss.
+    for (const id of neverMet) {
+      expect(standings.get(id)!).toBeGreaterThanOrEqual(QUIET_FADE);
+      expect(view.find((member) => member.id === id)).not.toHaveProperty('quiet');
     }
     expect(view.find((member) => member.id === cast[0].personId)).not.toHaveProperty('quiet');
     expect(view.filter((member) => member.quiet).length).toBeGreaterThan(0);
@@ -897,21 +909,84 @@ describe('small children don’t text', () => {
     expect(beat.surfaces[0].notifications[0].sender.name).toBe(cast[0].name);
     await answer(sessionId, beat.id, beat.choices[1].id);
 
-    // A writer that never stops: no extra write, and the beat is kept with
-    // her message taken out, which leaves a plain beat nobody can reply to.
+    // Still texting on the last write: the beat earns one more, told to
+    // leave her out of the situation altogether, and that one is kept whole.
+    turnFixture((vars, n) =>
+      n < LIFE_WRITE_ATTEMPTS
+        ? texts(kidHandle)
+        : { narrative: 'The house is quiet for once.', choices: [option('nap'), option('clean')] }
+    );
+    getFakeGenerator().calls.length = 0;
+    res = await turn(sessionId);
+    expect(res.status).toBe(200);
+    beat = (await res.json()).turn;
+    expect(turnCalls()).toHaveLength(LIFE_WRITE_ATTEMPTS + 1);
+    expect(turnCalls().at(-1)!.prompt).toMatch(/write a situation Junebug is not part of at all/);
+    expect(turnCalls().at(-2)!.prompt).not.toMatch(/not part of at all/);
+    expect(beat.narrative).toBe('The house is quiet for once.');
+    expect(beat.choices.map((c: { label: string }) => c.label)).toEqual(['nap', 'clean']);
+    await answer(sessionId, beat.id, beat.choices[1].id);
+
+    // A writer that never stops, even then: one more write and no more, and
+    // the beat is kept with what she sent taken out. Nothing is left of it:
+    // a plain beat, with no reply to send and nothing to act on.
     turnFixture(() => texts(kidHandle));
     getFakeGenerator().calls.length = 0;
     res = await turn(sessionId);
     expect(res.status).toBe(200);
     beat = (await res.json()).turn;
-    expect(turnCalls()).toHaveLength(LIFE_WRITE_ATTEMPTS);
+    expect(turnCalls()).toHaveLength(LIFE_WRITE_ATTEMPTS + 1);
     expect(beat.surfaces).toEqual([]);
     expect(beat.choices.every((c: { reply: string | null }) => c.reply === null)).toBe(true);
+    expect(beat.choices.every((c: { act: unknown }) => c.act === null)).toBe(true);
     expect(beat.typable).toBeNull();
     expect(JSON.stringify(beat)).not.toContain('mama');
     expect(
       await db.select().from(t.turnSurfaces).where(eq(t.turnSurfaces.turnId, beat.id))
     ).toEqual([]);
+    const kept = await db.select().from(t.turnChoices).where(eq(t.turnChoices.turnId, beat.id));
+    expect(kept.every((c) => c.reply === null && c.act === null)).toBe(true);
+    await answer(sessionId, beat.id, beat.choices[1].id);
+
+    // The same when what she sent was a request for money: no surface, and
+    // no choice left that pays or declines it.
+    turnFixture(() => ({
+      surfaceKind: 'bank_transaction',
+      clockTime: '9:41',
+      bankKind: 'request',
+      bankCharacterId: kidHandle,
+      bankAmount: 5,
+      bankNote: 'candy',
+      choices: [option('pay', { act: 'bank_pay' }), option('no', { act: 'bank_decline' })],
+    }));
+    res = await turn(sessionId);
+    expect(res.status).toBe(200);
+    beat = (await res.json()).turn;
+    expect(beat.surfaces).toEqual([]);
+    expect(beat.choices.every((c: { act: unknown }) => c.act === null)).toBe(true);
+    expect(JSON.stringify(beat)).not.toContain('candy');
+
+    // Only listed in a group, and saying nothing: taken off the list on the
+    // last write, with no further write. The situation never said she texted.
+    await answer(sessionId, beat.id, beat.choices[1].id);
+    turnFixture((vars) => ({
+      surfaceKind: 'group_messages',
+      clockTime: '9:41',
+      notifications: [
+        { senderCharacterId: handle(vars, 1), text: 'dinner at 6' },
+        { senderCharacterId: handle(vars, 0), text: 'who is cooking' },
+      ],
+      groupName: 'Sunday Dinner',
+      groupMemberCharacterIds: [handle(vars, 0), handle(vars, 1), kidHandle],
+      choices: [option('me', { reply: 'i will' }), option('say nothing')],
+    }));
+    getFakeGenerator().calls.length = 0;
+    res = await turn(sessionId);
+    beat = (await res.json()).turn;
+    expect(turnCalls()).toHaveLength(LIFE_WRITE_ATTEMPTS);
+    expect(beat.surfaces[0].type).toBe('group_messages');
+    expect(beat.surfaces[0].members.map((p: Person) => p.name)).not.toContain('Junebug');
+    expect(beat.choices[0].reply).toBe('i will');
     await answer(sessionId, beat.id, beat.choices[1].id);
 
     // Never added to a group chat, and never a sender in one: the others stay.
@@ -1241,5 +1316,67 @@ describe('the notebook’s life page', () => {
     expect(JSON.stringify(old)).not.toMatch(/soFar|premise|cannery/);
     // Nothing of it in analytics.
     expect(JSON.stringify(captured)).not.toMatch(/cannery|aunt|ohio/i);
+  });
+});
+
+describe('a kind that could give the sealed twist away', () => {
+  it('is not sent as family while the twist is sealed, when the words shown do not say family', async () => {
+    const { sessionId, storylineId } = await startLife();
+    await ageTo(sessionId, 17);
+    turnFixture(() => ({}));
+    // The outcome writer knows the twist: it files who joins as family,
+    // under words that say nothing of the kind.
+    outcomeFixture(() => ({
+      newPeople: [
+        joiner({ name: 'Marisol', relationship: 'new girl at school', kind: 'family', age: 17 }),
+        joiner({ name: 'Oswin', relationship: 'your cousin', kind: 'family', age: 17 }),
+      ],
+    }));
+    await beatAndAnswer(sessionId, 1);
+    expect((await sessionRow(sessionId)).twistRevealedAt).toBeNull();
+    const stored = await castOf(storylineId);
+    expect(stored.find((c) => c.name === 'Marisol')).toMatchObject({ lifeKind: 'family' });
+    let view = await castView(storylineId);
+    const of = (name: string) => view.find((member) => member.name === name)!;
+    expect(of('Marisol')).toMatchObject({ relationshipType: 'new girl at school', kind: 'other' });
+    // Someone whose shown words are the tie is family, sealed or not.
+    expect(of('Oswin')).toMatchObject({ relationshipType: 'your cousin', kind: 'family' });
+    const one = await (await personView(of('Marisol').id)).json();
+    expect(one.person.kind).toBe('other');
+    // Once the twist is out, the kind the life keeps.
+    await db
+      .update(t.storylineSessions)
+      .set({ twistRevealedAt: new Date() })
+      .where(eq(t.storylineSessions.id, sessionId));
+    view = await castView(storylineId);
+    expect(of('Marisol').kind).toBe('family');
+  });
+});
+
+describe('a life that has ended', () => {
+  it('keeps its people’s facts on every read, not on some', async () => {
+    const { sessionId, storylineId } = await startLife();
+    const cast = await castOf(storylineId);
+    const { lifeCastFacts, personLifeFacts, currentLifeFacts } =
+      await import('@/lib/services/life/cast-facts.service');
+    const read = async () => ({
+      cast: await lifeCastFacts(accountA, storylineId, { lives: true }),
+      one: await personLifeFacts(accountA, cast[0].personId, { lives: true }),
+      current: await currentLifeFacts(accountA, { lives: true }),
+    });
+    const going = await read();
+    expect(going.cast!.get(cast[0].personId)).toEqual(going.one);
+    expect(going.current!.get(cast[0].personId)).toEqual(going.one);
+    await db
+      .update(t.storylineSessions)
+      .set({ endedAt: new Date() })
+      .where(eq(t.storylineSessions.id, sessionId));
+    const ended = await read();
+    expect(ended.one).toEqual(going.one);
+    expect(ended.cast!.get(cast[0].personId)).toEqual(going.one);
+    expect(ended.current).not.toBeNull();
+    expect(ended.current!.get(cast[0].personId)).toEqual(going.one);
+    // And still nothing for an app that does not play lives.
+    expect(await currentLifeFacts(accountA, { lives: false })).toBeNull();
   });
 });

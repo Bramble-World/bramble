@@ -1,6 +1,12 @@
-import { ageNow, castStanding, isPartnerRelationship, type CastKind } from './cast-kind';
+import {
+  ageNow,
+  castStanding,
+  isChildRelationship,
+  isPartnerRelationship,
+  type CastKind,
+} from './cast-kind';
 import { textsYet } from './child-texts';
-import { FADE_AFTER_YEARS, FADE_PER_YEAR } from './fade';
+import { FADE_AFTER_YEARS, FADE_PER_YEAR, isFamilyTie } from './fade';
 
 /**
  * What the app is told about someone in a life beyond their name and standing
@@ -47,14 +53,41 @@ export function yearAtAge(startedOn: string, age: number, startAge = 16): number
   return Number(startedOn.slice(0, 4)) + (age - startAge);
 }
 
-const EX = /(?:^|[^a-z])ex(?:[^a-z]|$)/;
-/** Whether the words say a past partner: "ex", "ex-wife", "your ex boyfriend". Never someone else's. */
+/** "ex", "your ex", "the ex": nothing after it, so a past partner. */
+const EX_ALONE = /^(?:(?:your|my|the|an) )?ex$/;
+/** "ex-wife", "ex boyfriend", "your ex-fiancé": an ex of a romance, never an ex-boss or an ex-roommate. */
+const EX_PARTNER =
+  /^(?:(?:your|my|the|an) )?ex[- ](?:wife|husband|spouse|partner|boyfriend|girlfriend|fianc[e\u00e9]e?|lover|fling|situationship)$/;
+/**
+ * Whether the words say a former romantic partner: "ex", "ex-wife", "your ex
+ * boyfriend". Never someone else's ("mom's ex"), and never a former anything
+ * else: an ex-boss, an ex-coworker, an ex best friend and an ex-roommate are
+ * what they are now.
+ */
 export function isExRelationship(relationship: string | null | undefined): boolean {
   const words = (relationship ?? '')
     .toLowerCase()
     .replace(/\u2019/g, "'")
+    .replace(/\s+/g, ' ')
     .trim();
-  return !!words && !/'s\s/.test(words) && EX.test(words);
+  return EX_ALONE.test(words) || EX_PARTNER.test(words);
+}
+
+const WORK_WORDS =
+  /\b(?:boss|manager|supervisor|coworker|co-worker|colleague|teacher|professor|coach|tutor|principal|counselor|employee|intern|client|customer|landlord|mentor|editor|agent|assistant|foreman|sergeant|captain|doctor|nurse|therapist)\b/;
+const FRIEND_WORDS =
+  /\b(?:friend|bestie|buddy|pal|roommate|housemate|classmate|teammate|bandmate)\b/;
+
+/**
+ * The kind the words shown to the player imply, when the kind the life keeps
+ * may not be said: someone from work, a friend, or `other`. Never family, a
+ * child or a partner.
+ */
+export function shownKind(relationship: string | null | undefined): 'friend' | 'work' | 'other' {
+  const words = (relationship ?? '').toLowerCase();
+  if (WORK_WORDS.test(words)) return 'work';
+  if (FRIEND_WORDS.test(words)) return 'friend';
+  return 'other';
 }
 
 /** Something a stored outcome said of this person, with the life's year it happened in. */
@@ -86,12 +119,31 @@ export function castFacts(input: {
     joinedAtAge: number | null;
     relationship: string | null;
     lifeFaded: number | null;
+    /**
+     * Whether they have ever been in a situation of the life: someone who
+     * joined always has; one of the dealt cast only once they have been on a
+     * beat, in a choice or in an outcome. Someone never met is never `quiet`.
+     */
+    met: boolean;
   };
   /** What the life's outcomes said of them, oldest first. */
   events: readonly CastEvent[];
+  /**
+   * The twist has not come out yet. The outcome writer knows it and files
+   * who joins (dad's other daughter, as "new girl at school", `family`), so
+   * while it is sealed `family` and `child` are sent only when the words the
+   * player is shown are themselves that tie; otherwise the kind those words
+   * imply (`shownKind`). Once it is out, the kind the life keeps is sent.
+   */
+  twistSealed: boolean;
 }): CastFacts {
   const { member, events, characterAge } = input;
-  const standing = castStanding(member);
+  const kept = castStanding(member);
+  const hidden =
+    input.twistSealed &&
+    ((kept.kind === 'family' && !isFamilyTie(member.relationship)) ||
+      (kept.kind === 'child' && !isChildRelationship(member.relationship)));
+  const standing = hidden ? { ...kept, kind: shownKind(member.relationship) } : kept;
   const joined = events.find((event) => event.what === 'joined');
   const sinceYear =
     member.joinedAtAge === null
@@ -120,7 +172,8 @@ export function castFacts(input: {
     kind,
     sinceYear,
     ...(age !== null && age >= 0 && age <= MAX_SHOWN_AGE ? { age } : {}),
-    ...(isQuiet(member.lifeFaded) ? { quiet: true as const } : {}),
+    ...(member.met && isQuiet(member.lifeFaded) ? { quiet: true as const } : {}),
+    // (By the kind shown: someone not shown as a child is not said to be too young.)
     ...(textsYet(standing, characterAge) ? {} : { texts: false as const }),
     ...(kind === 'partner' ? { together: { fromYear, toYear: null } } : {}),
     ...(kind === 'ex' ? { together: { fromYear, toYear: ended?.year ?? null } } : {}),

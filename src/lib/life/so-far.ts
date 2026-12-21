@@ -29,10 +29,22 @@ export function soFarLine(text: string | null | undefined): string | null {
   if (line.length > SO_FAR_LINE_MAX) {
     const cut = line.slice(0, SO_FAR_LINE_MAX + 1);
     const space = cut.lastIndexOf(' ');
-    line = (space > 0 ? cut.slice(0, space) : cut.slice(0, SO_FAR_LINE_MAX)).trimEnd();
+    line = (space > 0 ? cut.slice(0, space) : wholeCharacters(line, SO_FAR_LINE_MAX)).trimEnd();
   }
   line = line.replace(/[\s.!,;:]+$/, '');
   return line || null;
+}
+
+const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' });
+
+/** The start of `text`, at most `max` code units, ending between characters: never through an emoji. */
+function wholeCharacters(text: string, max: number): string {
+  let out = '';
+  for (const { segment } of graphemes.segment(text)) {
+    if (out.length + segment.length > max) break;
+    out += segment;
+  }
+  return out;
 }
 
 /**

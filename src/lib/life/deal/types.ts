@@ -100,6 +100,13 @@ export type FamilyMember = {
   gender: Gender | null;
   /** Which names fit them: someone the character's age, a parent's, or a grandparent's. */
   age: 'peer' | 'adult' | 'elder';
+  /**
+   * How many years older than the character they are, when the family's own
+   * words say something the relationship alone doesn't (a sister who got
+   * custody at nineteen is no teenager). Otherwise `dealtCast` reads the
+   * relationship.
+   */
+  yearsOlder?: number;
 };
 
 export const MONEY_LEVELS = ['poor', 'modest', 'comfortable', 'rich', 'fallen'] as const;

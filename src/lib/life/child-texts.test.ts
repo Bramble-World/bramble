@@ -7,6 +7,7 @@ import {
 import {
   CHILD_TEXTS_FROM_AGE,
   childSenders,
+  childOnlyListed,
   childTextsLine,
   textsYet,
   tooYoungToText,
@@ -159,5 +160,81 @@ describe('small children don’t text', () => {
     expect(line).toContain('June');
     expect(line).toContain(`under ${CHILD_TEXTS_FROM_AGE}`);
     expect(childTextsLine([])).toContain('a small child');
+  });
+});
+
+describe('what is left when a small child’s part is taken out', () => {
+  const young = tooYoungToText(cast, 35);
+  const choice = written({}).choices[0];
+  it('is clean only when they sent nothing: listed in a group and no more', () => {
+    const group = written({
+      surfaceKind: 'group_messages',
+      notifications: [{ senderCharacterId: 'friend', text: 'hi' }],
+      groupName: 'the house',
+      groupMemberCharacterIds: ['friend', 'partner', 'kid'],
+    });
+    expect(childOnlyListed(group, resolve, young)).toBe(true);
+    // They sent one of several: the narrative and the choices may be about it.
+    const sent = {
+      ...group,
+      notifications: [...group.notifications, { senderCharacterId: 'kid', text: 'mama' }],
+    };
+    expect(childOnlyListed(sent, resolve, young)).toBe(false);
+    expect(
+      childOnlyListed(
+        written({ surfaceKind: 'bank_transaction', bankKind: 'request', bankCharacterId: 'kid' }),
+        resolve,
+        young
+      )
+    ).toBe(false);
+  });
+
+  it('leaves no reply and no act on a beat whose surface was theirs alone', () => {
+    const choices = [
+      { ...choice, label: 'text back', reply: 'hi baby', act: 'none' as const },
+      { ...choice, label: 'pay it', reply: null, act: 'bank_pay' as const },
+    ];
+    const texts = withoutChildSenders(
+      written({
+        surfaceKind: 'imessage_notifications',
+        notifications: [{ senderCharacterId: 'kid', text: 'mama' }],
+        choices,
+      }),
+      resolve,
+      young
+    );
+    expect(texts.surfaceKind).toBe('none');
+    expect(texts.notifications).toEqual([]);
+    expect(texts.choices.map((c) => [c.reply, c.act])).toEqual([
+      [null, 'none'],
+      [null, 'none'],
+    ]);
+    const money = withoutChildSenders(
+      written({
+        surfaceKind: 'bank_transaction',
+        bankKind: 'request',
+        bankCharacterId: 'kid',
+        choices,
+      }),
+      resolve,
+      young
+    );
+    expect(money.surfaceKind).toBe('none');
+    expect(money.choices.every((c) => c.reply === null && c.act === 'none')).toBe(true);
+    // Someone else's messages are still there: the replies still have somewhere to go.
+    const mixed = withoutChildSenders(
+      written({
+        surfaceKind: 'imessage_notifications',
+        notifications: [
+          { senderCharacterId: 'kid', text: 'mama' },
+          { senderCharacterId: 'friend', text: 'you up' },
+        ],
+        choices,
+      }),
+      resolve,
+      young
+    );
+    expect(mixed.surfaceKind).toBe('imessage_notifications');
+    expect(mixed.choices[0].reply).toBe('hi baby');
   });
 });

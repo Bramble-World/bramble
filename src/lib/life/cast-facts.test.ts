@@ -22,8 +22,19 @@ const member = (over: object = {}) => ({
 });
 const facts = (
   over: object,
-  { age = 30, events = [] as CastEvent[] }: { age?: number; events?: CastEvent[] } = {}
-) => castFacts({ characterAge: age, startedOn: STARTED, member: member(over), events });
+  {
+    age = 30,
+    events = [] as CastEvent[],
+    twistSealed = false,
+  }: { age?: number; events?: CastEvent[]; twistSealed?: boolean } = {}
+) =>
+  castFacts({
+    characterAge: age,
+    startedOn: STARTED,
+    member: member({ met: true, ...over }),
+    events,
+    twistSealed,
+  });
 
 describe('quiet', () => {
   it('is three of the life’s years unseen: the year the first fade is owed, and not before', () => {
@@ -158,5 +169,120 @@ describe('when they joined, and how old they are', () => {
       { age: 30, events: [{ what: 'joined', year: 2038, relationship: 'daughter' }] }
     );
     expect(Object.keys(sent).sort()).toEqual(['age', 'kind', 'sinceYear', 'texts']);
+  });
+});
+
+describe('someone never met on screen', () => {
+  it('is never quiet, however long the life has run past them', () => {
+    expect(
+      facts({ kind: 'family', relationship: 'dad', lifeFaded: 30, met: false })
+    ).not.toHaveProperty('quiet');
+    expect(facts({ kind: 'family', relationship: 'dad', lifeFaded: 30, met: true })).toMatchObject({
+      quiet: true,
+    });
+  });
+});
+
+describe('a kind that could give the sealed twist away', () => {
+  const sealed = { twistSealed: true };
+  it('is sent as family or child only when the words shown say so, while the twist is sealed', () => {
+    // Dad's other daughter joins as "new girl at school", filed as family.
+    const secret = {
+      kind: 'family',
+      relationship: 'new girl at school',
+      joinedAtAge: 16,
+      bornAtAge: 0,
+    };
+    expect(facts(secret, sealed).kind).toBe('other');
+    expect(facts({ ...secret, relationship: 'your lab partner' }, sealed).kind).toBe('other');
+    expect(facts({ ...secret, relationship: 'new friend from the bus' }, sealed).kind).toBe(
+      'friend'
+    );
+    expect(facts({ ...secret, relationship: 'your shift manager' }, sealed).kind).toBe('work');
+    expect(facts({ ...secret, relationship: 'coworker' }, sealed).kind).toBe('work');
+    expect(facts({ ...secret, relationship: 'your teacher' }, sealed).kind).toBe('work');
+    // A child of the character's nobody has been told is theirs.
+    const kid = {
+      kind: 'child',
+      relationship: 'the neighbor’s toddler',
+      joinedAtAge: 30,
+      bornAtAge: 28,
+    };
+    expect(facts(kid, sealed).kind).toBe('other');
+    // Too young to text is the server's rule; it is not said of someone shown as no child.
+    expect(facts(kid, sealed)).not.toHaveProperty('texts');
+    expect(facts(kid, { twistSealed: false })).toMatchObject({ kind: 'child', texts: false });
+  });
+
+  it('is sent as it is when the words shown are themselves the tie', () => {
+    for (const relationship of [
+      'mom',
+      'older sister',
+      'your aunt',
+      'stepdad',
+      'cousin',
+      'foster mom',
+    ]) {
+      expect(facts({ kind: 'family', relationship }, sealed).kind).toBe('family');
+    }
+    for (const relationship of ['daughter', 'your son', 'stepdaughter', 'your kid']) {
+      expect(facts({ kind: 'child', relationship, bornAtAge: 28 }, sealed).kind).toBe('child');
+    }
+    // Kinds that say nothing about family are never touched.
+    expect(facts({ kind: 'friend', relationship: 'new girl at school' }, sealed).kind).toBe(
+      'friend'
+    );
+    expect(facts({ kind: 'partner', relationship: 'girlfriend' }, sealed).kind).toBe('partner');
+    // The dealt cast, read from its own words, is the same sealed or not.
+    for (const relationship of ['mom', 'best friend', 'classmate', 'rival', 'grandma']) {
+      expect(facts({ relationship }, sealed).kind).toBe(facts({ relationship }).kind);
+    }
+  });
+
+  it('is the kind the life keeps once the twist is out', () => {
+    const secret = { kind: 'family', relationship: 'new girl at school', joinedAtAge: 16 };
+    expect(facts(secret, { twistSealed: false }).kind).toBe('family');
+  });
+});
+
+describe('an ex is a former partner, and nobody else', () => {
+  it('reads the words for a past romance only', () => {
+    for (const words of [
+      'ex',
+      'your ex',
+      'ex-wife',
+      'ex husband',
+      'ex-boyfriend',
+      'your ex girlfriend',
+      'ex-fiancé',
+      'ex-partner',
+      'the ex',
+    ]) {
+      expect(isExRelationship(words), words).toBe(true);
+    }
+    for (const words of [
+      'ex-boss',
+      'ex-coworker',
+      'ex best friend',
+      'ex-roommate',
+      'ex-teammate',
+      'your ex-landlord',
+      'ex business partner',
+      'ex-lab partner',
+      'mom’s ex',
+      'ex-stepdad',
+      'example',
+    ]) {
+      expect(isExRelationship(words), words).toBe(false);
+    }
+  });
+
+  it('gives no ex and no years to a former boss or roommate', () => {
+    for (const relationship of ['ex-boss', 'ex-roommate', 'ex best friend']) {
+      const sent = facts({ kind: 'other', relationship });
+      expect(sent.kind).toBe('other');
+      expect(sent).not.toHaveProperty('together');
+    }
+    expect(facts({ kind: 'work', relationship: 'ex-coworker' }).kind).toBe('work');
   });
 });

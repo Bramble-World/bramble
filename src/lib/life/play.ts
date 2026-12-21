@@ -179,6 +179,14 @@ const outcomeSchema = z.object({
    */
   drifted: z.array(z.string()).default([]),
   /**
+   * Who was in the situation this answers: on what it arrived on, who the
+   * choice turned on, and who the outcome was about (person ids). The record
+   * of who the player has ever met on screen (`metInLife`): someone never in
+   * one is never said to have drifted or gone quiet. Absent on an older
+   * outcome: none.
+   */
+  seen: z.array(z.string()).default([]),
+  /**
    * Who this outcome made the character's partner, or an ex (`kindChange`,
    * cast-kind.ts), and what each is to them now. Absent on an older outcome.
    */

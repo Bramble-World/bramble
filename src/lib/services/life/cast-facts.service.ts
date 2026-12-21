@@ -1,4 +1,5 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull, or } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import { z } from 'zod';
 import { db } from '@/index';
 import {
   characters,
@@ -10,7 +11,7 @@ import {
   storyTurns,
 } from '@/db/schema/tables';
 import { castFacts, type CastEvent, type CastFacts } from '@/lib/life/cast-facts';
-import { readOutcome } from '@/lib/life/play';
+import { metInLife } from './drift-said.service';
 import { failureCode } from '@/lib/life/shown';
 import type { Reading } from './reading';
 
@@ -27,6 +28,14 @@ import type { Reading } from './reading';
  * read is the player's own rows. A failure is logged (ids and codes only)
  * and read as nothing: these facts never cost a response.
  */
+
+/** The two lists of a stored outcome these facts read (`play.ts`'s outcome schema, those keys only). */
+const castSaid = z.object({
+  joined: z.array(z.object({ personId: z.string(), relationship: z.string() }).passthrough()),
+  changed: z.array(
+    z.object({ personId: z.string(), kind: z.enum(['partner', 'ex']) }).passthrough()
+  ),
+});
 
 export type PersonLifeFacts = CastFacts & {
   /** What they are to the character, in the life's own words: "mom", "girlfriend". */
@@ -94,7 +103,9 @@ export async function currentLifeFacts(
         and(
           eq(storylineSessions.userId, userId),
           isNotNull(storylineSessions.stage),
-          isNull(storylineSessions.endedAt),
+          // A life that has ended keeps its people's facts, as reading that
+          // life's cast or one of its people does: its People page is still
+          // shown. Only a life thrown away has none.
           isNull(storylineSessions.droppedAt)
         )
       )
@@ -117,6 +128,7 @@ async function readCastFacts(
       id: storylineSessions.id,
       age: storylineSessions.age,
       startedOn: storylineSessions.lifeStartedOn,
+      twistRevealedAt: storylineSessions.twistRevealedAt,
     })
     .from(storylineSessions)
     .where(
@@ -146,7 +158,7 @@ async function readCastFacts(
   if (others.length === 0) return new Map();
   const ids = others.map((member) => member.personId);
 
-  const [pairs, standings, turns] = await Promise.all([
+  const [pairs, standings, turns, met] = await Promise.all([
     self
       ? db
           .select({
@@ -171,30 +183,41 @@ async function readCastFacts(
       .where(and(eq(personStandings.userId, userId), inArray(personStandings.personId, ids))),
     // What the life's outcomes said of anyone: who joined, who became a
     // partner or an ex, each in the life's year of the beat it answered.
+    // Only the outcomes that said either (a handful in a whole life), and
+    // only those two lists of each: never every outcome of the life.
     db
-      .select({ date: storyTurns.lifeDate, outcome: storyTurns.outcome })
+      .select({
+        date: storyTurns.lifeDate,
+        joined: sql<unknown>`${storyTurns.outcome}->'joined'`,
+        changed: sql<unknown>`${storyTurns.outcome}->'changed'`,
+      })
       .from(storyTurns)
       .where(
         and(
           eq(storyTurns.sessionId, session.id),
-          isNotNull(storyTurns.outcome),
-          isNull(storyTurns.setAsideAt)
+          isNull(storyTurns.setAsideAt),
+          or(
+            sql`jsonb_array_length(case when jsonb_typeof(${storyTurns.outcome}->'joined') = 'array' then ${storyTurns.outcome}->'joined' else '[]'::jsonb end) > 0`,
+            sql`jsonb_array_length(case when jsonb_typeof(${storyTurns.outcome}->'changed') = 'array' then ${storyTurns.outcome}->'changed' else '[]'::jsonb end) > 0`
+          )
         )
       )
       .orderBy(asc(storyTurns.turnOrder)),
+    // Who the player has ever met on screen: nobody else is `quiet`.
+    metInLife(db, { userId, storylineId, sessionId: session.id, startedOn: session.startedOn }),
   ]);
 
   const events = new Map<string, CastEvent[]>();
   const say = (personId: string, event: CastEvent) =>
     events.set(personId, [...(events.get(personId) ?? []), event]);
   for (const turn of turns) {
-    const outcome = readOutcome(turn.outcome);
-    if (!outcome || !turn.date) continue;
+    const said = castSaid.safeParse({ joined: turn.joined ?? [], changed: turn.changed ?? [] });
+    if (!said.success || !turn.date) continue;
     const year = Number(turn.date.slice(0, 4));
-    for (const joined of outcome.joined) {
+    for (const joined of said.data.joined) {
       say(joined.personId, { what: 'joined', year, relationship: joined.relationship });
     }
-    for (const changed of outcome.changed) say(changed.personId, { what: changed.kind, year });
+    for (const changed of said.data.changed) say(changed.personId, { what: changed.kind, year });
   }
 
   const relationshipOf = (personId: string) =>
@@ -214,8 +237,10 @@ async function readCastFacts(
               joinedAtAge: member.joinedAtAge,
               relationship,
               lifeFaded: standings.find((row) => row.personId === member.personId)?.lifeFaded ?? 0,
+              met: met.has(member.personId),
             },
             events: events.get(member.personId) ?? [],
+            twistSealed: session.twistRevealedAt === null,
           }),
           relationshipType: relationship,
         },

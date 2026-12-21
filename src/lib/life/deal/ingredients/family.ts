@@ -22,7 +22,7 @@ export const FAMILY: readonly Family[] = [
     id: 'single-mom-two-jobs',
     money: ['poor', 'modest', 'fallen'],
     rarity: 'common',
-    label: 'a single mom with two jobs, and the sister who raised you',
+    label: 'your mom works two jobs; your older sister half raised you',
     detail: 'a single mom working two jobs, and an older sister who half raised you',
     cast: [
       { relationship: 'mom', gender: 'female', age: 'adult' },
@@ -158,7 +158,7 @@ export const FAMILY: readonly Family[] = [
     id: 'aunt-and-uncle',
     newcomer: true,
     rarity: 'common',
-    label: 'living with your aunt and uncle "for now"',
+    label: 'with your aunt and uncle "for now", in your cousin\'s room',
     detail: 'living with your aunt and uncle "for now", sharing a room with your cousin',
     cast: [
       { relationship: 'aunt', gender: 'female', age: 'adult' },
@@ -184,7 +184,8 @@ export const FAMILY: readonly Family[] = [
     rarity: 'rare',
     label: 'raised by your older sister, who got custody at nineteen',
     detail: 'raised by your older sister, who was nineteen when she got custody of you',
-    cast: [{ relationship: 'older sister', gender: 'female', age: 'adult' }],
+    // Nineteen when she took you in, years ago: in her late twenties now.
+    cast: [{ relationship: 'older sister', gender: 'female', age: 'adult', yearsOlder: 13 }],
     bars: { money: -10, happiness: 3 },
   },
   {

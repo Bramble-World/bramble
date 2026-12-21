@@ -710,8 +710,19 @@ views send `age` (a whole number on the life's clock, never over 100),
 **A child under 12 sends nothing in a life.** `textsYet` is the one rule
 (`CHILD_TEXTS_FROM_AGE`). A beat that has such a child send a text, a group
 message, an email, money or an invite, or puts them in a group, is never
-stored that way: it is rewritten, or kept without their part. A child whose
+stored that way: it is rewritten (once more than the budget when they sent
+something on the last write), or kept without their part, and a beat left
+with no surface has no `reply` and no `act`. A child whose
 age is unknown counts as too young.
+
+**Nobody the player has not met is said to have drifted, or is quiet.**
+`metInLife` is the one reading of who has been on screen (a joiner, a
+`life_seen_on` after the start, or an outcome's `seen`); `driftSaidOn` and
+`castFacts` both go through it. The dealt cast still fades unseen.
+
+**A person's `kind` never says more than the words shown while the twist is
+sealed.** `castFacts` sends `family` or `child` only when the relationship the
+player reads is itself that tie, until `twist_revealed_at` is set.
 
 **Drift is said once per spell of being unseen.** `driftSaidOn` never returns
 someone who already has a drift row since they were last seen, so no later

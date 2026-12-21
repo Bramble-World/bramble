@@ -26,6 +26,22 @@ describe('a fact as a line of "so far"', () => {
   });
 });
 
+describe('a long fact with nowhere to break', () => {
+  it('is cut between characters, never through one', () => {
+    // 79 letters, then an emoji that straddles the 80th and 81st code units.
+    const line = soFarLine(`${'a'.repeat(79)}\u{1F600}${'b'.repeat(20)}`)!;
+    expect(line).toBe('a'.repeat(79));
+    expect(line.isWellFormed()).toBe(true);
+    const flags = soFarLine(`${'a'.repeat(78)}\u{1F1FA}\u{1F1F8}${'b'.repeat(20)}`)!;
+    expect(flags.isWellFormed()).toBe(true);
+    expect([...flags].length).toBeLessThanOrEqual(SO_FAR_LINE_MAX);
+    // A family emoji joined with zero-width joiners is kept whole or left out.
+    const family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}';
+    const joined = soFarLine(`${'a'.repeat(76)}${family}${'b'.repeat(20)}`)!;
+    expect(joined === 'a'.repeat(76) || joined === `${'a'.repeat(76)}${family}`).toBe(true);
+  });
+});
+
 describe('so far', () => {
   const facts = (n: number) =>
     Array.from({ length: n }, (_, i) => ({ text: `fact number ${i + 1}`, age: 16 + i }));

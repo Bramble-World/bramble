@@ -74,9 +74,35 @@ export function childSenders(
 }
 
 /**
+ * Whether all a small child did in what was written is be listed in a group:
+ * they sent nothing, so taking them off the list leaves a situation that
+ * never said they texted. Anything they sent (a message, an email, money, an
+ * invite) is something the narrative and the choices may be about, and
+ * taking it out does not make those true.
+ */
+export function childOnlyListed(
+  written: LifeTurnOutput,
+  resolve: Resolve,
+  tooYoung: ReadonlySet<string>
+): boolean {
+  const theirs = (handle: string | null | undefined) => {
+    const id = resolve(handle);
+    return !!id && tooYoung.has(id);
+  };
+  if (written.surfaceKind === 'none') return true;
+  return (
+    !written.notifications.some((n) => theirs(n.senderCharacterId)) && !theirs(fromOf(written))
+  );
+}
+
+const MESSAGE_KINDS = ['imessage_notifications', 'dm_messages', 'group_messages'];
+
+/**
  * The situation with everything `tooYoung` sent taken out: their messages,
  * their place in a new group, and a surface that is theirs alone (an email,
- * a bank entry, an invite), which becomes a plain beat. Nothing else changes.
+ * a bank entry, an invite, or messages nobody else sent), which becomes a
+ * plain beat. A plain beat has nothing to reply to and nothing to act on, so
+ * its choices lose their `reply` and `act`. Nothing else changes.
  */
 export function withoutChildSenders(
   written: LifeTurnOutput,
@@ -88,11 +114,18 @@ export function withoutChildSenders(
     const id = resolve(handle);
     return !!id && tooYoung.has(id);
   };
+  const notifications = written.notifications.filter((n) => !theirs(n.senderCharacterId));
+  const nothingLeft =
+    theirs(fromOf(written)) ||
+    (MESSAGE_KINDS.includes(written.surfaceKind) && notifications.length === 0);
   return {
     ...written,
-    surfaceKind: theirs(fromOf(written)) ? 'none' : written.surfaceKind,
-    notifications: written.notifications.filter((n) => !theirs(n.senderCharacterId)),
+    surfaceKind: nothingLeft ? 'none' : written.surfaceKind,
+    notifications,
     groupMemberCharacterIds: written.groupMemberCharacterIds.filter((id) => !theirs(id)),
+    ...(nothingLeft
+      ? { choices: written.choices.map((choice) => ({ ...choice, reply: null, act: 'none' })) }
+      : {}),
   };
 }
 
@@ -103,5 +136,17 @@ export function childTextsLine(names: readonly string[]): string {
     `it had ${who} send a message, money or an invite, or be in a group chat. ` +
     `${who} is the character's child and under ${CHILD_TEXTS_FROM_AGE}: no phone yet. ` +
     `A child under ${CHILD_TEXTS_FROM_AGE} is only ever in the narrative. Have someone else send it, or let the situation arrive on nothing.`
+  );
+}
+
+/**
+ * The same, for the one further write a beat earns when the last still had
+ * them send something: leave them out of this situation altogether.
+ */
+export function childLeftOutLine(names: readonly string[]): string {
+  const who = names.length ? names.join(' and ') : 'the small child';
+  return (
+    `${childTextsLine(names)} This is the last write: write a situation ${who} is not part of at all. ` +
+    `Nothing in the headline, the narrative, a choice or a reply may say ${who} texted, called, messaged, sent or asked for anything.`
   );
 }
