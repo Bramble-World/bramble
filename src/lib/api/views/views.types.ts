@@ -33,6 +33,19 @@ export type PersonView = {
 };
 
 /**
+ * Someone in a life who has died (the life game), on whatever shows them to
+ * an app that plays lives: People, a storyline's cast, a phone thread. They
+ * stay where they were. Both keys are absent for everyone living, for every
+ * story's people, and for every older app.
+ */
+export type DiedView = {
+  /** When, on the life's clock: the year and the month (1–12). Never how. */
+  died?: { year: number; month: number };
+  /** The year they were born, when their age was ever known; null otherwise. Only with `died`. */
+  bornYear?: number | null;
+};
+
+/**
  * One moment the reader can start playing from.
  *
  * The map of people this replaced showed no beats at all, which is why it needed
@@ -92,7 +105,7 @@ export type ArcView = {
  * label, because there is nothing behind them: the alternative to a sparse
  * screen is a model writing a sentence about a real person the reader knows.
  */
-export type PersonDetailView = {
+export type PersonDetailView = DiedView & {
   id: string;
   name: string;
   isSelf: boolean;
@@ -129,10 +142,11 @@ export type PersonStandingView = {
 };
 
 /** A person in a storyline's cast: who they are, and how they see the reader. */
-export type CastMemberView = PersonView & {
-  /** Only in the reader's current story, for people met in it. See `PersonStandingView`. */
-  standing?: PersonStandingView;
-};
+export type CastMemberView = PersonView &
+  DiedView & {
+    /** Only in the reader's current story, for people met in it. See `PersonStandingView`. */
+    standing?: PersonStandingView;
+  };
 
 /**
  * Someone who will remember a decision the reader made ("maya will remember
@@ -326,6 +340,16 @@ export type TurnView = {
    * life's first beat, and when that choice's outcome could not be written.
    */
   result?: LifeResultView;
+  /**
+   * A life's beat only: this situation is its stage's turning point. Once
+   * it's answered the session is at a `stageBreak`. Absent otherwise.
+   */
+  endsStage?: true;
+  /**
+   * A life's beat only: this is the life's last situation, of old age. Its
+   * answer ends the life. Absent otherwise.
+   */
+  last?: true;
 };
 
 /**
@@ -352,6 +376,110 @@ export type LifeResultView = {
    * friend), and what each is to the character, lowercase. Absent when nobody did.
    */
   joined?: Array<{ person: PersonView; relationship: string }>;
+  /**
+   * Who in the life died in the situation just answered, with the years they
+   * lived (`bornYear` null when their age was never known). Absent when
+   * nobody did.
+   */
+  died?: Array<{
+    person: PersonView;
+    relationship: string | null;
+    bornYear: number | null;
+    diedYear: number;
+  }>;
+  /** Someone died in the situation answered: a loss, whatever `tier` says. Absent otherwise. */
+  loss?: true;
+  /**
+   * The life ended with this outcome, and why: `old_age`, `health` (their
+   * health gave out) or `accident` (the choice was fatal). Absent otherwise.
+   * The session is `ended`; read it for `lifeEnd` and `lifeEnding`.
+   */
+  ended?: { reason: LifeEndReasonView };
+};
+
+/** Why a life ended. */
+export type LifeEndReasonView = 'old_age' | 'health' | 'accident';
+
+/**
+ * A life between two stages (the life game): the stage's turning point has
+ * been answered and the next stage starts only when the app asks, with
+ * `POST .../turn` and `{ "how": "countdown" | "tap" }`. Without `how` that
+ * call answers `409 STAGE_BREAK` and spends nothing. Starting it costs what
+ * any decision costs.
+ */
+export type StageBreakView = {
+  /** The stage that just ended. */
+  stage: LifeStageView;
+  /** The stage that starts next, and the age it starts at. */
+  nextStage: LifeStageView;
+  nextAge: number;
+  /** One lowercase line on what is coming. Always there. */
+  hook: string;
+  /** The stage looked back on: up to three choices that mattered, and how each bar moved over it. */
+  recap: {
+    choices: Array<{ label: string; line: string; age: number }>;
+    bars: Record<'happiness' | 'health' | 'money' | 'reputation', 'up' | 'down' | 'level'>;
+  };
+};
+
+/** How a life ended: there from the moment it ends, before its page is written. */
+export type LifeEndView = {
+  reason: LifeEndReasonView;
+  /** The age reached, and the stage it ended in. */
+  age: number;
+  stage: LifeStageView;
+  /** The four bars as they stood, in cells (0–10). */
+  bars: Record<'happiness' | 'health' | 'money' | 'reputation', number>;
+};
+
+/**
+ * A finished life's page (the life game), written a few seconds after it
+ * ends: null on the session until then, with `endingStatus` saying where it
+ * stands. Never the twist itself, and never a bar's number.
+ */
+export type LifeEndingView = {
+  title: string;
+  /** Three sentences. */
+  summary: string;
+  /** The ambition they were dealt, whether the life met it, and one line on why. */
+  ambition: { label: string; met: boolean; line: string };
+  reason: LifeEndReasonView;
+  /** How it ended, in a plain lowercase phrase. */
+  cause: string;
+  age: number;
+  stage: LifeStageView;
+  bars: Record<'happiness' | 'health' | 'money' | 'reputation', number>;
+  /** Three choices that mattered: what was picked, what it came to, and at what age. */
+  keyChoices: Array<{ label: string; line: string; age: number }>;
+  /** Who was closest at the end; `died` when they had died first. Null when there was nobody. */
+  closest: { person: PersonView; relationship: string | null; died: boolean } | null;
+  /** The twist's tease, and whether it came out in this life. */
+  twist: { tease: string; revealed: boolean };
+  /** What a share image needs, and nothing else. */
+  share: {
+    name: string;
+    age: number;
+    hometown: { city: string; state: string };
+    ambitionMet: boolean;
+    bars: Record<'happiness' | 'health' | 'money' | 'reputation', number>;
+    line: string;
+  };
+};
+
+/** A finished life as one row (`GET /api/v1/me/life`'s `pastLives`), newest first. */
+export type PastLifeView = {
+  /** The life's session: read its ending at `GET /api/v1/me/life/past/{sessionId}`. */
+  sessionId: string;
+  name: string;
+  /** The ages lived, 16 to the age reached. */
+  fromAge: number;
+  toAge: number;
+  reason: LifeEndReasonView;
+  /** How it ended, in a plain lowercase phrase. */
+  cause: string;
+  /** The life in one line; null until its page is written. */
+  line: string | null;
+  endedAt: string;
 };
 
 /** A life stage: which of the six, and the ages it covers (`toAge` null for the last). */
@@ -509,7 +637,12 @@ export type PhoneDmMessageView = {
 };
 
 /** A thread as the DM app's inbox lists it. */
-export type PhoneDmThreadSummaryView = {
+export type PhoneDmThreadSummaryView = DiedView & {
+  /**
+   * The person has died (see `DiedView`): the thread is kept and can be
+   * read, and nothing more is ever sent in it. Absent otherwise.
+   */
+  readOnly?: true;
   person: PersonView;
   lastMessage: PhoneDmMessageView;
   /** Their newest message is on a beat not answered yet. */
@@ -940,7 +1073,19 @@ export type CurrentPlaythroughView = {
    * its clock. Absent for every story and every older app. Play it like any
    * session: `POST /sessions/{sessionId}/turn`.
    */
-  life?: { age: number; stage: LifeStageView; date: string };
+  life?: {
+    age: number;
+    stage: LifeStageView;
+    date: string;
+    /** The life is between two stages: read the session for its `stageBreak`. Absent otherwise. */
+    stageBreak?: true;
+    /**
+     * The life has ended: read the session for `lifeEnd` and `lifeEnding`,
+     * then deal the next (`POST /api/v1/life/deal`). It stays `current` until
+     * the next life is started. Absent otherwise.
+     */
+    ended?: true;
+  };
 };
 
 /**
@@ -1069,6 +1214,16 @@ export type SessionView = {
    */
   nextStatus: NextStatusView | null;
   /**
+   * A life between two stages, for an app that plays lives: see
+   * `StageBreakView`. Null while a stage is going; absent for every story
+   * and every older app.
+   */
+  stageBreak?: StageBreakView | null;
+  /** How the life ended, once it has (an app that plays lives). Absent for every story and older app. */
+  lifeEnd?: LifeEndView | null;
+  /** The finished life's page, once written (an app that plays lives). Absent for every story and older app. */
+  lifeEnding?: LifeEndingView | null;
+  /**
    * Everything already lived through, oldest first, excluding the open turn.
    *
    * A reader resuming a moment opened days ago needs to see the decisions they
@@ -1096,7 +1251,7 @@ export type LifeView = {
 };
 
 /** Someone the reader has met, as "who's in your life?" lists them. */
-export type LifePersonView = {
+export type LifePersonView = DiedView & {
   /** Never the reader. */
   person: PersonView;
   /** What they are to the reader ("ex", "oldest friend"). Null when unrecorded. */

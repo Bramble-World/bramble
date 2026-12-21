@@ -146,6 +146,7 @@ One envelope, every failure:
 | 409    | `IMPORT_LIMIT_REACHED`      | All three conversation slots are spent                                                                                                                                                                                                                                                                                                                 |
 | 409    | `GENERATION_IN_PROGRESS`    | Another generation holds this session                                                                                                                                                                                                                                                                                                                  |
 | 409    | `LIFE_IN_PROGRESS`          | The life game: dealing or starting a life while one is in progress. Nothing written                                                                                                                                                                                                                                                                    |
+| 409    | `STAGE_BREAK`               | The life game: `POST .../turn` without `how` while the life is between two stages. Nothing written or spent; send `{ "how": "countdown" \| "tap" }` to start the next stage                                                                                                                                                                            |
 | 409    | `DEAL_CHANGED`              | The life game: starting or re-rolling a deal with a `rerollsLeft` that isn't the deal's now (a re-roll replaced the life shown). Nothing written; read the deal again                                                                                                                                                                                  |
 | 409    | `NO_REROLLS_LEFT`           | The life game: a third re-roll of one deal. Nothing written                                                                                                                                                                                                                                                                                            |
 | 409    | `REPLY_PENDING`             | Someone in the story replies later and it isn't time yet (see "Replies later"; not sent while the story goes on around the wait, the default). Nothing written or spent. `Retry-After`                                                                                                                                                                 |
@@ -308,6 +309,7 @@ The notifications switch in settings.
 Honoured by the server, which is what sends them. On until turned off.
 
 A notification's payload carries `kind` (`battery_back`, `story_waiting`,
+`life_waiting` for a player in a life (see "Stages, endings and deaths"),
 `story_ready` when a story asked for in ChatGPT has been written, or
 `reply_arrived` when a reply someone in a story owed has been written; see
 "Replies later"; or `duet_moved` when, in a story for two, the other player did
@@ -1319,6 +1321,250 @@ hint.
 - Options are ones the character has earned (their facts, bars and gift).
   Places and schools can be real; employers, brands and anyone in a scandal
   are invented; never a real person; US only.
+
+#### Stages, endings and deaths (unit B3)
+
+A life is six stages (16–17, 18–24, 25–34, 35–49, 50–64, 65 on). A stage ends
+on a **turning point**, the next starts at a **stage break**, people in the
+cast can **die** as the character ages, and the life itself **ends**: of old
+age, or early. All of it is sent only to a build that plays lives, on a life.
+
+**A stage's turning point.** The server lets the writer land it from the
+stage's 12th situation and makes the 16th one (in the second stage the twist
+comes out first, at the 12th at the latest, so its turning point is the 13th
+or later). That beat carries `"endsStage": true`. A stage's time is its own:
+no jump crosses into the next stage's ages, and jumps are paced so the
+stage's years last until its turning point.
+
+**The stage break.** The answer to an `endsStage` beat carries `stageBreak`,
+and so does the session until the next stage starts:
+
+```json
+{
+  "turn": { "…": "the answered beat" },
+  "result": { "tier": "fine", "line": "you said it out loud.", "…": "…" },
+  "stageBreak": {
+    "stage": { "number": 1, "fromAge": 16, "toAge": 17 },
+    "nextStage": { "number": 2, "fromAge": 18, "toAge": 24 },
+    "nextAge": 18,
+    "hook": "you leave town with one bag.",
+    "recap": {
+      "choices": [
+        {
+          "label": "tell her the truth",
+          "line": "she didn't speak to you for a month.",
+          "age": 16
+        },
+        { "label": "take the job", "line": "you got it. barely.", "age": 17 }
+      ],
+      "bars": { "happiness": "up", "health": "level", "money": "down", "reputation": "up" }
+    }
+  }
+}
+```
+
+- `stage` and `nextStage` are the same shape as a life's `stage` everywhere
+  else. `hook` is one lowercase line, always there (ours, "you're 18 now.",
+  when the writer's can't be used). `recap.choices` is up to three choices of
+  the stage that mattered, in the order made; `recap.bars` is which way each
+  bar ended against where the stage began (`up`, `down`, `level`), never by
+  how much.
+- **Going on:** `POST .../turn` with `{ "how": "countdown" | "tap" }`, exactly
+  as an episode break is left. It costs a normal decision, and its beat is the
+  next stage's first, at `nextAge`. **Without `how` the call answers `409
+STAGE_BREAK`**, spends nothing and writes nothing.
+- `GET /sessions/{id}` has `"stageBreak": { … }` at a break and `null`
+  otherwise; `/world`'s `current.life` has `"stageBreak": true` at one.
+- No battery, no push and no timer is attached to a break: it waits.
+
+**Deaths in the cast.** The server decides when someone in the cast dies, by
+their age on the life's clock (never the writer on its own, and never by a
+choice's outcome). The situation is then that death. Its answer's `result`
+carries who:
+
+```json
+{
+  "result": {
+    "tier": "fine",
+    "line": "you gave the eulogy. your voice held.",
+    "loss": true,
+    "died": [
+      {
+        "person": { "id": "uuid", "name": "Nan", "…": "PersonView" },
+        "relationship": "your grandmother",
+        "bornYear": 1958,
+        "diedYear": 2041
+      }
+    ]
+  }
+}
+```
+
+- `loss: true` says the situation was a death whatever `tier` says: show it
+  as a loss, not as a win or a failure. `bornYear` is null when their age was
+  never known.
+- They stay where they were, marked: `GET /storylines/{id}`'s cast,
+  `GET /people` and `GET /people/{id}` carry `died: { year, month }` and
+  `bornYear` on them; their texts and DM threads carry the same plus
+  `readOnly: true`, and nothing more is ever sent in them. Both keys are
+  absent for everyone living. Never how they died: that is in the story.
+- Someone who has died never texts, is never in a new situation, joins no
+  group chat's new messages and stops growing distant. Never in a guest's
+  life, never the last person living, at most one death a stage in the first
+  three stages and two in each stage after.
+
+**The last beat.** Of old age, the life's last situation carries
+`"last": true`; it is an ordinary beat with choices. A life never ends
+mid-choice: it ends with an answer, and that answer says so.
+
+```json
+{
+  "turn": { "…": "the answered beat" },
+  "result": {
+    "tier": "fine",
+    "line": "you let them all talk at once.",
+    "ended": { "reason": "old_age" }
+  },
+  "lifeEnd": {
+    "reason": "old_age",
+    "age": 84,
+    "stage": { "number": 6, "fromAge": 65, "toAge": null },
+    "bars": { "happiness": 7, "health": 2, "money": 6, "reputation": 8 }
+  }
+}
+```
+
+- `reason` is `old_age`, `health` (health was empty for a second health
+  crisis in a row) or `accident` (a risky choice rolled a disaster that was
+  fatal). An early end has no `last` beat before it: the answer that ends it
+  is the first the app hears. Never before 18, never for a guest, never on a
+  life's first disaster.
+- The age a life ends at of old age (78 to 95) is rolled once on the server
+  and **never sent**.
+- After it, `POST .../turn` returns the ended beat (`isEnding: true`), free,
+  and `POST .../next` answers 409: a life has no next story.
+
+**The ended session.** `GET /sessions/{id}` on an ended life:
+
+```json
+{
+  "session": {
+    "state": "ended",
+    "endingStatus": "ready",
+    "nextStatus": "none",
+    "next": null,
+    "stageBreak": null,
+    "lifeEnd": { "reason": "old_age", "age": 84, "stage": { "…": "…" }, "bars": { "…": 0 } },
+    "lifeEnding": {
+      "title": "the long way round",
+      "summary": "Three sentences. About the whole life. And how it closed.",
+      "ambition": {
+        "label": "open a place of your own",
+        "met": true,
+        "line": "it had eleven tables."
+      },
+      "reason": "old_age",
+      "cause": "in your sleep, at 84",
+      "age": 84,
+      "stage": { "number": 6, "fromAge": 65, "toAge": null },
+      "bars": { "happiness": 7, "health": 2, "money": 6, "reputation": 8 },
+      "keyChoices": [
+        { "label": "take the job", "line": "you got it. barely.", "age": 17 },
+        { "label": "sell the house", "line": "it paid for the kitchen.", "age": 41 },
+        { "label": "call her back", "line": "she picked up.", "age": 63 }
+      ],
+      "closest": { "person": { "…": "PersonView" }, "relationship": "your sister", "died": false },
+      "twist": { "tease": "someone close to you is keeping something back.", "revealed": true },
+      "share": {
+        "name": "Amara",
+        "age": 84,
+        "hometown": { "city": "Henderson", "state": "NV" },
+        "ambitionMet": true,
+        "bars": { "happiness": 7, "health": 2, "money": 6, "reputation": 8 },
+        "line": "you lived it your way."
+      }
+    }
+  }
+}
+```
+
+- `lifeEnd` is there from the moment the life ends. `lifeEnding` is written a
+  few seconds later and is **null** until then; `endingStatus` (`writing`,
+  `ready`, `unavailable`) says where it stands, exactly as for a story's
+  ending, and each read tries again (five attempts in all). The story's own
+  `ending` key stays null for a life.
+- `bars` are cells (0–10), as everywhere. `closest` is the server's pick: the
+  closest of the living, or of those who died when nobody is left; null when
+  there was nobody.
+- `twist.revealed` says whether it came out in this life. The app is sent
+  the tease it was dealt, never the twist's own words: the page's `summary`
+  may name it once it has come out, and is written again if it names one
+  that never did.
+- `share` is everything a share image may use, and nothing else.
+- `/world`'s `current` stays the ended life (`current.life.ended: true`)
+  until the next one is started.
+
+**Past lives.** Once a player has finished a life, `GET /api/v1/me/life`
+gains `pastLives`, newest first (absent before the first):
+
+```json
+{
+  "life": { "…": "as before" },
+  "pastLives": [
+    {
+      "sessionId": "uuid",
+      "name": "Amara",
+      "fromAge": 16,
+      "toAge": 84,
+      "reason": "old_age",
+      "cause": "in your sleep, at 84",
+      "line": "you lived it your way.",
+      "endedAt": "2026-12-19T20:10:00.000Z"
+    }
+  ],
+  "character": { "…": "the life in progress, when there is one" }
+}
+```
+
+`line` is null until the page is written. A row opens its ending at
+**`GET /api/v1/me/life/past/{sessionId}`**:
+
+```json
+{
+  "sessionId": "uuid",
+  "lifeEnd": { "…": "…" },
+  "lifeEnding": { "…": "…" },
+  "endingStatus": "ready"
+}
+```
+
+404 for a session that isn't the player's own finished life, and for a build
+that doesn't play lives. Past lives are kept for as long as the account is. A
+finished life is never a row of `life.timeline`, which stays the story game's.
+
+**The next deal.** Straight after an ending, `POST /api/v1/life/deal` deals
+again, exactly as the first time: free, with two re-rolls
+(`"rerollsLeft": 2`). The new life never has the last life's hometown or its
+twist, however often it is dealt again. A life can't be abandoned: while one
+is going, dealing answers as it always did (`409 LIFE_IN_PROGRESS`).
+
+```json
+{
+  "deal": {
+    "id": "uuid",
+    "rerollsLeft": 2,
+    "sheet": { "name": "Darius", "hometown": { "city": "Spokane", "state": "WA" }, "…": "…" }
+  }
+}
+```
+
+**Notifications.** A player in a life is sent two kinds and no others:
+`battery_back` ("your phone has charged. / your life is waiting.") and
+`life_waiting` ("your life is waiting. / pick up where you left off."), which
+takes `story_waiting`'s place with its rules and timing. Never a name. No
+`story_waiting`, `story_ready`, `reply_arrived`, `duet_moved` or
+`invite_accepted` reaches a player while a life is going, and nothing is sent
+about a life that has ended. A tap on `life_waiting` should open the desk.
 
 #### What a life's beats arrive on
 

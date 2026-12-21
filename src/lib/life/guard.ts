@@ -3,6 +3,7 @@ import { TWISTS } from './deal/ingredients/twists';
 import { saysTwist } from './deal/sheet';
 import { STAGE_DECISIONS, crisisBars } from './play';
 import type { Tier } from './roll';
+import { TURNING_POINT_FROM } from './stage-end';
 
 /**
  * The checks on what a life writes (the life game), before any of it is
@@ -131,13 +132,14 @@ export function twistTells(sheet: { twist: { id: string } }): readonly RegExp[] 
 }
 
 /**
- * Whether the twist must come out in this situation: by the last planned
- * situation of the second stage, and in any situation after that while it is
- * still unsaid. The writer is told this one must reveal it; whether or not it
+ * Whether the twist must come out in this situation: by the second stage's
+ * 12th situation, the first that could be its turning point (so it is always
+ * out before the second stage can end), and in any situation after that
+ * while it is still unsaid. The writer is told this one must reveal it; whether or not it
  * does, the reveal is stamped here, so the guard can never last a whole life.
  */
 export function twistRevealDue(stage: number, inStage: number): boolean {
-  return stage > 2 || (stage === 2 && inStage >= STAGE_DECISIONS[1]);
+  return stage > 2 || (stage === 2 && inStage >= TURNING_POINT_FROM);
 }
 
 /**

@@ -120,11 +120,19 @@ function request(method: string, path: string, options: Options = {}): Request {
   });
 }
 
-const turn = (sessionId: string, options?: Options) =>
+const askTurn = (sessionId: string, options?: Options) =>
   turnRoute.POST(
     request('POST', `/api/v1/sessions/${sessionId}/turn`, options),
     ctx({ sessionId })
   );
+/** The next beat. At a stage break (unit B3) it goes on, as the app's "keep going" does. */
+const turn = async (sessionId: string, options?: Options) => {
+  const res = await askTurn(sessionId, options);
+  if (res.status !== 409) return res;
+  const body = await res.clone().json();
+  if (body.error?.code !== 'STAGE_BREAK') return res;
+  return askTurn(sessionId, { ...options, body: { how: 'tap' } });
+};
 const answer = (sessionId: string, turnId: string, choiceId: string, options?: Options) =>
   answerRoute.POST(
     request('POST', `/api/v1/sessions/${sessionId}/answer`, {
@@ -218,6 +226,7 @@ const situation = (vars: LifeTurnVars, over: Partial<LifeTurnOutput> = {}): Life
 
 /** A plain outcome that agrees with any tier closely enough for `fitToTier` to finish. */
 const outcome = (over: Partial<LifeConsequenceOutput> = {}): LifeConsequenceOutput => ({
+  fatal: false,
   line: 'It went how it went.',
   happinessStep: 1,
   happinessReason: 'relief',
@@ -2375,6 +2384,8 @@ describe('a writing thrown away is explained to the next one', () => {
     outcomeFixture();
     await beatAndAnswer(sessionId, 1);
     // 17 and a half: a year's jump reaches 18, and the cap holds it at 17.
+    // The stage's last six months are shared over the situations it has left
+    // (`paceFor`, unit B3), so one jump is a month at most.
     await ageTo(sessionId, 17, 6);
     const jumps: number[] = [];
     turnFixture((vars, n) => {
@@ -2389,9 +2400,9 @@ describe('a writing thrown away is explained to the next one', () => {
       return { sinceAmount: months, sinceUnit: 'months', narrative: `${months} months on.` };
     });
     const res = await turn(sessionId);
-    expect(jumps).toEqual([12, 4]);
+    expect(jumps).toEqual([12, 1]);
     expect(res.status).toBe(200);
-    expect((await res.json()).turn).toMatchObject({ age: 17, narrative: '4 months on.' });
+    expect((await res.json()).turn).toMatchObject({ age: 17, narrative: '1 months on.' });
   });
 
   it('always gives a faulty fork one write that is told the fault before its slot is used', async () => {

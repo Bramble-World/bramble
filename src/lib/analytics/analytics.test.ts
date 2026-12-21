@@ -89,6 +89,15 @@ const EVERY_EVENT: AnalyticsEvent[] = [
       turn_order: 3,
     },
   },
+  // A life's stages and its end (the life game, unit B3).
+  { name: 'stage_ended', properties: { stage: 1, situations: 12 } },
+  { name: 'stage_started', properties: { stage: 2, how: 'countdown' } },
+  { name: 'life_ended', properties: { reason: 'old_age', age: 84, stage: 6, situations: 80 } },
+  {
+    name: 'life_ending_written',
+    properties: { reason: 'accident', age: 32, stage: 3, ambition_met: false },
+  },
+  { name: 'life_cast_died', properties: { n: 1 } },
 ];
 
 describe('what a property may be', () => {

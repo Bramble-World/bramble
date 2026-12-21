@@ -15,6 +15,7 @@ import {
 import { TIERS } from './roll';
 import { TWISTS } from './deal/ingredients/twists';
 import { STAGE_DECISIONS } from './play';
+import { TURNING_POINT_FROM } from './stage-end';
 
 describe('what a life may say, by the age of the character', () => {
   it('passes writing that moderation flags nothing in, at any age', () => {
@@ -130,12 +131,12 @@ describe('who the character is into', () => {
 });
 
 describe('when the twist must come out', () => {
-  it('is due by the end of the second stage, and from then on', () => {
+  it('is due before the second stage can end (its 12th situation), and from then on', () => {
     expect(twistRevealDue(1, 12)).toBe(false);
     expect(twistRevealDue(2, 1)).toBe(false);
-    expect(twistRevealDue(2, STAGE_DECISIONS[1] - 1)).toBe(false);
-    expect(twistRevealDue(2, STAGE_DECISIONS[1])).toBe(true);
-    expect(twistRevealDue(2, STAGE_DECISIONS[1] + 3)).toBe(true);
+    expect(twistRevealDue(2, TURNING_POINT_FROM - 1)).toBe(false);
+    expect(twistRevealDue(2, TURNING_POINT_FROM)).toBe(true);
+    expect(twistRevealDue(2, TURNING_POINT_FROM + 3)).toBe(true);
     expect(twistRevealDue(3, 1)).toBe(true);
     expect(twistRevealDue(6, 9)).toBe(true);
   });

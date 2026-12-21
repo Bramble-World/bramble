@@ -288,3 +288,44 @@ describe('drawLife', () => {
     expect(fits(founders, WHERE.find((w) => w.id === 'paducah-ky')!, rooted)).toBe(true);
   });
 });
+
+describe('what is never dealt twice running (the next life)', () => {
+  it("never deals the last life's hometown or twist, across every seed", () => {
+    // The commonest of each: the ones most likely to come round again.
+    const count = (ids: string[]) =>
+      [...ids.reduce((m, id) => m.set(id, (m.get(id) ?? 0) + 1), new Map<string, number>())].sort(
+        (a, b) => b[1] - a[1]
+      )[0];
+    const [where, whereSeen] = count(DRAWS.map((d) => d.where.id));
+    const [twist, twistSeen] = count(DRAWS.map((d) => d.twist.id));
+    expect(whereSeen).toBeGreaterThan(0);
+    expect(twistSeen).toBeGreaterThan(0);
+    const never = new Set([where, twist]);
+    for (const seed of SEEDS) {
+      const draw = drawLife(seed, { never });
+      expect(draw.where.id).not.toBe(where);
+      expect(draw.twist.id).not.toBe(twist);
+    }
+  }, 60_000);
+
+  it('holds even when it is the only one of its rarity, and still deals a twist that fits', () => {
+    for (const lone of WHERE.filter(
+      (w) => WHERE.filter((other) => other.rarity === w.rarity).length === 1
+    )) {
+      for (const seed of SEEDS.slice(0, 500)) {
+        expect(drawLife(seed, { never: new Set([lone.id]) }).where.id).not.toBe(lone.id);
+      }
+    }
+    for (const seed of SEEDS.slice(0, 500)) {
+      const first = drawLife(seed);
+      const next = drawLife(seed, { never: new Set([first.where.id, first.twist.id]) });
+      expect(fits(next.twist.needs, next.where, next.family)).toBe(true);
+    }
+  }, 60_000);
+
+  it('changes nothing for a deal with nothing to keep out', () => {
+    for (const seed of SEEDS.slice(0, 200)) {
+      expect(drawLife(seed, { never: new Set() })).toEqual(drawLife(seed));
+    }
+  });
+});

@@ -1,7 +1,8 @@
 import { clientPlaysLives } from '@/lib/api/client-version';
 import { withUser } from '@/lib/api/with-user';
 import { json } from '@/lib/api/respond';
-import { lifeView } from '@/lib/api/views';
+import { lifeView, withDeath } from '@/lib/api/views';
+import { castDeathsFor } from '@/lib/services/life/deaths.service';
 import { peopleInLife } from '@/lib/services/life/your-people.service';
 
 /**
@@ -14,6 +15,17 @@ import { peopleInLife } from '@/lib/services/life/your-people.service';
 export const GET = withUser(async (user, request) => {
   // Nothing of a life for an app that doesn't play lives (reading.ts).
   const reading = { lives: clientPlaysLives(request) };
-  const life = await peopleInLife(user, reading);
-  return json({ life: life ? lifeView(life) : null });
+  const [life, deaths] = await Promise.all([
+    peopleInLife(user, reading),
+    // Who in a life has died, for an app that plays lives (deaths.service.ts).
+    castDeathsFor(user.id, reading),
+  ]);
+  if (!life) return json({ life: null });
+  const view = lifeView(life);
+  return json({
+    life: {
+      yourPeople: view.yourPeople.map((p) => withDeath(p, p.person.id, deaths)),
+      aroundYou: view.aroundYou.map((p) => withDeath(p, p.person.id, deaths)),
+    },
+  });
 });

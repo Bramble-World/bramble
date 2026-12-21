@@ -60,7 +60,29 @@ export const MESSAGES: Record<PushKind, PushMessage> = {
     title: 'your friend said yes.',
     body: 'your story for two is next.',
   },
+  // A life (the life game), in place of "story waiting". Never a name.
+  life_waiting: { title: 'your life is waiting.', body: 'pick up where you left off.' },
 };
+
+/** "Battery back" for a player in a life: the same title, and their life in place of a story. */
+export const LIFE_BATTERY_BACK: PushMessage = {
+  title: 'your phone has charged.',
+  body: 'your life is waiting.',
+};
+
+/**
+ * What the sweep's decision becomes for a player whose latest beat is a
+ * life's: the battery, or "your life is waiting" where a story's player gets
+ * "story waiting" (same rules, same timing, its own kind). Anything else a
+ * story would send is never sent for a life: null.
+ */
+export function lifePush(
+  kind: PushKind
+): { kind: 'battery_back' | 'life_waiting'; message: PushMessage } | null {
+  if (kind === 'battery_back') return { kind, message: LIFE_BATTERY_BACK };
+  if (kind === 'story_waiting') return { kind: 'life_waiting', message: MESSAGES.life_waiting };
+  return null;
+}
 
 /**
  * "your story's ready." for a player mid-episode in a pool season or their

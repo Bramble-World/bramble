@@ -13,6 +13,9 @@ import { stageForAge, START_AGE } from './stages';
  * the calendar alone.
  */
 
+/** What a stage allows of one jump (stage-end.ts). */
+export type ClockLimit = { mostMonths?: number; notAfter?: string | null };
+
 /** How long the writer says passed since the situation before. */
 export type Jump = { amount: number; unit: 'days' | 'weeks' | 'months' | 'years' };
 export const JUMP_UNITS = ['days', 'weeks', 'months', 'years'] as const;
@@ -78,9 +81,15 @@ export function advanceClock(
   jump: Jump,
   stage: number,
   /** The least it must move, in months (`leastJumpMonths`): a stage that has run long. */
-  atLeastMonths = 0
+  atLeastMonths = 0,
+  /**
+   * What the stage itself allows (stage-end.ts): the most months this
+   * situation may jump (`paceFor`), and the last day the clock may reach in
+   * the stage (`stageEndsOn`), which outranks everything else here.
+   */
+  limit: ClockLimit = {}
 ): { date: string; age: number; stage: number; jumpMonths: number } {
-  const most = maxJumpMonths(stage);
+  const most = Math.max(0, Math.min(maxJumpMonths(stage), limit.mostMonths ?? Infinity));
   const amount = Number.isFinite(jump.amount) ? Math.max(0, Math.floor(jump.amount)) : 0;
   let date = clock.date;
   if (jump.unit === 'years' || jump.unit === 'months') {
@@ -95,6 +104,10 @@ export function advanceClock(
   }
   const floor = addMonths(clock.date, atLeastMonths);
   if (date < floor) date = floor;
+  // The stage's last day outranks the floor; the clock still never goes back.
+  if (limit.notAfter && date > limit.notAfter) {
+    date = limit.notAfter > clock.date ? limit.notAfter : clock.date;
+  }
   const age = ageOn(clock.startedOn, date);
   return {
     date,
@@ -144,13 +157,15 @@ export function nextBirthday(startedOn: string, age: number): string {
 export function latestStamp(
   clock: { startedOn: string; date: string },
   stage: number,
-  atLeastMonths = 0
+  atLeastMonths = 0,
+  limit: ClockLimit = {}
 ): { date: string; age: number } {
   const { date, age } = advanceClock(
     clock,
     { amount: maxJumpMonths(stage), unit: 'months' },
     stage,
-    atLeastMonths
+    atLeastMonths,
+    limit
   );
   return { date, age };
 }

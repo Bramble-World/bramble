@@ -65,6 +65,8 @@ async function candidates(only?: readonly string[]): Promise<string[]> {
         only ? inArray(storylineSessions.userId, [...only]) : undefined,
         isNotNull(storylineSessions.endedAt),
         isNotNull(storylineSessions.ending),
+        // Never a life (the life game): stories only.
+        isNull(storylineSessions.stage),
         isNull(playerCanon.backfilledAt)
       )
     )
@@ -118,7 +120,9 @@ export async function canonOwedFor(userId: string): Promise<Owed | null> {
       and(
         eq(storylineSessions.userId, userId),
         isNotNull(storylineSessions.endedAt),
-        isNotNull(storylineSessions.ending)
+        isNotNull(storylineSessions.ending),
+        // Never a life (the life game): stories only.
+        isNull(storylineSessions.stage)
       )
     )
     .orderBy(desc(storylineSessions.endedAt))

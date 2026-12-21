@@ -150,9 +150,12 @@ describe('the life writer', () => {
   it('marks each choice with what the roll needs, and says how long passed', () => {
     const shape = lifeTurnOutputSchema.shape;
     const keys = Object.keys(shape);
-    expect(keys.slice(0, 8)).toEqual([
+    // What the situation is comes first, the turning point with it (unit B3).
+    expect(keys.slice(0, 10)).toEqual([
       'kind',
       'revealsTwist',
+      'endsStage',
+      'stageHook',
       'sinceAmount',
       'sinceUnit',
       'headline',
@@ -257,7 +260,7 @@ describe('the life writer', () => {
     expect(told.system).toMatch(/says who it is toward/i);
   });
 
-  it('lists nobody at an impossible age: past 100 there is no age, and they are likely gone', () => {
+  it('lists nobody at an impossible age: past 100 there is no age, only that they are very old', () => {
     const vars = varsAfter([], 70);
     const [first, second] = vars.cast;
     const { prompt } = lifeTurnPrompt.render({
@@ -266,7 +269,9 @@ describe('the life writer', () => {
     });
     expect(prompt).not.toContain('145');
     const line = prompt.split('\n').find((l) => l.includes(`] ${first.name}`))!;
-    expect(line).toMatch(/likely no longer living unless/);
+    expect(line).toMatch(/\(very old\)/);
+    // Who is living is the server's record: the writer is never told to guess.
+    expect(line).not.toMatch(/no longer living/);
     const other = prompt.split('\n').find((l) => l.includes(`] ${second.name}`))!;
     expect(other).toContain(', 100');
     expect(other).not.toMatch(/no longer living/);

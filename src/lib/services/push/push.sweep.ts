@@ -9,6 +9,7 @@ import { apnsConfigured } from './apns';
 import {
   BATTERY_BACK_POINTS,
   decidePush,
+  lifePush,
   MESSAGES,
   ruledOutEarly,
   storyWaitingMessage,
@@ -25,9 +26,14 @@ async function factsFor(
   userId: string,
   unlimitedEnergy: boolean,
   now: Date
-): Promise<{ facts: PushFacts; lastTurnId: string } | null> {
+): Promise<{ facts: PushFacts; lastTurnId: string; life: boolean } | null> {
   const [last] = await db
-    .select({ id: storyTurns.id, createdAt: storyTurns.createdAt })
+    .select({
+      id: storyTurns.id,
+      createdAt: storyTurns.createdAt,
+      stage: storylineSessions.stage,
+      endedAt: storylineSessions.endedAt,
+    })
     .from(storyTurns)
     .innerJoin(storylineSessions, eq(storylineSessions.id, storyTurns.sessionId))
     // Never a season on the shelf, or one replaced or dropped (the season
@@ -42,6 +48,11 @@ async function factsFor(
     .orderBy(desc(storyTurns.createdAt))
     .limit(1);
   if (!last) return null;
+  // Their latest beat is a life's (the life game): they are sent only the
+  // battery and "your life is waiting" (`lifePush`). A life that has ended
+  // has nothing waiting: nothing is sent until the next one has a beat.
+  const life = last.stage !== null;
+  if (life && last.endedAt !== null) return null;
 
   const sends = await db
     .select({ kind: pushSends.kind, sentAt: pushSends.sentAt, anchor: pushSends.anchorTurnId })
@@ -103,6 +114,7 @@ async function factsFor(
 
   return {
     lastTurnId: last.id,
+    life,
     facts: {
       lastTurnAt: last.createdAt,
       ranOut,
@@ -111,12 +123,17 @@ async function factsFor(
       timeZone: device.timeZone,
       sends: sends
         .filter((send) => send.anchor === last.id)
-        .map((send) => ({ kind: send.kind as PushKind, sentAt: send.sentAt })),
+        // "Your life is waiting" takes "story waiting"'s place and its count.
+        .map((send) => ({
+          kind: (send.kind === 'life_waiting' ? 'story_waiting' : send.kind) as PushKind,
+          sentAt: send.sentAt,
+        })),
       lastSentAt: sends[0]?.sentAt ?? null,
       unlimitedEnergy,
-      replyOwed: owed !== undefined || held !== undefined,
+      // A story's reply or crossing never holds back, or sends for, a life.
+      replyOwed: !life && (owed !== undefined || held !== undefined),
       window: await playWindowFor(db, userId, device.timeZone, now),
-      crossingWaiting: await crossingWaitingFor(db, userId, device.lastSeenAt),
+      crossingWaiting: !life && (await crossingWaitingFor(db, userId, device.lastSeenAt)),
     },
   };
 }
@@ -157,6 +174,10 @@ export async function sweepPush(now = new Date()): Promise<Record<string, number
     const found = await factsFor(id, role === 'admin', now);
     const decision = found && decidePush(found.facts, now);
     if (!found || !decision) continue;
+    // A life is sent its own two notifications and no story's.
+    const forLife = found.life ? lifePush(decision.kind) : null;
+    if (found.life && !forLife) continue;
+    const kind: PushKind = forLife?.kind ?? decision.kind;
     result.due += 1;
 
     // Written first: if this run is repeated, the unique index stops a second send.
@@ -164,7 +185,7 @@ export async function sweepPush(now = new Date()): Promise<Record<string, number
       .insert(pushSends)
       .values({
         userId: id,
-        kind: decision.kind,
+        kind,
         anchorTurnId: found.lastTurnId,
         ordinal: decision.ordinal,
       })
@@ -172,11 +193,12 @@ export async function sweepPush(now = new Date()): Promise<Record<string, number
       .returning({ id: pushSends.id });
     if (!claimed) continue;
 
-    const { message, copy } =
-      decision.kind === 'story_waiting'
+    const { message, copy } = forLife
+      ? { message: forLife.message, copy: undefined }
+      : decision.kind === 'story_waiting'
         ? storyWaitingMessage({ atEpisodeBreak: await atEpisodeBreak(found.lastTurnId) })
         : { message: MESSAGES[decision.kind], copy: undefined };
-    const sent = await sendToUser(id, message, decision.kind);
+    const sent = await sendToUser(id, message, kind);
     if (sent.delivered > 0) {
       result.delivered += 1;
       // Only iPhones get these, so it goes where the iPhone's events go.
@@ -184,7 +206,7 @@ export async function sweepPush(now = new Date()): Promise<Record<string, number
         track(id, {
           name: 'push_sent',
           properties: {
-            kind: decision.kind,
+            kind,
             ...(copy ? { copy } : {}),
             ...windowProperties(now, found.facts.timeZone, found.facts.window ?? null),
           },

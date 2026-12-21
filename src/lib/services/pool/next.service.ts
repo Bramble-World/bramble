@@ -1,3 +1,4 @@
+import { isLifeSession } from '../life/deal.service';
 import { and, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, sql } from 'drizzle-orm';
 import { MORNING_KIND } from '../generation/morning-text';
 import { db } from '@/index';
@@ -497,6 +498,8 @@ async function offer(
   const holding = { next: null, holding: true };
   const session = await sessions.getSession(userId, sessionId);
   if (!session.endedAt) return nothing;
+  // Never after a life (the life game): its next life is dealt, never chosen.
+  if (await isLifeSession(sessionId)) return nothing;
 
   const [row] = await db
     .select({
@@ -865,6 +868,9 @@ export async function startNextStory(
   }: { how: NextStoryHow; clientShowsEpisodes?: boolean; clientShowsSeasonSwap?: boolean }
 ): Promise<{ sessionId: string }> {
   const session = await sessions.getSession(userId, sessionId);
+  // A life (the life game) has no next story, going or ended: the next life
+  // is dealt (`POST /api/v1/life/deal`).
+  if (await isLifeSession(sessionId)) throw new ConflictError('A life has no next story');
   if (!session.endedAt) {
     // The season swap: allowed at an episode break that offers their own story,
     // from an app that shows it (`MIN_IOS_BUILD_FOR_SEASON_SWAP`).

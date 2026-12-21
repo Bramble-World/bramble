@@ -511,6 +511,47 @@ sheet under the same deal id, so `startLife` and `rerollDeal` take the
 the deal's now; start checks it under the deal's row lock, which the re-roll's
 write also needs.
 
+**A life's stage only moves at its break, and its clock never leaves the stage.**
+`storyline_sessions.stage` is written only by a beat asked for with `how` at a
+break (`generateLifeTurn`); every other beat's date is capped at the stage's
+last day (`stageEndsOn`) and paced (`paceFor`), so a beat's age is always one
+of its stage's. A break spends nothing until it is left: `advanceLife` throws
+`StageBreakError` before `assertMayPlay`.
+
+**A life ends only with an answer, only once, and only by the rules.** The one
+writer of `ended_at`, `ending_turn_id` and `life_end` on a life is `endLife`,
+guarded on `ended_at IS NULL`, in the transaction that stores the outcome (or
+`finishLifeIfDue` when the last beat's outcome was given up on). The reasons
+are `old_age` (the beat marked `last`), `health` and `accident`, decided by
+`earlyEnd` from facts the server holds: never under 18, never for a guest
+(`mayEndEarly`), never on a life's first disaster, and an outcome's `fatal`
+counts only with the server's permit. The writer cannot end a life on its own,
+and nothing is written into a life that has ended.
+
+**The age a life ends at is the server's secret.** `life_final_age` is rolled
+once (guarded on null), read only by `play.service.ts`, and is in no view, no
+prompt before the last situation, no log and no event.
+
+**Only the server kills.** `deathDue` decides; the writer is told. There is no
+field by which a situation or an outcome can make someone die, and
+`markCastDied` only ever sets `died_at_age` once, on a character of the
+session's own storyline. Someone dead never sends, is never `involves`, and is
+never a guest's. Never the last person living.
+
+**A finished life's page never says an unrevealed twist, and never a bar's
+number.** `composeLifeEnding` checks every field against the twist's tells
+while `twist_revealed_at` is null and writes again; views send bars as cells.
+The twist's own text is in no view, revealed or not.
+
+**A player with a life is sent two notifications.** `battery_back` and
+`life_waiting`, fixed words, never a name. `sendToUser` enforces it for every
+caller; the sweep never reads a story's reply or crossing for a life.
+
+**The story game never reads a life as a story.** Every sweep, backfill and
+"next story" path filters on `storyline_sessions.stage IS NULL` (or
+`isLifeSession`), and `life-endings.routes.integration.test.ts` runs each
+against an ended life.
+
 **A dealt life never invents the story game's stats.** `setStartingBars`
 writes the four bars only. The row it has to create for a player without one
 is `source: 'deal'`, which `storedStats` and the backfill's `owedFor` read as
