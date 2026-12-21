@@ -1,4 +1,4 @@
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq, isNull } from 'drizzle-orm';
 import { db } from '@/index';
 import { env } from '@/env';
 import { storylineSessions, users } from '@/db/schema/tables';
@@ -26,7 +26,8 @@ export async function currentCastsOwed(rollout: LifeStateRollout = env.LIFE_STAT
     })
     .from(storylineSessions)
     .innerJoin(users, eq(users.id, storylineSessions.userId))
-    .where(covered)
+    // Never a life (the life game): the player's latest story.
+    .where(and(covered, isNull(storylineSessions.stage)))
     .orderBy(storylineSessions.userId, desc(storylineSessions.lastActiveAt));
   return latest
     .filter((s) => s.castJudgedAt === null || (s.endedAt !== null && s.castJudgedAt < s.endedAt))

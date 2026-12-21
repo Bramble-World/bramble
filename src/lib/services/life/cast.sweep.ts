@@ -48,6 +48,8 @@ export async function castsOwed(
         covered,
         isNotNull(storylineSessions.endedAt),
         isNotNull(storylineSessions.ending),
+        // Never a life (the life game): its cast is its own (`cast-kind.ts`).
+        isNull(storylineSessions.stage),
         castOwed(),
         gt(storylineSessions.endedAt, windowStart),
         lt(storylineSessions.castAttempts, CAST_MAX_ATTEMPTS),

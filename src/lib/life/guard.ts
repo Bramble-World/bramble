@@ -1,8 +1,10 @@
+import { HEALTH_CRISIS_AGAIN_AFTER } from './life-end';
 import { BARS, type Bar, type Bars } from './deal/types';
 import { TWISTS } from './deal/ingredients/twists';
 import { saysTwist } from './deal/sheet';
 import { STAGE_DECISIONS, crisisBars } from './play';
 import type { Tier } from './roll';
+import { TURNING_POINT_FROM } from './stage-end';
 
 /**
  * The checks on what a life writes (the life game), before any of it is
@@ -75,8 +77,10 @@ export const CRISIS_AGAIN_AFTER = 6;
  * Which empty bars the next situation is a crisis about, and the record to
  * keep with it: per empty bar, the beat (`turnOrder`) its crisis was last
  * announced on. A crisis is announced once when a bar empties, and again only
- * if it is still empty `CRISIS_AGAIN_AFTER` beats later. A bar that recovers
- * is forgotten, so emptying again is announced at once.
+ * if it is still empty `CRISIS_AGAIN_AFTER` beats later; health's comes
+ * again sooner (`HEALTH_CRISIS_AGAIN_AFTER`, life-end.ts), because a second
+ * health crisis in a row is what ends a life. A bar that recovers is
+ * forgotten, so emptying again is announced at once.
  */
 export function crisisDue(
   bars: Bars,
@@ -88,7 +92,8 @@ export function crisisDue(
   const due: Bar[] = [];
   for (const bar of empty) {
     const last = announced[bar];
-    if (last === undefined || order - last >= CRISIS_AGAIN_AFTER) {
+    const again = bar === 'health' ? HEALTH_CRISIS_AGAIN_AFTER : CRISIS_AGAIN_AFTER;
+    if (last === undefined || order - last >= again) {
       due.push(bar);
       kept[bar] = order;
     } else {
@@ -131,23 +136,43 @@ export function twistTells(sheet: { twist: { id: string } }): readonly RegExp[] 
 }
 
 /**
- * Whether the twist must come out in this situation: by the last planned
- * situation of the second stage, and in any situation after that while it is
- * still unsaid. The writer is told this one must reveal it; whether or not it
+ * Whether the twist must come out in this situation: by the second stage's
+ * 12th situation, the first that could be its turning point (so it is always
+ * out before the second stage can end), and in any situation after that
+ * while it is still unsaid. The writer is told this one must reveal it; whether or not it
  * does, the reveal is stamped here, so the guard can never last a whole life.
  */
 export function twistRevealDue(stage: number, inStage: number): boolean {
-  return stage > 2 || (stage === 2 && inStage >= STAGE_DECISIONS[1]);
+  return stage > 2 || (stage === 2 && inStage >= TURNING_POINT_FROM);
 }
 
 /**
- * Whether a beat was written for an adult and stamped a minor: the writer
- * asked for a jump that reaches 18, and the cap held the clock under it. Such
- * a beat is written again, whatever is in it: its facts were chosen for an
- * age the character isn't.
+ * How far past the 18th birthday a writer's jump has to reach, in whole
+ * months, before a beat stamped under 18 counts as written for an adult.
  */
-export function jumpOutranAdulthood(askedAge: number, stampedAge: number): boolean {
-  return askedAge >= ADULT_AGE && stampedAge < ADULT_AGE;
+export const ADULT_OVERSHOOT_MONTHS = 3;
+
+/**
+ * Whether a beat was written for an adult and stamped a minor: the writer
+ * asked for a jump that reaches well into 18 (`ADULT_OVERSHOOT_MONTHS` past
+ * the birthday or more), and the stage held the clock under it. Such a beat
+ * is written again, whatever is in it: its facts were chosen for an age the
+ * character isn't.
+ *
+ * A jump that only just crosses the birthday is not: the first stage's clock
+ * never reaches 18 (a stage ends at its break), the server holds the date
+ * whatever was asked, and the beat is checked by the age it is stamped with.
+ * So a life never stalls at the stage's edge on the writer's arithmetic.
+ */
+export function jumpOutranAdulthood(
+  askedAge: number,
+  stampedAge: number,
+  /** Whole months from the 18th birthday to the date the writer's jump would have reached. */
+  monthsPastAdulthood: number
+): boolean {
+  return (
+    askedAge >= ADULT_AGE && stampedAge < ADULT_AGE && monthsPastAdulthood >= ADULT_OVERSHOOT_MONTHS
+  );
 }
 
 /** What an outcome's line says when the writer's own can't be used: by tier, giving nothing away. */

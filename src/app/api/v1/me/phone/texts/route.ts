@@ -1,7 +1,12 @@
 import { clientPlaysLives } from '@/lib/api/client-version';
 import { withUser } from '@/lib/api/with-user';
 import { json } from '@/lib/api/respond';
-import { phoneGroupThreadSummaryView, phoneTextThreadSummaryView } from '@/lib/api/views';
+import {
+  phoneGroupThreadSummaryView,
+  phoneTextThreadSummaryView,
+  withDeadThread,
+} from '@/lib/api/views';
+import { castDeathsFor } from '@/lib/services/life/deaths.service';
 import { groupThreadList, textThreadList } from '@/lib/services/phone/texts.service';
 
 /**
@@ -15,13 +20,17 @@ import { groupThreadList, textThreadList } from '@/lib/services/phone/texts.serv
 export const GET = withUser(async (user, request) => {
   // Nothing of a life for an app that doesn't play lives (reading.ts).
   const reading = { lives: clientPlaysLives(request) };
-  const threads = await textThreadList(user, reading);
+  const [threads, deaths] = await Promise.all([
+    textThreadList(user, reading),
+    // Someone who has died in a life: their thread stays, read only.
+    castDeathsFor(user.id, reading),
+  ]);
   // A life's group chats (the life game), only for an app that plays lives:
   // any other gets the body it always did, with no such key.
   const groups = reading.lives ? await groupThreadList(user, reading) : null;
   return json({
     threads: threads.map(({ thread, storyTitle }) =>
-      phoneTextThreadSummaryView(thread, storyTitle)
+      withDeadThread(phoneTextThreadSummaryView(thread, storyTitle), deaths)
     ),
     ...(groups
       ? {

@@ -1,6 +1,7 @@
 import { withUser } from '@/lib/api/with-user';
 import { json } from '@/lib/api/respond';
-import { lifeCharacterView, yourLifeView } from '@/lib/api/views';
+import { lifeCharacterView, pastLifeView, yourLifeView } from '@/lib/api/views';
+import { pastLives } from '@/lib/services/life/ending.service';
 import { clientPlaysLives } from '@/lib/api/client-version';
 import { lifeNow } from '@/lib/services/life/deal.service';
 import { yourLife } from '@/lib/services/life/your-life.service';
@@ -23,6 +24,10 @@ export const GET = withUser(async (user, request) => {
   // beside `life`, which is the story game's and is sent exactly as it was.
   // A guest's too. Absent for an older app and for a player in no life.
   if (!clientPlaysLives(request)) return json(body);
-  const now = await lifeNow(user.id);
-  return json(now ? { ...body, character: lifeCharacterView(now) } : body);
+  // And every life they have finished, newest first, one row each (unit B3):
+  // kept for as long as the account is. Absent before the first, so a player
+  // who has finished none is sent exactly what they were.
+  const [now, past] = await Promise.all([lifeNow(user.id), pastLives(user.id)]);
+  const lives = past.length ? { ...body, pastLives: past.map(pastLifeView) } : body;
+  return json(now ? { ...lives, character: lifeCharacterView(now) } : lives);
 });

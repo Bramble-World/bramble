@@ -146,6 +146,8 @@ describe('every notification', () => {
       'something happened. see what’s waiting.',
       'your friend said yes.',
       'your story for two is next.',
+      'your life is waiting.',
+      'pick up where you left off.',
     ]);
   });
 });
@@ -424,5 +426,25 @@ describe('push_sent’s timing', () => {
       window_known: true,
       hours_from_window: 1,
     });
+  });
+});
+
+describe("a life's notifications", () => {
+  it('are the battery and "your life is waiting", and nothing else a story sends', async () => {
+    const { lifePush, LIFE_BATTERY_BACK, MESSAGES } = await import('./push.policy');
+    expect(lifePush('battery_back')).toEqual({ kind: 'battery_back', message: LIFE_BATTERY_BACK });
+    expect(lifePush('story_waiting')).toEqual({
+      kind: 'life_waiting',
+      message: MESSAGES.life_waiting,
+    });
+    for (const kind of Object.keys(MESSAGES) as Array<keyof typeof MESSAGES>) {
+      if (kind === 'battery_back' || kind === 'story_waiting') continue;
+      expect(lifePush(kind)).toBeNull();
+    }
+    expect(MESSAGES.life_waiting).toEqual({
+      title: 'your life is waiting.',
+      body: 'pick up where you left off.',
+    });
+    expect(LIFE_BATTERY_BACK.body).not.toMatch(/story/);
   });
 });

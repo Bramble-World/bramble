@@ -2,6 +2,7 @@ import type { TextingProfile } from '@/lib/voices/texting';
 import {
   pgTable,
   uuid,
+  date,
   index,
   integer,
   jsonb,
@@ -83,6 +84,14 @@ export const characters = pgTable(
      * age minus this, so "under 18" follows the life's clock.
      */
     bornAtAge: integer('born_at_age'),
+
+    /**
+     * A life only: the character's age, and the date in the life, when this
+     * person died (`deathDue`, src/lib/life/deaths.ts). Both null while they
+     * live. Someone who has died never sends, joins or fades again.
+     */
+    diedAtAge: integer('died_at_age'),
+    diedOn: date('died_on'),
 
     ...timestamps,
   },

@@ -250,6 +250,17 @@ export class ReplyLimitError extends AppError {
 }
 
 /**
+ * The life game: the life is at a stage break, and the next stage starts only
+ * when the app asks for it (`POST .../turn` with `how`). 409: nothing is
+ * written or spent; the app shows the break and asks again with `how`.
+ */
+export class StageBreakError extends AppError {
+  constructor() {
+    super('This life is between two stages', 'STAGE_BREAK', 409);
+  }
+}
+
+/**
  * The life game: the player already has a life in progress, so no other can be
  * dealt or started. A life can't be abandoned midway for another (the product
  * owner's call, 2026-12-18). 409: the request is fine, the player's state isn't.
