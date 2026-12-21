@@ -1,7 +1,8 @@
 import { clientPlaysLives } from '@/lib/api/client-version';
 import { withUser } from '@/lib/api/with-user';
 import { json } from '@/lib/api/respond';
-import { phoneDmThreadSummaryView } from '@/lib/api/views';
+import { phoneDmThreadSummaryView, withDeadThread } from '@/lib/api/views';
+import { castDeathsFor } from '@/lib/services/life/deaths.service';
 import { dmThreadList } from '@/lib/services/phone/dms.service';
 
 /**
@@ -15,6 +16,12 @@ import { dmThreadList } from '@/lib/services/phone/dms.service';
 export const GET = withUser(async (user, request) => {
   // Nothing of a life for an app that doesn't play lives (reading.ts).
   const reading = { lives: clientPlaysLives(request) };
-  const threads = await dmThreadList(user, reading);
-  return json({ threads: threads.map(phoneDmThreadSummaryView) });
+  const [threads, deaths] = await Promise.all([
+    dmThreadList(user, reading),
+    // Someone who has died in a life: their thread stays, read only.
+    castDeathsFor(user.id, reading),
+  ]);
+  return json({
+    threads: threads.map((thread) => withDeadThread(phoneDmThreadSummaryView(thread), deaths)),
+  });
 });

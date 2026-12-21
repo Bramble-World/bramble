@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import { db } from '@/index';
 import {
   characters,
@@ -41,7 +41,14 @@ export async function fadeLifePeople(input: {
     .select({ personId: characters.personId, kind: characters.lifeKind })
     .from(characters)
     .innerJoin(persons, eq(persons.id, characters.personId))
-    .where(and(eq(characters.storylineId, input.storylineId), eq(persons.isSelf, false)));
+    .where(
+      and(
+        eq(characters.storylineId, input.storylineId),
+        eq(persons.isSelf, false),
+        // Someone who has died stops fading: they stay as close as they were.
+        isNull(characters.diedAtAge)
+      )
+    );
   if (cast.length === 0) return 0;
   const ids = cast.map((member) => member.personId).sort();
 

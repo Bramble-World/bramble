@@ -3,7 +3,8 @@ import { assertPersonForClient } from '@/lib/api/life-gate';
 import { withUser } from '@/lib/api/with-user';
 import { json } from '@/lib/api/respond';
 import { uuidParam } from '@/lib/api/params';
-import { personDetailView } from '@/lib/api/views';
+import { personDetailView, withDeath } from '@/lib/api/views';
+import { castDeathsFor } from '@/lib/services/life/deaths.service';
 import * as persons from '@/lib/services/persons/persons.service';
 import { personStanding } from '@/lib/services/life/on-screen.service';
 
@@ -39,10 +40,14 @@ export const GET = withUser(async (user, request, { params }: Params) => {
   // Standing: only someone met in the reader's current story, and only for a
   // reader shown standings (life state). Read alongside, never by this id (it
   // only picks from the reader's own), and never throws.
-  const [detail, standing] = await Promise.all([
+  const [detail, standing, deaths] = await Promise.all([
     persons.personDetail(user.id, personId),
     personStanding(user, personId, reading),
+    // Whether they have died in a life, for an app that plays lives.
+    castDeathsFor(user.id, reading),
   ]);
 
-  return json({ person: personDetailView({ ...detail, standing }) });
+  return json({
+    person: withDeath(personDetailView({ ...detail, standing }), personId, deaths),
+  });
 });

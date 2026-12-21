@@ -1,3 +1,4 @@
+import { monthsBetween } from '@/lib/life/clock';
 import { duetCheckPrompt, duetWritePrompt } from './prompts/duet.prompt';
 import { DUET_PREMISES } from '@/lib/duets/seeds';
 import { FakeGenerator } from './generator.fake';
@@ -27,6 +28,7 @@ import { standingsBackfillPrompt } from './prompts/standings-backfill.prompt';
 import { recastPrompt, type RecastVars } from './prompts/recast.prompt';
 import { cardPrompt } from './prompts/card.prompt';
 import { lifeDealPrompt } from './prompts/life-deal.prompt';
+import { lifeEndingPrompt } from './prompts/life-ending.prompt';
 import { fakeLifeWriting } from '@/lib/life/deal/fake';
 import {
   LIFE_CHOICE_BLANK,
@@ -75,7 +77,11 @@ export function registerFixtures(fake: FakeGenerator): void {
       ...LIFE_TURN_BLANK,
       kind: vars.crisis.length ? 'crisis' : LIFE_KINDS[(n - 1) % 4],
       revealsTwist: false,
-      sinceAmount: first ? 0 : 2,
+      // The stage's turning point as soon as one may land: its 12th situation.
+      endsStage: vars.decision.turning !== 'no',
+      stageHook: vars.decision.turning !== 'no' ? 'things are about to change.' : null,
+      // Two months on, or what the stage has left when that is less.
+      sinceAmount: first ? 0 : Math.min(2, monthsBetween(vars.date, vars.decision.latest.date)),
       sinceUnit: 'months' as const,
       headline: `${texter?.name ?? 'Someone'} wants an answer by tonight.`,
       surfaceKind: asTexts ? ('imessage_notifications' as const) : ('none' as const),
@@ -179,6 +185,17 @@ export function registerFixtures(fake: FakeGenerator): void {
     };
   });
   // A finished stage of a life, summed up.
+  // A finished life's page: the first three choices offered, the ambition met
+  // on an even seed.
+  fake.register(lifeEndingPrompt, ({ vars, seed }) => ({
+    title: `the life of ${vars.sheet.name.toLowerCase()}`,
+    summary: `You started out in ${vars.sheet.hometown.city}. You made your choices and lived with them. You were ${vars.age} when it ended.`,
+    ambitionMet: seed % 2 === 0,
+    ambitionLine: seed % 2 === 0 ? 'you got there in the end.' : 'you never quite got there.',
+    keyChoices: [1, 2, 3],
+    cause: vars.reason === 'old_age' ? `in your sleep, at ${vars.age}` : `suddenly, at ${vars.age}`,
+    line: 'you lived it your way.',
+  }));
   fake.register(lifeStagePrompt, ({ vars }) => ({
     summary: `You got through stage ${vars.stage} in ${vars.beats.length} decisions.`,
   }));

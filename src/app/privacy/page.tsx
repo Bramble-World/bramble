@@ -30,7 +30,12 @@ import { LEGAL_ENTITY, LegalPage, Mail } from '@/components/legal/legal-page';
  * life-deal.routes.integration.test.ts), and what playing it keeps: fork picks as facts, people who
  * join (with a kind and a made-up age, cast-kind.ts), group names and members, outcome money (which can overdraw), last-seen life dates, a
  * count only in analytics (src/lib/life/forks.ts, joiners.ts, groups.ts, money.ts, fade.ts,
- * life-forks.routes.integration.test.ts). The age question and the AI notice are the iPhone app's
+ * life-forks.routes.integration.test.ts), and how it ends: stage turning points, cast deaths, the
+ * rolled final age (never sent), the fatal decision kept on its beat (life_marks.fatal, the
+ * server's roll alone, never a typed reply's), how the life ended and its page, past lives kept until the account
+ * is deleted, two notifications only, codes and counts in analytics (src/lib/life/stage-end.ts,
+ * life-end.ts, deaths.ts, ending.ts, life/ending.service.ts, push.sweep.ts,
+ * life-endings.routes.integration.test.ts). The age question and the AI notice are the iPhone app's
  * (Onboarding/BeforeYouStart). Change the
  * behaviour and this page has to change with it, in the same PR.
  */
@@ -507,6 +512,23 @@ export default function Privacy() {
         to you, and deleted with your account. Usage data records only that a situation was a big
         decision and how many people joined, never which option you picked, a name, an amount or a
         word of it.
+      </p>
+      <p>
+        A life has stages and an end, and we keep those too, with the life: which situation each
+        stage turned on; if a risky choice went so badly that it ended the life, which situation
+        that was (we decide that with a roll of our own, never from what an AI model wrote or from
+        anything you typed); when one of the made-up people around the character dies (the
+        character&rsquo;s age and the date in their life, so they stay in the life as someone who
+        has died); the age the life will end at if the character grows old, which we pick at random
+        and don&rsquo;t show you; and, when the life ends, how it ended, the character&rsquo;s age
+        and four scores at the end, and a page about the whole life, written by an AI model (OpenAI)
+        from that life and checked in the same way before we keep it. Finished lives stay in your
+        account, so you can look back at them, until you delete your account, which deletes them
+        all. While you are playing a life, the only notifications we send are that your battery is
+        back and that your life is waiting, never with a name. Usage data records only that a stage
+        ended or started, that a life ended (one of three reasons, the age and the stage), whether
+        the character got what they wanted, and that someone in the life died, never who, a name or
+        a word of it.
       </p>
 
       <h3>Your time zone and your phone&rsquo;s calendar (iPhone)</h3>

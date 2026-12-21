@@ -349,7 +349,9 @@ export async function yourLife(
           and(
             eq(storylineSessions.userId, user.id),
             isNotNull(storylineSessions.endedAt),
-            storiesOnly(reading)
+            // Stories only, whoever reads: a finished life is a past life
+            // (`pastLives`, life/ending.service.ts), never a story's row.
+            isNull(storylineSessions.stage)
           )
         )
         .orderBy(desc(storylineSessions.endedAt))

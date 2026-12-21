@@ -288,3 +288,155 @@ describe('sweepPush', () => {
     expect(apns.sendPush).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * A player in a life (the life game, unit B3) is sent the battery and "your
+ * life is waiting", and nothing else: never a story's notification, whoever
+ * asks for it, and never a name.
+ */
+const { storylines: storylinesTable } = await import('@/db/schema/tables');
+const { sendToUser } = await import('./push.service');
+const { MESSAGES, LIFE_BATTERY_BACK } = await import('./push.policy');
+const { LIFE_PUSH_KINDS } = await import('./push.types');
+
+describe('a player in a life', () => {
+  /** Makes the test's session a life, and back. */
+  async function asLife(on: boolean, endedAt: Date | null = null) {
+    const [row] = await db
+      .update(storylineSessions)
+      .set({
+        stage: on ? 2 : null,
+        age: on ? 19 : null,
+        lifeDate: on ? '2030-03-01' : null,
+        endedAt,
+      })
+      .where(eq(storylineSessions.id, sessionId))
+      .returning({ storylineId: storylineSessions.storylineId });
+    await db
+      .update(storylinesTable)
+      .set({ lifeSheet: on ? {} : null })
+      .where(eq(storylinesTable.id, row.storylineId));
+  }
+  beforeEach(() => asLife(true));
+  afterAll(() => asLife(false));
+
+  it('is sent "your life is waiting." where a story\'s player gets "story waiting", and counted the same', async () => {
+    await addTurn(new Date(NOW.getTime() - 30 * HOUR), 1);
+
+    expect(await sweepPush(NOW)).toMatchObject({ delivered: 1 });
+    expect(apns.sendPush.mock.calls[0][1]).toEqual({
+      title: 'your life is waiting.',
+      body: 'pick up where you left off.',
+    });
+    expect(apns.sendPush.mock.calls[0][2]).toBe('life_waiting');
+    expect(await sent()).toMatchObject([{ kind: 'life_waiting', ordinal: 0 }]);
+    expect(tracked.at(-1)).toMatchObject({
+      name: 'push_sent',
+      properties: { kind: 'life_waiting' },
+    });
+    // Once, however often it runs: the first is counted as "story waiting" is.
+    expect(await sweepPush(NOW)).toMatchObject({ delivered: 0 });
+    expect(apns.sendPush).toHaveBeenCalledOnce();
+  });
+
+  it('is told the battery is back, with their life in place of a story', async () => {
+    for (let i = 0; i < 20; i += 1) {
+      await addTurn(new Date(NOW.getTime() - (30 + i * 0.01) * HOUR), i + 1);
+    }
+    await sweepPush(NOW);
+    expect(await sent()).toMatchObject([{ kind: 'battery_back' }]);
+    expect(apns.sendPush.mock.calls[0][1]).toEqual(LIFE_BATTERY_BACK);
+    expect(LIFE_BATTERY_BACK).toEqual({
+      title: 'your phone has charged.',
+      body: 'your life is waiting.',
+    });
+  });
+
+  it("is not held back by a reply owed in a story, and never sent an episode's wording", async () => {
+    await addTurn(new Date(NOW.getTime() - 30 * HOUR), 1);
+    await db
+      .update(storyTurns)
+      .set({ episode: 2, endsEpisode: true })
+      .where(eq(storyTurns.sessionId, sessionId));
+    await sweepPush(NOW);
+    expect(apns.sendPush.mock.calls[0][1]).toEqual(MESSAGES.life_waiting);
+  });
+
+  it('is sent nothing once the life has ended', async () => {
+    await addTurn(new Date(NOW.getTime() - 30 * HOUR), 1);
+    await asLife(true, new Date(NOW.getTime() - 29 * HOUR));
+    expect(await sweepPush(NOW)).toMatchObject({ due: 0, delivered: 0 });
+    expect(apns.sendPush).not.toHaveBeenCalled();
+    expect(await sent()).toEqual([]);
+  });
+
+  it("is not recorded as sent a story's notification the account's life holds back: nothing is due, and no row is written", async () => {
+    // The session with the latest beat is a story's again, and the account
+    // has a life of its own, just dealt, with no beat yet: the block is the
+    // account's, not the session's.
+    await asLife(false);
+    const life = await storylines.createStoryline(userId, {
+      title: 'A life',
+      sourceSurface: 'imessage',
+      tone: 'wistful',
+    });
+    await db.update(storylinesTable).set({ lifeSheet: {} }).where(eq(storylinesTable.id, life.id));
+    await db
+      .insert(storylineSessions)
+      .values({ storylineId: life.id, userId, stage: 1, age: 16, lifeDate: '2030-03-01' });
+    await addTurn(new Date(NOW.getTime() - 30 * HOUR), 1);
+    // Not due at all: no row is claimed, so none has to be taken back.
+    try {
+      expect(await sweepPush(NOW)).toEqual({ due: 0, delivered: 0, undelivered: 0 });
+    } finally {
+      await db.delete(storylinesTable).where(eq(storylinesTable.id, life.id));
+    }
+    expect(apns.sendPush).not.toHaveBeenCalled();
+    expect(await sent()).toEqual([]);
+
+    // Without the life, the same beat is "story waiting", as ever.
+    expect(await sweepPush(NOW)).toEqual({ due: 1, delivered: 1, undelivered: 0 });
+    expect(await sent()).toMatchObject([{ kind: 'story_waiting' }]);
+  });
+
+  it("is never sent a story's notification, whoever asks", async () => {
+    const story = [
+      'story_waiting',
+      'story_ready',
+      'reply_arrived',
+      'duet_moved',
+      'invite_accepted',
+    ];
+    // Every kind there is, is one or the other.
+    expect([...story, ...LIFE_PUSH_KINDS].sort()).toEqual(Object.keys(MESSAGES).sort());
+    for (const kind of story) {
+      const result = await sendToUser(
+        userId,
+        MESSAGES[kind as keyof typeof MESSAGES],
+        kind as never
+      );
+      expect(result).toEqual({ delivered: 0, removed: 0, failed: [] });
+    }
+    expect(apns.sendPush).not.toHaveBeenCalled();
+    for (const kind of LIFE_PUSH_KINDS) {
+      expect((await sendToUser(userId, MESSAGES[kind], kind)).delivered).toBe(1);
+    }
+    expect(apns.sendPush).toHaveBeenCalledTimes(LIFE_PUSH_KINDS.length);
+    // No notification a life sends carries a name: the words are fixed.
+    for (const message of [MESSAGES.life_waiting, LIFE_BATTERY_BACK]) {
+      expect(`${message.title} ${message.body}`).toMatch(/^[a-z’ .]+$/);
+    }
+  });
+
+  it("leaves a story's player exactly as they were", async () => {
+    await asLife(false);
+    await addTurn(new Date(NOW.getTime() - 30 * HOUR), 1);
+    expect(await sweepPush(NOW)).toMatchObject({ delivered: 1 });
+    expect(await sent()).toMatchObject([{ kind: 'story_waiting', ordinal: 0 }]);
+    expect(apns.sendPush.mock.calls[0][1]).toEqual(storyWaitingMessage().message);
+    expect(apns.sendPush.mock.calls[0][2]).toBe('story_waiting');
+    for (const kind of ['story_ready', 'reply_arrived', 'duet_moved', 'invite_accepted'] as const) {
+      expect((await sendToUser(userId, MESSAGES[kind], kind)).delivered).toBe(1);
+    }
+  });
+});

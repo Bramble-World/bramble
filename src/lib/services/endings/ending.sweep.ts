@@ -31,6 +31,10 @@ export async function endingsOwed(limit = ENDING_SWEEP_BATCH) {
       and(
         isNotNull(storylineSessions.endedAt),
         isNull(storylineSessions.ending),
+        // Never a life (the life game): the sweep is the story game's. A
+        // life's page is written when it ends and tried again by each read
+        // of it (`composeLifeEnding`, life/ending.service.ts).
+        isNull(storylineSessions.stage),
         lt(storylineSessions.endedAt, graceStart),
         lt(storylineSessions.endingAttempts, ENDING_MAX_ATTEMPTS),
         or(

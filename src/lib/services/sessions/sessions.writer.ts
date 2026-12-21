@@ -13,6 +13,7 @@ import {
   sql,
 } from 'drizzle-orm';
 import {
+  characters,
   duetCrossings,
   events,
   storylineSessions,
@@ -95,6 +96,7 @@ export async function insertTurn(
       jumpMonths: turn.life?.jumpMonths ?? null,
       lifeKind: turn.life?.kind ?? null,
       lifeForkSpent: turn.life?.forkSpent ? true : null,
+      lifeMarks: turn.life?.marks ?? null,
     })
     .returning({ id: storyTurns.id });
 
@@ -267,6 +269,57 @@ export async function advanceLifeClock(
         lte(storylineSessions.lifeDate, clock.date)
       )
     );
+}
+
+/**
+ * Someone in a life's cast dies in the beat just written (the life game,
+ * `deathDue`): stamped with the character's age and the life's date, in the
+ * beat's own transaction. Only someone of this session's life who is still
+ * living; a second stamp changes nothing.
+ */
+export async function markCastDied(
+  tx: Executor,
+  sessionId: string,
+  died: { characterId: string; age: number; date: string }
+): Promise<void> {
+  await tx
+    .update(characters)
+    .set({ diedAtAge: died.age, diedOn: died.date })
+    .where(
+      and(
+        eq(characters.id, died.characterId),
+        isNull(characters.diedAtAge),
+        sql`${characters.storylineId} = (select storyline_id from storyline_sessions where id = ${sessionId})`
+      )
+    );
+}
+
+/**
+ * Ends a life on the beat whose answer ended it (the life game, unit B3):
+ * that beat becomes the session's ending turn, the session is marked ended,
+ * and how it ended is kept (`life_end`). One transaction with the outcome
+ * that ended it. A session already ended is left as it is.
+ */
+export async function endLife(
+  tx: Executor,
+  sessionId: string,
+  turnId: string,
+  end: unknown
+): Promise<boolean> {
+  const ended = await tx
+    .update(storylineSessions)
+    .set({ endedAt: new Date(), lifeEnd: end })
+    .where(
+      and(
+        eq(storylineSessions.id, sessionId),
+        isNull(storylineSessions.endedAt),
+        isNotNull(storylineSessions.stage)
+      )
+    )
+    .returning({ id: storylineSessions.id });
+  if (ended.length === 0) return false;
+  await tx.update(storyTurns).set({ isEnding: true }).where(eq(storyTurns.id, turnId));
+  return true;
 }
 
 /**

@@ -73,6 +73,13 @@ export type DrawOptions = {
    * deals one again while anything else is left to deal.
    */
   avoid?: ReadonlySet<string>;
+  /**
+   * Ingredient ids that are never dealt here, whatever is left: the hometown
+   * and the twist of the life the player lived last (never the same twice
+   * running). Unlike `avoid`, this holds across rarities: with nothing else
+   * of the tier, one of another tier is dealt instead.
+   */
+  never?: ReadonlySet<string>;
 };
 
 export function drawLife(seed: number, options: DrawOptions = {}): LifeDraw {
@@ -86,7 +93,8 @@ export function drawLife(seed: number, options: DrawOptions = {}): LifeDraw {
   const used = new Set<string>();
   const name = freshName(rng, PEER_NAMES[gender], used, avoid);
 
-  const where = ingredient(rng, WHERE, tiers.where, avoid);
+  const never = options.never ?? new Set<string>();
+  const where = ingredient(rng, WHERE, tiers.where, avoid, never);
   const family = ingredient(rng, FAMILY, tiers.family, avoid);
   const money = ingredient(
     rng,
@@ -99,7 +107,8 @@ export function drawLife(seed: number, options: DrawOptions = {}): LifeDraw {
     rng,
     TWISTS.filter((t) => fits(t.needs, where, family)),
     tiers.twist,
-    avoid
+    avoid,
+    never
   );
   const ambition = ingredient(
     rng,
@@ -214,8 +223,20 @@ function ingredient<T extends Ingredient>(
   rng: Rng,
   pool: readonly T[],
   rarity: Rarity,
-  avoid: ReadonlySet<string>
+  avoid: ReadonlySet<string>,
+  never: ReadonlySet<string> = new Set()
 ): T {
+  if (never.size > 0) {
+    // What may never be dealt is taken out first; only a pool with nothing
+    // else in it at all deals it again.
+    const allowed = pool.filter((item) => !never.has(item.id));
+    if (allowed.length > 0 && allowed.length < pool.length) {
+      const inTier = allowed.filter((item) => item.rarity === rarity);
+      const from = inTier.length ? inTier : allowed;
+      const unseen = from.filter((item) => !avoid.has(item.id));
+      return rng.weighted(unseen.length ? unseen : from, (item) => item.weight ?? 1);
+    }
+  }
   const tier = pool.filter((item) => item.rarity === rarity);
   const fresh = tier.filter((item) => !avoid.has(item.id));
   // Everything of this tier has been shown already: deal one again rather than none.

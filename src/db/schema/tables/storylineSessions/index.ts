@@ -302,6 +302,24 @@ export const storylineSessions = pgTable(
      * beat after beat. Written with the beat that starts or adds to one.
      */
     lifeGroups: jsonb('life_groups').$type<unknown>(),
+    /**
+     * The age this life ends at of old age (78–95), rolled once by the server
+     * when its last stage starts, weighted by the health bar then
+     * (`rollFinalAge`, src/lib/life/life-end.ts). Never sent to the app.
+     */
+    lifeFinalAge: smallint('life_final_age'),
+    /**
+     * How the life ended, written in the transaction that ends it
+     * (`LifeEnd`, src/lib/life/ending.ts): why, the age reached, and the four
+     * bars as they stood, which the next life's deal overwrites. Null while
+     * the life is going, and on every story.
+     */
+    lifeEnd: jsonb('life_end').$type<unknown>(),
+    /**
+     * The life's ending page (`LifeEnding`, src/lib/life/ending.ts), written
+     * once after it ends by the life ending writer, with `ending`.
+     */
+    lifeEnding: jsonb('life_ending').$type<unknown>(),
 
     ...timestamps,
   },

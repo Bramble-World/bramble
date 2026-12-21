@@ -215,6 +215,14 @@ export const storyTurns = pgTable(
      */
     lifeForkSpent: boolean('life_fork_spent'),
     /**
+     * A life's beat only: what the server decided this situation is beyond
+     * its kind (`LifeMarks`, src/lib/life/marks.ts): the stage's turning point
+     * and its hook, the life's last situation, which health crisis in a row,
+     * who in the cast died in it. Null on a beat with none, and on every
+     * story's beat.
+     */
+    lifeMarks: jsonb('life_marks').$type<unknown>(),
+    /**
      * What the answer to a life's beat came to, written with its consequences
      * (`LifeOutcome`, src/lib/life/play.ts): the rolled tier, the one-line
      * "what happened", how each bar moved (the step, never shown as a

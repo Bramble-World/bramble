@@ -63,7 +63,8 @@ const { ALLOWED_PROPERTY_KEYS } = await import('@/lib/analytics/events');
 const { MIN_IOS_BUILD_FOR_LIVES } = await import('@/lib/api/client-version');
 const { readRoll, wireTier, TIERS } = await import('@/lib/life/roll');
 const { readOutcome } = await import('@/lib/life/play');
-const { dateLabelOf } = await import('@/lib/life/clock');
+const { dateLabelOf, daysBetween, monthsBetween } = await import('@/lib/life/clock');
+const { paceUntil, stageEndsOn } = await import('@/lib/life/stage-end');
 const { stageForAge } = await import('@/lib/life/stages');
 const { MAX_STAT_STEP, statCells } = await import('@/lib/life/your-life');
 const { sweepMorningTexts } = await import('@/lib/services/generation/morning-text.sweep');
@@ -139,11 +140,19 @@ function request(method: string, path: string, options: Options = {}): Request {
   });
 }
 
-const turn = (sessionId: string, options?: Options) =>
+const askTurn = (sessionId: string, options?: Options) =>
   turnRoute.POST(
     request('POST', `/api/v1/sessions/${sessionId}/turn`, options),
     ctx({ sessionId })
   );
+/** The next beat. At a stage break (unit B3) it goes on, as the app's "keep going" does. */
+const turn = async (sessionId: string, options?: Options) => {
+  const res = await askTurn(sessionId, options);
+  if (res.status !== 409) return res;
+  const body = await res.clone().json();
+  if (body.error?.code !== 'STAGE_BREAK') return res;
+  return askTurn(sessionId, { ...options, body: { how: 'tap' } });
+};
 const answer = (sessionId: string, turnId: string, choiceId: string, options?: Options) =>
   answerRoute.POST(
     request('POST', `/api/v1/sessions/${sessionId}/answer`, {
@@ -386,7 +395,7 @@ describe('a life, beat by beat', () => {
     expect(only('beat_played')[0].event.properties).toMatchObject({ life: true, turn_order: 1 });
   });
 
-  it('plays 26 beats: time only moves forward, the stage turns over at 18, the bars move a little, and every choice is rolled once', async () => {
+  it('plays 24 beats: time only moves forward, the stage turns over at 18, the bars move a little, and every choice is rolled once', async () => {
     const { sessionId, storylineId } = await startLife();
     const sheet = lifeSheetSchema.parse(
       (await db.select().from(t.storylines).where(eq(t.storylines.id, storylineId)))[0].lifeSheet
@@ -395,7 +404,8 @@ describe('a life, beat by beat', () => {
     getFakeGenerator().calls.length = 0;
     captured.length = 0;
 
-    const BEATS = 26;
+    // Two stages' worth short of the second's turning point (its 13th: unit B3).
+    const BEATS = 24;
     let last = {
       age: 16,
       date: start.lifeDate!,
@@ -426,7 +436,14 @@ describe('a life, beat by beat', () => {
       // Time only moves forward, and the age follows the date.
       expect(beat.age).toBeGreaterThanOrEqual(last.age);
       expect(beat.date >= last.date).toBe(true);
-      if (n > 1) expect(beat.jump).toEqual({ months: 2 });
+      // The jump shown is the time that passed on the life's clock, whatever
+      // the writer asked for (two months, every time): the stage's last
+      // situations are days apart, and say nothing (unit B3's pacing).
+      if (n > 1) {
+        const months = monthsBetween(last.date, beat.date);
+        expect(beat.jump).toEqual(months >= 1 ? { months } : undefined);
+        if (n <= 10) expect(beat.jump).toEqual({ months: 2 });
+      }
       // What came of the last choice rides on the beat after it, as it was told at the answer.
       if (n > 1) expect(beat.result).toEqual(lastResult);
 
@@ -450,7 +467,10 @@ describe('a life, beat by beat', () => {
       const answered = await answer(sessionId, beat.id, pick.id);
       expect(answered.status).toBe(200);
       const told = await answered.json();
-      expect(Object.keys(told)).toEqual(['turn', 'result']);
+      // The 12th is the first stage's turning point (unit B3): the break rides on its answer.
+      expect(Object.keys(told)).toEqual(
+        n === 12 ? ['turn', 'result', 'stageBreak'] : ['turn', 'result']
+      );
       const result = told.result;
       lastResult = result;
 
@@ -506,9 +526,9 @@ describe('a life, beat by beat', () => {
       };
     }
 
-    // It got from 16 into its twenties, through the turn of the stage.
+    // It got from 16 to 19, through the turn of the stage.
     expect([...seenStages].sort()).toEqual([1, 2]);
-    expect(last.age).toBeGreaterThanOrEqual(20);
+    expect(last.age).toBeGreaterThanOrEqual(19);
     expect(tiers.size).toBeGreaterThanOrEqual(3);
 
     // Every answered choice has exactly one roll, and no other choice has any.
@@ -1608,11 +1628,18 @@ describe('the age a beat is stamped with never depends on the writer doing the s
     const prompt = turnCalls().at(-1)!.prompt;
     expect(prompt).toMatch(/17 at the oldest/);
     expect(prompt).toMatch(/under 18 in this situation: the rules for 16 and 17 apply/i);
-    // Four months on from the life's date, exactly.
-    const [y, m, d] = row.lifeDate!.split('-').map(Number);
-    const total = y * 12 + (m - 1) + 4;
-    const latest = `${Math.floor(total / 12)}-${String((total % 12) + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-    expect(prompt).toContain(`end on or before ${latest}`);
+    // The stage's last six months, less the days kept back for its last
+    // situations, shared over the ones before its 12th (`paceUntil`, unit B3).
+    const latest = paceUntil({
+      date: row.lifeDate!,
+      endsOn: stageEndsOn(row.lifeStartedOn!, 1, null),
+      stage: 1,
+      inStage: 2,
+    })!;
+    expect(latest > row.lifeDate!).toBe(true);
+    expect(prompt).toContain(
+      `end on or before ${latest}: at most ${daysBetween(row.lifeDate!, latest)} days`
+    );
   });
 
   it('writes again a beat whose jump was meant to reach 18 and was stamped 17', async () => {
@@ -1631,14 +1658,14 @@ describe('the age a beat is stamped with never depends on the writer doing the s
               sinceUnit: 'years',
               narrative: 'A year on, you share a flat with him.',
             }
-          : { narrative: 'Two months on, you are still at home.' }
+          : { sinceAmount: 1, sinceUnit: 'months', narrative: 'A month on, you are still at home.' }
       )
     );
     const res = await turn(sessionId);
     expect(res.status).toBe(200);
     const { turn: beat } = await res.json();
     expect(n).toBe(2);
-    expect(beat).toMatchObject({ age: 17, narrative: 'Two months on, you are still at home.' });
+    expect(beat).toMatchObject({ age: 17, narrative: 'A month on, you are still at home.' });
     await answer(sessionId, beat.id, beat.choices[1].id);
 
     // And when every try does the same (unit B2b): every write after an
@@ -1658,10 +1685,10 @@ describe('the age a beat is stamped with never depends on the writer doing the s
     const limit = (await sessionRow(sessionId)).lifeDate!;
     expect(turnCalls()[0].prompt).not.toContain('was thrown away');
     expect(turnCalls()[0].prompt).toMatch(
-      /The jump you write must itself end on or before \d{4}-\d\d-\d\d: at most 4 months/
+      /The jump you write must itself end on or before \d{4}-\d\d-\d\d: at most \d+ days/
     );
     expect(turnCalls().at(-1)!.prompt).toMatch(
-      /asked for a jump that ends after \d{4}-\d\d-\d\d and was thrown away\. Write a jump of at most 4 months/
+      /asked for a jump that ends after \d{4}-\d\d-\d\d and was thrown away\. Write a jump of at most \d+ days/
     );
     expect(limit).toBeDefined();
     expect(await turnsOf(sessionId)).toHaveLength(2);
@@ -1699,13 +1726,15 @@ describe('the age a beat is stamped with never depends on the writer doing the s
     expect(n3).toBe(4);
     expect(await turnsOf(sessionId)).toHaveLength(3);
 
-    // A year asked for where the cap does reach 18 is fine: stamped 18.
+    // No jump reaches 18 any more (unit B3): the first stage ends at its
+    // turning point, and 18 starts at the break. Two months short of it, a
+    // year asked for is thrown away like any other.
     await ageTo(sessionId, 17, 10);
     getFakeGenerator().register(lifeTurnPrompt, ({ vars }) =>
       situation(vars, { sinceAmount: 1, sinceUnit: 'years' })
     );
-    const crossed = await (await turn(sessionId)).json();
-    expect(crossed.turn.age).toBe(18);
+    expect((await turn(sessionId)).status).toBe(500);
+    expect(await turnsOf(sessionId)).toHaveLength(3);
   });
 });
 
@@ -1741,14 +1770,15 @@ describe('everything a life writes is checked before it is kept', () => {
     getFakeGenerator().register(lifeTurnPrompt, ({ vars }) =>
       situation(vars, { narrative: sexual })
     );
-    // 17 and ten months: a two-month jump lands on the 18th birthday, and it stands.
-    await ageTo(sessionId, 17, 10);
+    // 18, in the second stage (a stage only turns over at its break, unit
+    // B3): the beat is stamped 18, and it stands.
+    await ageTo(sessionId, 18);
     const crossed = await (await turn(sessionId)).json();
     expect(crossed.turn.age).toBe(18);
     expect(crossed.turn.narrative).toBe(sexual);
     await answer(sessionId, crossed.turn.id, crossed.turn.choices[1].id);
 
-    // 17 and two months: the same jump leaves them 17, and it is refused.
+    // 17 and two months: the same writing is stamped 17, and it is refused.
     await ageTo(sessionId, 17, 2);
     expect((await turn(sessionId)).status).toBe(500);
     expect(await turnsOf(sessionId)).toHaveLength(2);
