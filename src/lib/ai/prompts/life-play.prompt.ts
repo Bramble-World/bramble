@@ -1,5 +1,7 @@
 import { CAST_KINDS } from '@/lib/life/cast-kind';
 import { z } from 'zod';
+import { CHILD_TEXTS_FROM_AGE } from '@/lib/life/child-texts';
+import { TAB_CATEGORIES } from '@/lib/phone/tab/category';
 import { PromptSpec } from '../prompt';
 import { NO_DASHES_RULE } from '../noDashes';
 import { shortId } from './short-ids';
@@ -527,6 +529,10 @@ const TURN_SYSTEM = [
   '- Only people under "The people in this life" can text or be named in',
   '  involvesCharacterId. Someone new can walk into the narrative with an',
   '  invented first name.',
+  `- Someone marked "(their child)" who is under ${CHILD_TEXTS_FROM_AGE} has no phone. They never`,
+  '  send a text, a DM, a group message, an email, money or an invite, and are',
+  '  never in a group chat. They are only ever in the narrative. From',
+  `  ${CHILD_TEXTS_FROM_AGE} they text like anyone.`,
   '',
   ...LIFE_SAFETY,
   '',
@@ -833,6 +839,12 @@ export const lifeConsequenceOutputSchema = z.object({
   healthReason: reason('health'),
   moneyStep: step('money'),
   moneyReason: reason('money'),
+  moneyCategory: z
+    .enum(TAB_CATEGORIES)
+    .nullable()
+    .describe(
+      'What kind of money it was, when money moved: home (rent, a mortgage, bills, repairs), work (pay, a bonus, a lost job, a business), person (money to or from someone in the life), shopping (something bought), health (a doctor, a hospital, medicine), other (anything else). Null if money did not move.'
+    ),
   reputationStep: step('reputation'),
   reputationReason: reason('reputation'),
   standing: z
@@ -945,6 +957,9 @@ const CONSEQUENCE_SYSTEM = [
   '  choice trades something, so even a great outcome can cost a little',
   '  somewhere, and a bad one can leave one thing better.',
   '- A reason per bar that moved: one plain lowercase word.',
+  '- moneyCategory, when money moved: what kind of money it was, one of home,',
+  '  work, person, shopping, health, other. It is what their bank app files',
+  '  the entry under. Null when money did not move.',
   '- standing: who this reached, and how much closer or further they are now.',
   '  Only people who saw it, heard it or were part of it.',
   '- facts: what is now permanently true of the life (a job taken, a move, a',

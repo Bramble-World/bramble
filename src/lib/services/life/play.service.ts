@@ -76,6 +76,7 @@ import {
   withBankStep,
   leastJumpMonths,
   lifeResult,
+  outcomePersonIds,
   readFacts,
   readInto,
   readOutcome,
@@ -122,6 +123,14 @@ import * as tab from '../phone/tab.service';
 import { fadeLifePeople, markSeenInLife } from './fade.service';
 import * as lifeState from './life.service';
 import { lockPlayerLife } from './your-life.service';
+import {
+  childSenders,
+  childTextsLine,
+  tooYoungToText,
+  withoutChildSenders,
+} from '@/lib/life/child-texts';
+import { tabCategory } from '@/lib/phone/tab/category';
+import { driftSaidOn } from './drift-said.service';
 
 /**
  * Playing a life (the life game, unit B2a): writing its situations and what
@@ -684,6 +693,11 @@ export async function generateLifeTurn(
         value.bankCharacterId,
       ].flatMap((handle) => sender(handle) ?? []),
     });
+    // A small child of the character's who sends something, or is put in a
+    // group chat (`child-texts.ts`): written again, told why, while a write
+    // is left. Never an extra write; the last is kept with theirs taken out.
+    const tooYoung = tooYoungToText(life.cast, clock.age);
+    const childSent = childSenders(value, sender, tooYoung);
     // A fork with something wrong with it is written again, told why, while
     // there is a write left; and if this is the last and it was never told,
     // it earns one more. After that it is repaired or given up on below,
@@ -701,8 +715,10 @@ export async function generateLifeTurn(
           ? 'twist'
           : forkAgain
             ? `fork_${faulty}`
-            : // By the age the beat is stamped with, after its jump.
-              await rejectedByCheck(check, words, clock.age);
+            : childSent.length > 0 && attempt < writes
+              ? 'child_texts'
+              : // By the age the beat is stamped with, after its jump.
+                await rejectedByCheck(check, words, clock.age);
     if (rejected) {
       forkFault = rejected === `fork_${faulty}` ? faulty : null;
       if (forkFault && attempt === writes) {
@@ -723,7 +739,11 @@ export async function generateLifeTurn(
                 characterAge: clock.age,
                 unnamed: romance.unnamed,
               })
-            : refusalLine(rejected, clock.age);
+            : rejected === 'child_texts'
+              ? childTextsLine(
+                  life.cast.filter((m) => childSent.includes(m.characterId)).map((m) => m.name)
+                )
+              : refusalLine(rejected, clock.age);
       if (rejected === 'age') {
         // Whichever order the two extras come in: three writes, one more for
         // an overshoot, one more for a fork fault. Five at the very most.
@@ -736,7 +756,13 @@ export async function generateLifeTurn(
       logRejected(sessionId, 'beat', rejected, attempt);
       continue;
     }
-    accepted = { value, meta, clock, reveals };
+    if (childSent.length > 0) {
+      // The last write still had one: kept, without what they sent.
+      console.warn(
+        JSON.stringify({ event: 'life_child_texts_dropped', sessionId, n: childSent.length })
+      );
+    }
+    accepted = { value: withoutChildSenders(value, sender, tooYoung), meta, clock, reveals };
   }
   if (!accepted) throw new GenerationUnusableError();
   const { value, meta, clock, reveals } = accepted;
@@ -1256,6 +1282,17 @@ export async function workOutLifeConsequences(
       logLifeFailure('life_standings_failed', turn.sessionId, error);
     }
 
+    // Who time lowered on the jump into this situation, for the first time
+    // since they were last seen (`driftSaidOn`): read before anyone is marked
+    // seen below. Said on this outcome only.
+    const fadedNow = await driftSaidOn(tx, {
+      userId,
+      storylineId: life.storylineId,
+      turnId: turn.id,
+    }).catch((error) => {
+      logLifeFailure('life_drift_said_failed', turn.sessionId, error);
+      return [] as string[];
+    });
     // Seen on the life's date: their fading starts again from here.
     const seenIds = new Set([
       ...peopleOn(turn.surfaces),
@@ -1304,6 +1341,8 @@ export async function workOutLifeConsequences(
     // partner to other. Never a child or family, never across 18, and what
     // they are now is kept in the relationship's words.
     const changed = new Set<string>();
+    /** Who became the partner or an ex, for the result to say once. */
+    const changedNow: LifeOutcome['changed'] = [];
     for (const change of outcomeWritten.castChanges ?? []) {
       const member = life.cast.find((m) => m.characterId === resolve(change.characterId));
       if (!member || !life.self || changed.has(member.characterId)) continue;
@@ -1324,6 +1363,11 @@ export async function workOutLifeConsequences(
         continue;
       }
       changed.add(member.characterId);
+      changedNow.push({
+        personId: member.personId,
+        kind: kind === 'partner' ? 'partner' : 'ex',
+        relationship,
+      });
       await tx
         .update(characters)
         .set({ lifeKind: kind })
@@ -1359,6 +1403,15 @@ export async function workOutLifeConsequences(
         reason: bar === 'money' && bankReason ? bankReason : reasons[bar],
       })),
       people,
+      // Time's doing, never a choice's: nobody this outcome moved itself, and
+      // nobody the situation put in front of the character.
+      drifted: fadedNow.filter(
+        (personId) => !seenIds.has(personId) && !people.some((p) => p.personId === personId)
+      ),
+      changed: changedNow,
+      // What kind of money the entry was: the writer's pick, for an entry
+      // this outcome wrote (a bank beat's entry follows its surface).
+      moneyCategory: money.entryCents ? tabCategory(outcomeWritten.moneyCategory) : null,
       // A bar this took to nothing on screen: what the next crisis is about.
       empties: BARS.filter((bar) => statCells(bars[bar]) > 0 && statCells(after[bar]) === 0),
     };
@@ -1522,7 +1575,7 @@ export async function lifeResultOf(turnId: string): Promise<LifeResult | null> {
     .where(eq(storyTurns.id, turnId));
   const outcome = readOutcome(row?.outcome);
   if (!outcome) return null;
-  const ids = [...outcome.people, ...outcome.joined].map((p) => p.personId);
+  const ids = outcomePersonIds(outcome);
   const people = ids.length
     ? await db
         .select({ id: persons.id, name: persons.name, isSelf: persons.isSelf })

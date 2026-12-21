@@ -6,6 +6,7 @@ import { uuidParam } from '@/lib/api/params';
 import { personDetailView } from '@/lib/api/views';
 import * as persons from '@/lib/services/persons/persons.service';
 import { personStanding } from '@/lib/services/life/on-screen.service';
+import { personLifeFacts } from '@/lib/services/life/cast-facts.service';
 
 type Params = { params: Promise<{ personId: string }> };
 
@@ -39,10 +40,13 @@ export const GET = withUser(async (user, request, { params }: Params) => {
   // Standing: only someone met in the reader's current story, and only for a
   // reader shown standings (life state). Read alongside, never by this id (it
   // only picks from the reader's own), and never throws.
-  const [detail, standing] = await Promise.all([
+  const [detail, standing, lifeFacts] = await Promise.all([
     persons.personDetail(user.id, personId),
     personStanding(user, personId, reading),
+    // Someone in a life, for an app that plays lives: their kind, the year
+    // they joined, their age (unit B2c). Null otherwise. Never throws.
+    personLifeFacts(user.id, personId, reading),
   ]);
 
-  return json({ person: personDetailView({ ...detail, standing }) });
+  return json({ person: personDetailView({ ...detail, standing, lifeFacts }) });
 });

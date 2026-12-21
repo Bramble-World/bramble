@@ -19,6 +19,7 @@ import { readLifeSheet } from '@/lib/life/deal/sheet';
 import { tabLedger, type TabBeat, type TabEntry, type TabOutcome } from '@/lib/phone/tab/ledger';
 import { dateLabelOf } from '@/lib/life/clock';
 import { readOutcome } from '@/lib/life/play';
+import { entryCategory, type TabCategory } from '@/lib/phone/tab/category';
 import { BANK_TYPE } from '@/lib/surfaces/bank.surface';
 import {
   resolveSurfaces,
@@ -60,7 +61,9 @@ export type TabHistory = {
   /** Null when the player has no phone. */
   balanceCents: number | null;
   /** Newest first, each ticket with its plan, or null. */
-  activity: Array<TabEntry & { plan: TabPlan | null; lifeDate?: string }>;
+  activity: Array<
+    Omit<TabEntry, 'category'> & { plan: TabPlan | null; lifeDate?: string; category?: TabCategory }
+  >;
   truncated: boolean;
   /**
    * A life's account only (the life game): whether it is below $0. Absent for
@@ -100,6 +103,8 @@ export async function tabHistory(user: PublicUser, reading: Reading = {}): Promi
       ...entry,
       plan: entry.planId ? (linked.get(entry.planId) ?? null) : null,
       ...(lifeDates?.has(entry.turnId) ? { lifeDate: lifeDates.get(entry.turnId)! } : {}),
+      // A life's account only: what kind of money it was (`tab/category.ts`).
+      category: account.lifeStorylineId ? entryCategory(entry) : undefined,
     })),
     truncated: shown.length > MAX_TAB_ACTIVITY,
     ...(account.lifeStorylineId ? { overdrawn: balanceCents < 0 } : {}),
@@ -158,6 +163,7 @@ async function tabOutcomes(userId: string, account: TabAccount): Promise<TabOutc
         turnOrder: row.turnOrder,
         at: new Date(row.answeredAt ?? row.writtenAt),
         cents: outcome.moneyCents,
+        category: outcome.moneyCategory,
         reason: outcome.bars.find((bar) => bar.bar === 'money')?.reason ?? null,
         cleared: outcome.debtCleared,
         dateLabel: row.lifeDate ? dateLabelOf(row.lifeDate) : null,

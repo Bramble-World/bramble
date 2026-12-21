@@ -712,8 +712,9 @@ One server event, never the words.
   run; nothing was kept) or `not_typable` (the beat doesn't take one: an app
   bug if it's more than a trickle). `length_bucket` (`1_20`, `21_80`,
   `81_160`, `161_280` graphemes), `surface` (the beat's first surface type:
-  `imessage_notifications` or `dm_messages`; `other` or `none` would mean a
-  typable beat that doesn't open on either, a bug) and `turn_order`. Not recorded
+  `imessage_notifications` or `dm_messages`, or in a life `group_messages`, a
+  reply typed to a group chat; `other` or `none` would mean a
+  typable beat that doesn't open on any of them, a bug) and `turn_order`. Not recorded
   for a malformed reply (400) or one refused by the throttle (`REPLY_LIMITED`).
   Like every server event, not sent for a player who turned usage data off, or
   an admin.

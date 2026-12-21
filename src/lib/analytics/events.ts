@@ -148,8 +148,8 @@ export type AnalyticsEvent =
       properties: {
         outcome: 'sent' | 'held' | 'unchecked' | 'not_typable';
         length_bucket: '1_20' | '21_80' | '81_160' | '161_280';
-        /** What the beat opens on: texts, DMs, any other surface (`other`), or none. */
-        surface: 'imessage_notifications' | 'dm_messages' | 'other' | 'none';
+        /** What the beat opens on: texts, DMs, a life's group chat, any other surface (`other`), or none. */
+        surface: 'imessage_notifications' | 'dm_messages' | 'group_messages' | 'other' | 'none';
         turn_order: number;
       };
     }

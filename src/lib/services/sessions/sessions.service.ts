@@ -469,6 +469,8 @@ export type TypedAnswerOptions = {
   phoneApps: boolean;
   /** An account on an app that can type (`ClientSurfaces.typing`). */
   typing: boolean;
+  /** The app plays lives (`ClientSurfaces.lives`): a life's group chat takes a typed reply. */
+  lives?: boolean;
   /** The reply check. The process's own (`getReplyCheck`) unless a test says. */
   check?: ReplyCheck;
 };
@@ -495,7 +497,7 @@ export async function answerTypedTurn(
   sessionId: string,
   turnId: string,
   rawText: string,
-  { phoneApps, typing, check = getReplyCheck() }: TypedAnswerOptions
+  { phoneApps, typing, lives = false, check = getReplyCheck() }: TypedAnswerOptions
 ): Promise<TurnWithChoices> {
   const text = normaliseTypedReply(rawText);
 
@@ -514,7 +516,7 @@ export async function answerTypedTurn(
         turn_order: before.turnOrder,
       },
     });
-  const refusal = typedRefusal(before, text, { phoneApps, typing });
+  const refusal = typedRefusal(before, text, { phoneApps, typing, lives });
   if (refusal === 'same') return before;
   if (refusal) {
     if (refusal instanceof ReplyNotTypableError) await told('not_typable');
@@ -546,7 +548,7 @@ export async function answerTypedTurn(
       // while the words were being checked.
       const now = await reader.getTurnForUser(tx, userId, turnId);
       if (!now) throw new NotFoundError('Turn', turnId);
-      const late = typedRefusal(now, text, { phoneApps, typing });
+      const late = typedRefusal(now, text, { phoneApps, typing, lives });
       if (late === 'same') return { turn: now, fresh: false };
       if (late) throw late;
 
@@ -587,7 +589,7 @@ export async function answerTypedTurn(
 function typedRefusal(
   turn: TurnWithChoices,
   text: string,
-  { phoneApps, typing }: { phoneApps: boolean; typing: boolean }
+  { phoneApps, typing, lives }: { phoneApps: boolean; typing: boolean; lives: boolean }
 ): 'same' | ConflictError | ReplyNotTypableError | null {
   if (turn.selectedChoiceId !== null) {
     const chosen = turn.choices.find((choice) => choice.id === turn.selectedChoiceId);
@@ -596,7 +598,9 @@ function typedRefusal(
   }
   // Set aside for a reply that came due while the reader was away (pauses.ts).
   if (turn.setAsideAt) return new ConflictError('This beat was set aside for a reply');
-  if (!typing || !beatIsTypable(turn, { phoneApps })) return new ReplyNotTypableError();
+  if (!typing || !beatIsTypable(turn, { phoneApps, groups: lives })) {
+    return new ReplyNotTypableError();
+  }
   return null;
 }
 

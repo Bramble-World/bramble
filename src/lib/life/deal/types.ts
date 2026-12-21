@@ -22,6 +22,13 @@ export type Rarity = (typeof RARITIES)[number];
 /** How often each tier is dealt, out of 100. One place, so it can be tuned. */
 export const RARITY_WEIGHTS: Record<Rarity, number> = { common: 74, rare: 21, legendary: 5 };
 
+/**
+ * The most a fact on a life's card may be (family, money, gift, ambition):
+ * the card is one line a fact (the design's ruling, unit B2c). Every
+ * ingredient's `label` is written to fit; `sheetFrom` holds it there.
+ */
+export const FACT_LABEL_MAX = 60;
+
 export const GENDERS = ['female', 'male', 'nonbinary'] as const;
 export type Gender = (typeof GENDERS)[number];
 export type Pronouns = 'she' | 'he' | 'they';
@@ -70,8 +77,10 @@ export type Where = Ingredient & {
 
 /** Who's at home, and so who of the family is in the starting cast (one to three people). */
 export type Family = Ingredient & {
-  /** The set-up, in plain words, for the writer and the sheet. */
+  /** The set-up, in plain words, for the sheet's card: at most `FACT_LABEL_MAX` characters. */
   label: string;
+  /** The same set-up in full, for the writer, when the card's words leave something out. */
+  detail?: string;
   /** The family members cast: what each is to the character, and their gender (null: drawn). */
   cast: readonly FamilyMember[];
   /**
@@ -97,8 +106,13 @@ export const MONEY_LEVELS = ['poor', 'modest', 'comfortable', 'rich', 'fallen'] 
 /** How much money a background means. `fallen`: there was money, and it is gone. */
 export type MoneyLevel = (typeof MONEY_LEVELS)[number];
 
-export type Money = Ingredient & { label: string; level: MoneyLevel };
-export type Gift = Ingredient & { label: string };
+/**
+ * `label` is what the life's card shows: at most `FACT_LABEL_MAX` characters.
+ * `detail` is the same thing in full, for the writer, when the label leaves
+ * something out.
+ */
+export type Money = Ingredient & { label: string; detail?: string; level: MoneyLevel };
+export type Gift = Ingredient & { label: string; detail?: string };
 /** The scandal engine: what's waiting to come out. Never known in full at 16. */
 export type Twist = Ingredient & {
   label: string;
@@ -110,7 +124,7 @@ export type Twist = Ingredient & {
   tells: readonly RegExp[];
 };
 /** What the ending judges the life against. */
-export type Ambition = Ingredient & { label: string; needs?: Fit };
+export type Ambition = Ingredient & { label: string; detail?: string; needs?: Fit };
 
 /** Someone in the starting cast, as drawn: the writer adds who they are. */
 export type DrawnCastMember = {

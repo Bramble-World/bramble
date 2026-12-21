@@ -9,6 +9,7 @@ import * as persons from '@/lib/services/persons/persons.service';
 import * as sessions from '@/lib/services/sessions/sessions.service';
 import * as timelineReader from '@/lib/services/timeline/timeline.reader';
 import { castStandings } from '@/lib/services/life/on-screen.service';
+import { lifeCastFacts } from '@/lib/services/life/cast-facts.service';
 
 type Params = { params: Promise<{ storylineId: string }> };
 
@@ -43,12 +44,16 @@ export const GET = withUser(async (user, request, { params }: Params) => {
     sessions.currentSession(user.id, storylineId),
   ]);
 
-  const [met, standings] = await Promise.all([
+  const [met, standings, lifeFacts] = await Promise.all([
     timelineReader.charactersMetUpTo(storylineId, session?.playheadOrder ?? 0),
     // How each person met sees the reader, when this playthrough is the one
     // they're in now; empty otherwise, or for a reader not shown standings.
     // Never throws.
     castStandings(user, session?.id ?? null, { lives: clientPlaysLives(request) }),
+    // A life's cast, for an app that plays lives: each person's kind, the
+    // year they joined, their age (unit B2c). Null for a story, and for an
+    // older app. Never throws.
+    lifeCastFacts(user.id, storylineId, { lives: clientPlaysLives(request) }),
   ]);
 
   const metPeople = await Promise.all(
@@ -57,5 +62,5 @@ export const GET = withUser(async (user, request, { params }: Params) => {
       .map((character) => persons.getPerson(user.id, character.personId))
   );
 
-  return json({ storyline: storylineDetailView(storyline, metPeople, standings) });
+  return json({ storyline: storylineDetailView(storyline, metPeople, standings, lifeFacts) });
 });

@@ -72,6 +72,8 @@ export type TabOutcome = {
   cents: number;
   /** The one word the outcome gave for it ("rent", "wages"), or null. */
   reason: string | null;
+  /** What kind of money it was (`TAB_CATEGORIES`, category.ts), when the outcome said. */
+  category?: string | null;
   /** The life's date at that beat, as the app shows it. */
   dateLabel: string | null;
   /** The entry only clears a debt, beside a bank surface that brought money in. */
@@ -110,6 +112,8 @@ export type TabEntry = {
   turnId: string;
   /** Written by a decision's outcome in a life, not by a bank surface. Absent otherwise. */
   fromOutcome?: true;
+  /** On an entry an outcome wrote: the outcome writer's kind of money, when it gave one. */
+  category?: string;
 };
 
 /** What an outcome's entry is called when the outcome gave no word for it. */
@@ -207,6 +211,8 @@ export function tabLedger(
     sessionId: outcome.sessionId,
     turnId: outcome.turnId,
     fromOutcome: true,
+    // Clearing a debt is the bank's own entry, never the writer's kind of money.
+    ...(outcome.category && !outcome.cleared ? { category: outcome.category } : {}),
   }));
   const orders = [...beats.map((beat) => beat.turnOrder), ...moved.map((o) => o.turnOrder)];
   entries.push(...fromOutcomes);

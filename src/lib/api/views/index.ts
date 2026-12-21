@@ -79,6 +79,9 @@ import { beatIsTypable, TYPED_REPLY_MAX_GRAPHEMES } from '@/lib/services/session
 import type { StoredEnding } from '@/lib/endings/ending';
 import type { Remembered, StandingOnScreen } from '@/lib/life/on-screen';
 import type { LifePerson, PeopleInYourLife } from '@/lib/life/your-people';
+import type { PersonLifeFacts } from '@/lib/services/life/cast-facts.service';
+import type { TabCategory } from '@/lib/phone/tab/category';
+import type { PersonLifeFactsView } from './views.types';
 
 /**
  * Pure functions from domain types to wire types.
@@ -227,6 +230,15 @@ export function surfaceView(surface: ResolvedSurface): SurfaceView {
         clockTime: surface.clockTime,
         dateLabel: surface.dateLabel,
         group: { id: surface.group.id, name: surface.group.name },
+        // Everyone in the group, never the reader: the senders when that is
+        // all a stored beat knows.
+        members: (
+          surface.members ?? [
+            ...new Map(
+              surface.messages.map((message) => [message.sender.id, message.sender])
+            ).values(),
+          ]
+        ).map((member) => ({ id: member.id, name: member.name, isSelf: member.isSelf })),
         messages: surface.messages.map((message) => ({
           sender: {
             id: message.sender.id,
@@ -311,7 +323,8 @@ export function turnView(
     surfaces: surfacesFor(turn.surfaces, client),
     episode: episodeView(turn),
     typable:
-      client?.typing && beatIsTypable(turn, { phoneApps: client.phoneApps })
+      client?.typing &&
+      beatIsTypable(turn, { phoneApps: client.phoneApps, groups: client.lives === true })
         ? { maxLength: TYPED_REPLY_MAX_GRAPHEMES }
         : null,
   };
@@ -326,6 +339,8 @@ export function turnView(
     view.date = turn.lifeDate;
     // A big fork: its choices are named options, each with a `hint`.
     if (turn.lifeKind === 'fork') view.fork = true;
+    // The beat the twist comes out on: the one the server stamped the reveal with.
+    if (turn.revealsTwist) view.revealsTwist = true;
     if ((turn.jumpMonths ?? 0) >= 1) view.jump = { months: turn.jumpMonths! };
     if (turn.result) view.result = lifeResultView(turn.result);
   }
@@ -431,7 +446,9 @@ export function arcView(
 export function storylineDetailView(
   storyline: PublicStoryline,
   metCast: PublicPerson[],
-  standings: ReadonlyMap<string, StandingOnScreen> = new Map()
+  standings: ReadonlyMap<string, StandingOnScreen> = new Map(),
+  /** A life's cast, for an app that plays lives (`lifeCastFacts`); null for anything else. */
+  lifeFacts: ReadonlyMap<string, PersonLifeFacts> | null = null
 ): StorylineDetailView {
   return {
     id: storyline.id,
@@ -439,7 +456,9 @@ export function storylineDetailView(
     setting: storyline.setting,
     tone: storyline.tone,
     startable: storyline.status === 'ready',
-    cast: metCast.map((person) => castMemberView(person, standings.get(person.id))),
+    cast: metCast.map((person) =>
+      castMemberView(person, standings.get(person.id), lifeFacts?.get(person.id))
+    ),
   };
   // No durationMinutes and no coverImageUrl. Neither has honest backing: a
   // story's length is a soft budget the model may overrun, so a duration would
@@ -487,10 +506,36 @@ export function worldEventView(event: WorldEvent, weight: number): WorldEventVie
 }
 
 /** A cast member, with their standing when the reader is shown one. */
-function castMemberView(person: PublicPerson, standing?: StandingOnScreen): CastMemberView {
+function castMemberView(
+  person: PublicPerson,
+  standing?: StandingOnScreen,
+  lifeFacts?: PersonLifeFacts
+): CastMemberView {
   const view: CastMemberView = personView(person);
   if (standing) view.standing = standingView(standing);
+  // In a life, for an app that plays lives: what they are to the character.
+  if (lifeFacts) {
+    view.relationshipType = lifeFacts.relationshipType;
+    Object.assign(view, personLifeFactsView(lifeFacts));
+  }
   return view;
+}
+
+/**
+ * What a person in a life is, field by field (`cast-facts.ts`): never a birth
+ * date, an age past 100, or the numbers behind "quiet".
+ */
+export function personLifeFactsView(facts: PersonLifeFacts): PersonLifeFactsView {
+  return {
+    kind: facts.kind,
+    sinceYear: facts.sinceYear,
+    ...(facts.age !== undefined ? { age: facts.age } : {}),
+    ...(facts.quiet ? { quiet: true as const } : {}),
+    ...(facts.texts === false ? { texts: false as const } : {}),
+    ...(facts.together
+      ? { together: { fromYear: facts.together.fromYear, toYear: facts.together.toYear } }
+      : {}),
+  };
 }
 
 export function personDetailView(input: {
@@ -498,6 +543,8 @@ export function personDetailView(input: {
   relationshipType: string | null;
   arcs: Array<{ storyline: PublicStoryline; role: CharacterRole; lastPlayedAt: Date | null }>;
   standing?: StandingOnScreen | null;
+  /** In a life, for an app that plays lives (`personLifeFacts`); null or absent otherwise. */
+  lifeFacts?: PersonLifeFacts | null;
 }): PersonDetailView {
   const view: PersonDetailView = {
     id: input.person.id,
@@ -507,6 +554,7 @@ export function personDetailView(input: {
     arcs: input.arcs.map((arc) => arcView(arc.storyline, arc.role, arc.lastPlayedAt)),
   };
   if (input.standing) view.standing = standingView(input.standing);
+  if (input.lifeFacts) Object.assign(view, personLifeFactsView(input.lifeFacts));
   return view;
   // No arc count as a separate field: the client has the array. A count that can
   // disagree with the list it summarises is a bug waiting for pagination.
@@ -799,6 +847,12 @@ export function phoneGroupThreadSummaryView(
       name: person.name,
       isSelf: person.isSelf,
     })),
+    // Everyone in it, whether or not they have sent anything.
+    members: thread.members.map((person) => ({
+      id: person.id,
+      name: person.name,
+      isSelf: person.isSelf,
+    })),
     lastMessage: groupMessageView(thread.lastMessage),
     unread: thread.unread,
     storyTitle,
@@ -854,7 +908,11 @@ export function phoneTabView(tab: TabHistory): PhoneTabView {
 }
 
 export function phoneTabEntryView(
-  entry: TabEntry & { plan: TabPlan | null; lifeDate?: string }
+  entry: Omit<TabEntry, 'category'> & {
+    plan: TabPlan | null;
+    lifeDate?: string;
+    category?: TabCategory;
+  }
 ): PhoneTabEntryView {
   return {
     id: entry.id,
@@ -878,6 +936,8 @@ export function phoneTabEntryView(
     turnId: entry.turnId,
     // In a life: the life's date it happened on, to show in place of `at`.
     ...(entry.lifeDate ? { lifeDate: entry.lifeDate } : {}),
+    // In a life: what kind of money it was (`tab/category.ts`).
+    ...(entry.category ? { category: entry.category } : {}),
   };
   // No session id: the story is what's shown, and a session is a storage detail.
 }
@@ -885,21 +945,28 @@ export function phoneTabEntryView(
 export type * from './views.types';
 
 /** "who's in your life?": the two sections, in the reader's words, never the tiers behind them. */
-export function lifeView(life: PeopleInYourLife): LifeView {
+export function lifeView(
+  life: PeopleInYourLife,
+  /** The life being lived, for an app that plays lives (`currentLifeFacts`); null otherwise. */
+  lifeFacts: ReadonlyMap<string, PersonLifeFacts> | null = null
+): LifeView {
+  const person = (one: LifePerson) => lifePersonView(one, lifeFacts?.get(one.personId));
   return {
-    yourPeople: life.yourPeople.map(lifePersonView),
-    aroundYou: life.aroundYou.map(lifePersonView),
+    yourPeople: life.yourPeople.map(person),
+    aroundYou: life.aroundYou.map(person),
   };
   // No tier, no count and no "more": the sections are the tiers, said in the
   // reader's words, and a count could disagree with the list.
 }
 
-export function lifePersonView(person: LifePerson): LifePersonView {
+export function lifePersonView(person: LifePerson, lifeFacts?: PersonLifeFacts): LifePersonView {
   return {
     person: { id: person.personId, name: person.name, isSelf: false },
     relationshipType: person.relationshipType,
     lastSeenIn: person.lastSeenIn.title,
     standing: standingView(person.standing),
+    // Someone in the life being lived, for an app that plays lives.
+    ...(lifeFacts ? personLifeFactsView(lifeFacts) : {}),
   };
   // No storyline id or date for "last seen in": the title is what's shown. No
   // texts: they stay with their story.
@@ -1056,11 +1123,23 @@ export function lifeResultView(result: LifeResult): LifeResultView {
       moved: bar.moved,
       ...(bar.reason ? { reason: bar.reason } : {}),
     })),
-    people: result.people.map(({ person, moved }) => ({
+    people: result.people.map(({ person, moved, drifted }) => ({
       person: { id: person.id, name: person.name, isSelf: person.isSelf },
       moved,
+      // Time did it, not this choice: said on this result only.
+      ...(drifted ? { drifted: true as const } : {}),
     })),
     empties: [...result.empties],
+    // Who became the character's partner, or an ex; absent when nobody did.
+    ...(result.changed?.length
+      ? {
+          changed: result.changed.map(({ person, kind, relationship }) => ({
+            person: { id: person.id, name: person.name, isSelf: person.isSelf },
+            kind,
+            relationship,
+          })),
+        }
+      : {}),
     // Who joined the life with this outcome; the key is absent when nobody did.
     ...(result.joined?.length
       ? {
@@ -1089,9 +1168,24 @@ export function lifeCharacterView(life: LifeNow): LifeCharacterView {
     date: life.date,
     hometown: { city: life.sheet.hometown.city, state: life.sheet.hometown.state },
     rarity: life.sheet.rarity,
+    // The dealt facts and the premise, exactly as the deal showed them.
+    premise: life.sheet.premise,
+    family: { label: life.sheet.family.label, text: life.sheet.family.text },
+    money: { label: life.sheet.money.label, text: life.sheet.money.text },
+    gift: { label: life.sheet.gift.label, text: life.sheet.gift.text },
     ambition: { label: life.sheet.ambition.label, text: life.sheet.ambition.text },
+    // The newest facts of the life the player was shown the making of.
+    soFar: life.soFar ?? [],
     // Never the twist itself: the ingredient's hand-written tease.
-    twist: { tease: life.sheet.twist.tease, revealed: life.twistRevealed },
+    twist: {
+      tease: life.sheet.twist.tease,
+      revealed: life.twistRevealed,
+      // Once it is out: how old they were, and what that beat came to. Never
+      // the twist's stored words.
+      ...(life.twistRevealed && life.twistReveal
+        ? { revealedAtAge: life.twistReveal.revealedAtAge, line: life.twistReveal.line }
+        : {}),
+    },
     bars: {
       happiness: bar('happiness'),
       health: bar('health'),

@@ -225,6 +225,7 @@ const outcome = (over: Partial<LifeConsequenceOutput> = {}): LifeConsequenceOutp
   healthReason: null,
   moneyStep: null,
   moneyReason: null,
+  moneyCategory: null,
   reputationStep: null,
   reputationReason: null,
   standing: [],
@@ -1114,6 +1115,11 @@ describe('group chats', () => {
       clockTime: '9:41',
       dateLabel: dateLabelOf(first.beat.date),
       group: { id: expect.any(String), name: 'the house' },
+      // Everyone in the group, whether or not they sent anything here.
+      members: expect.arrayContaining([
+        { id: cast[0].personId, name: cast[0].name, isSelf: false },
+        { id: cast[1].personId, name: cast[1].name, isSelf: false },
+      ]),
       // Newest first, one message a line, as texts are.
       messages: [
         { sender: { id: cast[1].personId, name: cast[1].name, isSelf: false }, text: 'not it' },

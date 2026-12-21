@@ -70,6 +70,12 @@ export type ResolvedGroupMessages = {
   dateLabel: string | null;
   /** The thread: stable for the life, with its name. */
   group: { id: string; name: string };
+  /**
+   * Everyone in the group when the beat was written, never the reader: every
+   * sender is one. Set by `resolveGroup`; absent only on a value built
+   * without it, where the senders stand in.
+   */
+  members?: SurfacePerson[];
   /** Newest first. Never empty. Senders are people in the life, never the reader. */
   messages: Array<{ sender: SurfacePerson; text: string }>;
 };

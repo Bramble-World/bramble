@@ -11,7 +11,7 @@ import {
   WHERE,
 } from './ingredients';
 import { fits } from './draw';
-import { BARS, PLACE_SIZES, RARITIES, type Ingredient } from './types';
+import { BARS, FACT_LABEL_MAX, PLACE_SIZES, RARITIES, type Ingredient } from './types';
 
 /** The fifty states and the District of Columbia: a life is set in the United States only. */
 const US_STATES = new Set(
@@ -229,6 +229,39 @@ describe('the ingredient lists', () => {
     expect(love.label).toMatch(/^someday\b/);
     for (const ambition of AMBITIONS) {
       expect(ambition.label).not.toMatch(/\b(crush|boyfriend|girlfriend|dating|in love with)\b/i);
+    }
+  });
+});
+
+describe('what a life’s card shows of each fact', () => {
+  const facts = [
+    ...FAMILY.map((item) => ['family', item] as const),
+    ...MONEY.map((item) => ['money', item] as const),
+    ...GIFTS.map((item) => ['gift', item] as const),
+    ...AMBITIONS.map((item) => ['ambition', item] as const),
+  ];
+
+  it('is one line a fact: no label of a family, money, gift or ambition is over 60 characters', () => {
+    expect(FACT_LABEL_MAX).toBe(60);
+    const over = facts
+      .filter(([, item]) => item.label.length > FACT_LABEL_MAX)
+      .map(([part, item]) => `${part}/${item.id}: ${item.label.length}`);
+    expect(over).toEqual([]);
+    // And none is so short it says nothing, or ends mid-thought on punctuation.
+    for (const [, item] of facts) {
+      expect(item.label.length).toBeGreaterThan(10);
+      expect(item.label).not.toMatch(/[,:;\s]$/);
+    }
+  });
+
+  it('keeps the full set-up for the writer beside a label that leaves something out', () => {
+    const detailed = facts.filter(([, item]) => item.detail !== undefined);
+    expect(detailed.length).toBeGreaterThan(0);
+    for (const [, item] of detailed) {
+      expect(item.detail!.length).toBeGreaterThan(item.label.length);
+      // The writer's words keep the rules the card's do: they are told to the model.
+      expect(item.detail).not.toMatch(/\btown\b/);
+      expect(item.detail).not.toMatch(/older than you|younger than|barely|your age who is/i);
     }
   });
 });

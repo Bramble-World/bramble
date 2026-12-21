@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { BARS, type Bar, type Bars } from './deal/types';
 import { TIERS, wireTier, type Tier } from './roll';
 import { MAX_STAT_STEP, clampStat, clampStatStep, statCells } from './your-life';
+import { TAB_CATEGORIES } from '@/lib/phone/tab/category';
 
 /**
  * Playing a life (the life game): the rules a life's beats and their outcomes
@@ -172,6 +173,31 @@ const outcomeSchema = z.object({
   people: z.array(z.object({ personId: z.string(), moved: z.enum(['closer', 'further']) })),
   empties: z.array(z.enum(BARS)),
   /**
+   * Who time lowered on the jump into the situation this answers, said once
+   * (`driftSaid`, drift-said.ts): person ids. Never someone the outcome
+   * itself moved, or who was on the beat. Absent on an older outcome: none.
+   */
+  drifted: z.array(z.string()).default([]),
+  /**
+   * Who this outcome made the character's partner, or an ex (`kindChange`,
+   * cast-kind.ts), and what each is to them now. Absent on an older outcome.
+   */
+  changed: z
+    .array(
+      z.object({
+        personId: z.string(),
+        kind: z.enum(['partner', 'ex']),
+        relationship: z.string(),
+      })
+    )
+    .default([]),
+  /**
+   * What kind of money the entry in `moneyCents` was (`TAB_CATEGORIES`,
+   * tab/category.ts): the outcome writer's pick. Null when it gave none, or
+   * on an older outcome: the ledger reads that as `other`.
+   */
+  moneyCategory: z.enum(TAB_CATEGORIES).nullable().default(null),
+  /**
    * Who this outcome brought into the life (`admitJoiners`, joiners.ts), and
    * what each is to the character. Absent on an outcome stored before anyone
    * could join: none.
@@ -207,10 +233,19 @@ export type ResultPerson = { id: string; name: string; isSelf: boolean };
 
 /** What the app is told happened: a tier, a line and directions. Never a number. */
 export type LifeResult = {
+  /**
+   * Who this outcome made the character's partner, or an ex, and what each
+   * is to them now. Said once, on this result. Absent when nobody did.
+   */
+  changed?: Array<{ person: ResultPerson; kind: 'partner' | 'ex'; relationship: string }>;
   tier: 'great' | 'ordinary' | 'bad';
   line: string | null;
   bars: Array<{ bar: Bar; moved: 'up' | 'down'; reason?: string }>;
-  people: Array<{ person: ResultPerson; moved: 'closer' | 'further' }>;
+  /**
+   * Who moved closer or further. `drifted`: time did it, not this choice
+   * (they faded on the jump into the situation), said on this result only.
+   */
+  people: Array<{ person: ResultPerson; moved: 'closer' | 'further'; drifted?: true }>;
   empties: Bar[];
   /** Who joined the life with this outcome. Absent when nobody did. */
   joined?: Array<{ person: ResultPerson; relationship: string }>;
@@ -228,6 +263,18 @@ export function lifeResult(
     const person = people.get(personId);
     return person
       ? [{ person: { id: person.id, name: person.name, isSelf: person.isSelf }, relationship }]
+      : [];
+  });
+  const changed = outcome.changed.flatMap(({ personId, kind, relationship }) => {
+    const person = people.get(personId);
+    return person
+      ? [
+          {
+            person: { id: person.id, name: person.name, isSelf: person.isSelf },
+            kind,
+            relationship,
+          },
+        ]
       : [];
   });
   /** The outcome wrote a debit of its own (never the entry that clears a debt). */
@@ -256,14 +303,39 @@ export function lifeResult(
           ? [{ bar: 'money' as const, moved: 'down' as const }]
           : []
       ),
-    people: outcome.people.flatMap(({ personId, moved }) => {
+    people: [
+      ...outcome.people.map((moved) => ({ ...moved, drifted: false })),
+      // Time's doing, never beside a move the choice itself made.
+      ...outcome.drifted
+        .filter((personId) => !outcome.people.some((moved) => moved.personId === personId))
+        .map((personId) => ({ personId, moved: 'further' as const, drifted: true })),
+    ].flatMap(({ personId, moved, drifted }) => {
       const person = people.get(personId);
       return person
-        ? [{ person: { id: person.id, name: person.name, isSelf: person.isSelf }, moved }]
+        ? [
+            {
+              person: { id: person.id, name: person.name, isSelf: person.isSelf },
+              moved,
+              ...(drifted ? { drifted: true as const } : {}),
+            },
+          ]
         : [];
     }),
     empties: outcome.empties,
+    ...(changed.length ? { changed } : {}),
   };
+}
+
+/** Every person an outcome names, for whoever looks them up before `lifeResult`. */
+export function outcomePersonIds(outcome: LifeOutcome): string[] {
+  return [
+    ...new Set([
+      ...outcome.people.map((p) => p.personId),
+      ...outcome.joined.map((p) => p.personId),
+      ...outcome.drifted,
+      ...outcome.changed.map((p) => p.personId),
+    ]),
+  ];
 }
 
 /** Something permanently true of the life, and how old the character was. */

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { LIFE_STAGES } from '../stages';
 import { CAST_MAX, CAST_MIN } from './draw';
 import { TWISTS } from './ingredients';
-import { BARS, GENDERS, RARITIES, type LifeDraw } from './types';
+import { BARS, FACT_LABEL_MAX, GENDERS, RARITIES, type LifeDraw } from './types';
 
 /**
  * A life sheet: the life a player was dealt (the life game, unit B1). What the
@@ -152,9 +152,11 @@ export function sheetFrom(draw: LifeDraw, writing: LifeWriting): LifeSheet {
   if (writing.cast.length !== draw.cast.length) throw new SheetUnusableError('cast_count');
   if (writing.stageHooks.length !== LIFE_STAGES.length) throw new SheetUnusableError('hook_count');
 
-  const dealt = (part: { id: string; label: string }, told: string) => ({
+  const dealt = (part: { id: string; label: string }, told: string, max = FACT_LABEL_MAX) => ({
     id: part.id,
-    label: part.label,
+    // What the card shows: one line a fact. Every ingredient is written to
+    // fit (`ingredients.test.ts`); one that didn't is cut at a word here.
+    label: tidy(part.label, max),
     text: tidy(told, SHEET_LIMITS.line),
   });
 
@@ -176,7 +178,8 @@ export function sheetFrom(draw: LifeDraw, writing: LifeWriting): LifeSheet {
     family: dealt(draw.family, writing.family),
     money: dealt(draw.money, writing.money),
     gift: dealt(draw.gift, writing.gift),
-    twist: { ...dealt(draw.twist, writing.twist), tease: draw.twist.tease },
+    // Never shown, so never cut: the writers read the twist whole.
+    twist: { ...dealt(draw.twist, writing.twist, Infinity), tease: draw.twist.tease },
     ambition: dealt(draw.ambition, writing.ambition),
     cast: draw.cast.map((member, i) => ({
       name: member.name,
