@@ -1328,20 +1328,21 @@ describe('a kind that could give the sealed twist away', () => {
     // under words that say nothing of the kind.
     outcomeFixture(() => ({
       newPeople: [
-        joiner({ name: 'Marisol', relationship: 'new girl at school', kind: 'family', age: 17 }),
+        // Never a name the deal can give: the dealt cast is random.
+        joiner({ name: 'Wrenna', relationship: 'new girl at school', kind: 'family', age: 17 }),
         joiner({ name: 'Oswin', relationship: 'your cousin', kind: 'family', age: 17 }),
       ],
     }));
     await beatAndAnswer(sessionId, 1);
     expect((await sessionRow(sessionId)).twistRevealedAt).toBeNull();
     const stored = await castOf(storylineId);
-    expect(stored.find((c) => c.name === 'Marisol')).toMatchObject({ lifeKind: 'family' });
+    expect(stored.find((c) => c.name === 'Wrenna')).toMatchObject({ lifeKind: 'family' });
     let view = await castView(storylineId);
     const of = (name: string) => view.find((member) => member.name === name)!;
-    expect(of('Marisol')).toMatchObject({ relationshipType: 'new girl at school', kind: 'other' });
+    expect(of('Wrenna')).toMatchObject({ relationshipType: 'new girl at school', kind: 'other' });
     // Someone whose shown words are the tie is family, sealed or not.
     expect(of('Oswin')).toMatchObject({ relationshipType: 'your cousin', kind: 'family' });
-    const one = await (await personView(of('Marisol').id)).json();
+    const one = await (await personView(of('Wrenna').id)).json();
     expect(one.person.kind).toBe('other');
     // Once the twist is out, the kind the life keeps.
     await db
@@ -1349,7 +1350,7 @@ describe('a kind that could give the sealed twist away', () => {
       .set({ twistRevealedAt: new Date() })
       .where(eq(t.storylineSessions.id, sessionId));
     view = await castView(storylineId);
-    expect(of('Marisol').kind).toBe('family');
+    expect(of('Wrenna').kind).toBe('family');
   });
 });
 
