@@ -89,6 +89,7 @@ const { shortId } = await import('@/lib/ai/prompts/short-ids');
 const { TURNING_POINT_BY, TURNING_POINT_FROM } = await import('@/lib/life/stage-end');
 const { FINAL_AGE_MAX, FINAL_AGE_MIN } = await import('@/lib/life/life-end');
 const { HEALTH_CRISIS_AGAIN_AFTER } = await import('@/lib/life/life-end');
+const { CRISIS_AGAIN_AFTER } = await import('@/lib/life/guard');
 const { leaksTwist } = await import('@/lib/life/guard');
 const { twistPlayTells } = await import('@/lib/life/twist-play-tells');
 const { GUEST_BEAT_LIMIT } = await import('@/lib/services/sessions/energy.service');
@@ -339,6 +340,7 @@ const outcome = (over: Partial<LifeConsequenceOutput> = {}): LifeConsequenceOutp
   healthReason: null,
   moneyStep: null,
   moneyReason: null,
+  moneyCategory: null,
   reputationStep: null,
   reputationReason: null,
   standing: [],
@@ -816,6 +818,64 @@ describe('deaths in the cast', () => {
     ).json();
     expect(whole.thread).toMatchObject({ readOnly: true, died: when });
     expect(whole.thread.messages.length).toBeGreaterThan(0);
+  }, 120_000);
+
+  it('keeps the dead the age they died at, and never quiet', async () => {
+    const { sessionId, storylineId } = await startLife();
+    const dying = await veryOld(storylineId);
+    // They text first, so they have been met on screen.
+    turnFixture((vars, n) =>
+      n === 0
+        ? {
+            surfaceKind: 'imessage_notifications',
+            clockTime: '9:14',
+            notifications: [
+              { senderCharacterId: shortId(dying.characterId), text: 'call me' },
+            ] as never,
+          }
+        : {}
+    );
+    await playOne(sessionId);
+    const { beat } = await playOne(sessionId);
+    expect((await castOf(storylineId)).find((c) => c.personId === dying.personId)!.diedAtAge).toBe(
+      beat.age
+    );
+    // Say they were 76 when they died, then let fourteen of the life's years
+    // go by unseen: the living would be 90 by now, and quiet.
+    await db
+      .update(t.characters)
+      .set({ bornAtAge: beat.age - 76 })
+      .where(eq(t.characters.id, dying.characterId));
+    await ageTo(sessionId, beat.age + 14);
+    await db
+      .insert(t.personStandings)
+      .values({
+        userId: accountA,
+        personId: dying.personId,
+        closeness: 60,
+        trust: 50,
+        tension: 10,
+        lifeFaded: 30,
+      })
+      .onConflictDoUpdate({ target: t.personStandings.personId, set: { lifeFaded: 30 } });
+
+    const person = await (
+      await personRoute.GET(
+        request('GET', `/api/v1/people/${dying.personId}`),
+        ctx({ personId: dying.personId })
+      )
+    ).json();
+    expect(person.person).toMatchObject({ age: 76, died: expect.any(Object) });
+    expect(person.person).not.toHaveProperty('quiet');
+    const storyline = await (
+      await storylineRoute.GET(
+        request('GET', `/api/v1/storylines/${storylineId}`),
+        ctx({ storylineId })
+      )
+    ).json();
+    const member = storyline.storyline.cast.find((c: { id: string }) => c.id === dying.personId);
+    expect(member).toMatchObject({ age: 76 });
+    expect(member).not.toHaveProperty('quiet');
   }, 120_000);
 
   it('never lets the dead send, be involved, or fade, and never takes two in a stage or the last', async () => {
@@ -1460,20 +1520,51 @@ describe('a life that ends early', () => {
     expect((await sessionRow(sessionId)).endedAt).toBeNull();
   }, 180_000);
 
-  it('not before 18, however long health has been empty', async () => {
+  it('not before 18, however long health has been empty: its crisis comes back like any bar’s', async () => {
     const { sessionId } = await startLife();
     turnFixture(() => ({ sinceAmount: 1, sinceUnit: 'days' }));
     await playOne(sessionId);
     await db.update(t.playerLife).set({ health: 0 }).where(eq(t.playerLife.userId, accountA));
-    for (let i = 0; i < HEALTH_CRISIS_AGAIN_AFTER + 4; i++) {
+    for (let i = 0; i < CRISIS_AGAIN_AFTER + 1; i++) {
       const played = await playOne(sessionId);
       expect(played.beat.age).toBeLessThan(18);
       expect(played.told!.result!.ended).toBeUndefined();
     }
-    expect((await turnsOf(sessionId)).some((r) => readMarks(r.lifeMarks).healthRun === 2)).toBe(
-      true
-    );
+    // Under 18, health's crisis is said again six situations on, not two.
+    expect(
+      (await turnsOf(sessionId)).slice(1).map((r) => readMarks(r.lifeMarks).healthRun ?? 0)
+    ).toEqual([1, 0, 0, 0, 0, 0, 2]);
     expect((await sessionRow(sessionId)).endedAt).toBeNull();
+  }, 180_000);
+
+  it('counts afresh at 18: a crisis from before 18 is not the first of two', async () => {
+    const { sessionId } = await startLife();
+    outcomeFixture();
+    turnFixture(() => ({ sinceAmount: 1, sinceUnit: 'days' }));
+    await playOne(sessionId);
+    await db.update(t.playerLife).set({ health: 0 }).where(eq(t.playerLife.userId, accountA));
+    // A health crisis at 17, answered with health still empty.
+    const at17 = await playOne(sessionId);
+    expect(at17.beat.age).toBeLessThan(18);
+    expect(readMarks((await turnsOf(sessionId)).at(-1)!.lifeMarks).healthRun).toBe(1);
+
+    // The first situation at 18 is a first crisis, not a second: the life goes on.
+    await ageTo(sessionId, 18, 1);
+    getFakeGenerator().calls.length = 0;
+    const at18 = await playOne(sessionId);
+    expect(at18.beat.age).toBeGreaterThanOrEqual(18);
+    expect(turnCalls().at(-1)!.prompt).toMatch(/health has run out/);
+    expect(readMarks((await turnsOf(sessionId)).at(-1)!.lifeMarks).healthRun).toBe(1);
+    expect(at18.told!.result!.ended).toBeUndefined();
+
+    // Two situations on, still empty: the second in a row, which ends it.
+    const after = await playUntil(
+      sessionId,
+      (p) => p.told?.result?.ended !== undefined,
+      HEALTH_CRISIS_AGAIN_AFTER + 4
+    );
+    expect(after).toHaveLength(HEALTH_CRISIS_AGAIN_AFTER);
+    expect(after.at(-1)!.told!.result!.ended).toEqual({ reason: 'health' });
   }, 180_000);
 });
 

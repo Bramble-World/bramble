@@ -51,6 +51,8 @@ describe('a group chat surface', () => {
       clockTime: '9:41',
       dateLabel: 'Thursday, March 4',
       group: { id: 'g1', name: 'the reyes house' },
+      // No membership given: whoever sent.
+      members: [people.get('p-bro'), people.get('p-mom')],
       messages: [
         { sender: people.get('p-bro'), text: 'not it' },
         { sender: people.get('p-mom'), text: 'answer me' },
@@ -60,6 +62,49 @@ describe('a group chat surface', () => {
     expect(groupHistoryLine(resolved as never)).toBe(
       'In the group chat "the reyes house", Rosa: "who left the door open"; Rosa: "answer me"; Nico: "not it"'
     );
+  });
+
+  it('carries everyone in the group, whether or not they sent anything, and never the reader', () => {
+    const wide = [...cast, { id: 'c-dad', personId: 'p-dad', isSelf: false }];
+    const everyone = new Map([...people, ['p-dad', { id: 'p-dad', name: 'Luis', isSelf: false }]]);
+    // The group as the life keeps it: character ids, here with the reader
+    // and someone who is not in the cast at all.
+    const placed = { ...group, members: ['c-mom', 'c-dad', 'c-bro', 'c-me', 'c-stranger'] };
+    const surface = groupFromModel(
+      fields([{ senderCharacterId: 'c-bro', text: 'not it' }]),
+      wide,
+      placed
+    )!;
+    expect((surface.payload as { memberIds: string[] }).memberIds).toEqual([
+      'p-mom',
+      'p-dad',
+      'p-bro',
+    ]);
+    // Looked up with the senders: the members are people to read too.
+    expect(surfacePersonIds([surface]).sort()).toEqual(['p-bro', 'p-dad', 'p-mom']);
+    const [resolved] = resolveSurfaces([surface], everyone);
+    expect(resolved.type === 'group_messages' && resolved.members).toEqual([
+      everyone.get('p-mom'),
+      everyone.get('p-dad'),
+      everyone.get('p-bro'),
+    ]);
+    // A member who can no longer be read is left out; the thread stays.
+    const [without] = resolveSurfaces([surface], people);
+    expect(without.type === 'group_messages' && without.members).toEqual([
+      people.get('p-mom'),
+      people.get('p-bro'),
+    ]);
+    // A sender is always a member, even when the group's list lacks them.
+    const lone = groupFromModel(fields([{ senderCharacterId: 'c-bro', text: 'hi' }]), wide, {
+      ...group,
+      members: ['c-mom'],
+    })!;
+    expect((lone.payload as { memberIds: string[] }).memberIds).toEqual(['p-mom', 'p-bro']);
+    // A surface stored before membership was kept reads as its senders.
+    const old: Record<string, unknown> = { ...(surface.payload as object) };
+    delete old.memberIds;
+    const [before] = resolveSurfaces([{ ...surface, payload: old }], everyone);
+    expect(before.type === 'group_messages' && before.members).toEqual([everyone.get('p-bro')]);
   });
 
   it('only ever has senders from the cast, never the reader, and at most four messages', () => {

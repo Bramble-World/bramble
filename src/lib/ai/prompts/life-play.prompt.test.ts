@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import {
   lifeConsequenceOutputSchema,
   lifeConsequencePrompt as lifeOutcomePrompt,
@@ -497,5 +498,29 @@ describe('the stage summary writer', () => {
     expect(lifeStagePrompt.name).toBe('life.stage');
     expect(prompt).toContain('you went. it got around. (2)');
     expect(system).toMatch(/summary/i);
+  });
+});
+
+describe('facts are shown to the player', () => {
+  it('tells the outcome writer its facts go on the player’s page, and what that means', () => {
+    const { system } = lifeOutcomePrompt.render({
+      ...varsAfter([], 19),
+      beat: { ...beat(3, 19), picked: 'go anyway' },
+      roll: { tier: 'ordinary', longShot: false },
+    });
+    expect(system).toMatch(/facts[^]*shown to the player/i);
+    expect(system).toMatch(/short/i);
+    expect(system).toMatch(/nothing the player has not been told/i);
+    expect(system).toMatch(/never the twist/i);
+    const schema = JSON.stringify(z.toJSONSchema(lifeConsequenceOutputSchema));
+    expect(schema).toMatch(/shown to the player/i);
+  });
+
+  it('tells the situation writer a fork’s fact is shown to the player once picked', () => {
+    const { system } = lifeTurnPrompt.render(varsAfter([], 16));
+    expect(system).toMatch(/fact[^]*shown to the player/i);
+    expect(JSON.stringify(z.toJSONSchema(lifeTurnOutputSchema))).toMatch(
+      /shown to the player once it is picked/i
+    );
   });
 });

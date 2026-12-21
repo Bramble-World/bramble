@@ -1,4 +1,3 @@
-import { dealtCast } from '@/lib/life/cast-kind';
 import { and, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { db } from '@/index';
 import {
@@ -44,6 +43,11 @@ import { Executor } from '../executor';
 import { ensureSelfPerson } from '../persons/self';
 import * as sessionWriter from '../sessions/sessions.writer';
 import { lockPlayerLife } from './your-life.service';
+import { twistRevealOf } from './twist-reveal.service';
+import { readFacts } from '@/lib/life/play';
+import { soFar } from '@/lib/life/so-far';
+import { dealtStanding } from '@/lib/life/deal/dealt-age';
+import { twistPlayTells } from '@/lib/life/twist-play-tells';
 
 /**
  * Dealing a life (the life game, unit B1): a player is dealt a random life,
@@ -552,9 +556,9 @@ async function writeLife(
         role: member.relationship === 'rival' ? 'antagonist' : 'supporting',
         description: member.description,
         // What kind of person they are and how old, from the deal's own words
-        // (`dealtCast`): what the romance rules read.
-        lifeKind: dealtCast(member.relationship).kind,
-        bornAtAge: dealtCast(member.relationship).bornAtAge,
+        // (`dealtStanding`): what the romance rules read.
+        lifeKind: dealtStanding(sheet.family.id, member.relationship).kind,
+        bornAtAge: dealtStanding(sheet.family.id, member.relationship).bornAtAge,
       })
       .returning({ id: characters.id });
     castIds.push(character.id);
@@ -677,6 +681,10 @@ export type LifeNow = Life & {
   moved: Record<Bar, StatMoved>;
   /** Whether the twist has been revealed in play (`twist_revealed_at`). */
   twistRevealed: boolean;
+  /** The beat it came out on (`twistRevealOf`); null while it is sealed. */
+  twistReveal?: { revealedAtAge: number; line: string | null } | null;
+  /** "So far" (`so-far.ts`): the newest facts of the life as lines, oldest first. */
+  soFar?: string[];
 };
 
 /**
@@ -705,12 +713,21 @@ export async function lifeNow(userId: string): Promise<LifeNow | null> {
     .limit(MOVED_LOOKBACK);
   const latest = (bar: Bar) => changes.find((change) => (change[bar] ?? 0) !== 0)?.[bar];
   const [session] = await db
-    .select({ revealedAt: storylineSessions.twistRevealedAt })
+    .select({
+      revealedAt: storylineSessions.twistRevealedAt,
+      facts: storylineSessions.lifeFacts,
+    })
     .from(storylineSessions)
     .where(eq(storylineSessions.id, going.sessionId));
+  const reveal = session?.revealedAt != null ? await twistRevealOf(db, going.sessionId) : null;
   return {
     ...life,
     twistRevealed: session?.revealedAt != null,
+    twistReveal: reveal ? { revealedAtAge: reveal.revealedAtAge, line: reveal.line } : null,
+    // While the twist is sealed, a fact that says it is left out.
+    soFar: soFar(readFacts(session?.facts), {
+      sealed: session?.revealedAt != null ? [] : twistPlayTells(life.sheet),
+    }),
     moved: {
       happiness: statMoved(latest('happiness')),
       health: statMoved(latest('health')),

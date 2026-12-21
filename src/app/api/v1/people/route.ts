@@ -4,6 +4,7 @@ import { json } from '@/lib/api/respond';
 import { lifeView, withDeath } from '@/lib/api/views';
 import { castDeathsFor } from '@/lib/services/life/deaths.service';
 import { peopleInLife } from '@/lib/services/life/your-people.service';
+import { currentLifeFacts } from '@/lib/services/life/cast-facts.service';
 
 /**
  * "who's in your life?": everyone the reader has met across all their
@@ -21,7 +22,10 @@ export const GET = withUser(async (user, request) => {
     castDeathsFor(user.id, reading),
   ]);
   if (!life) return json({ life: null });
-  const view = lifeView(life);
+  // The people of the life being lived, for an app that plays lives: each
+  // one's kind, the year they joined, their age (unit B2c). Null otherwise.
+  const lifeFacts = await currentLifeFacts(user.id, reading);
+  const view = lifeView(life, lifeFacts);
   return json({
     life: {
       yourPeople: view.yourPeople.map((p) => withDeath(p, p.person.id, deaths)),

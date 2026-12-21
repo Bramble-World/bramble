@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createRng } from './deal/rng';
-import { CRISIS_AGAIN_AFTER, crisisDue } from './guard';
+import { CRISIS_AGAIN_AFTER, crisisDue, healthStillEmpty } from './guard';
 import {
   DISASTERS_BEFORE_FATAL,
   FATAL_CHANCE,
@@ -101,26 +101,61 @@ describe('ending early', () => {
   });
 });
 
+/** An adult since the life's first situation: the health rules as they are from 18. */
+const ADULT = 0;
+
 describe('a health crisis, and how soon the second follows', () => {
   const empty = { happiness: 50, health: 0, money: 50, reputation: 50 };
   const back = { ...empty, health: 30 };
 
+  it('comes back like any bar’s while the character is under 18: six situations, not two', () => {
+    const first = crisisDue(empty, {}, 3, null);
+    expect(first.due).toEqual(['health']);
+    for (let order = 4; order < 3 + CRISIS_AGAIN_AFTER; order++) {
+      expect(crisisDue(empty, first.announced, order, null).due).toEqual([]);
+    }
+    expect(crisisDue(empty, first.announced, 3 + CRISIS_AGAIN_AFTER, null).due).toEqual(['health']);
+  });
+
+  it('starts counting afresh at 18: the first adult situation is a first crisis', () => {
+    // Announced at 17 (situation 10); the first situation at 18 is the 11th.
+    const at18 = crisisDue(empty, { health: 10 }, 11, 11);
+    expect(at18.due).toEqual(['health']);
+    expect(at18.announced).toEqual({ health: 11 });
+    // A crisis from before 18 is not the first of a run.
+    expect(healthStillEmpty({ health: 10 }, 11)).toBe(false);
+    expect(
+      healthCrisisRun({
+        healthDue: true,
+        stillEmpty: healthStillEmpty({ health: 10 }, 11),
+        lastRun: 1,
+      })
+    ).toBe(1);
+    // From there, two situations to the next, which is the second in a row.
+    expect(crisisDue(empty, at18.announced, 12, 11).due).toEqual([]);
+    expect(crisisDue(empty, at18.announced, 13, 11).due).toEqual(['health']);
+    expect(healthStillEmpty(at18.announced, 11)).toBe(true);
+    // Under 18 a run still counts on (it can't end the life there).
+    expect(healthStillEmpty({ health: 10 }, null)).toBe(true);
+    expect(healthStillEmpty({}, 11)).toBe(false);
+  });
+
   it('is the situation after health empties, and again two situations later if it is still empty', () => {
     expect(HEALTH_CRISIS_AGAIN_AFTER).toBe(2);
-    const first = crisisDue(empty, {}, 10);
+    const first = crisisDue(empty, {}, 10, ADULT);
     expect(first.due).toEqual(['health']);
     // The situation between them is an ordinary one: a chance to recover.
-    expect(crisisDue(empty, first.announced, 11).due).toEqual([]);
-    const second = crisisDue(empty, first.announced, 12);
+    expect(crisisDue(empty, first.announced, 11, ADULT).due).toEqual([]);
+    const second = crisisDue(empty, first.announced, 12, ADULT);
     expect(second.due).toEqual(['health']);
     expect(healthCrisisRun({ healthDue: true, stillEmpty: true, lastRun: 1 })).toBe(2);
   });
 
   it('starts again from one when health came back between them', () => {
-    const first = crisisDue(empty, {}, 10);
-    const recovered = crisisDue(back, first.announced, 11);
+    const first = crisisDue(empty, {}, 10, ADULT);
+    const recovered = crisisDue(back, first.announced, 11, ADULT);
     expect(recovered).toEqual({ due: [], announced: {} });
-    const next = crisisDue(empty, recovered.announced, 12);
+    const next = crisisDue(empty, recovered.announced, 12, ADULT);
     expect(next.due).toEqual(['health']);
     expect(
       healthCrisisRun({
@@ -133,11 +168,13 @@ describe('a health crisis, and how soon the second follows', () => {
 
   it("leaves every other bar's crisis as it was: once, and again six situations later", () => {
     const broke = { happiness: 50, health: 50, money: 0, reputation: 50 };
-    const first = crisisDue(broke, {}, 10);
+    const first = crisisDue(broke, {}, 10, ADULT);
     for (let order = 11; order < 10 + CRISIS_AGAIN_AFTER; order++) {
-      expect(crisisDue(broke, first.announced, order).due).toEqual([]);
+      expect(crisisDue(broke, first.announced, order, ADULT).due).toEqual([]);
     }
-    expect(crisisDue(broke, first.announced, 10 + CRISIS_AGAIN_AFTER).due).toEqual(['money']);
+    expect(crisisDue(broke, first.announced, 10 + CRISIS_AGAIN_AFTER, ADULT).due).toEqual([
+      'money',
+    ]);
   });
 });
 
@@ -149,6 +186,7 @@ describe("whether a disaster is fatal: the server's call", () => {
     tier: 'disaster',
     typed: false,
     disastersBefore: 1,
+    situation: { fork: false, turningPoint: false, healthCrisis: false, death: false },
   };
   /** How many of 2,000 seeds are fatal. */
   const fatal = (over: Partial<typeof facts>, chance?: number) => {
@@ -186,6 +224,15 @@ describe("whether a disaster is fatal: the server's call", () => {
     expect(fatal({ guest: true }, 1)).toBe(0);
   });
 
+  it('is never on a fork, a turning point, a health crisis or a death: those are their own situations', () => {
+    const plain = facts.situation;
+    expect(fatal({ situation: { ...plain, fork: true } }, 1)).toBe(0);
+    expect(fatal({ situation: { ...plain, turningPoint: true } }, 1)).toBe(0);
+    expect(fatal({ situation: { ...plain, healthCrisis: true } }, 1)).toBe(0);
+    expect(fatal({ situation: { ...plain, death: true } }, 1)).toBe(0);
+    expect(fatal({ situation: plain }, 1)).toBe(2000);
+  });
+
   it('says the same for the same roll', () => {
     for (let seed = 1; seed <= 100; seed++) {
       expect(disasterIsFatal({ ...facts, seed })).toBe(disasterIsFatal({ ...facts, seed }));
@@ -218,6 +265,7 @@ function simulateLife(seed: number, chance: number): { ended: LifeEndReason; emp
   let announced: Record<string, number> = {};
   let run = 0;
   let order = 0;
+  let adultFrom: number | null = null;
   let emptied = false;
   for (const stage of LIFE_STAGES) {
     const situations = rng.int(TURNING_POINT_FROM, TURNING_POINT_BY);
@@ -225,8 +273,9 @@ function simulateLife(seed: number, chance: number): { ended: LifeEndReason; emp
     for (let n = 1; n <= situations; n++) {
       order += 1;
       const age = stage.fromAge + Math.floor(((n - 1) * years) / situations);
-      const stillEmpty = announced.health !== undefined;
-      const crisis = crisisDue(bars, announced, order);
+      if (age >= 18 && adultFrom === null) adultFrom = order;
+      const stillEmpty = healthStillEmpty(announced, adultFrom);
+      const crisis = crisisDue(bars, announced, order, adultFrom);
       const healthDue = crisis.due.includes('health');
       const thisRun = healthCrisisRun({ healthDue, stillEmpty, lastRun: run });
       announced = crisis.announced;
@@ -250,6 +299,7 @@ function simulateLife(seed: number, chance: number): { ended: LifeEndReason; emp
           tier,
           typed: false,
           disastersBefore: disasters,
+          situation: { fork: false, turningPoint: false, healthCrisis: healthDue, death: false },
           seed: rng.int(0, 2 ** 31),
         },
         chance

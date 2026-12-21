@@ -77,22 +77,32 @@ export const CRISIS_AGAIN_AFTER = 6;
  * Which empty bars the next situation is a crisis about, and the record to
  * keep with it: per empty bar, the beat (`turnOrder`) its crisis was last
  * announced on. A crisis is announced once when a bar empties, and again only
- * if it is still empty `CRISIS_AGAIN_AFTER` beats later; health's comes
- * again sooner (`HEALTH_CRISIS_AGAIN_AFTER`, life-end.ts), because a second
- * health crisis in a row is what ends a life. A bar that recovers is
- * forgotten, so emptying again is announced at once.
+ * if it is still empty `CRISIS_AGAIN_AFTER` beats later. A bar that recovers
+ * is forgotten, so emptying again is announced at once.
+ *
+ * Health's comes again sooner (`HEALTH_CRISIS_AGAIN_AFTER`, life-end.ts),
+ * because a second health crisis in a row is what ends a life, and only an
+ * adult's life can end early: so only from 18 (`adultFrom`, the beat of the
+ * life's first situation at 18 or older; null while the character is under
+ * it). Before that health's comes back like any bar's, and at 18 its count
+ * starts fresh: a health crisis announced before 18 is forgotten, so the
+ * first situation at 18 with health still empty is a first crisis.
  */
 export function crisisDue(
   bars: Bars,
   announced: Readonly<Record<string, number>>,
-  order: number
+  order: number,
+  adultFrom: number | null
 ): { due: Bar[]; announced: Record<string, number> } {
   const empty = crisisBars(bars);
   const kept: Record<string, number> = {};
   const due: Bar[] = [];
   for (const bar of empty) {
-    const last = announced[bar];
-    const again = bar === 'health' ? HEALTH_CRISIS_AGAIN_AFTER : CRISIS_AGAIN_AFTER;
+    const adultHealth = bar === 'health' && adultFrom !== null;
+    // Health's record from before 18 doesn't carry into adulthood.
+    const last =
+      adultHealth && (announced[bar] ?? Infinity) < adultFrom ? undefined : announced[bar];
+    const again = adultHealth ? HEALTH_CRISIS_AGAIN_AFTER : CRISIS_AGAIN_AFTER;
     if (last === undefined || order - last >= again) {
       due.push(bar);
       kept[bar] = order;
@@ -101,6 +111,20 @@ export function crisisDue(
     }
   }
   return { due, announced: kept };
+}
+
+/**
+ * Whether health's last crisis is on record and counts toward a run
+ * (`healthCrisisRun`): it hasn't recovered since, and, once the character is
+ * 18 (`adultFrom`), it was announced at 18 or older. The run starts fresh at 18.
+ */
+export function healthStillEmpty(
+  announced: Readonly<Record<string, number>>,
+  adultFrom: number | null
+): boolean {
+  const last = announced.health;
+  if (last === undefined) return false;
+  return adultFrom === null || last >= adultFrom;
 }
 
 /** A stored crisis record, or none when it can't be read. */
@@ -183,6 +207,12 @@ export const SAFE_OUTCOME_LINES: Record<Tier, string> = {
   disaster: 'it went badly wrong.',
 };
 
+/**
+ * The line in place of a fatal outcome's own when that can't be used: it
+ * still says the choice ended the life (`disasterIsFatal`), and nothing more.
+ */
+export const FATAL_SAFE_LINE = 'it went badly wrong, and it was the end.';
+
 type OutcomeWords = {
   line: string;
   happinessReason: string | null;
@@ -212,13 +242,15 @@ type OutcomeWords = {
 export function withoutTwist<T extends OutcomeWords>(
   outcome: T,
   tells: readonly RegExp[],
-  tier: Tier
+  tier: Tier,
+  /** The server decided the outcome was fatal: the safe line still says so (`FATAL_SAFE_LINE`). */
+  { fatal = false }: { fatal?: boolean } = {}
 ): T {
   const says = (text: string | null) => leaksTwist(tells, [text]);
   const safe = (text: string | null) => (says(text) ? null : text);
   return {
     ...outcome,
-    line: says(outcome.line) ? SAFE_OUTCOME_LINES[tier] : outcome.line,
+    line: says(outcome.line) ? (fatal ? FATAL_SAFE_LINE : SAFE_OUTCOME_LINES[tier]) : outcome.line,
     happinessReason: safe(outcome.happinessReason),
     healthReason: safe(outcome.healthReason),
     moneyReason: safe(outcome.moneyReason),

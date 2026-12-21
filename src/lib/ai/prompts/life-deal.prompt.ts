@@ -72,11 +72,12 @@ export const lifeDealPrompt: PromptSpec<LifeDealVars, LifeWriting> = {
       `Age: ${START_AGE}`,
       `Hometown: ${draw.where.city}, ${draw.where.state}: ${draw.where.kind}`,
       `Rarity: ${draw.rarity}`,
-      `Family: ${draw.family.label}`,
-      `Money: ${draw.money.label}`,
-      `Gift: ${draw.gift.label}`,
+      // In full: the card's words (`label`) can leave something out.
+      `Family: ${draw.family.detail ?? draw.family.label}`,
+      `Money: ${draw.money.detail ?? draw.money.label}`,
+      `Gift: ${draw.gift.detail ?? draw.gift.label}`,
       `Twist: ${draw.twist.label}`,
-      `Ambition: ${draw.ambition.label}`,
+      `Ambition: ${draw.ambition.detail ?? draw.ambition.label}`,
       '',
       `## The cast (${draw.cast.length} people, write them in this order)`,
       ...draw.cast.map(

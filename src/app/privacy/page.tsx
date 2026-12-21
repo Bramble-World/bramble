@@ -30,7 +30,9 @@ import { LEGAL_ENTITY, LegalPage, Mail } from '@/components/legal/legal-page';
  * life-deal.routes.integration.test.ts), and what playing it keeps: fork picks as facts, people who
  * join (with a kind and a made-up age, cast-kind.ts), group names and members, outcome money (which can overdraw), last-seen life dates, a
  * count only in analytics (src/lib/life/forks.ts, joiners.ts, groups.ts, money.ts, fade.ts,
- * life-forks.routes.integration.test.ts), and how it ends: stage turning points, cast deaths, the
+ * life-forks.routes.integration.test.ts), and with each outcome: who drifted, who became a partner
+ * or an ex, and the kind of money it was; a typed reply may go to a group chat
+ * (cast-facts.ts, tab/category.ts, life-fields.routes.integration.test.ts), and how it ends: stage turning points, cast deaths, the
  * rolled final age (never sent), the fatal decision kept on its beat (life_marks.fatal, the
  * server's roll alone, never a typed reply's), how the life ended and its page, past lives kept until the account
  * is deleted, two notifications only, codes and counts in analytics (src/lib/life/stage-end.ts,
@@ -506,12 +508,17 @@ export default function Privacy() {
         name and which of those made-up people are in it; what each choice did to the
         character&rsquo;s pretend bank balance, which can go a little below zero; and the date in
         the character&rsquo;s life when each of those people was last part of it, which we use to
-        let them grow more distant as years of that life go by. The life&rsquo;s emails, money and
-        calendar invites are dated in the character&rsquo;s life, not by your own calendar or time
-        zone. All of it is made up, written by the AI model and checked in the same way, shown only
-        to you, and deleted with your account. Usage data records only that a situation was a big
-        decision and how many people joined, never which option you picked, a name, an amount or a
-        word of it.
+        let them grow more distant as years of that life go by. With each choice&rsquo;s result we
+        also keep which of those made-up people were part of that situation, which had grown
+        distant, which of them became the character&rsquo;s partner or stopped being it, and what
+        kind of pretend money it was (for example home, work or shopping), so the app can show them.
+        A reply you type yourself can go to one of the life&rsquo;s group chats, and is kept,
+        checked and sent to the AI model in the same way as any reply you type. The life&rsquo;s
+        emails, money and calendar invites are dated in the character&rsquo;s life, not by your own
+        calendar or time zone. All of it is made up, written by the AI model and checked in the same
+        way, shown only to you, and deleted with your account. Usage data records only that a
+        situation was a big decision and how many people joined, never which option you picked, a
+        name, an amount or a word of it.
       </p>
       <p>
         A life has stages and an end, and we keep those too, with the life: which situation each

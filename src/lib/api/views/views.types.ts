@@ -114,6 +114,41 @@ export type PersonDetailView = DiedView & {
   arcs: ArcView[];
   /** How they see the reader. Only someone met in the current story; absent otherwise. */
   standing?: PersonStandingView;
+} & Partial<PersonLifeFactsView>;
+
+/**
+ * What someone in a life is (the life game), for an app that plays lives:
+ * on a life's cast (`GET /storylines/{id}`), a person in a life
+ * (`GET /people/{id}`) and the people of the life being lived
+ * (`GET /people`). Absent, every key, for a story's people and for an older
+ * app. Never a birth date.
+ */
+export type PersonLifeFactsView = {
+  /**
+   * What kind of person they are to the character. `ex` is a past partner.
+   * Draw an unknown value as `other`.
+   */
+  kind: 'child' | 'family' | 'partner' | 'ex' | 'friend' | 'work' | 'other';
+  /** The life's year they joined ("since 2036"). Null for the cast the life was dealt. */
+  sinceYear: number | null;
+  /**
+   * Their age now, in whole years on the life's clock. Absent when it isn't
+   * known or is past 100. Always sent for the character's child.
+   */
+  age?: number;
+  /**
+   * They've gone quiet: nobody has had a situation with them for three of the
+   * life's years or more. Absent otherwise, and gone once they are seen again.
+   */
+  quiet?: true;
+  /** The character's child, under 12: doesn't text yet. Absent for everyone who can. */
+  texts?: false;
+  /**
+   * A partner or an ex only: the life's years it lasted. `fromYear` is null
+   * when it isn't known; `toYear` is null for a partner, and for an ex whose
+   * ending isn't on record.
+   */
+  together?: { fromYear: number | null; toYear: number | null };
 };
 
 /**
@@ -146,7 +181,12 @@ export type CastMemberView = PersonView &
   DiedView & {
     /** Only in the reader's current story, for people met in it. See `PersonStandingView`. */
     standing?: PersonStandingView;
-  };
+    /**
+     * In a life, for an app that plays lives: what they are to the character,
+     * in the life's own words ("mom", "girlfriend"). Absent for a story's cast.
+     */
+    relationshipType?: string | null;
+  } & Partial<PersonLifeFactsView>;
 
 /**
  * Someone who will remember a decision the reader made ("maya will remember
@@ -335,6 +375,12 @@ export type TurnView = {
    */
   fork?: true;
   /**
+   * With `age`: this is the beat the life's twist comes out on (the one the
+   * server stamped the reveal with, whether the writer chose the moment or
+   * the server forced it). `true`, or absent.
+   */
+  revealsTwist?: true;
+  /**
    * With `age`: what came of the choice answered just before this beat. The
    * same object `POST .../answer` returned for that choice. Absent on a
    * life's first beat, and when that choice's outcome could not be written.
@@ -367,8 +413,12 @@ export type LifeResultView = {
     moved: 'up' | 'down';
     reason?: string;
   }>;
-  /** Who moved closer or further. */
-  people: Array<{ person: PersonView; moved: 'closer' | 'further' }>;
+  /**
+   * Who moved closer or further. `drifted: true`: time did it, not this
+   * choice (always `further`): they faded while the life jumped past them.
+   * Said once, on this result, and absent on every other entry.
+   */
+  people: Array<{ person: PersonView; moved: 'closer' | 'further'; drifted?: true }>;
   /** Bars this choice took to no cells at all: the next situation is a crisis about one. */
   empties: Array<'happiness' | 'health' | 'money' | 'reputation'>;
   /**
@@ -376,6 +426,12 @@ export type LifeResultView = {
    * friend), and what each is to the character, lowercase. Absent when nobody did.
    */
   joined?: Array<{ person: PersonView; relationship: string }>;
+  /**
+   * Who this outcome made the character's partner (`partner`), or stopped
+   * being it (`ex`), and what each is to them now, lowercase. Said once, on
+   * this result. Absent when nobody did.
+   */
+  changed?: Array<{ person: PersonView; kind: 'partner' | 'ex'; relationship: string }>;
   /**
    * Who in the life died in the situation just answered, with the years they
    * lived (`bornYear` null when their age was never known). Absent when
@@ -507,13 +563,35 @@ export type LifeCharacterView = {
   date: string;
   hometown: { city: string; state: string };
   rarity: 'common' | 'rare' | 'legendary';
+  /** "How it started": the sheet's premise, as the deal showed it. */
+  premise: string;
+  /** The dealt facts, as the deal showed them. */
+  family: LifeDealtView;
+  money: LifeDealtView;
+  gift: LifeDealtView;
   ambition: LifeDealtView;
+  /**
+   * At most the newest six facts of this life, oldest first, each a short
+   * lowercase line: fork picks and what outcomes made true. Never one that
+   * says the twist while it is sealed.
+   */
+  soFar: string[];
   /**
    * The tease, always; `revealed` once the life has played the beat where the
    * twist comes out. Never the twist's own words: the player read them in
    * that beat.
    */
-  twist: { tease: string; revealed: boolean };
+  twist: {
+    tease: string;
+    revealed: boolean;
+    /** Once revealed: how old the character was on the beat it came out on. */
+    revealedAtAge?: number;
+    /**
+     * Once revealed: that beat's own "what happened" line, or null until its
+     * choice has an outcome (or if none was written).
+     */
+    line?: string | null;
+  };
   bars: {
     happiness: LifeBarView;
     health: LifeBarView;
@@ -684,6 +762,11 @@ export type PhoneGroupThreadSummaryView = {
   group: { id: string; name: string };
   /** Everyone who has sent to it, never the reader. */
   people: PersonView[];
+  /**
+   * Everyone in the group, never the reader, whether or not they have sent
+   * anything: its members as of its newest beat.
+   */
+  members: PersonView[];
   lastMessage: PhoneGroupMessageView;
   /** The group's newest messages are on a beat not answered yet. */
   unread: boolean;
@@ -907,6 +990,11 @@ export type GroupMessagesView = {
   dateLabel: string | null;
   /** The thread: `id` is stable for the life, so the same group is the same thread. */
   group: { id: string; name: string };
+  /**
+   * Everyone in the group when the beat was written, never the reader, the
+   * senders included. On a beat stored before membership was kept, the senders.
+   */
+  members: PersonView[];
   /** Newest first, 1–4. Senders are people in the life, never the reader. */
   messages: Array<{ sender: PersonView; text: string }>;
 };
@@ -979,6 +1067,13 @@ export type PhoneTabEntryView = {
    * "money in" / "money out", and an `id` that starts `outcome:`.
    */
   lifeDate?: string;
+  /**
+   * Only in a life, on an app that plays lives: what kind of money it was,
+   * for the entry's avatar. An entry an outcome wrote carries the outcome
+   * writer's pick; a bank beat's follows the surface (`person` for someone in
+   * the life, `shopping` for a merchant). Draw an unknown value as `other`.
+   */
+  category?: 'home' | 'work' | 'person' | 'shopping' | 'health' | 'other';
 };
 
 /**

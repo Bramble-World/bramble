@@ -10,7 +10,8 @@ export const FAMILY: readonly Family[] = [
   {
     id: 'two-parents-little-brother',
     rarity: 'common',
-    label: 'two parents who still like each other, and a little brother who tells on you',
+    label: 'two parents who still like each other, and a little brother',
+    detail: 'two parents who still like each other, and a little brother who tells on you',
     cast: [
       { relationship: 'mom', gender: 'female', age: 'adult' },
       { relationship: 'dad', gender: 'male', age: 'adult' },
@@ -21,7 +22,8 @@ export const FAMILY: readonly Family[] = [
     id: 'single-mom-two-jobs',
     money: ['poor', 'modest', 'fallen'],
     rarity: 'common',
-    label: 'a single mom working two jobs, and an older sister who half raised you',
+    label: 'your mom works two jobs; your older sister half raised you',
+    detail: 'a single mom working two jobs, and an older sister who half raised you',
     cast: [
       { relationship: 'mom', gender: 'female', age: 'adult' },
       { relationship: 'older sister', gender: 'female', age: 'peer' },
@@ -31,7 +33,8 @@ export const FAMILY: readonly Family[] = [
   {
     id: 'single-dad',
     rarity: 'common',
-    label: 'a single dad doing his best, and a little sister who copies everything you do',
+    label: 'a single dad doing his best, and a little sister',
+    detail: 'a single dad doing his best, and a little sister who copies everything you do',
     cast: [
       { relationship: 'dad', gender: 'male', age: 'adult' },
       { relationship: 'little sister', gender: 'female', age: 'peer' },
@@ -42,7 +45,8 @@ export const FAMILY: readonly Family[] = [
     id: 'raised-by-grandma',
     money: ['poor', 'modest', 'comfortable', 'fallen'],
     rarity: 'common',
-    label: 'raised by your grandma, with an older brother who comes and goes',
+    label: 'raised by your grandma, with a brother who comes and goes',
+    detail: 'raised by your grandma, with an older brother who comes and goes',
     cast: [
       { relationship: 'grandma', gender: 'female', age: 'elder' },
       { relationship: 'older brother', gender: 'male', age: 'peer' },
@@ -52,7 +56,8 @@ export const FAMILY: readonly Family[] = [
   {
     id: 'blended',
     rarity: 'common',
-    label: 'your mom, her new husband, and a stepsister your age who did not ask for this either',
+    label: 'your mom, her new husband, and a stepsister your age',
+    detail: 'your mom, her new husband, and a stepsister your age who did not ask for this either',
     cast: [
       { relationship: 'mom', gender: 'female', age: 'adult' },
       { relationship: 'stepdad', gender: 'male', age: 'adult' },
@@ -72,7 +77,8 @@ export const FAMILY: readonly Family[] = [
   {
     id: 'two-dads',
     rarity: 'common',
-    label:
+    label: 'two dads, one strict, one a pushover, and a little brother',
+    detail:
       'two dads, one strict and one a pushover, and a little brother who plays them off each other',
     cast: [
       { relationship: 'dad', gender: 'male', age: 'adult' },
@@ -83,7 +89,8 @@ export const FAMILY: readonly Family[] = [
   {
     id: 'divorced-two-houses',
     rarity: 'common',
-    label: 'divorced parents, two houses, and a duffel bag that is always in the wrong one',
+    label: 'divorced parents, two houses, one duffel bag',
+    detail: 'divorced parents, two houses, and a duffel bag that is always in the wrong one',
     cast: [
       { relationship: 'mom', gender: 'female', age: 'adult' },
       { relationship: 'dad', gender: 'male', age: 'adult' },
@@ -93,7 +100,8 @@ export const FAMILY: readonly Family[] = [
   {
     id: 'five-kids',
     rarity: 'common',
-    label: 'the middle of five kids in a house where nobody has ever finished a sentence',
+    label: 'the middle of five kids in a very loud house',
+    detail: 'the middle of five kids in a house where nobody has ever finished a sentence',
     cast: [
       { relationship: 'mom', gender: 'female', age: 'adult' },
       { relationship: 'dad', gender: 'male', age: 'adult' },
@@ -103,7 +111,8 @@ export const FAMILY: readonly Family[] = [
   {
     id: 'strict-only-child',
     rarity: 'common',
-    label: 'the only child of two strict parents with a plan for your whole life',
+    label: 'the only child of two strict parents with a plan for you',
+    detail: 'the only child of two strict parents with a plan for your whole life',
     cast: [
       { relationship: 'mom', gender: 'female', age: 'adult' },
       { relationship: 'dad', gender: 'male', age: 'adult' },
@@ -114,7 +123,8 @@ export const FAMILY: readonly Family[] = [
     id: 'military-family',
     newcomer: true,
     rarity: 'common',
-    label: 'a military family: six schools in ten years, and this is supposedly the last move',
+    label: 'a military family: six schools in ten years',
+    detail: 'a military family: six schools in ten years, and this is supposedly the last move',
     cast: [
       { relationship: 'dad', gender: 'male', age: 'adult' },
       { relationship: 'mom', gender: 'female', age: 'adult' },
@@ -124,7 +134,8 @@ export const FAMILY: readonly Family[] = [
   {
     id: 'dad-remarried',
     rarity: 'common',
-    label: 'your dad, his new wife, and a baby half brother who has taken over the house',
+    label: 'your dad, his new wife, and a baby half brother',
+    detail: 'your dad, his new wife, and a baby half brother who has taken over the house',
     cast: [
       { relationship: 'dad', gender: 'male', age: 'adult' },
       { relationship: 'stepmom', gender: 'female', age: 'adult' },
@@ -134,7 +145,8 @@ export const FAMILY: readonly Family[] = [
   {
     id: 'pastors-kid',
     rarity: 'common',
-    label:
+    label: "the pastor's kid, with the whole congregation watching",
+    detail:
       "the pastor's kid: your dad preaches on Sunday and the whole congregation watches you all week",
     cast: [
       { relationship: 'dad', gender: 'male', age: 'adult' },
@@ -146,7 +158,8 @@ export const FAMILY: readonly Family[] = [
     id: 'aunt-and-uncle',
     newcomer: true,
     rarity: 'common',
-    label: 'living with your aunt and uncle "for now", sharing a room with your cousin',
+    label: 'with your aunt and uncle "for now", in your cousin\'s room',
+    detail: 'living with your aunt and uncle "for now", sharing a room with your cousin',
     cast: [
       { relationship: 'aunt', gender: 'female', age: 'adult' },
       { relationship: 'uncle', gender: 'male', age: 'adult' },
@@ -169,8 +182,10 @@ export const FAMILY: readonly Family[] = [
     id: 'raised-by-sister',
     money: ['poor', 'modest'],
     rarity: 'rare',
-    label: 'raised by your older sister, who was nineteen when she got custody of you',
-    cast: [{ relationship: 'older sister', gender: 'female', age: 'adult' }],
+    label: 'raised by your older sister, who got custody at nineteen',
+    detail: 'raised by your older sister, who was nineteen when she got custody of you',
+    // Nineteen when she took you in, years ago: in her late twenties now.
+    cast: [{ relationship: 'older sister', gender: 'female', age: 'adult', yearsOlder: 13 }],
     bars: { money: -10, happiness: 3 },
   },
   {
@@ -188,7 +203,8 @@ export const FAMILY: readonly Family[] = [
     money: ['poor', 'modest'],
     newcomer: true,
     rarity: 'rare',
-    label:
+    label: 'raised off the grid by parents who trust nobody',
+    detail:
       'raised off the grid by parents who do not trust banks, schools or the mail, until this year',
     cast: [
       { relationship: 'mom', gender: 'female', age: 'adult' },
@@ -200,7 +216,8 @@ export const FAMILY: readonly Family[] = [
     id: 'famous-mom',
     money: ['comfortable', 'rich'],
     rarity: 'legendary',
-    label:
+    label: 'your mom hosts a daytime TV show half the country watches',
+    detail:
       'your mom hosts a daytime TV show half the country watches, and you have been in the audience since you were three',
     cast: [
       { relationship: 'mom', gender: 'female', age: 'adult' },
@@ -213,7 +230,9 @@ export const FAMILY: readonly Family[] = [
     money: ['poor', 'modest', 'comfortable', 'fallen'],
     newcomer: true,
     rarity: 'legendary',
-    label: 'fourth generation of a travelling circus family that just parked the trailers for good',
+    label: 'fourth generation of a travelling circus family',
+    detail:
+      'fourth generation of a travelling circus family that just parked the trailers for good',
     cast: [
       { relationship: 'dad', gender: 'male', age: 'adult' },
       { relationship: 'grandma', gender: 'female', age: 'elder' },
