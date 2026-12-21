@@ -1028,17 +1028,17 @@ have (a repeat costs nothing and deals nothing).
 }
 ```
 
-| Field         | What it is                                                                                                                                                                                                                                       |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `rerollsLeft` | 2, 1 or 0                                                                                                                                                                                                                                        |
-| `rarity`      | `common`, `rare` or `legendary`: the tier of the rarest thing dealt. All three are sent; the app may show `legendary` with the rare card                                                                                                         |
-| `gender`      | `female`, `male` or `nonbinary`; `pronouns` is `she`, `he` or `they`. The dealt character's, not the player's own                                                                                                                                |
-| `hometown`    | A real place in the United States; `state` is its two-letter code                                                                                                                                                                                |
-| `family` …    | `family`, `money`, `gift` and `ambition`: `label`, the ingredient in our own words, and `text`, how this life tells it                                                                                                                           |
-| `twist`       | **Only `tease`**: one hand-written lowercase line for what is waiting to come out, which gives nothing away. The twist itself is never sent, in this field or any other                                                                          |
-| `cast`        | 5 or 6 people (never fewer than 4): one or two of the family, then a `best friend`, two `classmate`s (one of each gender) and a `rival`. `relationship` is free text, lowercase. Nobody is a crush: the sheet never says who the character likes |
-| `bars`        | Where the four bars start, each as **cells 0–10**. The 0–100 numbers behind them are never returned                                                                                                                                              |
-| `stages`      | Always six, first to last: the life stages as a number and an age range (16–17, 18–24, 25–34, 35–49, 50–64, 65+; `toAge` is null for the last). What is waiting in each is never sent                                                            |
+| Field         | What it is                                                                                                                                                                                                                                        |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rerollsLeft` | 2, 1 or 0                                                                                                                                                                                                                                         |
+| `rarity`      | `common`, `rare` or `legendary`: the tier of the rarest thing dealt. All three are sent; the app may show `legendary` with the rare card                                                                                                          |
+| `gender`      | `female`, `male` or `nonbinary`; `pronouns` is `she`, `he` or `they`. The dealt character's, not the player's own                                                                                                                                 |
+| `hometown`    | A real place in the United States; `state` is its two-letter code                                                                                                                                                                                 |
+| `family` …    | `family`, `money`, `gift` and `ambition`: `label`, the ingredient in our own words, and `text`, how this life tells it. A `label` is one line for the card: at most 60 characters (a life dealt before 2026-12-21 can have a longer one; clip it) |
+| `twist`       | **Only `tease`**: one hand-written lowercase line for what is waiting to come out, which gives nothing away. The twist itself is never sent, in this field or any other                                                                           |
+| `cast`        | 5 or 6 people (never fewer than 4): one or two of the family, then a `best friend`, two `classmate`s (one of each gender) and a `rival`. `relationship` is free text, lowercase. Nobody is a crush: the sheet never says who the character likes  |
+| `bars`        | Where the four bars start, each as **cells 0–10**. The 0–100 numbers behind them are never returned                                                                                                                                               |
+| `stages`      | Always six, first to last: the life stages as a number and an age range (16–17, 18–24, 25–34, 35–49, 50–64, 65+; `toAge` is null for the last). What is waiting in each is never sent                                                             |
 
 - **No spoilers.** The full twist and a hook for every stage are written with
   the sheet and kept on the server for the writer. `title`, `premise`, the
@@ -1190,13 +1190,14 @@ A life's beat is a `TurnView` with up to four more keys (and `fork` and
 
 `result`:
 
-| Field     | Notes                                                                                                                                                            |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tier`    | `great`, `ordinary` or `bad`. The server rolls four tiers and sends three: a disaster is `bad`                                                                   |
-| `line`    | One short lowercase line: what happened. Null if none was written                                                                                                |
-| `bars`    | The bars that moved (`happiness`, `health`, `money`, `reputation`), each `up` or `down`, with a one-word lowercase `reason` when there is one. Never by how much |
-| `people`  | Who moved `closer` or `further`, as `PersonView`s                                                                                                                |
-| `empties` | Bars this choice took to zero cells. The next situation is a crisis about one of them                                                                            |
+| Field     | Notes                                                                                                                                                                  |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tier`    | `great`, `ordinary` or `bad`. The server rolls four tiers and sends three: a disaster is `bad`                                                                         |
+| `line`    | One short lowercase line: what happened. Null if none was written                                                                                                      |
+| `bars`    | The bars that moved (`happiness`, `health`, `money`, `reputation`), each `up` or `down`, with a one-word lowercase `reason` when there is one. Never by how much       |
+| `people`  | Who moved `closer` or `further`, as `PersonView`s. An entry with `drifted: true` is someone time lowered, not this choice (see "Drift is said once")                   |
+| `changed` | Who became the character's partner, or an ex, by this choice: `[{ person, kind: "partner" \| "ex", relationship }]`. **Absent** when nobody did (see "Who someone is") |
+| `empties` | Bars this choice took to zero cells. The next situation is a crisis about one of them                                                                                  |
 
 **`POST .../answer` on a life** returns the result beside the turn:
 
@@ -1439,15 +1440,20 @@ mid-choice: it ends with an answer, and that answer says so.
   fatal). An early end has no `last` beat before it: the answer that ends it
   is the first the app hears. Never before 18, never for a guest, never on a
   life's first disaster, and never from a reply the player typed: only a
-  choice they picked from the ones offered can be fatal. Whether it is, is
-  the server's roll alone; no writer decides it.
+  choice they picked from the ones offered can be fatal. Never on a fork, the
+  stage's turning point (`endsStage`), a health crisis or a situation where
+  someone in the cast dies: those are their own situations. Whether it is, is
+  the server's roll alone; no writer decides it. A fatal result's `line`
+  always says it was the end.
 - A **health crisis** is a situation (`kind: "crisis"`) the server makes about
   the health bar being empty (0 cells). The first comes on the situation
   right after an outcome empties it; if health is still empty, the second
   comes two situations after the first, with one ordinary situation between
   them. The life ends when health is still at 0 after the second one's
   outcome. Any outcome that lifts health off 0 in between starts the count
-  again.
+  again. That is from 18: before it, health's crisis comes back like any
+  bar's (six situations on), and at 18 the count starts fresh, so the first
+  situation at 18 with health still empty is a first crisis.
 - The age a life ends at of old age (78 to 95) is rolled once on the server
   and **never sent**.
 - After it, `POST .../turn` returns the ended beat (`isEnding: true`), free,
@@ -1576,7 +1582,9 @@ takes `story_waiting`'s place with its rules and timing. Never a name. No
 about a life that has ended. The block is the **account's**, not the
 session's: while an account has a life in progress, none of those is sent or
 recorded as sent, whichever of its stories or sessions it would have been
-about. A tap on `life_waiting` should open the desk.
+about. The battery is the account's too: `battery_back` still comes, in the
+life's words, even when the beat that spent it was a story's. A tap on
+`life_waiting` should open the desk.
 
 #### What a life's beats arrive on
 
@@ -1600,6 +1608,11 @@ reader's time zone plays no part.
   "clockTime": "9:41",
   "dateLabel": "Thursday, March 4",
   "group": { "id": "uuid", "name": "the reyes house" },
+  "members": [
+    { "id": "uuid", "name": "Rosa", "isSelf": false },
+    { "id": "uuid", "name": "Nico", "isSelf": false },
+    { "id": "uuid", "name": "Abuela", "isSelf": false }
+  ],
   "messages": [
     { "sender": { "id": "uuid", "name": "Nico", "isSelf": false }, "text": "not it" },
     {
@@ -1615,8 +1628,18 @@ reader's time zone plays no part.
 - `group.id` is stable for the life: the same group on a later beat has the
   same id, and `GET /me/phone/texts/groups/{id}` is its thread. `name` is
   lowercase and can change.
+- **`members`** is everyone in the group as of this beat, whether or not they
+  sent anything on it: `PersonView`s, never the reader, in no promised order.
+  Use it for "5 people" and for stacked avatars. A beat stored before
+  membership was kept lists whoever sent on it. Never a child under 12 (see
+  "Small children don't text"), and never someone who died before the beat
+  was written.
 - A choice with a `reply` is the reader's message to the group.
-- A group beat is not `typable` yet.
+- A group beat is **`typable`** exactly as a one-to-one text beat is (an
+  account, an app that types replies, `{ "maxLength": 280 }`): `POST .../answer`
+  with `text` is the reader's own message to the group, checked, rolled and
+  quoted to the writers by the same rules as any typed reply in a life. A
+  fork is never typable, whatever it arrives on.
 - Any other client is never sent the type: where a build below the gate could
   be shown such a beat at all, it gets the same messages as
   `imessage_notifications`.
@@ -1679,9 +1702,11 @@ and the answer's `result.bars` then has `{ "bar": "money", "moved": "up" }`.
 boss, a roommate, a child): at most two a stage and fourteen people in all,
 never with a name already in the life. The server keeps what kind of person
 each is (the character's child, family, a partner, a friend, from work, or
-other) and how old they are, for its own safety rules; neither is sent. A
-later outcome can make someone already in the life the character's partner,
-or an ex; their `relationshipType` then changes ("girlfriend", "ex-wife").
+other) and how old they are, for its own safety rules; a build that plays
+lives is sent both as `kind` and `age` (see "Who someone is"), never a date
+of birth. A later outcome can make someone already in the life the
+character's partner, or an ex; their `relationshipType` then changes
+("girlfriend", "ex-wife"), and that one `result` says so in `changed`.
 `result` then has `joined`:
 
 ```json
@@ -1712,6 +1737,99 @@ for a month is exactly where it was. Being on a beat, being who a choice
 turned on, or being in an outcome starts it over. The app sees it as
 `standing.cells` like any other change.
 
+**Drift is said once.** The first `result` after a jump in which the fade
+first lowered someone since they were last seen carries them in `people`,
+after anyone the choice itself moved:
+
+```json
+{ "person": { "id": "uuid", "name": "Dev", "isSelf": false }, "moved": "further", "drifted": true }
+```
+
+- Once per spell of being unseen: the years after it lower them further and
+  say nothing. Seen again (on a beat, in an outcome), the count starts over,
+  and a later fade is a new one.
+- Never for someone on that beat, or someone the choice itself moved: one
+  person is in `people` once.
+- Never for someone the player has not met on screen: one of the dealt cast
+  who has never been on what a situation arrived on, in a choice or in an
+  outcome fades silently. Nobody to miss.
+- It is on that one `result` (the answer's, and the same object on the next
+  beat) and nowhere else. There is no push for it and no event.
+- **`quiet: true`** on a person (below) is the standing fact behind it:
+  nobody has seen them for three years of the life or more. It goes when they
+  are seen again. Absent otherwise.
+
+**Who someone is.** To a build that plays lives, everyone in a life carries
+what they are to the character, on `GET /storylines/{id}`'s `cast`,
+`GET /people/{id}`, and `GET /people`'s entries for the life being lived:
+
+```json
+{
+  "id": "uuid",
+  "name": "Dev",
+  "isSelf": false,
+  "relationshipType": "ex-husband",
+  "kind": "ex",
+  "sinceYear": 2032,
+  "age": 41,
+  "quiet": true,
+  "together": { "fromYear": 2033, "toYear": 2039 }
+}
+```
+
+| Field              | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kind`             | `child`, `family`, `partner`, `ex`, `friend`, `work` or `other`. An `ex` is a former romantic partner only: someone an outcome made one, or whose relationship says so ("ex", "ex-wife"; never an ex-boss or an ex-roommate). Anyone else is the kind the server keeps, with one exception: while the twist is sealed, `family` and `child` are sent only when `relationshipType` itself says that tie ("mom", "your cousin", "daughter"); otherwise the kind those words imply (`friend`, `work` or `other`), so a kind never says what the words don't. Once `twist.revealed` is true the kept kind is sent, so a person's `kind` can change at the reveal. Read an unknown value as `other` |
+| `sinceYear`        | The year of the life they joined it. **null** for the cast the life was dealt (they were always there)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `age`              | How old they are on the life's date, counted on its clock; for someone who has died (`died`), the age they died at, which never grows. **Omitted** when it isn't known or would be over 100. Always sent for a `child`, a newborn's `0` included. Never a date of birth                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `quiet`            | `true` when nobody has seen them for three or more years of the life. Never for someone the player has not met on screen yet (one of the dealt cast who has not been in a situation), and never for someone who has died. Absent otherwise                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `texts`            | `false` for someone sent as a `child` who is under 12: they send nothing and are in no group (below). Absent otherwise                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `together`         | On every `partner` and `ex`: `{ fromYear, toYear }`, the year they became the character's partner and the year it ended. `toYear` is null while it lasts, and the year they died for a partner who has died; either is **null** when the life never saw it happen (a dealt ex). A length is `toYear - fromYear` when both are there                                                                                                                                                                                                                                                                                                                                                            |
+| `relationshipType` | On a cast entry too, for a life (it was already on `GET /people/{id}`): what they are in the life's own words, lowercase                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+
+- The character's own entry (`isSelf`) carries none of it.
+- None of it for a story's people, or to any other client: those entries are
+  exactly what they were.
+- The result that made someone a partner or an ex says so once, in `changed`:
+
+```json
+{
+  "result": {
+    "changed": [
+      {
+        "person": { "id": "uuid", "name": "Kai", "isSelf": false },
+        "kind": "partner",
+        "relationship": "boyfriend"
+      },
+      {
+        "person": { "id": "uuid", "name": "Dev", "isSelf": false },
+        "kind": "ex",
+        "relationship": "ex-husband"
+      }
+    ],
+    "tier": "ordinary",
+    "line": "…",
+    "bars": [],
+    "people": [],
+    "empties": []
+  }
+}
+```
+
+`kind` there is only `partner` or `ex`. Family and the character's own
+children never change kind.
+
+**Small children don't text.** A `child` under 12
+(`CHILD_TEXTS_FROM_AGE`) has no phone: they never send a text, a DM, an
+email, money or an invite, and are never in a group chat. The writers are
+told; a beat that has one send something is written again with the reason.
+If the last write still has them send something, the beat gets one further
+write told to leave them out of the situation altogether; only if that one
+does too is the beat kept without what the child sent, as a plain beat (no
+surface, no `reply` and no `act` on its choices). A child only listed in a
+group is taken off the list.
+They can still be in a situation's own words. From 12 they text like anyone.
+
 Nothing of a story's real-time machinery happens in a life: no "replies
 later" (`waiting` is always null), no morning text, no episodes (`episode` is
 null), no ending yet. Time is the life's own: each situation says how long
@@ -1734,8 +1852,18 @@ game's and is unchanged (null for a guest):
     "date": "2034-03-02",
     "hometown": { "city": "Tulsa", "state": "Oklahoma" },
     "rarity": "rare",
+    "premise": "Two or three sentences, in the second person.",
+    "family": { "label": "raised by your grandmother", "text": "…" },
+    "money": { "label": "…", "text": "…" },
+    "gift": { "label": "…", "text": "…" },
     "ambition": { "label": "…", "text": "…" },
-    "twist": { "tease": "…", "revealed": false },
+    "soFar": ["dropped out of tulsa cc", "line cook at the blue door", "moved in with jordan"],
+    "twist": {
+      "tease": "…",
+      "revealed": true,
+      "revealedAtAge": 19,
+      "line": "you read the letter twice."
+    },
     "bars": {
       "happiness": { "cells": 6, "moved": "up" },
       "health": { "cells": 5, "moved": null },
@@ -1757,6 +1885,30 @@ game's and is unchanged (null for a guest):
   It comes out by the end of the second stage (ages 18–24) at the latest: if
   the writer has not revealed it by then, `revealed` turns true anyway and
   the life treats it as known from that beat on.
+- **`premise`**, **`family`**, **`money`**, **`gift`** (and `ambition`): the
+  dealt sheet's premise and facts, exactly as `POST /life/deal` showed them
+  (`{ label, text }`), for the notebook's life page.
+- **`soFar`**: at most the newest six facts of this life, oldest first, each
+  one short lowercase line (at most 80 characters); `[]` before any. Only
+  facts the player was shown the making of: the pick of a big fork they
+  answered, and what an outcome whose `result` they were sent made
+  permanently true. Each line is the stored fact itself, worked out when read
+  with no model call: lowercased, a leading "you" and closing punctuation
+  taken off, cut at a word past 80 characters, and a repeat said once. While
+  the twist is sealed, a fact that says it is left out (never reworded); once
+  `twist.revealed` is true it is a fact like any other. The writers' other
+  notes (a choice's hint, a stage's hook and summary, who the character is
+  into, what a person remembers) are never in it.
+- Once `revealed`, `twist` also has **`revealedAtAge`**, the character's age
+  on the beat it came out on, and **`line`**, what that beat's choice came to
+  (the `result.line` of the reveal beat; **null** until that beat is
+  answered, or if no line was written). Both are absent while `revealed` is
+  false. The line is the outcome's own words, written after the reveal, so it
+  may speak of the twist plainly; the sheet's stored twist is still never sent.
+- The reveal beat itself carries **`revealsTwist: true`** on its `TurnView`
+  (the open beat, and in a session's `history`), whether the writer chose it
+  or the server forced it. Absent on every other beat, and never sent to a
+  build that doesn't play lives.
 
 **`GET /api/v1/world`'s `current`** gains `life` when the current playthrough
 is a life: `{ "age": 23, "stage": { "number": 2, "fromAge": 18, "toAge": 24 }, "date": "2034-03-02" }`.
@@ -1975,7 +2127,8 @@ and null otherwise. Non-null only when all of these hold: the reader has an
 account (never a guest), the app is iOS build 58 or later
 (`MIN_IOS_BUILD_FOR_TYPED_REPLIES`), the beat is open (unanswered, not an
 ending), it opens on texts (`surfaces[0]` is `imessage_notifications`), or on
-DMs (`dm_messages`) for an app that shows phone apps, at least one choice has
+DMs (`dm_messages`) for an app that shows phone apps, or on a life's group
+chat (`group_messages`) for a build that plays lives, at least one choice has
 a `reply`, and no choice has an `act`. It is the same on every route that
 returns the beat (`POST .../turn` and its stream's `done`, `GET
 /sessions/{id}`, starting a story or the next one, the answer), the first story
@@ -2182,7 +2335,7 @@ types are added without a version bump.
 | `boarding_pass`          | `fromCode`, `fromCity`, `toCode`, `toCity` (`"JFK"`, `"new york"` → `"LIS"`, `"lisbon"`), `dateLabel` (`"FRI 10/03"`), `boardsLabel` (`"9:40 PM"`), `gate`, `seat`, `flight` (`"BR 214"`), `whenLabel` (how far off it is in the story: `"six days from now"`, or null)                                                               |
 | `dm_messages`            | DMs (gleam) from **one** person: `clockTime`, `dateLabel` (as on texts), `sender: PersonView`, `messages`: 1–3 `{ text }`, **newest first**, never empty. Only to an app that can show DMs (below)                                                                                                                                    |
 | `bank_transaction`       | Money in tab, the bank: `kind` (`received`, `sent`, `request`, `purchase`), `person: PersonView` (null for a purchase), `merchant` (a purchase's place, else null), `amount: { cents, label }`, `note`, `what` and `eventLabel` (tickets, else null), `clockTime`, `dateLabel`. Only to an app that can show phone apps ("The phone") |
-| `group_messages`         | A life's group chat (the life game), only on a life's beat and only to a build that plays lives: `clockTime`, `dateLabel` (the life's date), `group: { id, name }`, `messages`: 1–4 `{ sender: PersonView, text }`, **newest first**, never empty. See "What a life's beats arrive on"                                                |
+| `group_messages`         | A life's group chat (the life game), only on a life's beat and only to a build that plays lives: `clockTime`, `dateLabel` (the life's date), `group: { id, name }`, `members: PersonView[]`, `messages`: 1–4 `{ sender: PersonView, text }`, **newest first**, never empty. See "What a life's beats arrive on"                       |
 
 Senders are always people the reader has already met in this playthrough, and
 never the reader. A sender whose person has since been deleted is dropped, and a
@@ -3135,6 +3288,11 @@ first. Any other client gets no such key.
         { "id": "uuid", "name": "Rosa", "isSelf": false },
         { "id": "uuid", "name": "Nico", "isSelf": false }
       ],
+      "members": [
+        { "id": "uuid", "name": "Rosa", "isSelf": false },
+        { "id": "uuid", "name": "Nico", "isSelf": false },
+        { "id": "uuid", "name": "Abuela", "isSelf": false }
+      ],
       "lastMessage": {
         "from": "them",
         "sender": { "id": "uuid", "name": "Nico", "isSelf": false },
@@ -3154,6 +3312,11 @@ first. Any other client gets no such key.
 
 - `people` is everyone who has sent to the group so far. `lastMessage.sender`
   is who sent it, null when `from` is `you`.
+- **`members`** is everyone in the group: its membership as of its newest
+  beat, then anyone who ever sent to it and has since left. `PersonView`s,
+  never the reader, and never someone who has died in the life (their
+  messages stay, with them as `sender` and in `people`). On the thread below
+  too.
 - `unread`: the group's newest messages are on a beat not answered yet.
 - A group's messages are in no person's own thread.
 
@@ -3350,6 +3513,7 @@ player living a life): the same shape, with three differences.
       "clockTime": null,
       "dateLabel": "Tuesday, March 4",
       "lifeDate": "2041-03-04",
+      "category": "home",
       "plan": null,
       "storylineId": "uuid",
       "turnId": "uuid"
@@ -3372,6 +3536,13 @@ player living a life): the same shape, with three differences.
 - **`lifeDate`** on every entry of a life's account: the date in the life it
   happened on (`YYYY-MM-DD`), with `dateLabel` to match. `at` stays the real
   time it was played; show `lifeDate`.
+- **`category`** on every entry of a life's account, and only there: `home`,
+  `work`, `person`, `shopping`, `health` or `other`. An entry from an outcome
+  has the kind of money the outcome's writer picked (`other` when it picked
+  none, and for `debt cleared`); an entry from a bank beat follows its
+  surface: `person` with someone in the life, `shopping` at a merchant. Read
+  an unknown value as `other`. The story game's entries have no such key, and
+  a `result` never says it. There are no upcoming bills.
 
 What tab holds, and why:
 
@@ -3572,23 +3743,24 @@ What it holds, and why (the same rules as the DM app's history):
 
 Not oversights. Each is a field a client might expect and must not get.
 
-| Field                                                                          | Why                                                                                                                                                                                                                                      |
-| ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `stakes`                                                                       | What is at risk in a beat — the lever the model writes with, and most of every beat the reader has not reached                                                                                                                           |
-| `generationRationale`                                                          | The model explaining its own trick                                                                                                                                                                                                       |
-| `arcSummary`                                                                   | Describes the whole arc, including beats above the playhead. (The ended session's `ending.summary` _is_ returned: it is written after the final beat from that playthrough alone, so it describes only what the reader lived.)           |
-| `narrativeOrder`, `playheadOrder`                                              | Internal ordering keys. Start sessions from `eventId`                                                                                                                                                                                    |
-| `voiceProfile` / `sampleTurns`                                                 | Model-authored imitation of a real person's messages, learned from the conversation. (A surface's text, a notification's or an email's, is returned: it is a line of the story, like the narrative, not a sample of how someone writes.) |
-| `want` / `avoids`                                                              | The authoring levers behind each character                                                                                                                                                                                               |
-| `clerkId`, `userId`, `sourceContactRef`, `appAttestKeyId`                      | Identity and contact join keys                                                                                                                                                                                                           |
-| `closeness`, `trust`, `tension`, a person's facts                              | Life state's hidden scales and what a person knows about the reader. The screen gets closeness only, as a 10-cell bar (`standing.cells`) and which way it moved (`moved`), and never the facts                                           |
-| `mood`, `social` as numbers                                                    | "Your life"'s hidden 0–100 scales. `GET /api/v1/me/life` gives each as 10 cells, a word from a fixed scale and which way it moved                                                                                                        |
-| The reader's canon (love life and partner, home and household, school or work) | Facts the model wrote from the player's stories so every later story fits them (`player_canon`). Read into prompts only; no route returns them yet. The iOS "your life" page could show them later                                       |
-| A life's twist (its label and text) and its stage hooks                        | The life game's spoilers: written for the writer, never for the player, who gets `twist.tease` and the stages' ages                                                                                                                      |
-| A fork's fact, a group's members, what an outcome did to the bank in cents     | The life game: what a fork's pick is recorded as (the writer's, not the player's), who is in a group beyond who has sent to it, and `moneyCents` (tab shows the entry)                                                                   |
-| A life's roll, its odds, a choice's risk, a bar's step, life facts             | The life game's dice and bookkeeping. The app gets `result` (a tier in three words, directions, a line) and bars as cells                                                                                                                |
-| A life's bars as numbers, its ingredient ids, seed and opening balance         | The life game's hidden 0–100 bars (sent as 10 cells), and how a life was drawn. The balance is tab's to show                                                                                                                             |
-| `durationMinutes`, `coverImageUrl`, any progress denominator                   | No honest backing — a story's length is a soft budget the model may overrun, so "3 of 20" is both a lie and a spoiler                                                                                                                    |
+| Field                                                                          | Why                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `stakes`                                                                       | What is at risk in a beat — the lever the model writes with, and most of every beat the reader has not reached                                                                                                                                                                                                                                                                                                                                                                             |
+| `generationRationale`                                                          | The model explaining its own trick                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `arcSummary`                                                                   | Describes the whole arc, including beats above the playhead. (The ended session's `ending.summary` _is_ returned: it is written after the final beat from that playthrough alone, so it describes only what the reader lived.)                                                                                                                                                                                                                                                             |
+| `narrativeOrder`, `playheadOrder`                                              | Internal ordering keys. Start sessions from `eventId`                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `voiceProfile` / `sampleTurns`                                                 | Model-authored imitation of a real person's messages, learned from the conversation. (A surface's text, a notification's or an email's, is returned: it is a line of the story, like the narrative, not a sample of how someone writes.)                                                                                                                                                                                                                                                   |
+| `want` / `avoids`                                                              | The authoring levers behind each character                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `clerkId`, `userId`, `sourceContactRef`, `appAttestKeyId`                      | Identity and contact join keys                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `closeness`, `trust`, `tension`, a person's facts                              | Life state's hidden scales and what a person knows about the reader. The screen gets closeness only, as a 10-cell bar (`standing.cells`) and which way it moved (`moved`), and never the facts                                                                                                                                                                                                                                                                                             |
+| `mood`, `social` as numbers                                                    | "Your life"'s hidden 0–100 scales. `GET /api/v1/me/life` gives each as 10 cells, a word from a fixed scale and which way it moved                                                                                                                                                                                                                                                                                                                                                          |
+| The reader's canon (love life and partner, home and household, school or work) | Facts the model wrote from the player's stories so every later story fits them (`player_canon`). Read into prompts only; no route returns them yet. The iOS "your life" page could show them later                                                                                                                                                                                                                                                                                         |
+| A life's twist (its label and text) and its stage hooks                        | The life game's spoilers: written for the writer, never for the player, who gets `twist.tease` and the stages' ages                                                                                                                                                                                                                                                                                                                                                                        |
+| A choice's `fact` on the beat, what an outcome did to the bank in cents        | The life game: a fork option's `fact` is not on the choice (it would say what a pick makes true before it is picked), and `moneyCents` is tab's to show as an entry. A group's members are sent (`members`), and a picked fork's fact is sent once it is a fact of the life (`character.soFar`)                                                                                                                                                                                            |
+| A life's roll, its odds, a choice's risk, a bar's step                         | The life game's dice and bookkeeping. The app gets `result` (a tier in three words, directions, a line) and bars as cells                                                                                                                                                                                                                                                                                                                                                                  |
+| A life's facts beyond `soFar`, and anything else the writers keep              | `GET /me/life`'s `character.soFar` sends the newest six facts as lines: fork picks and what outcomes made true, less any that says the sealed twist. Never sent: older facts, a fact's age, which were fork picks, a fact that says the twist while it is sealed, a choice's `hint`, the stage hooks and stage summaries, who the character is into, each person's `born_at_age`, `joined_at_age`, `life_faded` and `life_seen_on`, and what a person remembers beyond their standing line |
+| A life's bars as numbers, its ingredient ids, seed and opening balance         | The life game's hidden 0–100 bars (sent as 10 cells), and how a life was drawn. The balance is tab's to show                                                                                                                                                                                                                                                                                                                                                                               |
+| `durationMinutes`, `coverImageUrl`, any progress denominator                   | No honest backing — a story's length is a soft budget the model may overrun, so "3 of 20" is both a lie and a spoiler                                                                                                                                                                                                                                                                                                                                                                      |
 
 A unit test stringifies every view and asserts none of these appear, so adding a
 field by spreading a database row fails the build rather than shipping.

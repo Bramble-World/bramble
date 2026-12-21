@@ -748,6 +748,58 @@ invite titles, trip fields) and is what both the twist guard and moderation
 read; an outcome's words include each joiner's name, relationship and
 description. A field added to the life's schema is added there.
 
+**The second handoff's fields are a life's, and a lives build's, only.**
+`members`, `drifted`, `changed`, `kind`, `sinceYear`, `age`, `quiet`, `texts`,
+`together`, `revealsTwist`, `twist.revealedAtAge`, `twist.line` and a tab
+entry's `category` are sent only where `clientPlaysLives` is true and only
+for a life. The fact readers (`cast-facts.service.ts`) return null for a
+story, for any other client and on any failure, and a view given null sends
+exactly the keys it sent before (`life-fields.views.test.ts`, and the "an
+older build" tests in `life-play.routes.integration.test.ts`).
+
+**A person's birth date, fade and join age never leave the server.** The
+views send `age` (a whole number on the life's clock, never over 100),
+`sinceYear` and `quiet`; `born_at_age`, `joined_at_age`, `life_faded` and
+`life_seen_on` are in no view.
+
+**A child under 12 sends nothing in a life.** `textsYet` is the one rule
+(`CHILD_TEXTS_FROM_AGE`). A beat that has such a child send a text, a group
+message, an email, money or an invite, or puts them in a group, is never
+stored that way: it is rewritten (once more than the budget when they sent
+something on the last write), or kept without their part, and a beat left
+with no surface has no `reply` and no `act`. A child whose
+age is unknown counts as too young.
+
+**Nobody the player has not met is said to have drifted, or is quiet.**
+`metInLife` is the one reading of who has been on screen (a joiner, a
+`life_seen_on` after the start, or an outcome's `seen`); `driftSaidOn` and
+`castFacts` both go through it. The dealt cast still fades unseen.
+
+**A person's `kind` never says more than the words shown while the twist is
+sealed.** `castFacts` sends `family` or `child` only when the relationship the
+player reads is itself that tie, until `twist_revealed_at` is set.
+
+**Drift is said once per spell of being unseen.** `driftSaidOn` never returns
+someone who already has a drift row since they were last seen, so no later
+result repeats it; it is stored on the outcome, so a retried answer says the
+same. It is never a push or an analytics event.
+
+**The reveal fields never carry the stored twist.** `twist.line` is the
+reveal beat's own outcome line (words written once the twist was out, which
+went through the life's moderation); the sheet's `twist.label` and
+`twist.text` stay on the server.
+
+**"So far" is only what the player was shown, and never the sealed twist.**
+`character.soFar` reads `life_facts` alone, which only a fork's pick and a
+stored outcome write, and passes every line through the twist's tells while
+`twist_revealed_at` is null (`soFar`); a line that fails is left out. It is
+worked out on read: no model call, nothing kept.
+
+**No new free text is written for these fields.** `moneyCategory` is an enum,
+`changed.relationship` is the `castChanges` relationship the twist guard and
+moderation already read (`outcomeWords`), and the short deal labels are
+hand-written ingredients.
+
 **A consequence attempt takes back only its own lease.**
 `takeBackConsequenceAttempt` matches the lease it was handed.
 

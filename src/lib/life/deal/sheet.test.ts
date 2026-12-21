@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { LIFE_STAGES, LAST_STAGE, START_AGE, stageForAge } from '../stages';
 import { drawLife } from './draw';
 import { fakeLifeWriting } from './fake';
+import { FACT_LABEL_MAX } from './types';
 import {
   REROLLS_PER_DEAL,
   SHEET_LIMITS,
@@ -45,6 +46,32 @@ describe('sheetFrom', () => {
       expect(made.stageHooks.map((s) => s.stage)).toEqual([1, 2, 3, 4, 5, 6]);
       expect(made.hometown.country).toBe('US');
     }
+  });
+
+  it('keeps every fact the card shows to one line, cut at a word, and the twist whole', () => {
+    for (let seed = 0; seed < 300; seed++) {
+      const dealt = drawLife(seed * 7919);
+      const made = sheetFrom(dealt, fakeLifeWriting(dealt));
+      for (const part of ['family', 'money', 'gift', 'ambition'] as const) {
+        expect(made[part].label.length).toBeLessThanOrEqual(FACT_LABEL_MAX);
+        // Written to fit: nothing is cut in practice.
+        expect(made[part].label).toBe(dealt[part].label);
+      }
+      expect(made.twist.label).toBe(dealt.twist.label);
+    }
+    // An ingredient that didn't fit is cut at a word on the way in, never mid-word.
+    const long =
+      'a family with a very long story about who they are and where they came from and why';
+    const cut = sheetFrom({ ...draw, family: { ...draw.family, label: long } }, writing).family
+      .label;
+    expect(cut.length).toBeLessThanOrEqual(FACT_LABEL_MAX);
+    expect(long.startsWith(cut)).toBe(true);
+    expect(long[cut.length]).toBe(' ');
+    // The twist is the writers' alone, and is never cut.
+    const twist = `${draw.twist.label} ${'and more '.repeat(20)}`.trim();
+    expect(
+      sheetFrom({ ...draw, twist: { ...draw.twist, label: twist } }, writing).twist.label
+    ).toBe(twist);
   });
 
   it('takes every fact from the draw, and only the wording from the writing', () => {

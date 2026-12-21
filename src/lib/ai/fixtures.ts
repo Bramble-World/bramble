@@ -141,6 +141,7 @@ export function registerFixtures(fake: FakeGenerator): void {
       healthReason: null,
       moneyStep: null,
       moneyReason: null,
+      moneyCategory: null,
       reputationStep: null,
       reputationReason: null,
     };

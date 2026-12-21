@@ -44,8 +44,9 @@ describe('life.deal', () => {
     const { prompt } = lifeDealPrompt.render({ draw: a });
     expect(prompt).toContain(`Name: ${a.name} (${a.pronouns})`);
     expect(prompt).toContain(`Hometown: ${a.where.city}, ${a.where.state}`);
+    // The full set-up where the card's label leaves something out (`detail`).
     for (const part of [a.family, a.money, a.gift, a.twist, a.ambition]) {
-      expect(prompt).toContain(part.label);
+      expect(prompt).toContain(('detail' in part && part.detail) || part.label);
     }
     for (const member of a.cast) {
       expect(prompt).toContain(`${member.name} (${member.pronouns}), your ${member.relationship}`);

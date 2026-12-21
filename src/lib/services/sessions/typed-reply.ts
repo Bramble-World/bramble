@@ -22,11 +22,13 @@ export function offered<C extends { typed?: boolean }>(choices: readonly C[]): C
 
 /**
  * Who a typed reply went to: the sender of the newest message on the beat's
- * first surface, texts or DMs, the only beats a reply can be typed on. Null
- * when the beat doesn't say.
+ * first surface, texts or DMs, or the group's name on a life's group chat
+ * (the reply is the reader's message to the whole group). Null when the beat
+ * doesn't say.
  */
 export function typedRecipient(surfaces: readonly ResolvedSurface[]): string | null {
   const [first] = surfaces;
+  if (first?.type === 'group_messages') return first.group.name || null;
   if (first?.type === 'imessage_notifications') return first.notifications[0]?.sender.name ?? null;
   if (first?.type === 'dm_messages') return first.sender.name;
   return null;
@@ -140,7 +142,9 @@ export function normaliseTypedReply(raw: string): string {
  *
  * - it is open: unanswered, not set aside, not an ending;
  * - it opens on texts, or on DMs for an app that shows phone apps (an app
- *   that doesn't is shown a DM as texts, and its reply goes to the DM's thread);
+ *   that doesn't is shown a DM as texts, and its reply goes to the DM's thread),
+ *   or on a life's group chat for an app that plays lives (`groups`: the
+ *   reply is the reader's message to the group);
  * - at least one choice offered sends words (`reply`), so a reply fits the
  *   beat, and none acts in an app (paying, accepting), whose meaning a typed
  *   reply couldn't carry;
@@ -152,7 +156,7 @@ export function beatIsTypable(
     'isEnding' | 'selectedChoiceId' | 'setAsideAt' | 'choices' | 'surfaces'
   > &
     Pick<Partial<TurnWithChoices>, 'lifeKind'>,
-  { phoneApps }: { phoneApps: boolean }
+  { phoneApps, groups = false }: { phoneApps: boolean; groups?: boolean }
 ): boolean {
   if (turn.isEnding || turn.selectedChoiceId !== null || turn.setAsideAt) return false;
   // A big fork in a life (the life game) is answered by one of its named
@@ -160,7 +164,9 @@ export function beatIsTypable(
   if (turn.lifeKind === 'fork') return false;
   const [first] = turn.surfaces;
   const opensOn =
-    first?.type === 'imessage_notifications' || (first?.type === 'dm_messages' && phoneApps);
+    first?.type === 'imessage_notifications' ||
+    (first?.type === 'dm_messages' && phoneApps) ||
+    (first?.type === 'group_messages' && groups);
   if (!opensOn) return false;
   const choices = offered(turn.choices);
   if (!choices.some((choice) => choice.reply !== null)) return false;
@@ -179,11 +185,18 @@ export function typedLengthBucket(text: string): TypedLengthBucket {
   return '161_280';
 }
 
-/** What a typed reply was typed on, for analytics: texts, DMs, anything else, or nothing. */
-export type TypedReplySurface = 'imessage_notifications' | 'dm_messages' | 'other' | 'none';
+/** What a typed reply was typed on, for analytics: texts, DMs, a life's group chat, anything else, or nothing. */
+export type TypedReplySurface =
+  | 'imessage_notifications'
+  | 'dm_messages'
+  | 'group_messages'
+  | 'other'
+  | 'none';
 
 export function typedReplySurface(surfaces: readonly ResolvedSurface[]): TypedReplySurface {
   const type = surfaces[0]?.type;
   if (type === undefined) return 'none';
-  return type === 'imessage_notifications' || type === 'dm_messages' ? type : 'other';
+  return type === 'imessage_notifications' || type === 'dm_messages' || type === 'group_messages'
+    ? type
+    : 'other';
 }

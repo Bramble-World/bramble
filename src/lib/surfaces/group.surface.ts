@@ -27,6 +27,8 @@ const MAX_TEXT = 240;
 const MAX_CLOCK = 16;
 const MAX_DATE = 40;
 const MAX_NAME = 40;
+/** More than a life's cast can ever be (`MAX_LIFE_CAST`): a bound, not a rule. */
+const MAX_MEMBERS = 40;
 
 /**
  * What is stored. The group by its id in the life, with its name as it was
@@ -47,6 +49,12 @@ export const groupPayloadSchema = z.object({
     )
     .min(1)
     .max(MAX_GROUP_MESSAGES),
+  /**
+   * Everyone in the group when the beat was written, the senders included, as
+   * person ids: who the app lists in the thread's header (unit B2c). Absent on
+   * a surface stored before it was kept: the senders are all that is known.
+   */
+  memberIds: z.array(z.string().min(1)).max(MAX_MEMBERS).optional(),
 });
 
 export type GroupPayload = z.infer<typeof groupPayloadSchema>;
@@ -80,7 +88,7 @@ export function groupSenders(fields: ImessageModelFields, cast: SurfaceCastMembe
 export function groupFromModel(
   fields: ImessageModelFields,
   cast: SurfaceCastMember[],
-  group: { id: string; name: string }
+  group: { id: string; name: string; members?: readonly string[] }
 ): NewTurnSurface | null {
   const senders = new Map(cast.filter((c) => !c.isSelf).map((c) => [c.id, c]));
   const messages = fields.notifications
@@ -91,6 +99,14 @@ export function groupFromModel(
     .slice(0, MAX_GROUP_MESSAGES)
     .map((m) => ({ characterId: m.sender!.id, personId: m.sender!.personId, text: m.text }));
   if (messages.length === 0) return null;
+  // Everyone in the group (its members are character ids, `groups.ts`), and
+  // whoever sent: only ever people in the cast, never the reader.
+  const memberIds = [
+    ...new Set([
+      ...(group.members ?? []).flatMap((id) => senders.get(id)?.personId ?? []),
+      ...messages.map((m) => m.personId),
+    ]),
+  ].slice(0, MAX_MEMBERS);
 
   const parsed = groupPayloadSchema.safeParse({
     clockTime: shortOrNull(fields.clockTime, MAX_CLOCK),
@@ -98,15 +114,19 @@ export function groupFromModel(
     groupId: group.id,
     groupName: group.name,
     messages,
+    memberIds,
   });
   return parsed.success ? { type: GROUP_TYPE, version: GROUP_VERSION, payload: parsed.data } : null;
 }
 
 export function groupPersonIds(payload: GroupPayload): string[] {
-  return payload.messages.map((m) => m.personId);
+  return [...payload.messages.map((m) => m.personId), ...(payload.memberIds ?? [])];
 }
 
-/** Looks the senders up. A message whose sender is gone is dropped; with none left, no surface. */
+/**
+ * Looks the senders and the members up. A message whose sender is gone is
+ * dropped; with none left, no surface.
+ */
 export function resolveGroup(
   payload: GroupPayload,
   people: ReadonlyMap<string, SurfacePerson>
@@ -116,11 +136,18 @@ export function resolveGroup(
     return sender && !sender.isSelf ? [{ sender, text: m.text }] : [];
   });
   if (messages.length === 0) return null;
+  // Members who can still be read, never the reader; a sender is always one.
+  const members = new Map<string, SurfacePerson>();
+  for (const id of [...(payload.memberIds ?? []), ...payload.messages.map((m) => m.personId)]) {
+    const person = people.get(id);
+    if (person && !person.isSelf) members.set(person.id, person);
+  }
   return {
     type: GROUP_TYPE,
     clockTime: payload.clockTime,
     dateLabel: payload.dateLabel,
     group: { id: payload.groupId, name: payload.groupName },
+    members: [...members.values()],
     messages,
   };
 }

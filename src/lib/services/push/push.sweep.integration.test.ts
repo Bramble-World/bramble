@@ -399,6 +399,32 @@ describe('a player in a life', () => {
     expect(await sent()).toMatchObject([{ kind: 'story_waiting' }]);
   });
 
+  it("is still told the battery is back when the latest beat is a story's, in their life's words", async () => {
+    // The battery is the account's: a life just dealt, with no beat yet,
+    // doesn't hold it back because the latest beat spent was a story's.
+    await asLife(false);
+    const life = await storylines.createStoryline(userId, {
+      title: 'A life',
+      sourceSurface: 'imessage',
+      tone: 'wistful',
+    });
+    await db.update(storylinesTable).set({ lifeSheet: {} }).where(eq(storylinesTable.id, life.id));
+    await db
+      .insert(storylineSessions)
+      .values({ storylineId: life.id, userId, stage: 1, age: 16, lifeDate: '2030-03-01' });
+    for (let i = 0; i < 20; i += 1) {
+      await addTurn(new Date(NOW.getTime() - (30 + i * 0.01) * HOUR), i + 1);
+    }
+    try {
+      expect(await sweepPush(NOW)).toEqual({ due: 1, delivered: 1, undelivered: 0 });
+    } finally {
+      await db.delete(storylinesTable).where(eq(storylinesTable.id, life.id));
+    }
+    expect(await sent()).toMatchObject([{ kind: 'battery_back' }]);
+    expect(apns.sendPush.mock.calls[0][1]).toEqual(LIFE_BATTERY_BACK);
+    expect(apns.sendPush.mock.calls[0][2]).toBe('battery_back');
+  });
+
   it("is never sent a story's notification, whoever asks", async () => {
     const story = [
       'story_waiting',

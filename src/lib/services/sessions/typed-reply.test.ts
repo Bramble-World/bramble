@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { ValidationError } from '@/lib/utils/errors';
 import {
+  beatIsTypable,
   graphemeCount,
   normaliseTypedReply,
   TYPED_REPLY_INVALID,
   typedLengthBucket,
+  typedRecipient,
+  typedReplySurface,
 } from './typed-reply';
 
 /** What `normaliseTypedReply` refused with, or null when it took the reply. */
@@ -122,5 +125,76 @@ describe('what a typed reply may hide', () => {
     const family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}';
     expect(refusal(family.repeat(120))).toBe(TYPED_REPLY_INVALID.tooLarge);
     expect(refusal('x'.repeat(100_000))).toBe(TYPED_REPLY_INVALID.tooLarge);
+  });
+});
+
+describe('typing a reply to a group chat in a life', () => {
+  const rosa = { id: 'p-mom', name: 'Rosa', isSelf: false };
+  const nico = { id: 'p-bro', name: 'Nico', isSelf: false };
+  const group = {
+    type: 'group_messages' as const,
+    clockTime: '9:41',
+    dateLabel: 'Thursday, March 4',
+    group: { id: 'g1', name: 'the reyes house' },
+    members: [rosa, nico],
+    messages: [
+      { sender: nico, text: 'not it' },
+      { sender: rosa, text: 'who left the door open' },
+    ],
+  };
+  const choice = (over: object = {}) => ({
+    id: 'c1',
+    label: 'own up',
+    description: null,
+    reply: 'it was me' as string | null,
+    act: null,
+    typed: false,
+    ...over,
+  });
+  const beat = (over: object = {}) =>
+    ({
+      isEnding: false,
+      selectedChoiceId: null,
+      setAsideAt: null,
+      lifeKind: 'temptation',
+      choices: [choice(), choice({ id: 'c2', label: 'say nothing', reply: null })],
+      surfaces: [group],
+      ...over,
+    }) as never;
+
+  it('is allowed exactly as on a one-to-one text beat, for an app that plays lives', () => {
+    expect(beatIsTypable(beat(), { phoneApps: true, groups: true })).toBe(true);
+    expect(beatIsTypable(beat(), { phoneApps: false, groups: true })).toBe(true);
+    // Never for an app that does not play lives, which is how it was before.
+    expect(beatIsTypable(beat(), { phoneApps: true })).toBe(false);
+    expect(beatIsTypable(beat(), { phoneApps: true, groups: false })).toBe(false);
+  });
+
+  it('keeps every rule a text beat has: open, a choice that sends words, no act, never a fork', () => {
+    const on = { phoneApps: true, groups: true };
+    expect(beatIsTypable(beat({ lifeKind: 'fork' }), on)).toBe(false);
+    expect(beatIsTypable(beat({ selectedChoiceId: 'c1' }), on)).toBe(false);
+    expect(beatIsTypable(beat({ setAsideAt: new Date() }), on)).toBe(false);
+    expect(beatIsTypable(beat({ isEnding: true }), on)).toBe(false);
+    expect(beatIsTypable(beat({ choices: [choice({ reply: null })] }), on)).toBe(false);
+    expect(
+      beatIsTypable(beat({ choices: [choice({ act: { type: 'bank_pay', surface: 0 } })] }), on)
+    ).toBe(false);
+  });
+
+  it('goes to the group, by its name, and is counted as a group reply', () => {
+    expect(typedRecipient([group])).toBe('the reyes house');
+    expect(typedReplySurface([group])).toBe('group_messages');
+    // Texts and DMs are who they were.
+    expect(
+      typedRecipient([
+        {
+          type: 'imessage_notifications',
+          clockTime: null,
+          dateLabel: null,
+          notifications: [{ sender: rosa, text: 'hi' }],
+        },
+      ])
+    ).toBe('Rosa');
   });
 });

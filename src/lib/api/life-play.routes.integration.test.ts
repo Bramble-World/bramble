@@ -294,6 +294,7 @@ const outcome = (over: Partial<LifeConsequenceOutput> = {}): LifeConsequenceOutp
   healthReason: null,
   moneyStep: null,
   moneyReason: null,
+  moneyCategory: null,
   reputationStep: null,
   reputationReason: null,
   standing: [],
@@ -496,9 +497,15 @@ describe('a life, beat by beat', () => {
           ...(b.reason ? { reason: b.reason } : {}),
         }))
       );
-      expect(result.people.map((p: { moved: string }) => p.moved)).toEqual(
+      // Whoever the choice moved, then anyone time lowered (said once, `drifted`).
+      type Moved = { moved: string; drifted?: true };
+      expect(result.people.filter((p: Moved) => !p.drifted).map((p: Moved) => p.moved)).toEqual(
         outcome.people.map((p) => p.moved)
       );
+      expect(result.people.filter((p: Moved) => p.drifted)).toHaveLength(outcome.drifted.length);
+      for (const p of result.people.filter((p: Moved) => p.drifted)) {
+        expect(p.moved).toBe('further');
+      }
       expect(result.empties).toEqual(outcome.empties);
       expect(JSON.stringify(result)).not.toMatch(/"(delta|personId|seed)"/);
 
@@ -731,10 +738,15 @@ describe('what a life-capable app is told about the life', () => {
         'ambition',
         'bars',
         'date',
+        'family',
+        'gift',
         'hometown',
+        'money',
         'name',
+        'premise',
         'rarity',
         'sessionId',
+        'soFar',
         'stage',
         'storylineId',
         'title',
@@ -882,6 +894,10 @@ describe('an older build, and a player without a life', () => {
     ]) {
       expect(sent).not.toMatch(
         /"(age|date|jump|result|character|stage|bars|stakes|roll|outcome|lifeDate|tier)"/
+      );
+      // Nor any field the second design handoff added for a life.
+      expect(sent).not.toMatch(
+        /"(members|sinceYear|quiet|together|category|revealsTwist|changed|drifted|revealedAtAge|moneyCategory|memberIds|soFar|premise)"/
       );
     }
 
@@ -1242,6 +1258,14 @@ describe('an older build on an account that has a story and a life', () => {
       person: { id: seeded.story.personId },
       standing: { cells: 8, line: 'STORY standing line' },
     });
+    // The same keys as ever: none of what a life says about its people.
+    expect(Object.keys(body.life.yourPeople[0])).toEqual([
+      'person',
+      'relationshipType',
+      'lastSeenIn',
+      'standing',
+    ]);
+    expect(JSON.stringify(body)).not.toMatch(/"(kind|sinceYear|age|quiet|texts|together)"/);
   });
 
   it("GET /people/{id}: a story person's standing still shows, though the life was played last", async () => {
@@ -1250,7 +1274,16 @@ describe('an older build on an account that has a story and a life', () => {
       personId: seeded.story.personId,
     });
     expect(res.status).toBe(200);
-    expect((await res.json()).person.standing).toMatchObject({ cells: 8 });
+    const { person } = await res.json();
+    expect(person.standing).toMatchObject({ cells: 8 });
+    expect(Object.keys(person)).toEqual([
+      'id',
+      'name',
+      'isSelf',
+      'relationshipType',
+      'arcs',
+      'standing',
+    ]);
   });
 
   it("GET /me/phone/texts: the story's threads only", async () => {
@@ -1258,6 +1291,7 @@ describe('an older build on an account that has a story and a life', () => {
     const body = await (await get(textsRoute, '/api/v1/me/phone/texts', old)).json();
     expectStoryOnly(body, seeded, 'STORY text');
     expect(body.threads).toHaveLength(1);
+    expect(JSON.stringify(body)).not.toContain('"members"');
   });
 
   it("GET /me/phone/texts/{id}: the story's thread, and a life person's is not there", async () => {
@@ -1298,6 +1332,9 @@ describe('an older build on an account that has a story and a life', () => {
     const body = await (await get(tabRoute, '/api/v1/me/phone/tab', old)).json();
     expectStoryOnly(body, seeded, 'STORY mart');
     expect(body.activity).toHaveLength(1);
+    // The story game's entries have no category: that is a life's.
+    expect(body.activity[0]).not.toHaveProperty('category');
+    expect(JSON.stringify(body)).not.toMatch(/"(category|lifeDate)"/);
   });
 
   it("GET /me/phone/soon: the story's plans only", async () => {
@@ -1456,7 +1493,12 @@ describe('the twist stays unsaid until the life reveals it', () => {
     expect((await sessionRow(sessionId)).twistRevealedAt).toBeInstanceOf(Date);
     // The app is told it is out, and still only the tease: never the twist's own text.
     const after = await (await meLife()).json();
-    expect(after.character.twist).toEqual({ tease: sheet.twist.tease, revealed: true });
+    expect(after.character.twist).toEqual({
+      tease: sheet.twist.tease,
+      revealed: true,
+      revealedAtAge: reveal.age,
+      line: null,
+    });
     expect(JSON.stringify(after)).not.toContain(sheet.twist.text);
 
     // From that beat on it is a known fact: an outcome and a later beat may say it.
@@ -1592,6 +1634,8 @@ describe('the twist guard is narrow, and never lasts a whole life', () => {
     expect((await (await meLife()).json()).character.twist).toEqual({
       tease: sheet.twist.tease,
       revealed: true,
+      revealedAtAge: beat.age,
+      line: null,
     });
     // From here it is a known fact: the writers are told so, and may say it.
     getFakeGenerator().register(lifeConsequencePrompt, () => outcome({ line: leak(sheet) }));

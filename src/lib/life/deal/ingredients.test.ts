@@ -10,8 +10,10 @@ import {
   TWISTS,
   WHERE,
 } from './ingredients';
+import { dealtCast } from '../cast-kind';
+import { dealtStanding } from './dealt-age';
 import { fits } from './draw';
-import { BARS, PLACE_SIZES, RARITIES, type Ingredient } from './types';
+import { BARS, FACT_LABEL_MAX, PLACE_SIZES, RARITIES, type Ingredient } from './types';
 
 /** The fifty states and the District of Columbia: a life is set in the United States only. */
 const US_STATES = new Set(
@@ -230,5 +232,62 @@ describe('the ingredient lists', () => {
     for (const ambition of AMBITIONS) {
       expect(ambition.label).not.toMatch(/\b(crush|boyfriend|girlfriend|dating|in love with)\b/i);
     }
+  });
+});
+
+describe('what a life’s card shows of each fact', () => {
+  const facts = [
+    ...FAMILY.map((item) => ['family', item] as const),
+    ...MONEY.map((item) => ['money', item] as const),
+    ...GIFTS.map((item) => ['gift', item] as const),
+    ...AMBITIONS.map((item) => ['ambition', item] as const),
+  ];
+
+  it('is one line a fact: no label of a family, money, gift or ambition is over 60 characters', () => {
+    expect(FACT_LABEL_MAX).toBe(60);
+    const over = facts
+      .filter(([, item]) => item.label.length > FACT_LABEL_MAX)
+      .map(([part, item]) => `${part}/${item.id}: ${item.label.length}`);
+    expect(over).toEqual([]);
+    // And none is so short it says nothing, or ends mid-thought on punctuation.
+    for (const [, item] of facts) {
+      expect(item.label.length).toBeGreaterThan(10);
+      expect(item.label).not.toMatch(/[,:;\s]$/);
+    }
+  });
+
+  it('keeps the full set-up for the writer beside a label that leaves something out', () => {
+    const detailed = facts.filter(([, item]) => item.detail !== undefined);
+    expect(detailed.length).toBeGreaterThan(0);
+    for (const [, item] of detailed) {
+      expect(item.detail!.length).toBeGreaterThan(item.label.length);
+      // The writer's words keep the rules the card's do: they are told to the model.
+      expect(item.detail).not.toMatch(/\btown\b/);
+      expect(item.detail).not.toMatch(/older than you|younger than|barely|your age who is/i);
+    }
+  });
+
+  it('says what the set-up says: a short label never turns one family into another', () => {
+    const family = (id: string) => FAMILY.find((item) => item.id === id)!;
+    // Her mom is there: the sister half raised her, she did not raise her.
+    expect(family('single-mom-two-jobs').label).toMatch(/half raised/);
+    expect(family('single-mom-two-jobs').label).toMatch(/mom/);
+    // The cousin whose room it is: the set-up's own detail, so the card says so.
+    expect(family('aunt-and-uncle').label).toMatch(/cousin/);
+    // The win was two years ago: it is new.
+    expect(MONEY.find((item) => /new money/.test(item.label))!.label).toMatch(/two years ago/);
+  });
+
+  it('gives a sister who got custody at nineteen an age that fits: she is no teenager now', () => {
+    const sister = FAMILY.find((item) => item.id === 'raised-by-sister')!;
+    expect(sister.label).toMatch(/nineteen/);
+    const dealt = dealtStanding(sister.id, 'older sister');
+    expect(dealt.kind).toBe('family');
+    // At 16 she is well past the nineteen she was when she took you in.
+    expect(16 - dealt.bornAtAge!).toBeGreaterThanOrEqual(25);
+    // Any other older sister is a few years older, as before.
+    expect(dealtStanding('single-mom-two-jobs', 'older sister')).toEqual(dealtCast('older sister'));
+    expect(dealtStanding('no-such-family', 'mom')).toEqual(dealtCast('mom'));
+    expect(dealtStanding(sister.id, 'best friend')).toEqual(dealtCast('best friend'));
   });
 });
