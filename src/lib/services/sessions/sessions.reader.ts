@@ -33,6 +33,8 @@ import { Executor } from '../executor';
 import { readAct, type ChoiceAct } from '@/lib/phone/acts';
 import { PublicSession, TurnWithChoices } from './sessions.types';
 import { lifeResult, readOutcome } from '@/lib/life/play';
+import { outcomePersonIds } from '@/lib/life/play';
+import { twistReveals } from '../life/twist-reveal.service';
 
 /** How every turn read loads what travels with it. */
 const turnWith = {
@@ -107,16 +109,10 @@ async function withLifeResults<T>(tx: Executor, turns: T[]): Promise<T[]> {
     )
     .orderBy(asc(storyTurns.turnOrder));
   const read = outcomes.map((row) => ({ ...row, outcome: readOutcome(row.outcome) }));
+  // Everyone an outcome names: moved, joined, drifted, a new partner or an
+  // ex, and whoever died.
   const personIds = [
-    ...new Set(
-      read.flatMap((row) =>
-        row.outcome
-          ? [...row.outcome.people, ...row.outcome.joined, ...row.outcome.died].map(
-              (p) => p.personId
-            )
-          : []
-      )
-    ),
+    ...new Set(read.flatMap((row) => (row.outcome ? outcomePersonIds(row.outcome) : []))),
   ];
   const people = new Map<string, SurfacePerson>();
   if (personIds.length) {
@@ -126,12 +122,19 @@ async function withLifeResults<T>(tx: Executor, turns: T[]): Promise<T[]> {
       .where(inArray(persons.id, personIds));
     for (const person of rows) people.set(person.id, person);
   }
+  // Unit B2c: the beat each life's twist came out on.
+  const reveals = await twistReveals(tx, [...new Set(lifeTurns.map((turn) => turn.sessionId))]);
   return turns.map((turn) => {
     if (!isLifeTurn(turn)) return turn;
     // The answered beat just before this one, whatever it came to.
     const { sessionId, turnOrder } = turn;
     const before = read.findLast((row) => row.sessionId === sessionId && row.turnOrder < turnOrder);
-    return { ...turn, result: before?.outcome ? lifeResult(before.outcome, people) : null };
+    const revealed = reveals.get(sessionId)?.turnId === (turn as { id?: string }).id;
+    return {
+      ...turn,
+      result: before?.outcome ? lifeResult(before.outcome, people) : null,
+      ...(revealed ? { revealsTwist: true as const } : {}),
+    };
   });
 }
 

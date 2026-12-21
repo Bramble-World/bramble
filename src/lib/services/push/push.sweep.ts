@@ -20,7 +20,7 @@ import { playWindowFor } from './play-window';
 import { sendToUser } from './push.service';
 import { lifeInProgress } from '../life/deal.service';
 import { crossingWaitingFor } from '../duets/crossings.service';
-import type { PushKind } from './push.types';
+import { LIFE_PUSH_KINDS, type PushKind } from './push.types';
 
 /** The facts `decidePush` needs for one player, or null with no story or when the cheap rules already rule it out. */
 async function factsFor(
@@ -175,15 +175,20 @@ export async function sweepPush(now = new Date()): Promise<Record<string, number
     const found = await factsFor(id, role === 'admin', now);
     const decision = found && decidePush(found.facts, now);
     if (!found || !decision) continue;
-    // A life is sent its own two notifications and no story's.
-    const forLife = found.life ? lifePush(decision.kind) : null;
-    if (found.life && !forLife) continue;
-    // The block is the account's, not the session's: an account with a life
-    // in progress is never sent a story's notification, even when its latest
-    // beat is a story's (a life just dealt, with no beat yet). Decided here,
-    // before a row is claimed, so nothing is ever recorded as sent that
-    // `sendToUser` would refuse.
-    if (!forLife && (await lifeInProgress(id))) continue;
+    // A life is sent its own two notifications and no story's. The block is
+    // the account's, not the session's: an account with a life in progress
+    // is never sent a story's notification, even when its latest beat is a
+    // story's (a life just dealt, with no beat yet), and only kinds outside
+    // `LIFE_PUSH_KINDS` are held back, so the battery (the account's) still
+    // comes back, in the life's words. Decided here, before a row is claimed,
+    // so nothing is ever recorded as sent that `sendToUser` would refuse.
+    const living = found.life || (await lifeInProgress(id));
+    // "story waiting" becomes "your life is waiting" only on a life's own beat.
+    const forLife =
+      found.life || (living && LIFE_PUSH_KINDS.includes(decision.kind))
+        ? lifePush(decision.kind)
+        : null;
+    if (living && !forLife) continue;
     const kind: PushKind = forLife?.kind ?? decision.kind;
     result.due += 1;
 

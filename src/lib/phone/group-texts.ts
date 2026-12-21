@@ -42,6 +42,11 @@ export type GroupThread = {
   group: { id: string; name: string };
   /** Everyone who has sent to it. */
   senders: SurfacePerson[];
+  /**
+   * Everyone in it, never the reader: the members as of its newest beat, and
+   * anyone who has ever sent to it (unit B2c).
+   */
+  members: SurfacePerson[];
   /** Oldest first. */
   messages: GroupMessage[];
   lastMessage: GroupMessage;
@@ -69,10 +74,16 @@ export function groupThreads(beats: readonly GroupBeat[]): GroupThread[] {
     const thread = threads.get(surface.group.id);
     const senders = new Map((thread?.senders ?? []).map((person) => [person.id, person]));
     for (const { sender } of surface.messages) senders.set(sender.id, sender);
+    // The newest beat's members first, then anyone only an older beat knew.
+    const members = new Map<string, SurfacePerson>();
+    for (const person of [...(surface.members ?? []), ...senders.values()]) {
+      members.set(person.id, person);
+    }
     const all = [...(thread?.messages ?? []), ...messages];
     threads.set(surface.group.id, {
       group: { id: surface.group.id, name: surface.group.name },
       senders: [...senders.values()],
+      members: [...members.values()],
       messages: all,
       lastMessage: all[all.length - 1],
       unread: beat.answeredAt === null,

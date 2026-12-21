@@ -91,6 +91,11 @@ export type PublicTurn = {
    * null on a life's first beat and until that choice's consequences are in.
    */
   result?: LifeResult | null;
+  /**
+   * In a life: this is the beat the twist came out on (`twistReveals`). Set
+   * by the reader beside `result`; absent on every other beat.
+   */
+  revealsTwist?: true;
 };
 
 /**

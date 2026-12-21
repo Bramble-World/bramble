@@ -35,7 +35,7 @@ export const GET = withUser(async (user, request) => {
     ...(groups
       ? {
           groups: groups.map(({ thread, storyTitle }) =>
-            phoneGroupThreadSummaryView(thread, storyTitle)
+            phoneGroupThreadSummaryView(thread, storyTitle, deaths)
           ),
         }
       : {}),

@@ -12,6 +12,7 @@ import {
   twistRevealDue,
   twistTells,
   withoutTwist,
+  FATAL_SAFE_LINE,
 } from './guard';
 import { TIERS } from './roll';
 import { TWISTS } from './deal/ingredients/twists';
@@ -87,28 +88,28 @@ describe('a crisis', () => {
   const broke = { ...fine, money: 2 };
 
   it('is announced once when a bar empties, not on every beat it stays empty', () => {
-    const first = crisisDue(broke, {}, 7);
+    const first = crisisDue(broke, {}, 7, null);
     expect(first.due).toEqual(['money']);
     expect(first.announced).toEqual({ money: 7 });
     for (let order = 8; order < 7 + CRISIS_AGAIN_AFTER; order++) {
-      expect(crisisDue(broke, first.announced, order).due).toEqual([]);
+      expect(crisisDue(broke, first.announced, order, null).due).toEqual([]);
     }
   });
 
   it('is announced again when the bar is still empty that many beats on', () => {
-    const again = crisisDue(broke, { money: 7 }, 7 + CRISIS_AGAIN_AFTER);
+    const again = crisisDue(broke, { money: 7 }, 7 + CRISIS_AGAIN_AFTER, null);
     expect(again.due).toEqual(['money']);
     expect(again.announced).toEqual({ money: 7 + CRISIS_AGAIN_AFTER });
   });
 
   it('is forgotten once the bar recovers, so the next emptying is announced at once', () => {
-    const recovered = crisisDue(fine, { money: 7 }, 8);
+    const recovered = crisisDue(fine, { money: 7 }, 8, null);
     expect(recovered).toEqual({ due: [], announced: {} });
-    expect(crisisDue(broke, recovered.announced, 9).due).toEqual(['money']);
+    expect(crisisDue(broke, recovered.announced, 9, null).due).toEqual(['money']);
   });
 
   it('is nothing when no bar is empty', () => {
-    expect(crisisDue(fine, {}, 1)).toEqual({ due: [], announced: {} });
+    expect(crisisDue(fine, {}, 1, null)).toEqual({ due: [], announced: {} });
   });
 });
 
@@ -204,5 +205,18 @@ describe('an outcome that would not stop saying the twist', () => {
     }
     const clean = { ...outcome, line: 'you got the job.', standing: [], facts: [] };
     expect(withoutTwist(clean, tells, 'great')).toEqual(clean);
+  });
+
+  it('still says the outcome was fatal when the server decided it was', () => {
+    const kept = withoutTwist(outcome, tells, 'disaster', { fatal: true });
+    expect(kept.line).toBe(FATAL_SAFE_LINE);
+    expect(kept.line).not.toBe(SAFE_OUTCOME_LINES.disaster);
+    expect(FATAL_SAFE_LINE).toMatch(/^[a-z][a-z ,.']+\.$/);
+    expect(FATAL_SAFE_LINE).toMatch(/died|end/);
+    expect(leaksTwist(tells, [kept.line])).toBe(false);
+    // Not fatal: the tier's plain line, as ever.
+    expect(withoutTwist(outcome, tells, 'disaster', { fatal: false }).line).toBe(
+      SAFE_OUTCOME_LINES.disaster
+    );
   });
 });

@@ -78,3 +78,26 @@ describe('group threads in the texts app', () => {
     );
   });
 });
+
+describe('who is in a group thread', () => {
+  const luis = { id: 'p-dad', name: 'Luis', isSelf: false };
+  it('is the newest beat’s members, and anyone who ever sent to it', () => {
+    const first = beat('fam', [{ sender: nico, text: 'not it' }]);
+    first.surface.members = [rosa, nico];
+    // Later the group has Luis too, who has said nothing, and no longer lists Nico.
+    const later = beat('fam', [{ sender: rosa, text: 'dinner at 6' }]);
+    later.surface.members = [rosa, luis];
+    const [thread] = groupThreads([first, later]);
+    expect(thread.members.map((p) => p.name)).toEqual(['Rosa', 'Luis', 'Nico']);
+    // `senders` is who has sent, as before.
+    expect(thread.senders.map((p) => p.name).sort()).toEqual(['Nico', 'Rosa']);
+  });
+
+  it('is the senders for beats stored before membership was kept', () => {
+    const [thread] = groupThreads([
+      beat('lunch', [{ sender: nico, text: 'save me a seat' }]),
+      beat('lunch', [{ sender: rosa, text: 'here' }]),
+    ]);
+    expect(thread.members.map((p) => p.name).sort()).toEqual(['Nico', 'Rosa']);
+  });
+});

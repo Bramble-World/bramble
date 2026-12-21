@@ -71,19 +71,22 @@ export const GIFTS: readonly Gift[] = [
   {
     id: 'invisible',
     rarity: 'rare',
-    label: 'easy to overlook: people say things in front of you they should not',
+    label: 'easy to overlook: people say too much in front of you',
+    detail: 'easy to overlook: people say things in front of you they should not',
     bars: { reputation: -5 },
   },
   {
     id: 'prodigy',
     rarity: 'legendary',
-    label: 'a prodigy: at one thing, you are already among the best alive',
+    label: 'a prodigy: at one thing, already among the best alive',
+    detail: 'a prodigy: at one thing, you are already among the best alive',
     bars: { reputation: 10, happiness: -3 },
   },
   {
     id: 'unreadable',
     rarity: 'legendary',
-    label: 'unreadable: nobody has ever been able to tell what you are thinking',
+    label: 'unreadable: nobody can tell what you are thinking',
+    detail: 'unreadable: nobody has ever been able to tell what you are thinking',
     bars: { reputation: 4 },
   },
 ];

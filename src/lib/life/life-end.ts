@@ -11,9 +11,13 @@ import { createRng } from './deal/rng';
  *   a disaster, and the server decided it was fatal (`disasterIsFatal`).
  *
  * Both are the server's decisions alone: no writer chooses whether a life
- * ends, it is told. Never before the character is 18, never for a guest, an
- * accident never on the first disaster of a life and never from a reply the
- * player typed. Every rate is a constant here, and the simulation in
+ * ends, it is told, and when its words have to be made safe (`withoutTwist`)
+ * a fatal outcome's line still says it was fatal. Never before the character
+ * is 18, never for a guest. An accident never on the first disaster of a
+ * life, never from a reply the player typed, and never on a fork, the
+ * stage's turning point, a health crisis or a death in the cast. Health's
+ * crises come two situations apart only from 18, when their count starts
+ * fresh (`crisisDue`). Every rate is a constant here, and the simulation in
  * `life-end.test.ts` reports the share of lives they end early.
  */
 
@@ -47,7 +51,8 @@ export function rollFinalAge(health: number, seed: number): number {
  * - The first comes on the very next situation after an outcome empties it.
  * - If the bar is still empty, the second comes `HEALTH_CRISIS_AGAIN_AFTER`
  *   situations after the first: one ordinary situation between them, whose
- *   outcome is a chance to recover.
+ *   outcome is a chance to recover. Only from 18: before that health's
+ *   crisis comes back like any bar's, and at 18 the count starts fresh.
  * - If any outcome in between lifts the bar off zero, the count starts again:
  *   the next time it empties is a first crisis.
  * - The life ends when the bar is still at zero after the outcome of the
@@ -93,7 +98,10 @@ export function mayEndEarly(facts: EarlyEndFacts): boolean {
  * they typed, which is rolled as risky but is their own words) that rolled a
  * disaster, in a life that may end early and has had a disaster before, and
  * then on its own draw (seeded by the roll's seed, so asking again says the
- * same). The writer is told and writes it as such; it has no say.
+ * same). Never in a situation that is already something else: a fork, the
+ * stage's turning point, a health crisis (health has its own way to end a
+ * life) or a death in the cast. The writer is told and writes it as such; it
+ * has no say.
  */
 export function disasterIsFatal(
   facts: EarlyEndFacts & {
@@ -105,11 +113,15 @@ export function disasterIsFatal(
     disastersBefore: number;
     /** The roll's seed. */
     seed: number;
+    /** What the situation answered already was (`life_marks`, its kind). */
+    situation: { fork: boolean; turningPoint: boolean; healthCrisis: boolean; death: boolean };
   },
   chance: number = FATAL_CHANCE
 ): boolean {
   if (!mayEndEarly(facts)) return false;
   if (facts.typed) return false;
+  const { fork, turningPoint, healthCrisis, death } = facts.situation;
+  if (fork || turningPoint || healthCrisis || death) return false;
   if (facts.risk !== 'risky' || facts.tier !== 'disaster') return false;
   if (facts.disastersBefore < DISASTERS_BEFORE_FATAL) return false;
   // Its own stream: never the draws the roll itself made from this seed.

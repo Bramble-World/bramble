@@ -3,6 +3,7 @@ import { withUser } from '@/lib/api/with-user';
 import { json } from '@/lib/api/respond';
 import { uuidParam } from '@/lib/api/params';
 import { phoneGroupThreadView } from '@/lib/api/views';
+import { castDeathsFor } from '@/lib/services/life/deaths.service';
 import { groupThread } from '@/lib/services/phone/texts.service';
 
 type Params = { params: Promise<{ groupId: string }> };
@@ -19,6 +20,10 @@ type Params = { params: Promise<{ groupId: string }> };
 export const GET = withUser(async (user, request, { params }: Params) => {
   const reading = { lives: clientPlaysLives(request) };
   const groupId = uuidParam((await params).groupId, 'groupId');
-  const { thread, storyTitle, truncated } = await groupThread(user, groupId, reading);
-  return json({ thread: phoneGroupThreadView(thread, storyTitle, truncated) });
+  const [{ thread, storyTitle, truncated }, deaths] = await Promise.all([
+    groupThread(user, groupId, reading),
+    // Someone who has died in the life leaves the group's members.
+    castDeathsFor(user.id, reading),
+  ]);
+  return json({ thread: phoneGroupThreadView(thread, storyTitle, truncated, deaths) });
 });
