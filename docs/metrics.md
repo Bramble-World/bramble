@@ -784,6 +784,34 @@ Unit B2b adds:
 | `beat_played`        | `fork: true` (absent on any other beat) | The situation written is a big fork                          |
 | `life_person_joined` | `n` (1 or 2)                            | An outcome brought that many new people into the life's cast |
 
+Unit B3 adds (stages, endings, deaths):
+
+| Event                 | Properties                                                               | When                                                      |
+| --------------------- | ------------------------------------------------------------------------ | --------------------------------------------------------- |
+| `stage_ended`         | `stage` (1–5), `situations` (how many the stage held)                    | A stage's turning point was answered                      |
+| `stage_started`       | `stage` (2–6), `how` (`countdown`, `tap`)                                | The next stage's first situation was written              |
+| `life_ended`          | `reason` (`old_age`, `health`, `accident`), `age`, `stage`, `situations` | A life ended                                              |
+| `life_ending_written` | `reason`, `age`, `stage`, `ambition_met`                                 | The finished life's page was written                      |
+| `life_cast_died`      | `n` (1)                                                                  | A situation in which someone in the cast died was written |
+| `push_sent`           | `kind: life_waiting`                                                     | "your life is waiting." was sent                          |
+
+- **How many lives end early?** `life_ended` where `reason` isn't `old_age`,
+  over all `life_ended`. The rules are tuned for about one in five
+  (`life-end.test.ts`'s simulation, with no writer in it: 18.9%, of which
+  accidents 18.8% and health 0.1%); `FATAL_CHANCE` is the one constant to
+  turn, and a tuning number only. `health`'s real share depends on how often
+  the outcome writer moves the health bar, which no constant sets: read
+  `life_ended` by `reason`, and if `health` is far from a fifth of early
+  ends, that is where to look. `age` and `stage` say where.
+- **Where do stages end?** `stage_ended`'s `situations`: 12 to 16 (13 to 16 in
+  the second stage). All 16s means the writer isn't landing turning points.
+- **Do people cross a break?** `stage_started` over `stage_ended`, by stage,
+  and `how`.
+- **Ambitions met**: `life_ending_written` by `ambition_met`.
+- Never a name, a cause in words, who died or who was closest.
+- A finished life's page that was thrown away logs `life_writing_rejected` with
+  `what: ending` (`reason`: `twist` or `moderation:<category>`).
+
 - `beat_played`'s `surface` can now be `group_messages` on a life's beat, and
   any of a story's surfaces.
 - **Do forks land?** `beat_played` where `fork` over all life beats, per stage

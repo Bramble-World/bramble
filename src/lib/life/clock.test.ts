@@ -137,3 +137,51 @@ describe('what a beat can be stamped with, whatever jump is written', () => {
     expect(advanceClock(clock, { amount: 1, unit: 'years' }, 1).age).toBe(17);
   });
 });
+
+describe("a stage's own limits on the clock", () => {
+  const clock = { startedOn: '2026-12-19', date: '2028-06-19' };
+
+  it('holds a jump to the most months the stage paces it at', () => {
+    const moved = advanceClock(clock, { amount: 3, unit: 'months' }, 1, 0, { mostMonths: 1 });
+    expect(moved.date).toBe('2028-07-19');
+    expect(advanceClock(clock, { amount: 90, unit: 'days' }, 1, 0, { mostMonths: 1 }).date).toBe(
+      '2028-07-19'
+    );
+  });
+
+  it("never passes the stage's last day, whatever the writer or the floor says", () => {
+    const limit = { notAfter: '2028-12-18' };
+    const moved = advanceClock(
+      { ...clock, date: '2028-11-01' },
+      { amount: 4, unit: 'months' },
+      1,
+      0,
+      limit
+    );
+    expect(moved.date).toBe('2028-12-18');
+    expect(moved.age).toBe(17);
+    expect(
+      advanceClock({ ...clock, date: '2028-12-01' }, { amount: 0, unit: 'days' }, 1, 2, limit).date
+    ).toBe('2028-12-18');
+  });
+
+  it('never goes back, even when the clock is already past the limit', () => {
+    const moved = advanceClock(
+      { ...clock, date: '2029-01-05' },
+      { amount: 1, unit: 'months' },
+      1,
+      0,
+      {
+        notAfter: '2028-12-18',
+      }
+    );
+    expect(moved.date).toBe('2029-01-05');
+  });
+
+  it('tells the writer the latest date within the limits', () => {
+    expect(latestStamp(clock, 1, 0, { mostMonths: 2, notAfter: '2028-12-18' })).toEqual({
+      date: '2028-08-19',
+      age: 17,
+    });
+  });
+});

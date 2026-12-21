@@ -1,3 +1,5 @@
+import { lifeInProgress } from '../life/deal.service';
+import { LIFE_PUSH_KINDS } from './push.types';
 import { and, eq } from 'drizzle-orm';
 import { db } from '@/index';
 import { pushDevices, users } from '@/db/schema/tables';
@@ -54,8 +56,12 @@ export async function sendToUser(
   message: PushMessage,
   kind?: PushKind
 ): Promise<PushResult> {
-  const devices = await db.select().from(pushDevices).where(eq(pushDevices.userId, userId));
   const result: PushResult = { delivered: 0, removed: 0, failed: [] };
+  // A player living a life (the life game) is never sent a story's
+  // notification, whoever asks: only the battery and "your life is waiting".
+  // Held here, the one place every notification leaves from.
+  if (kind && !LIFE_PUSH_KINDS.includes(kind) && (await lifeInProgress(userId))) return result;
+  const devices = await db.select().from(pushDevices).where(eq(pushDevices.userId, userId));
 
   for (const device of devices) {
     const outcome = await sendPush(

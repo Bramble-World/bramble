@@ -4,6 +4,7 @@ import {
   NotFoundError,
   ReplyPendingError,
   SetAsideLostError,
+  StageBreakError,
   StoryNotCurrentError,
   ValidationError,
 } from '@/lib/utils/errors';
@@ -1815,8 +1816,22 @@ async function advanceLife(
   waitStartedAt: number
 ): Promise<TurnWithChoices> {
   if (open) return open;
+  const tail = await lifePlay.lifeTail(sessionId);
+  // The life's last situation is answered: only its outcome is owed, which is
+  // free, and then the life has ended, whatever the battery says. An outcome
+  // given up on still ends it (`finishLifeIfDue`).
+  if (tail?.lastAnswered) {
+    await settleLifeOwed(userId, sessionId, deps);
+    await lifePlay.finishLifeIfDue(userId, sessionId);
+    return endingOf(sessionId);
+  }
+  // At a stage break the next stage starts only when the app asks for it
+  // (`how`): until then nothing is checked, written or spent.
+  if (tail?.atBreak && !deps.episodeStart) throw new StageBreakError();
   await assertMayPlay(userId);
   await settleLifeOwed(userId, sessionId, deps);
+  // The outcome just settled may have ended the life early (`earlyEnd`).
+  if ((await lifePlay.lifeTail(sessionId))?.ended) return endingOf(sessionId);
   return generateTurn(userId, sessionId, { ...deps, waitStartedAt });
 }
 

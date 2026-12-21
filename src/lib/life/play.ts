@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { BARS, type Bar, type Bars } from './deal/types';
+import { LIFE_END_REASONS, type LifeEndReason } from './life-end';
 import { TIERS, wireTier, type Tier } from './roll';
 import { MAX_STAT_STEP, clampStat, clampStatStep, statCells } from './your-life';
 
@@ -189,6 +190,23 @@ const outcomeSchema = z.object({
    * in, the bar came off zero, and the account was still under zero.
    */
   debtCleared: z.boolean().default(false),
+  /**
+   * Who in the cast died in the situation this answers (`deathDue`,
+   * deaths.ts), with the years the app shows. Absent on an outcome stored
+   * before anyone could die: none.
+   */
+  died: z
+    .array(
+      z.object({
+        personId: z.string(),
+        relationship: z.string().nullable(),
+        bornYear: z.number().int().nullable(),
+        diedYear: z.number().int(),
+      })
+    )
+    .default([]),
+  /** The life ended with this outcome, and why (`earlyEnd`, or old age). Null otherwise. */
+  ended: z.enum(LIFE_END_REASONS).nullable().default(null),
 });
 
 /**
@@ -214,6 +232,17 @@ export type LifeResult = {
   empties: Bar[];
   /** Who joined the life with this outcome. Absent when nobody did. */
   joined?: Array<{ person: ResultPerson; relationship: string }>;
+  /** Who died in the situation this answers. Absent when nobody did. */
+  died?: Array<{
+    person: ResultPerson;
+    relationship: string | null;
+    bornYear: number | null;
+    diedYear: number;
+  }>;
+  /** The situation was a death in the cast: shown as a loss, never as a bad outcome. Absent otherwise. */
+  loss?: true;
+  /** The life ended with this outcome, and why. Absent otherwise. */
+  ended?: { reason: LifeEndReason };
 };
 
 /**
@@ -232,8 +261,19 @@ export function lifeResult(
   });
   /** The outcome wrote a debit of its own (never the entry that clears a debt). */
   const owed = (outcome.moneyCents ?? 0) < 0;
+  const died = outcome.died.flatMap(({ personId, ...years }) => {
+    const person = people.get(personId);
+    return person
+      ? [{ person: { id: person.id, name: person.name, isSelf: person.isSelf }, ...years }]
+      : [];
+  });
   return {
     ...(joined.length ? { joined } : {}),
+    ...(died.length ? { died } : {}),
+    // A death in the cast is a loss whatever was rolled, even if the person
+    // can no longer be read.
+    ...(outcome.died.length ? { loss: true as const } : {}),
+    ...(outcome.ended ? { ended: { reason: outcome.ended } } : {}),
     tier: wireTier(outcome.tier),
     line: outcome.line,
     bars: outcome.bars
@@ -421,15 +461,4 @@ export function shapeHistory(
     earlier,
     recent,
   };
-}
-
-/**
- * The least a jump must be, in months, once a stage has had its share of
- * situations (`STAGE_DECISIONS`): the writer paces a stage, but a life can't
- * stall in one. Nothing before that.
- */
-export function leastJumpMonths(stage: number, inStage: number): number {
-  const about = STAGE_DECISIONS[stage - 1] ?? STAGE_DECISIONS[0];
-  if (inStage <= about) return 0;
-  return stage <= 1 ? 2 : 12;
 }

@@ -2,7 +2,8 @@ import { clientPlaysLives } from '@/lib/api/client-version';
 import { withUser } from '@/lib/api/with-user';
 import { json } from '@/lib/api/respond';
 import { uuidParam } from '@/lib/api/params';
-import { phoneDmThreadView } from '@/lib/api/views';
+import { phoneDmThreadView, withDeadThread } from '@/lib/api/views';
+import { castDeathsFor } from '@/lib/services/life/deaths.service';
 import { dmThread } from '@/lib/services/phone/dms.service';
 
 type Params = { params: Promise<{ personId: string }> };
@@ -18,6 +19,10 @@ export const GET = withUser(async (user, request, { params }: Params) => {
   const reading = { lives: clientPlaysLives(request) };
 
   const personId = uuidParam((await params).personId, 'personId');
-  const { thread, truncated } = await dmThread(user, personId, reading);
-  return json({ thread: phoneDmThreadView(thread, truncated) });
+  const [{ thread, truncated }, deaths] = await Promise.all([
+    dmThread(user, personId, reading),
+    // Someone who has died in a life: their thread stays, read only.
+    castDeathsFor(user.id, reading),
+  ]);
+  return json({ thread: withDeadThread(phoneDmThreadView(thread, truncated), deaths) });
 });

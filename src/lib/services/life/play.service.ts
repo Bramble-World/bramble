@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, asc, eq, inArray, isNull, or } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import { db } from '@/index';
 import {
   characters,
@@ -14,6 +14,7 @@ import {
   storylineSessions,
   storyTurns,
   turnChoices,
+  users,
 } from '@/db/schema/tables';
 import { getGenerator, type Generator } from '@/lib/ai';
 import { runOnceMore } from '@/lib/ai/once-more';
@@ -51,8 +52,19 @@ import {
 } from '@/lib/life/cast-kind';
 import { bankMoved, buildLifeSurfaces, lifeBeatWords, peopleOn } from '@/lib/life/surfaces';
 import { track } from '@/lib/analytics/analytics';
-import { advanceClock, ageAsked, dateLabelOf, latestStamp } from '@/lib/life/clock';
 import {
+  advanceClock,
+  ageAsked,
+  dateAsked,
+  nextBirthday,
+  ageOn,
+  dateLabelOf,
+  latestStamp,
+  maxJumpMonths,
+  monthsBetween,
+} from '@/lib/life/clock';
+import {
+  ADULT_AGE,
   crisisDue,
   jumpOutranAdulthood,
   leaksTwist,
@@ -74,7 +86,6 @@ import {
   applyBarSteps,
   fitToTier,
   withBankStep,
-  leastJumpMonths,
   lifeResult,
   readFacts,
   readInto,
@@ -90,8 +101,33 @@ import {
   type LifeResult,
 } from '@/lib/life/play';
 import { readRoll, readStakes, type StoredRoll } from '@/lib/life/roll';
+import { marksToStore, readMarks, type LifeMarks } from '@/lib/life/marks';
+import { bornYear, deathDue, situationSeed, situationTaken } from '@/lib/life/deaths';
+import {
+  END_PHRASES,
+  FATAL_CHANCE,
+  HEALTH_CRISES_TO_END,
+  earlyEnd,
+  disasterIsFatal,
+  healthCrisisRun,
+  rollFinalAge,
+  type LifeEndReason,
+} from '@/lib/life/life-end';
+import {
+  finalDue,
+  landsTurningPoint,
+  paceUntil,
+  stageBreakDue,
+  stageEndsOn,
+  stageStartsOn,
+  tidyHook,
+  turningPoint,
+  type TurningPoint,
+} from '@/lib/life/stage-end';
+import { newSeed } from '@/lib/life/deal/rng';
+import type { LifeEnd } from '@/lib/life/ending';
 import { failureCode } from '@/lib/life/shown';
-import { stageForAge } from '@/lib/life/stages';
+import { LAST_STAGE, stageForAge } from '@/lib/life/stages';
 import { baselineFor } from '@/lib/life/standing';
 import { STAT_MIDDLE, statCells } from '@/lib/life/your-life';
 import {
@@ -110,6 +146,7 @@ import {
   GenerationInProgressError,
   GenerationUnusableError,
   NotFoundError,
+  StageBreakError,
   UpstreamBusyError,
 } from '@/lib/utils/errors';
 import { beatDraft, type BeatDraft } from '../generation/beat-draft';
@@ -160,6 +197,11 @@ type Deps = {
   phoneApps?: boolean;
   /** The app asking can show an email and a boarding pass. Absent, it can't. */
   moreSurfaces?: boolean;
+  /**
+   * How the app asked to go on from a break (`POST .../turn`'s `how`). At a
+   * life's stage break the next stage starts only when this is given.
+   */
+  episodeStart?: 'countdown' | 'tap';
 };
 
 /**
@@ -202,6 +244,21 @@ type CastMember = LifeCastMember & {
   /** What kind of person they are, and how old the character was when they were born (`cast-kind.ts`). */
   kind: CastKind;
   bornAtAge: number | null;
+  /** The character's age and the life's date when they died; null while they live. */
+  diedAtAge: number | null;
+  diedOn: string | null;
+};
+
+/** A beat of a life with what the server keeps beside it. */
+export type ReadBeat = LifeBeat & {
+  id: string;
+  forkSpent?: boolean;
+  /** What the server decided the situation is (`LifeMarks`). */
+  marks: LifeMarks;
+  /** Whether it has been answered. */
+  answered: boolean;
+  /** Its stored outcome, once settled. */
+  outcome: LifeOutcome | null;
 };
 
 /** A life as it stands, read for one beat or one outcome. */
@@ -224,20 +281,26 @@ type LifeState = {
   crises: Record<string, number>;
   /** The life's group chats. */
   groups: LifeGroup[];
-  /** Everyone but the character. */
+  /** Everyone living but the character: who a situation can be about, or from. */
   cast: CastMember[];
+  /** Everyone in the life who has died (`deaths.ts`). */
+  dead: CastMember[];
+  /** The age the life ends at of old age, once rolled (`rollFinalAge`). */
+  finalAge: number | null;
+  /** Whether the session has ended. */
+  ended: boolean;
   /** The character's own id in the cast, for surfaces. */
   self: { id: string; personId: string } | null;
   /** Every beat so far, oldest first; only the latest carry their texts and choices. */
   /** Each with whether it is a fork given up on, whose slot is used (`forksUsed`). */
-  beats: Array<LifeBeat & { id: string; forkSpent?: boolean }>;
+  beats: ReadBeat[];
 };
 
 /** How many of the latest beats are read with their texts and choices. */
 const BEATS_IN_FULL = FULL_BEATS + 1;
 
 /** The life on this session, or null when it isn't one (or isn't theirs). */
-async function readLife(userId: string, sessionId: string): Promise<LifeState | null> {
+export async function readLife(userId: string, sessionId: string): Promise<LifeState | null> {
   const [row] = await db
     .select({
       storylineId: storylines.id,
@@ -252,6 +315,8 @@ async function readLife(userId: string, sessionId: string): Promise<LifeState | 
       twistRevealedAt: storylineSessions.twistRevealedAt,
       crises: storylineSessions.lifeCrises,
       groups: storylineSessions.lifeGroups,
+      finalAge: storylineSessions.lifeFinalAge,
+      endedAt: storylineSessions.endedAt,
       happiness: playerLife.happiness,
       health: playerLife.health,
       money: playerLife.money,
@@ -276,6 +341,8 @@ async function readLife(userId: string, sessionId: string): Promise<LifeState | 
         joinedAtAge: characters.joinedAtAge,
         lifeKind: characters.lifeKind,
         bornAtAge: characters.bornAtAge,
+        diedAtAge: characters.diedAtAge,
+        diedOn: characters.diedOn,
         name: persons.name,
         pronouns: persons.pronouns,
         isSelf: persons.isSelf,
@@ -301,6 +368,8 @@ async function readLife(userId: string, sessionId: string): Promise<LifeState | 
         date: storyTurns.lifeDate,
         kind: storyTurns.lifeKind,
         forkSpent: storyTurns.lifeForkSpent,
+        marks: storyTurns.lifeMarks,
+        selectedChoiceId: storyTurns.selectedChoiceId,
         headline: storyTurns.headline,
         narrative: storyTurns.narrativeContent,
         outcome: storyTurns.outcome,
@@ -370,40 +439,60 @@ async function readLife(userId: string, sessionId: string): Promise<LifeState | 
     twistRevealed: row.twistRevealedAt !== null,
     crises: readCrises(row.crises),
     groups: readGroups(row.groups),
-    cast: others.map((p) => {
-      const relationship = relationshipOf(p.personId);
-      return {
-        characterId: p.characterId,
-        personId: p.personId,
-        joinedAtAge: p.joinedAtAge,
-        name: p.name,
-        pronouns:
-          p.pronouns === 'she' || p.pronouns === 'he' || p.pronouns === 'they' ? p.pronouns : null,
-        relationship,
-        description: p.description,
-        // Stored for anyone who joined or was dealt since kinds were kept;
-        // read from the deal's words for a life dealt before (`castStanding`).
-        ...castStanding({ kind: p.lifeKind, bornAtAge: p.bornAtAge, relationship }),
-        standing:
-          p.closeness !== null && p.trust !== null && p.tension !== null
-            ? { closeness: p.closeness, trust: p.trust, tension: p.tension }
-            : baselineFor(relationship),
-        line: p.line,
-        memory: p.memory,
-      };
-    }),
+    finalAge: row.finalAge,
+    ended: row.endedAt !== null,
+    ...splitCast(
+      others.map((p) => {
+        const relationship = relationshipOf(p.personId);
+        return {
+          characterId: p.characterId,
+          personId: p.personId,
+          joinedAtAge: p.joinedAtAge,
+          diedAtAge: p.diedAtAge,
+          diedOn: p.diedOn,
+          name: p.name,
+          pronouns:
+            p.pronouns === 'she' || p.pronouns === 'he' || p.pronouns === 'they'
+              ? p.pronouns
+              : null,
+          relationship,
+          description: p.description,
+          // Stored for anyone who joined or was dealt since kinds were kept;
+          // read from the deal's words for a life dealt before (`castStanding`).
+          ...castStanding({ kind: p.lifeKind, bornAtAge: p.bornAtAge, relationship }),
+          standing:
+            p.closeness !== null && p.trust !== null && p.tension !== null
+              ? { closeness: p.closeness, trust: p.trust, tension: p.tension }
+              : baselineFor(relationship),
+          line: p.line,
+          memory: p.memory,
+        };
+      })
+    ),
     self: self ? { id: self.characterId, personId: self.personId } : null,
     beats: light.flatMap((turn) => {
       // Only a life's own beats: each carries its age and date.
       if (turn.age === null || !turn.date) return [];
-      const line = readOutcome(turn.outcome)?.line ?? null;
+      const outcome = readOutcome(turn.outcome);
+      const line = outcome?.line ?? null;
       return [
         {
           ...asBeat({ ...turn, age: turn.age, date: turn.date, line }, fullById.get(turn.id)),
           ...(turn.forkSpent ? { forkSpent: true } : {}),
+          marks: readMarks(turn.marks),
+          answered: turn.selectedChoiceId !== null,
+          outcome,
         },
       ];
     }),
+  };
+}
+
+/** The cast as the living and the dead. */
+function splitCast(all: CastMember[]): { cast: CastMember[]; dead: CastMember[] } {
+  return {
+    cast: all.filter((member) => member.diedAtAge === null),
+    dead: all.filter((member) => member.diedAtAge !== null),
   };
 }
 
@@ -468,6 +557,15 @@ function varsOf(life: LifeState, beats: readonly LifeBeat[] = life.beats): LifeV
     startedOn: life.startedOn,
     twistRevealed: life.twistRevealed,
     history: shapeHistory(beats, life.stage, life.summaries),
+    ...(life.dead.length
+      ? {
+          dead: life.dead.map((member) => ({
+            name: member.name,
+            relationship: member.relationship,
+            diedAtAge: member.diedAtAge!,
+          })),
+        }
+      : {}),
   };
 }
 
@@ -497,26 +595,108 @@ export async function generateLifeTurn(
     throw new GenerationInProgressError();
   }
 
-  const inStage = life.beats.filter((beat) => beat.stage === life.stage);
-  const order = (life.beats.at(-1)?.turnOrder ?? 0) + 1;
+  // Nothing is written into a life that has ended, or whose last situation
+  // has been answered (its outcome ends it, `workOutLifeConsequences`).
+  const lastBeat = life.beats.at(-1);
+  if (life.ended || (lastBeat?.marks.last && lastBeat.answered)) {
+    throw new GenerationInProgressError();
+  }
+  // A stage break: the turning point is answered, and the next stage starts
+  // only when the app asks for it (`how`). Nothing is written or spent before.
+  const atBreak = stageBreakDue({
+    ended: life.ended,
+    sessionStage: life.stage,
+    last: lastBeat
+      ? {
+          endsStage: lastBeat.marks.endsStage === true,
+          answered: lastBeat.answered,
+          age: lastBeat.age,
+        }
+      : null,
+  });
+  if (atBreak && !deps.episodeStart) throw new StageBreakError();
+  // The stage this situation is in, and where its clock starts from: the
+  // next stage's first day after a break, if the life isn't there yet.
+  const stage = atBreak ? life.stage + 1 : life.stage;
+  const startsOn = stageStartsOn(life.startedOn, stage);
+  const base = {
+    startedOn: life.startedOn,
+    date: atBreak && life.date < startsOn ? startsOn : life.date,
+  };
+  const baseAge = ageOn(life.startedOn, base.date);
+  const now: LifeState = { ...life, stage, date: base.date, age: baseAge };
+
+  const inStage = life.beats.filter((beat) => beat.stage === stage);
+  const n = inStage.length + 1;
+  const order = (lastBeat?.turnOrder ?? 0) + 1;
+  const first = life.beats.length === 0;
+  // The first situation of a new stage happens on the stage's first day: the
+  // break is the jump, and the writer adds nothing to it.
+  const opens = atBreak && life.date < startsOn;
+  // The age the life ends at of old age: rolled once, as its last stage
+  // starts, from health as it stands then, and kept on the server.
+  const finalAge = stage >= LAST_STAGE ? await finalAgeOf(life) : null;
+  // The life's last situation, of old age: the clock goes to that age.
+  const final = finalDue({ stage, inStage: n, age: baseAge, finalAge });
+  const endsOn = stageEndsOn(life.startedOn, stage, finalAge);
   // A crisis is said once per emptying, not on every beat a bar stays empty.
   const crisis = crisisDue(life.bars, life.crises, order);
-  const mayReveal = !life.twistRevealed && mayRevealTwist(life.stage, inStage.length + 1);
+  // Which health crisis in a row this is: the second ends the life if health
+  // is still empty after it (`earlyEnd`).
+  const healthRun = healthCrisisRun({
+    healthDue: crisis.due.includes('health'),
+    stillEmpty: life.crises.health !== undefined,
+    lastRun: life.beats.findLast((beat) => beat.marks.healthRun)?.marks.healthRun ?? 0,
+  });
+  const mayRevealHere = !life.twistRevealed && mayRevealTwist(stage, n);
   // The latest it can come out: this situation is told it must reveal it, and
   // the reveal is stamped with it whatever the writer does.
-  const mustReveal = !life.twistRevealed && twistRevealDue(life.stage, inStage.length + 1);
-  const first = life.beats.length === 0;
-  const least = leastJumpMonths(life.stage, inStage.length + 1);
+  const mustReveal = !life.twistRevealed && twistRevealDue(stage, n);
+  // The stage's turning point (stage-end.ts): may land from the 12th
+  // situation, must at the 16th. Never on the twist's reveal, which is its
+  // own situation and always comes first.
+  const due = final ? 'no' : turningPoint(stage, n);
+  const turning: TurningPoint = due === 'may' && mustReveal ? 'no' : due;
   // A big fork: the server's call, from how far into the stage this is and
   // how many forks it has had. Never on a crisis or the twist's reveal, which
   // are their own situations; it stays due and is asked for on the next.
+  // Never on the stage's forced turning point or the life's last situation.
   const fork =
     crisis.due.length === 0 &&
     !mustReveal &&
-    forkDue(life.stage, inStage.length + 1, forksUsed(inStage));
+    !final &&
+    turning !== 'must' &&
+    forkDue(stage, n, forksUsed(inStage));
+  // Someone in the cast dies in this situation (`deathDue`): the server's
+  // call, by their age on the life's clock, and never in a situation that is
+  // already something else (`situationTaken`). Never in a guest's life.
+  const everyone = [...life.cast, ...life.dead];
+  const dyingId =
+    guestBeat !== null
+      ? null
+      : deathDue({
+          stage,
+          characterAge: baseAge,
+          cast: everyone,
+          deathsInStage: life.dead.filter(
+            (member) => stageForAge(member.diedAtAge!).stage === stage
+          ).length,
+          taken: situationTaken({
+            first,
+            opensStage: atBreak,
+            final,
+            fork,
+            mustReveal,
+            crisis: crisis.due.length > 0,
+            turning,
+          }),
+          seed: situationSeed(sessionId, order),
+        });
+  const dying = life.cast.find((member) => member.characterId === dyingId) ?? null;
+  // A death is its own situation: the twist doesn't come out in it.
+  const mayReveal = mayRevealHere && dying === null;
   // Whether the last situation had a romantic mark that said nobody, which
   // was dropped (`romanceUnstated`): this one's writer is told.
-  const lastBeat = life.beats.at(-1);
   const lastUnstated = lastBeat
     ? (
         await db
@@ -534,8 +714,25 @@ export async function generateLifeTurn(
   });
   // The life's own account, for a bank beat: what it may pay out of.
   const balanceCents = kinds.includes(BANK_TYPE) ? await tab.tabBalanceCents(userId) : 0;
+  // What the stage allows of this jump: paced so its time lasts as long as
+  // the stage can (`paceUntil`), and never past its last day.
+  // In days, and the server's: whatever jump the writer asks for is held to
+  // it, so the date is legal without the writer doing a sum.
+  const limit = {
+    mostMonths: maxJumpMonths(stage),
+    notAfter: paceUntil({ date: base.date, endsOn, stage, inStage: n }),
+  };
+  /** The clock on a date, as the beat is stamped: the months since the last beat's date. */
+  const stamped = (date: string) => ({
+    date,
+    age: ageOn(life.startedOn, date),
+    stage,
+    jumpMonths: monthsBetween(life.date, date),
+  });
+  /** The last situation is stamped at the age the life ends at. */
+  const finalDate = final && endsOn && endsOn > base.date ? endsOn : base.date;
   const vars = {
-    ...varsOf(life),
+    ...varsOf(now),
     surfaces: kinds,
     groups: life.groups,
     ...(kinds.includes(BANK_TYPE) ? { balanceCents } : {}),
@@ -543,22 +740,48 @@ export async function generateLifeTurn(
       fork,
       // The last situation's romantic mark said nobody and was dropped.
       ...(lastUnstated ? { romanceUnstated: true } : {}),
-      inStage: inStage.length + 1,
+      inStage: n,
       luckInStage: inStage.filter((beat) => beat.kind === 'luck').length,
       mayReveal: mayReveal || mustReveal,
       mustReveal,
+      turning,
+      ...(final ? { final: true } : {}),
+      ...(atBreak ? { opensStage: true } : {}),
+      ...(dying
+        ? {
+            dies: {
+              name: dying.name,
+              relationship: dying.relationship,
+              age: ageNow(dying.bornAtAge, baseAge),
+            },
+          }
+        : {}),
       // What the beat can be stamped with, so the writer needn't work it out.
-      latest: first ? { date: life.date, age: life.age } : latestStamp(life, life.stage, least),
+      latest: first
+        ? { date: life.date, age: life.age }
+        : opens
+          ? { date: base.date, age: baseAge }
+          : final
+            ? { date: finalDate, age: ageOn(life.startedOn, finalDate) }
+            : latestStamp(base, stage, 0, limit),
     },
     crisis: crisis.due,
   };
   /** Where the clock stands once this much has passed. Nothing passes before the first beat. */
   const clockAfter = (amount: number, unit: LifeTurnOutput['sinceUnit']) =>
-    advanceClock(life, { amount: first ? 0 : amount, unit }, life.stage, first ? 0 : least);
+    first
+      ? stamped(life.date)
+      : opens
+        ? stamped(base.date)
+        : final
+          ? stamped(finalDate)
+          : stamped(advanceClock(base, { amount, unit }, stage, 0, limit).date);
 
-  const sender = idResolver(life.cast.map((member) => member.characterId));
+  // Whoever dies in this situation sends nothing in it.
+  const present = life.cast.filter((member) => member.characterId !== dyingId);
+  const sender = idResolver(present.map((member) => member.characterId));
   const surfaceCast = [
-    ...life.cast.map((member) => ({
+    ...present.map((member) => ({
       id: member.characterId,
       personId: member.personId,
       name: member.name,
@@ -648,18 +871,24 @@ export async function generateLifeTurn(
     const clock = clockAfter(value.sinceAmount, value.sinceUnit);
     // Every word that could reach a screen or be kept: hints, facts, a group's
     // name, an email, a bank note, an invite, a trip (`lifeBeatWords`).
-    const words = lifeBeatWords(value);
+    // And the hook a turning point's break will show.
+    const words = [...lifeBeatWords(value), value.stageHook];
     // The reveal: due now (stamped whatever was written), or the writer's
     // mark where the server said it may, and only on a beat that does say the
     // twist. A mark on a hint is no reveal, and the guard still applies to it.
     const reveals = mustReveal || (value.revealsTwist && mayReveal && leaksTwist(tells, words));
     // Written for an adult, stamped a minor: the writer asked for a jump that
-    // reaches 18 and the cap held the clock under it.
+    // reaches well into 18 and the stage held the clock under it. A jump
+    // that only just crosses the birthday is held and kept.
+    const asked = { amount: value.sinceAmount, unit: value.sinceUnit };
     const outran =
       !first &&
+      !final &&
+      !opens &&
       jumpOutranAdulthood(
-        ageAsked(life, { amount: value.sinceAmount, unit: value.sinceUnit }),
-        clock.age
+        ageAsked(base, asked),
+        clock.age,
+        monthsBetween(nextBirthday(life.startedOn, ADULT_AGE - 1), dateAsked(base, asked))
       );
     const faulty: ForkFault | null = readFork(value.kind, fork, value.choices)?.fault ?? null;
     // Who a romantic choice may be toward (`romanceRefusal`): only the
@@ -774,6 +1003,14 @@ export async function generateLifeTurn(
   }
   // Called a fork without being one: an ordinary situation, with no hints.
   const kind = forkOptions ? 'fork' : value.kind === 'fork' ? 'temptation' : value.kind;
+  // The stage's turning point: the server's call (`landsTurningPoint`).
+  const endsStage = landsTurningPoint(turning, value.endsStage);
+  const marks = marksToStore({
+    ...(endsStage ? { endsStage: true as const, hook: tidyHook(value.stageHook) } : {}),
+    ...(final ? { last: true as const } : {}),
+    ...(healthRun > 0 ? { healthRun } : {}),
+    ...(dying ? { died: dying.characterId } : {}),
+  });
 
   // The same parts, in the order they'd have been written, for an app that
   // shows a beat arriving: the headline, each text, then the narrative. Sent
@@ -833,6 +1070,8 @@ export async function generateLifeTurn(
         crises: crisis.announced,
         // Only when this beat started a group or added someone to one.
         ...(built.groups ? { groups: built.groups } : {}),
+        marks,
+        ...(dying ? { died: { characterId: dying.characterId } } : {}),
       },
       choices: value.choices.map((choice, i) => ({
         label: choice.label,
@@ -899,6 +1138,15 @@ export async function generateLifeTurn(
         if (guestBeat !== null) {
           await track(userId, { name: 'guest_beat_played', properties: { n: guestBeat } });
         }
+        // The next stage started from its break: which, and how they went on.
+        if (atBreak) {
+          await track(userId, {
+            name: 'stage_started',
+            properties: { stage, how: deps.episodeStart ?? 'tap' },
+          });
+        }
+        // How many only: never who.
+        if (dying) await track(userId, { name: 'life_cast_died', properties: { n: 1 } });
       },
     }
   );
@@ -939,6 +1187,35 @@ function stagesOwedSummaries(life: LifeState, stageNow: number): number[] {
   );
 }
 
+/** Whether a stage is over: the life has moved past it, is at the break after it, or has ended. */
+function stageFinished(life: LifeState, stage: number): boolean {
+  if (stage < life.stage || life.ended) return stage <= life.stage;
+  const last = life.beats.at(-1);
+  return stage === life.stage && !!last?.marks.endsStage && last.answered;
+}
+
+/**
+ * Writes the summary of every stage that is over and has none, one after the
+ * other. Called after a turning point is answered, so the summary is written
+ * at the break; the next situation catches up anything this missed.
+ */
+export async function summariseFinishedStages(
+  userId: string,
+  sessionId: string,
+  deps: { generator?: Generator } = {}
+): Promise<void> {
+  const life = await readLife(userId, sessionId);
+  if (!life) return;
+  const stages = [...new Set(life.beats.map((beat) => beat.stage))].filter(
+    (stage) => stageFinished(life, stage) && !life.summaries[String(stage)]
+  );
+  for (const stage of stages) {
+    await summariseStage(userId, sessionId, stage, deps).catch((error) =>
+      logLifeFailure('life_stage_summary_failed', sessionId, error)
+    );
+  }
+}
+
 /** How many of a finished stage's last beats its summary is written from. */
 const SUMMARY_BEATS = 24;
 
@@ -954,7 +1231,7 @@ export async function summariseStage(
   deps: { generator?: Generator; signal?: AbortSignal } = {}
 ): Promise<boolean> {
   const life = await readLife(userId, sessionId);
-  if (!life || life.summaries[String(stage)] || stage >= life.stage) return false;
+  if (!life || life.summaries[String(stage)] || !stageFinished(life, stage)) return false;
   const ids = life.beats.filter((beat) => beat.stage === stage).slice(-SUMMARY_BEATS);
   if (ids.length === 0) return false;
   const full = new Map(
@@ -1040,8 +1317,36 @@ export async function workOutLifeConsequences(
     ).length;
   const mayJoin = Math.max(
     0,
-    Math.min(MAX_JOINERS_PER_STAGE - joinedThisStage(life.cast), MAX_LIFE_CAST - life.cast.length)
+    Math.min(
+      MAX_JOINERS_PER_STAGE - joinedThisStage([...life.cast, ...life.dead]),
+      MAX_LIFE_CAST - life.cast.length
+    )
   );
+  // Whether this outcome is fatal: the server's decision alone
+  // (`disasterIsFatal`), only for a risky choice the player picked from what
+  // was offered that rolled a disaster, never before 18, never for a guest,
+  // and never on the life's first disaster. The writer is told and has no
+  // say. Kept on the beat with the outcome (`life_marks.fatal`).
+  const [owner] = await db
+    .select({ isGuest: users.isGuest })
+    .from(users)
+    .where(eq(users.id, userId));
+  const early = { age: answered.age, guest: owner?.isGuest !== false };
+  const fatal =
+    !answered.marks.last &&
+    disasterIsFatal(
+      {
+        ...early,
+        typed: answered.typed,
+        risk: roll.risk,
+        tier: roll.tier,
+        disastersBefore: before.filter((beat) => beat.outcome?.tier === 'disaster').length,
+        seed: roll.seed,
+      },
+      lifeEndOdds.fatal
+    );
+  // Who died in the situation answered: stamped with the beat (`deathDue`).
+  const died = life.dead.find((member) => member.characterId === answered.marks.died) ?? null;
 
   const generator = deps.generator ?? getGenerator();
   const check = deps.check ?? getLifeCheck();
@@ -1052,6 +1357,12 @@ export async function workOutLifeConsequences(
     roll: { tier: roll.tier, longShot: roll.longShot },
     mayJoin,
     ...(bankCents !== 0 ? { bankMoved: bankCents > 0 ? ('in' as const) : ('out' as const) } : {}),
+    ...(fatal ? { fatal: true } : {}),
+    ...(died ? { died: { name: died.name, relationship: died.relationship } } : {}),
+    ...(answered.marks.last ? { last: true } : {}),
+    ...(!early.guest && early.age >= 18 && (answered.marks.healthRun ?? 0) >= HEALTH_CRISES_TO_END
+      ? { healthLastChance: true }
+      : {}),
   };
   // Written, then checked like a beat (the twist unsaid until revealed, and
   // moderation by the age at the beat it answers), before anything is kept.
@@ -1274,14 +1585,19 @@ export async function workOutLifeConsequences(
     // Anyone the outcome brought into the life (`admitJoiners`): counted
     // again under the lock, so two outcomes can't both fill the last place.
     const castNow = await tx
-      .select({ name: persons.name, joinedAtAge: characters.joinedAtAge })
+      .select({
+        name: persons.name,
+        joinedAtAge: characters.joinedAtAge,
+        diedAtAge: characters.diedAtAge,
+      })
       .from(characters)
       .innerJoin(persons, eq(persons.id, characters.personId))
       .where(and(eq(characters.storylineId, life.storylineId), eq(persons.isSelf, false)));
     const joiners = life.self
       ? admitJoiners(outcomeWritten.newPeople ?? [], {
           names: [life.sheet.name, ...castNow.map((member) => member.name)],
-          castSize: castNow.length,
+          // Room is for the living: someone who has died keeps their name, not a place.
+          castSize: castNow.filter((member) => member.diedAtAge === null).length,
           joinedThisStage: joinedThisStage(castNow),
           characterAge: answered.age,
         })
@@ -1341,7 +1657,28 @@ export async function workOutLifeConsequences(
         );
     }
 
+    // Whether the life ends here: of old age when this was its last
+    // situation, or early by one of the two causes (`earlyEnd`).
+    const ended: LifeEndReason | null = answered.marks.last
+      ? 'old_age'
+      : earlyEnd({
+          ...early,
+          fatal,
+          healthCrisisRun: answered.marks.healthRun ?? 0,
+          healthCells: statCells(after.health),
+        });
     const outcome: LifeOutcome = {
+      ended,
+      died: died
+        ? [
+            {
+              personId: died.personId,
+              relationship: died.relationship,
+              bornYear: bornYear(life.startedOn, died.bornAtAge),
+              diedYear: Number((died.diedOn ?? answered.date).slice(0, 4)),
+            },
+          ]
+        : [],
       joined,
       moneyCents: money.entryCents,
       debtCleared: bankCents !== 0 && money.clearsDebt,
@@ -1362,7 +1699,14 @@ export async function workOutLifeConsequences(
       // A bar this took to nothing on screen: what the next crisis is about.
       empties: BARS.filter((bar) => statCells(bars[bar]) > 0 && statCells(after[bar]) === 0),
     };
-    await tx.update(storyTurns).set({ outcome }).where(eq(storyTurns.id, turn.id));
+    await tx
+      .update(storyTurns)
+      .set({
+        outcome,
+        // The server's decision, kept where it can be read back afterwards.
+        ...(fatal ? { lifeMarks: marksToStore({ ...answered.marks, fatal: true }) } : {}),
+      })
+      .where(eq(storyTurns.id, turn.id));
 
     // Facts and who they're into are read again under the lock, so two
     // outcomes settling in turn each add to the other's.
@@ -1377,9 +1721,42 @@ export async function workOutLifeConsequences(
       .update(storylineSessions)
       .set({ lifeFacts: facts })
       .where(eq(storylineSessions.id, turn.sessionId));
-    return { moved, joined: joined.length };
+    // The life ends with this outcome, in the same transaction: the beat
+    // becomes its ending turn, and how it ended is kept with the bars as
+    // they stood (the next life's deal overwrites them).
+    const endedNow = ended
+      ? await sessionWriter.endLife(
+          tx,
+          turn.sessionId,
+          turn.id,
+          lifeEndOf({ reason: ended, beat: answered, bars: after })
+        )
+      : false;
+    return { moved, joined: joined.length, ended: endedNow ? ended : null };
   });
   if (!written) return false;
+
+  // A stage ended: its turning point's outcome is in. Which and how long.
+  if (answered.marks.endsStage) {
+    await track(userId, {
+      name: 'stage_ended',
+      properties: {
+        stage: answered.stage,
+        situations: life.beats.filter((beat) => beat.stage === answered.stage).length,
+      },
+    });
+  }
+  if (written.ended) {
+    await track(userId, {
+      name: 'life_ended',
+      properties: {
+        reason: written.ended,
+        age: answered.age,
+        stage: answered.stage,
+        situations: life.beats.length,
+      },
+    });
+  }
 
   // How many only: never who.
   if (written.joined > 0) {
@@ -1392,6 +1769,119 @@ export async function workOutLifeConsequences(
     await track(userId, {
       name: 'stat_moved',
       properties: { bar, direction: written.moved[bar] > 0 ? 'up' : 'down' },
+    });
+  }
+  return true;
+}
+
+/**
+ * How often a disaster the rules allow to be fatal is (`disasterIsFatal`).
+ * The constant, held where a test can turn it to certain or never.
+ */
+export const lifeEndOdds = { fatal: FATAL_CHANCE };
+
+/** How a life ended, as kept on its session (`life_end`). */
+function lifeEndOf(input: {
+  reason: LifeEndReason;
+  beat: { age: number; stage: number; date: string };
+  bars: Bars;
+}): LifeEnd {
+  return {
+    reason: input.reason,
+    phrase: END_PHRASES[input.reason],
+    age: input.beat.age,
+    stage: input.beat.stage,
+    date: input.beat.date,
+    bars: input.bars,
+  };
+}
+
+/**
+ * The age this life ends at of old age: read, or rolled now and kept
+ * (`rollFinalAge`). Rolled once, as the last stage starts, from the health
+ * bar as it stands then: that is the health the character grows old with, as
+ * against the health they were dealt at 16. Two requests racing keep the first.
+ */
+async function finalAgeOf(life: LifeState): Promise<number> {
+  if (life.finalAge !== null) return life.finalAge;
+  await db
+    .update(storylineSessions)
+    .set({ lifeFinalAge: rollFinalAge(life.bars.health, newSeed()) })
+    .where(and(eq(storylineSessions.id, life.sessionId), isNull(storylineSessions.lifeFinalAge)));
+  const [row] = await db
+    .select({ finalAge: storylineSessions.lifeFinalAge })
+    .from(storylineSessions)
+    .where(eq(storylineSessions.id, life.sessionId));
+  return row!.finalAge!;
+}
+
+/**
+ * Where a life stands between two situations, read lightly: whether it has
+ * ended, whether its last situation (of old age) has been answered, and
+ * whether it is at a stage break (its stage's turning point answered, the
+ * next stage not begun). Null when the session is no life.
+ */
+export async function lifeTail(
+  sessionId: string
+): Promise<{ ended: boolean; lastAnswered: boolean; atBreak: boolean } | null> {
+  const [session] = await db
+    .select({ stage: storylineSessions.stage, endedAt: storylineSessions.endedAt })
+    .from(storylineSessions)
+    .where(eq(storylineSessions.id, sessionId));
+  if (!session || session.stage === null) return null;
+  const [latest] = await db
+    .select({
+      marks: storyTurns.lifeMarks,
+      age: storyTurns.age,
+      selectedChoiceId: storyTurns.selectedChoiceId,
+    })
+    .from(storyTurns)
+    .where(and(eq(storyTurns.sessionId, sessionId), isNull(storyTurns.setAsideAt)))
+    .orderBy(desc(storyTurns.turnOrder))
+    .limit(1);
+  const marks = readMarks(latest?.marks);
+  const answered = !!latest && latest.selectedChoiceId !== null;
+  return {
+    ended: session.endedAt !== null,
+    lastAnswered: answered && marks.last === true,
+    atBreak: stageBreakDue({
+      ended: session.endedAt !== null,
+      sessionStage: session.stage,
+      last: latest ? { endsStage: marks.endsStage === true, answered, age: latest.age } : null,
+    }),
+  };
+}
+
+/**
+ * Ends a life whose last situation was answered but whose outcome was given
+ * up on (its attempts ran out): the life still ends, of old age, with the
+ * bars as they stand. True when the session is ended (now or already).
+ */
+export async function finishLifeIfDue(userId: string, sessionId: string): Promise<boolean> {
+  const life = await readLife(userId, sessionId);
+  if (!life) return false;
+  if (life.ended) return true;
+  const last = life.beats.at(-1);
+  if (!last?.marks.last || !last.answered) return false;
+  if (!(await sessionReader.turnHasAbandonedConsequences(db, last.id))) return false;
+  const ended = await db.transaction(async (tx) => {
+    await sessionWriter.lockSession(tx, sessionId);
+    return sessionWriter.endLife(
+      tx,
+      sessionId,
+      last.id,
+      lifeEndOf({ reason: 'old_age', beat: last, bars: life.bars })
+    );
+  });
+  if (ended) {
+    await track(userId, {
+      name: 'life_ended',
+      properties: {
+        reason: 'old_age',
+        age: last.age,
+        stage: last.stage,
+        situations: life.beats.length,
+      },
     });
   }
   return true;
@@ -1482,7 +1972,7 @@ function refusalLine(reason: string, age: number): string {
  * whole piece. A check that can't run throws (`UpstreamBusyError`): nothing a
  * life writes is kept unchecked.
  */
-async function rejectedByCheck(
+export async function rejectedByCheck(
   check: LifeCheck,
   words: ReadonlyArray<string | null | undefined>,
   age: number
@@ -1522,7 +2012,7 @@ export async function lifeResultOf(turnId: string): Promise<LifeResult | null> {
     .where(eq(storyTurns.id, turnId));
   const outcome = readOutcome(row?.outcome);
   if (!outcome) return null;
-  const ids = [...outcome.people, ...outcome.joined].map((p) => p.personId);
+  const ids = [...outcome.people, ...outcome.joined, ...outcome.died].map((p) => p.personId);
   const people = ids.length
     ? await db
         .select({ id: persons.id, name: persons.name, isSelf: persons.isSelf })

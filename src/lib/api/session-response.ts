@@ -4,6 +4,8 @@ import type { PublicUser } from '@/lib/services/users/users.types';
 import { rememberedFor } from '@/lib/services/life/on-screen.service';
 import * as sessions from '@/lib/services/sessions/sessions.service';
 import { breakOfferFor, nextStoryAndStatus, nextStoryFor } from '@/lib/services/pool/next.service';
+import { endedLifeOf, stageBreakFor } from '@/lib/services/life/ending.service';
+import { lifeTail } from '@/lib/services/life/play.service';
 import {
   endingRecord,
   endingStatus,
@@ -37,12 +39,19 @@ export async function sessionResponse(
   // app that shows it. Read only where a break could be.
   const mayOfferAtBreak =
     client?.seasonSwap === true && snapshot.state === 'awaiting_turn' && !snapshot.turn;
-  const [offered, record, remembered, breakOffer] = await Promise.all([
-    ended ? nextStoryAndStatus(userId, sessionId) : null,
+  // A life (the life game): no next story is ever chosen for it, and an app
+  // that plays lives is sent its stage break and how it ended.
+  const tail = await lifeTail(sessionId);
+  const isLife = tail !== null;
+  const showsLife = isLife && client?.lives === true;
+  const [offered, record, remembered, breakOffer, stageBreak, endedLife] = await Promise.all([
+    ended && !isLife ? nextStoryAndStatus(userId, sessionId) : null,
     ended ? endingRecord(sessionId) : null,
     // Who will remember an earlier decision, for the beat on screen. Never throws.
     snapshot.turn ? rememberedFor(user, sessionId, snapshot.turn.id) : undefined,
-    mayOfferAtBreak ? breakOfferFor(userId, sessionId) : undefined,
+    mayOfferAtBreak && !isLife ? breakOfferFor(userId, sessionId) : undefined,
+    showsLife && tail.atBreak ? stageBreakFor(userId, sessionId) : null,
+    showsLife && ended ? endedLifeOf(userId, sessionId) : null,
   ]);
 
   if (record && mayAttemptEnding(record)) scheduleEnding(userId, sessionId, 'read');
@@ -56,7 +65,8 @@ export async function sessionResponse(
     history: snapshot.history,
     endedAt: snapshot.session.endedAt,
     next: offered?.next ?? null,
-    nextStatus: offered?.nextStatus ?? null,
+    // An ended life offers no next story: the next life is dealt (`/life/deal`).
+    nextStatus: offered?.nextStatus ?? (ended && isLife ? 'none' : null),
     ending: record?.ending ?? null,
     endingStatus: record ? endingStatus(record) : null,
     replyDueAt: snapshot.session.replyDueAt,
@@ -64,6 +74,7 @@ export async function sessionResponse(
     resumedAt: snapshot.session.resumedAt,
     breakOffer,
     remembered,
+    ...(showsLife ? { life: { stageBreak, ended: endedLife } } : {}),
     client,
   });
 }
@@ -85,6 +96,7 @@ export function scheduleEnding(userId: string, sessionId: string, trigger: Endin
  */
 export function scheduleNextStory(userId: string, sessionId: string): void {
   after(() =>
+    // A life is refused inside (`offer`): its next life is dealt, never chosen.
     nextStoryFor(userId, sessionId).then(
       () => undefined,
       () => undefined

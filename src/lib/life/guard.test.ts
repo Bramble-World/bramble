@@ -5,6 +5,7 @@ import {
   intoFromChoice,
   leaksTwist,
   lifeContentRejection,
+  ADULT_OVERSHOOT_MONTHS,
   jumpOutranAdulthood,
   mayRevealTwist,
   SAFE_OUTCOME_LINES,
@@ -15,6 +16,7 @@ import {
 import { TIERS } from './roll';
 import { TWISTS } from './deal/ingredients/twists';
 import { STAGE_DECISIONS } from './play';
+import { TURNING_POINT_FROM } from './stage-end';
 
 describe('what a life may say, by the age of the character', () => {
   it('passes writing that moderation flags nothing in, at any age', () => {
@@ -130,12 +132,12 @@ describe('who the character is into', () => {
 });
 
 describe('when the twist must come out', () => {
-  it('is due by the end of the second stage, and from then on', () => {
+  it('is due before the second stage can end (its 12th situation), and from then on', () => {
     expect(twistRevealDue(1, 12)).toBe(false);
     expect(twistRevealDue(2, 1)).toBe(false);
-    expect(twistRevealDue(2, STAGE_DECISIONS[1] - 1)).toBe(false);
-    expect(twistRevealDue(2, STAGE_DECISIONS[1])).toBe(true);
-    expect(twistRevealDue(2, STAGE_DECISIONS[1] + 3)).toBe(true);
+    expect(twistRevealDue(2, TURNING_POINT_FROM - 1)).toBe(false);
+    expect(twistRevealDue(2, TURNING_POINT_FROM)).toBe(true);
+    expect(twistRevealDue(2, TURNING_POINT_FROM + 3)).toBe(true);
     expect(twistRevealDue(3, 1)).toBe(true);
     expect(twistRevealDue(6, 9)).toBe(true);
   });
@@ -143,11 +145,19 @@ describe('when the twist must come out', () => {
 
 describe('a jump written past 18 that the cap held back', () => {
   it('is caught: asked for 18, stamped under it', () => {
-    expect(jumpOutranAdulthood(18, 17)).toBe(true);
-    expect(jumpOutranAdulthood(19, 16)).toBe(true);
-    expect(jumpOutranAdulthood(17, 17)).toBe(false);
-    expect(jumpOutranAdulthood(18, 18)).toBe(false);
-    expect(jumpOutranAdulthood(30, 28)).toBe(false);
+    expect(jumpOutranAdulthood(18, 17, 6)).toBe(true);
+    expect(jumpOutranAdulthood(19, 16, 14)).toBe(true);
+    expect(jumpOutranAdulthood(17, 17, 0)).toBe(false);
+    expect(jumpOutranAdulthood(18, 18, 6)).toBe(false);
+    expect(jumpOutranAdulthood(30, 28, 144)).toBe(false);
+  });
+
+  it('is not caught when it only just crosses the birthday: the server holds the date, and the life never stalls on a sum', () => {
+    // Two weeks or two months asked for on the eve of 18: stamped 17, kept.
+    expect(jumpOutranAdulthood(18, 17, 0)).toBe(false);
+    expect(jumpOutranAdulthood(18, 17, ADULT_OVERSHOOT_MONTHS - 1)).toBe(false);
+    // A season or more into adulthood was written for an adult.
+    expect(jumpOutranAdulthood(18, 17, ADULT_OVERSHOOT_MONTHS)).toBe(true);
   });
 });
 
