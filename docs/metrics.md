@@ -762,7 +762,7 @@ Which pronouns people choose is deliberately not counted.
 
 Three server events, each with `rarity` (`common`, `rare`, `legendary`),
 `rerolls_used` (0, 1 or 2) and `guest`. Never a name, a place or a word of the
-sheet. No shipped build can send them yet (`MIN_IOS_BUILD_FOR_LIVES`).
+sheet. Sent only for iPhone builds at or above `MIN_IOS_BUILD_FOR_LIVES` (62).
 
 | Event           | When                                                                                  |
 | --------------- | ------------------------------------------------------------------------------------- |
