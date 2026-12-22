@@ -360,6 +360,21 @@ describe('POST /api/v1/life/deal/reroll', () => {
     ]);
   });
 
+  it('reads the deal id in capitals, as the iPhone sends it', async () => {
+    // Swift's UUID encodes upper-case; Postgres hands ids back lower-case.
+    const shown = (await (await deal()).json()).deal;
+    const upper = { ...shown, id: shown.id.toUpperCase() };
+    const again = await reroll(upper);
+    expect(again.status).toBe(200);
+    const next = (await again.json()).deal;
+    expect(next.id).toBe(shown.id);
+    expect(next.rerollsLeft).toBe(1);
+    expect(next.sheet.name).not.toBe(shown.sheet.name);
+
+    const started = await start({ ...next, id: next.id.toUpperCase() });
+    expect(started.status).toBe(201);
+  });
+
   it('uses one re-roll when it is tapped twice at once', async () => {
     const shown = (await (await deal()).json()).deal;
     const [a, b] = await Promise.all([reroll(shown), reroll(shown)]);
