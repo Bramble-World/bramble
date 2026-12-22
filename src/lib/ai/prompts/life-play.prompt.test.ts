@@ -6,6 +6,8 @@ import {
   lifeStagePrompt,
   lifeTurnOutputSchema,
   lifeTurnPrompt,
+  SHORT_RULES,
+  SITUATION_MAX_WORDS,
   type LifeTurnVars,
 } from './life-play.prompt';
 import { drawLife } from '@/lib/life/deal/draw';
@@ -522,5 +524,27 @@ describe('facts are shown to the player', () => {
     expect(JSON.stringify(z.toJSONSchema(lifeTurnOutputSchema))).toMatch(
       /shown to the player once it is picked/i
     );
+  });
+});
+
+describe('situations are short (2026-12-22)', () => {
+  it('asks for a headline of 10 words, two sentences of 40 words and choices of six', () => {
+    const rules = SHORT_RULES.join('\n');
+    expect(SITUATION_MAX_WORDS).toBe(40);
+    expect(rules).toContain('at most 10 words');
+    expect(rules).toContain(`at most ${SITUATION_MAX_WORDS} words`);
+    expect(rules).toContain('two to six words');
+    expect(rules).toContain('no recap');
+  });
+
+  it('every example it gives keeps to its own limit', () => {
+    const quoted = (line: string) => [...line.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+    const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
+    const rules = SHORT_RULES.join(' ');
+    const narrative = rules.slice(rules.indexOf('Example:'), rules.indexOf('- Nothing'));
+    for (const example of quoted(narrative))
+      expect(words(example)).toBeLessThanOrEqual(SITUATION_MAX_WORDS);
+    const choices = rules.slice(rules.indexOf('- choices:'), rules.indexOf('- Plain'));
+    for (const example of quoted(choices)) expect(words(example)).toBeLessThanOrEqual(6);
   });
 });

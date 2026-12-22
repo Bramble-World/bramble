@@ -1272,6 +1272,13 @@ describe('a life that ends early', () => {
   async function adultWithADisaster(options?: Options) {
     const { sessionId, storylineId } = await startLife(options);
     await ageTo(sessionId, 30);
+    // Nobody in the cast is old enough to die: a death due takes the
+    // situation, and a death is never also a fatal disaster. The dealt cast's
+    // ages are random, so a parent past 50 made this fail now and then.
+    await db
+      .update(t.characters)
+      .set({ bornAtAge: 0 })
+      .where(eq(t.characters.storylineId, storylineId));
     // Every disaster the rules allow to be fatal is. The writer says nothing
     // about it: it has no say.
     lifePlay.lifeEndOdds.fatal = 1;
