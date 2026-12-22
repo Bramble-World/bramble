@@ -583,11 +583,12 @@ describe('a life, beat by beat', () => {
       new Set(['life.turn', 'life.consequence', 'life.stage'])
     );
 
-    // The prompt stays the same size however long the life has run.
+    // The prompt stays the same size however long the life has run (the
+    // system prompt's SHORT_RULES, 2026-12-22, took the fixed part past 20k).
     const sizes = calls
       .filter((c) => c.promptName === 'life.turn')
       .map((c) => c.system.length + c.prompt.length);
-    expect(Math.max(...sizes)).toBeLessThan(20_000);
+    expect(Math.max(...sizes)).toBeLessThan(21_500);
     expect(sizes.at(-1)!).toBeLessThan(sizes[11] + 1_500);
     // The finished stage was summed up, and later situations read the summary.
     const ended = await sessionRow(sessionId);
