@@ -216,13 +216,11 @@ export function readerTypesReplies(user: { isGuest: boolean }, request: Request)
 
 /**
  * The first iPhone build that plays lives (the life game: a dealt life in
- * place of stories). **70 is a placeholder**: it is set to the real build
- * number when the life-game TestFlight build is cut, in the PR that cuts it.
- * The build number is the TestFlight workflow's run number and 61 is the
- * latest out (2026-12-18), so no build on any phone is at or above it, and
- * every build out now plays the story game exactly as before.
+ * place of stories): 62, the life-game TestFlight build (2026-12-22). The
+ * build number is the TestFlight workflow's run number. Build 61 (in App
+ * Review) and every build before it play the story game exactly as before.
  */
-export const MIN_IOS_BUILD_FOR_LIVES = 70;
+export const MIN_IOS_BUILD_FOR_LIVES = 62;
 
 /**
  * Whether the requesting app plays lives (`MIN_IOS_BUILD_FOR_LIVES`). By app

@@ -970,10 +970,10 @@ how it went for them.
 
 ## The life game: a dealt life
 
-**Not played by any shipped build.** Three routes that deal a random life,
+Three routes that deal a random life,
 deal it again (twice at most) and start it. They answer only an iPhone build at
-or above `MIN_IOS_BUILD_FOR_LIVES` (`src/lib/api/client-version.ts`; 70 for
-now, set to the real number when the life-game TestFlight build is cut). Any
+or above `MIN_IOS_BUILD_FOR_LIVES` (`src/lib/api/client-version.ts`; 62,
+the life-game TestFlight build). Any
 other caller, an older iPhone build or a request with no `X-Bramble-Client`,
 gets **`404 NOT_FOUND`**, as if the routes weren't there; nothing else an older
 build is sent changes.
