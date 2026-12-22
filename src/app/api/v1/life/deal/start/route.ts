@@ -20,7 +20,11 @@ const bodySchema = z.object({
    * The deal to start, from `POST /api/v1/life/deal`: named, so the life that
    * starts is the one the player was looking at.
    */
-  dealId: z.string().uuid(),
+  dealId: z
+    .string()
+    .uuid()
+    // The iPhone sends ids in capitals (Swift's UUID); stored ids are lower-case.
+    .transform((id) => id.toLowerCase()),
   /**
    * Its `rerollsLeft` as shown. A re-roll puts a new life under the same id,
    * so this is what says which one the player chose to start.
