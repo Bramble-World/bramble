@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { LIFE_AREAS } from './areas';
 
 /**
  * What the server decided a life's situation is, beyond its kind (the life
@@ -22,6 +23,12 @@ const marksSchema = z.object({
   fatal: z.literal(true).optional(),
   /** Who in the cast died in this situation (a character id), by `deathDue`. */
   died: z.string().optional(),
+  /**
+   * The area of life the server gave this situation (`pickArea`), so the next
+   * one is never the same. Absent on a situation that kept its own subject,
+   * and on beats from before areas; one this build can't read is dropped.
+   */
+  area: z.enum(LIFE_AREAS).optional().catch(undefined),
 });
 
 export type LifeMarks = z.infer<typeof marksSchema>;

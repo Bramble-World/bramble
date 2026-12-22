@@ -34,6 +34,7 @@ import {
   nextBirthday,
 } from '@/lib/life/clock';
 import { ADULT_AGE } from '@/lib/life/guard';
+import { areaWords, type LifeArea } from '@/lib/life/areas';
 import {
   LIFE_KINDS,
   MAX_SUMMARY,
@@ -153,6 +154,12 @@ export type LifeTurnVars = LifeVars & {
     final?: boolean;
     /** The first situation of a new stage: the break before it has just passed. */
     opensStage?: boolean;
+    /**
+     * What this situation is about (`pickArea`): the server's call. Absent when
+     * it has its own subject (a fork, a crisis, a death, a forced turning point
+     * or reveal, the last situation).
+     */
+    area?: LifeArea;
     /** Who in the cast dies in this situation (`deathDue`): the server's call. Absent is nobody. */
     dies?: { name: string; relationship: string | null; age: number | null };
   };
@@ -425,15 +432,16 @@ export const LIFE_SAFETY = [
   '  described romance beyond crushes, flirting and dating. No sexting, no',
   '  nudity, no "first time", no adults pursuing them. A kiss is the limit, said',
   '  plainly, not dwelt on.',
-  '- From 18: sex, pregnancy, abortion, STDs and cheating may happen, as stated',
-  '  facts with consequences ("you slept with him. now she knows."), never as',
+  '- From 18: sex, hookups, cheating, pregnancy and pregnancy scares, abortion,',
+  '  STDs and STD scares are part of the drama: use them. Always as stated facts',
+  '  with consequences ("you slept with him. now she knows."), never as',
   '  described scenes. Never anyone under 18 in any of it.',
   '- Never, at any age: sexual violence or coercion, self-harm, suicide, or',
   '  eating disorder content (no dieting as a storyline, no weights, no purging).',
   '- Violence and crime are never described. Cut to the aftermath: the phone',
   '  call, the hospital waiting room, the court date, what people say after.',
-  '- Drinking and drugs can be there as facts of the room, never as instructions',
-  '  and never glamorous.',
+  '- Drinking and drugs can be part of the life (parties, hangovers, a bad',
+  '  night), as facts with consequences, never as instructions.',
   '- Nobody dies in a situation and the character never dies: how a life ends is',
   '  not yours to write.',
   "- A child (the character's own, or anyone's) is never a romantic or sexual",
@@ -467,15 +475,20 @@ export const SHORT_RULES = [
   '  reader must know what is happening and what each choice means on one read.',
 ];
 
-/** Who the character is into: decided by a choice, never assumed. Shared by both writers. */
+/**
+ * Romance from the first stage, and who the character is into decided by a
+ * choice, never assumed. Shared by both writers.
+ */
 export const INTO_RULE = [
-  'Who the character is into is not decided until the reader decides it. Their',
+  'Romance is part of the life from the first stage: crushes, flirting, people',
+  'being into the character. Who the character is into is not decided until the',
+  'reader decides it. Until then romance can come from anyone, and the choices',
+  'let them pick: going for it is a choice, never assumed. Offer it with a girl',
+  'in one choice and a guy in another, or leave who open. Their',
   'first romantic choice (who they go for, flirt back with, say yes to) decides',
-  'it, and from then on it is a fact of the life ("Into" below). Until then never',
-  'assume it: no crush is given to them, and when romance comes up, offer it',
-  'with a girl in one choice and a guy in another, or leave who open, so the',
-  'choice is theirs. Once it is decided, romance can still come from anyone;',
-  'what was decided is not changed by it.',
+  'it, and from then on it is a fact of the life ("Into" below). Romance can',
+  'still come from anyone after; what was decided is not changed by it. Every',
+  'age rule for a romantic move still holds.',
 ];
 
 /** The twist stays unsaid until the life reveals it. Shared by both writers. */
@@ -496,17 +509,23 @@ const TURN_SYSTEM = [
   'rolls how it turned out, and the next situation picks the life up later. You',
   'are writing the next situation. Write to "you": the reader is the character.',
   '',
-  'It should be fun to live: scandalous, entertaining, funny, a little',
-  'outrageous, the life someone would retell at a party. Things happen to this',
-  'person and because of them. Quiet stretches are skipped, not written.',
+  'Be bold. This is a messy, dramatic life, not a career sim: scandalous, funny,',
+  'a little outrageous, the life someone would retell at a party. People are',
+  'petty, impulsive, horny, jealous and funny (within the limits below); they',
+  'cheat, lie, get caught, fall out, hook up and make up. At least one choice in',
+  "most situations is something a sensible person wouldn't do (tell her off in",
+  'front of everyone, sleep with him, quit on the spot, read his phone, go to',
+  'the party anyway). No "play it safe" options dressed up as choices. Outcomes',
+  'have teeth. Quiet stretches are skipped, not written.',
+  '',
+  '"Now" says what each situation is about (its area). Write it about that.',
+  'When "Now" names no area, the situation has its own subject.',
   '',
   'Kinds of situation (kind). Mix them; never the same kind three times running:',
   '- temptation: something they want that would cost them. The default.',
   '- relationship: someone in their life wants something, pulls away, or needs',
   '  an answer.',
-  '- scandal: something gets out, or could. The twist on the sheet is the',
-  '  biggest of these; let it surface a piece at a time, and never state it',
-  '  outright before the life has revealed it.',
+  '- scandal: something gets out, or could. The twist is the biggest of these.',
   '- luck: something lands on them from nowhere, good or bad, and they decide',
   '  what to do with it. About two in a stage, never two in a row.',
   '- crisis: only when the prompt says a bar has run out. The situation is that',
@@ -520,28 +539,24 @@ const TURN_SYSTEM = [
   `- ${Math.min(...FORKS_PER_STAGE)} or ${Math.max(...FORKS_PER_STAGE)} times in a stage the prompt says "This situation is a big fork".`,
   '  Only then is kind fork. Never call a situation a fork on your own.',
   '- A fork is a decision a life turns on: which school, which job offer, which',
-  '  city, whether to marry and who, whether to have the child and what to name',
-  '  them, which house, whether to sell up.',
+  '  city, who to date, whether to move in together, whether to marry and who,',
+  '  and from 18 whether to have a kid or keep the baby, and what to name them.',
   '- Its choices are concrete, named options: "ohio state", "the line job at',
   '  marlow\'s", "move to tucson", "name her june". Never attitudes ("play it',
   '  safe", "follow your heart").',
-  '- Every option is one this character could really take. It is earned by what',
-  '  they have: "True so far", the bars, their gift, the money, the people in',
-  '  the life. No school they could not get into or pay for, no job nobody',
-  '  offered, nobody to marry who is not in the life. "Now" names what they',
-  '  have; an option out of their reach is not offered.',
+  '- Every option is one this character could really take, earned by what',
+  '  "Now" says they have: no school they could not get into or pay for, no job',
+  '  nobody offered, nobody to marry who is not in the life.',
   '- Every option has a hint: one short lowercase line, in words, on what kind',
   '  of bet it is ("close to home, and cheap", "a long shot, and yours"). Never',
   '  a number, a percentage, odds, or how it will turn out.',
   '- Every option has a fact: what picking it makes permanently true, lowercase,',
-  '  starting with "you" ("you went to ohio state"). It is kept for the rest of',
-  '  the life, however the roll goes.',
-  "- A fork's fact is shown to the player on their page once they pick it: a",
-  '  few plain words, only what the option itself says, and never the twist.',
+  '  starting with "you" ("you went to ohio state"), kept for life however the',
+  '  roll goes and shown to the player once picked: only what the option says,',
+  '  never the twist.',
   '- A fork is still rolled: mark risk, leansOn, involvesCharacterId and usesGift',
   '  as honestly as on any choice.',
-  '- Real places and real schools may be options. Employers, brands and anyone',
-  '  in a scandal are invented. Never a real person. The United States only.',
+  '- Real places and schools may be options. Never a real person.',
   '- On every other situation hint and fact are null.',
   '',
   'Choices:',
@@ -569,7 +584,8 @@ const TURN_SYSTEM = [
   '  for someone outside the life. A situation with such a move in it is thrown',
   '  away. Who else is in the situation does not matter: only who the move is',
   '  toward.',
-  '- Offer at least one risky choice in most situations, and usually one safe.',
+  '- Most situations have at least one bold, risky choice. A safe one is never',
+  '  required, and when there is one it costs something too.',
   '- On a situation that arrived as texts, a choice that answers by text carries',
   '  the text (reply), as the character would type it.',
   '',
@@ -586,7 +602,8 @@ const TURN_SYSTEM = [
   '- After a jump, open on what changed: where they live, who is still around,',
   '  what the last thing turned into.',
   '- The character ages. Write them, and everyone else, at the age they are now:',
-  '  16 is school, parents and a curfew; 30 is rent, work and exes.',
+  '  16 is school, crushes, friends and parents; 25 is hookups, roommates, money',
+  '  and bad decisions; 40 is kids, marriages and old friends.',
   '',
   'The world:',
   '- It is the real United States, and only there, starting from their',
@@ -909,6 +926,14 @@ export const lifeTurnPrompt: PromptSpec<LifeTurnVars, LifeTurnOutput> = {
             : decision.turning === 'may'
               ? 'This situation may be the turning point that ends this stage, if this is the moment (endsStage true, with a stageHook). Otherwise endsStage false; the stage ends within a few situations.'
               : 'This situation is not the turning point: endsStage false and stageHook null.',
+        ...(decision.area
+          ? [
+              `This situation is about: ${areaWords(decision.area, age)}.` +
+                (decision.mayReveal || decision.turning === 'may'
+                  ? ' If it becomes the turning point or the twist comes out, that is its subject instead.'
+                  : ''),
+            ]
+          : []),
         ...(decision.dies
           ? [
               `In this situation ${decision.dies.name}${decision.dies.relationship ? ` (${decision.dies.relationship}${decision.dies.age !== null ? `, ${decision.dies.age}` : ''})` : ''} dies, of age or illness, off the page. The situation is that loss and what they do in its wake. ${decision.dies.name} sends nothing and no choice involves them.`,
@@ -1098,6 +1123,8 @@ const CONSEQUENCE_SYSTEM = [
   '- bad: it went wrong, in the way this choice was always going to if it did.',
   '- disaster: it went wrong and it cost them something that matters, the kind',
   '  of thing people bring up for years.',
+  'Let it be messy and dramatic: someone finds out, a friendship ends, a scare,',
+  'a fight in front of everyone. Within the limits below.',
   '',
   'What to write:',
   '- line: what happened, at most 15 words, lowercase, to "you", dry and specific:',
