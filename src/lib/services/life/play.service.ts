@@ -23,6 +23,7 @@ import {
   lifeConsequencePrompt,
   lifeStagePrompt,
   lifeTurnPrompt,
+  SITUATION_MAX_WORDS,
   type LifeCastMember,
   type LifeConsequenceOutput,
   type LifeTurnOutput,
@@ -1103,6 +1104,21 @@ export async function generateLifeTurn(
   const repliable = surfaces.some((surface) =>
     [IMESSAGE_TYPE, GROUP_TYPE, DM_TYPE, EMAIL_TYPE].includes(surface.type)
   );
+
+  // How long it came out, as counts only (never the words), to see the
+  // writer keeps to SHORT_RULES.
+  const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
+  const narrativeWords = words(value.narrative);
+  if (narrativeWords > SITUATION_MAX_WORDS) {
+    console.warn(
+      JSON.stringify({
+        event: 'life_situation_long',
+        sessionId,
+        narrativeWords,
+        headlineWords: words(value.headline),
+      })
+    );
+  }
 
   let wrote = false;
   const turn = await sessions.openTurn(
