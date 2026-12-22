@@ -71,6 +71,11 @@ export type Where = Ingredient & {
   state: string;
   /** How big a place it is: what a twist or an ambition may need (`Fit.place`). */
   size: PlaceSize;
+  /**
+   * One of the country's big cities (always a `city` in size): dealt as
+   * `BIG_CITY_SHARE` of all lives, whatever the size of the list (`draw.ts`).
+   */
+  big?: true;
   /** What kind of place it is, for the writer. Neutral or fond, never unflattering. */
   kind: string;
 };
