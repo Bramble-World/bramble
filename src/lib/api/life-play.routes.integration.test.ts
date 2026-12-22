@@ -10,6 +10,7 @@ import {
   vi,
 } from 'vitest';
 import { and, asc, eq, inArray, isNotNull } from 'drizzle-orm';
+import { readMarks } from '@/lib/life/marks';
 
 /**
  * Playing a life (the life game, unit B2a), through the real routes: dealt
@@ -606,6 +607,20 @@ describe('a life, beat by beat', () => {
       .filter((c) => c.promptName === 'life.turn')
       .map((c) => c.system.length + c.prompt.length);
     expect(Math.max(...sizes)).toBeLessThan(21_500);
+
+    // Each situation's area of life is the server's (`pickArea`): kept on
+    // the beat, told to the writer, and never the same twice running. (This
+    // fake writer never writes the fork due at the 4th, so from there each
+    // beat is asked for the fork, which keeps its own subject: no area.)
+    const areas = (await turnsOf(sessionId))
+      .map((row) => readMarks(row.lifeMarks).area)
+      .filter((area) => area !== undefined);
+    expect(areas.length).toBeGreaterThanOrEqual(3);
+    for (let i = 1; i < areas.length; i++) expect(areas[i]).not.toBe(areas[i - 1]);
+    const told = calls.filter(
+      (c) => c.promptName === 'life.turn' && c.prompt.includes('This situation is about: ')
+    );
+    expect(told).toHaveLength(areas.length);
     expect(sizes.at(-1)!).toBeLessThan(sizes[11] + 1_500);
     // The finished stage was summed up, and later situations read the summary.
     const ended = await sessionRow(sessionId);

@@ -859,6 +859,12 @@ describe('small children don’t text', () => {
   it('has a child under twelve send nothing: written again told why, then kept without what they sent, and from twelve they text', async () => {
     const { sessionId, storylineId } = await startLife();
     await ageTo(sessionId, 30);
+    // Nobody in the dealt cast is old enough to die: the group chat below
+    // names the first two, and a parent past 50 could die along the way.
+    await db
+      .update(t.characters)
+      .set({ bornAtAge: 0 })
+      .where(eq(t.characters.storylineId, storylineId));
     turnFixture(() => ({}));
     outcomeFixture(() => ({
       newPeople: [

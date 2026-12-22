@@ -105,6 +105,7 @@ import {
 } from '@/lib/life/play';
 import { readRoll, readStakes, type StoredRoll } from '@/lib/life/roll';
 import { marksToStore, readMarks, type LifeMarks } from '@/lib/life/marks';
+import { areaTaken, pickArea } from '@/lib/life/areas';
 import { bornYear, deathDue, situationSeed, situationTaken } from '@/lib/life/deaths';
 import {
   END_PHRASES,
@@ -713,6 +714,22 @@ export async function generateLifeTurn(
   const dying = life.cast.find((member) => member.characterId === dyingId) ?? null;
   // A death is its own situation: the twist doesn't come out in it.
   const mayReveal = mayRevealHere && dying === null;
+  // What this situation is about (`pickArea`): the server's call, by age,
+  // never the last one's area, and none on a situation that is already
+  // something else. Seeded by the beat, so a rewrite draws the same.
+  const area = pickArea({
+    age: baseAge,
+    previous: life.beats.findLast((beat) => beat.marks.area)?.marks.area ?? null,
+    taken: areaTaken({
+      fork,
+      crisis: crisis.due.length > 0,
+      dies: dying !== null,
+      mustReveal,
+      turning,
+      final,
+    }),
+    seed: situationSeed(sessionId, order),
+  });
   // Whether the last situation had a romantic mark that said nobody, which
   // was dropped (`romanceUnstated`): this one's writer is told.
   const lastUnstated = lastBeat
@@ -765,6 +782,7 @@ export async function generateLifeTurn(
       turning,
       ...(final ? { final: true } : {}),
       ...(atBreak ? { opensStage: true } : {}),
+      ...(area ? { area } : {}),
       ...(dying
         ? {
             dies: {
@@ -1060,6 +1078,7 @@ export async function generateLifeTurn(
     ...(final ? { last: true as const } : {}),
     ...(healthRun > 0 ? { healthRun } : {}),
     ...(dying ? { died: dying.characterId } : {}),
+    ...(area ? { area } : {}),
   });
 
   // The same parts, in the order they'd have been written, for an app that

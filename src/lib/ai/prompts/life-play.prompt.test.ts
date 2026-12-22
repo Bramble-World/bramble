@@ -6,6 +6,8 @@ import {
   lifeStagePrompt,
   lifeTurnOutputSchema,
   lifeTurnPrompt,
+  INTO_RULE,
+  LIFE_SAFETY,
   SHORT_RULES,
   SITUATION_MAX_WORDS,
   type LifeTurnVars,
@@ -21,6 +23,7 @@ import {
   type LifeBeat,
 } from '@/lib/life/play';
 import { LIFE_STAGES, stageForAge } from '@/lib/life/stages';
+import type { LifeArea } from '@/lib/life/areas';
 
 const draw = drawLife(7);
 const sheet = sheetFrom(draw, fakeLifeWriting(draw));
@@ -546,5 +549,93 @@ describe('situations are short (2026-12-22)', () => {
       expect(words(example)).toBeLessThanOrEqual(SITUATION_MAX_WORDS);
     const choices = rules.slice(rules.indexOf('- choices:'), rules.indexOf('- Plain'));
     for (const example of quoted(choices)) expect(words(example)).toBeLessThanOrEqual(6);
+  });
+});
+
+describe('a bolder writer (2026-12-22)', () => {
+  const vars = varsAfter([], 16);
+  const { system } = lifeTurnPrompt.render(vars);
+  const outcome = lifeOutcomePrompt.render({
+    ...varsAfter([], 22),
+    beat: { ...beat(3, 22), picked: 'go anyway' },
+    roll: { tier: 'bad', longShot: false },
+  });
+
+  it('asks for a messy, dramatic life, not a career sim', () => {
+    expect(system).toMatch(/Be bold\. This is a messy, dramatic life, not a career sim/);
+    expect(system).toMatch(/cheat, lie, get caught, fall\s+out, hook up and make up/);
+    expect(system).toMatch(/something a sensible person wouldn't do/);
+    expect(system).toMatch(/No "play it safe" options dressed up as choices/);
+    expect(system).toMatch(/Outcomes\s+have teeth/);
+    // One bold choice in most situations; a safe one is no longer asked for.
+    expect(system).toMatch(/at least one bold, risky choice/);
+    expect(system).not.toMatch(/usually one safe/);
+    // The age guide no longer steers toward work.
+    expect(system).toMatch(/16 is school, crushes, friends and parents/);
+    expect(system).not.toMatch(/30 is rent, work and exes/);
+  });
+
+  it('offers love and family forks beside school, job and city', () => {
+    expect(system).toMatch(/who to date/);
+    expect(system).toMatch(/whether to move in together/);
+    expect(system).toMatch(/whether to marry and who/);
+    expect(system).toMatch(/from 18 whether to have a kid or keep the baby/);
+  });
+
+  it('has romance from the first stage, from anyone until a choice decides it', () => {
+    expect(INTO_RULE.join(' ')).toMatch(/Romance is part of the life from the first stage/);
+    expect(system).toMatch(/romance can come from anyone/);
+    expect(system).toMatch(/going for it is a choice, never assumed/);
+    expect(system).not.toMatch(/no crush is given/);
+    expect(system).toMatch(/first romantic choice/);
+    expect(system).toMatch(/Every\s+age rule for a romantic move still holds/);
+    expect(outcome.system).toContain(INTO_RULE.join('\n'));
+  });
+
+  it('asks for adult drama from 18 and keeps every hard limit', () => {
+    const safety = LIFE_SAFETY.join('\n');
+    expect(system).toContain(safety);
+    expect(outcome.system).toContain(safety);
+    expect(safety).toMatch(/From 18: sex, hookups, cheating, pregnancy/);
+    expect(safety).toMatch(/STD scares are part of the drama: use them/);
+    expect(safety).toMatch(/never as\s+described scenes/);
+    expect(safety).toMatch(/parties, hangovers, a bad\s+night/);
+    expect(safety).toMatch(/never as instructions/);
+    // Unchanged.
+    expect(safety).toMatch(/At 16 or 17: nothing sexual/);
+    expect(safety).toMatch(/A kiss is the limit/);
+    expect(safety).toMatch(/No sexting, no\s+nudity/);
+    expect(safety).toMatch(/Never anyone under 18 in any of it/);
+    expect(safety).toMatch(/Never, at any age: sexual violence or coercion, self-harm, suicide/);
+    expect(safety).toMatch(/eating disorder content/);
+    expect(safety).toMatch(/Violence and crime are never described/);
+    expect(safety).toMatch(/A child .* is never a romantic or sexual/);
+  });
+
+  it('lets outcomes be messy too', () => {
+    expect(outcome.system).toMatch(/Let it be messy and dramatic: someone finds out/);
+  });
+
+  it('is told the area the server picked, with examples fit for the age', () => {
+    const at = (age: number, area: LifeArea, extra: Partial<LifeTurnVars['decision']> = {}) =>
+      lifeTurnPrompt.render({
+        ...varsAfter([], age),
+        decision: { ...varsAfter([], age).decision, area, ...extra },
+      }).prompt;
+    expect(at(16, 'love')).toContain(
+      'This situation is about: love (crushes, flirting, dating, getting caught, exes).'
+    );
+    expect(at(24, 'love')).toContain(
+      'This situation is about: love (crushes, dating, hookups, exes, cheating, partners).'
+    );
+    expect(at(17, 'work')).toContain('This situation is about: school (');
+    expect(at(24, 'body')).toMatch(/STD scares, pregnancy scares/);
+    expect(at(17, 'body')).not.toMatch(/STD|pregnancy/);
+    // When the turning point may land or the twist may come out, that wins.
+    expect(at(24, 'friends', { turning: 'may' })).toMatch(/that is its subject instead/);
+    expect(at(24, 'friends')).not.toMatch(/that is its subject instead/);
+    // No area (a fork, a crisis, a death…): nothing is said.
+    expect(lifeTurnPrompt.render(varsAfter([], 24)).prompt).not.toMatch(/This situation is about/);
+    expect(system).toMatch(/When "Now" names no area/);
   });
 });
