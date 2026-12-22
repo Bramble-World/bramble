@@ -9,7 +9,11 @@ import { REROLLS_PER_DEAL } from '@/lib/life/deal/sheet';
 
 const bodySchema = z.object({
   /** The deal on screen, from `POST /api/v1/life/deal`. */
-  dealId: z.string().uuid(),
+  dealId: z
+    .string()
+    .uuid()
+    // The iPhone sends ids in capitals (Swift's UUID); stored ids are lower-case.
+    .transform((id) => id.toLowerCase()),
   /** Its `rerollsLeft` as shown: which life of the deal is being re-rolled. */
   rerollsLeft: z.number().int().min(0).max(REROLLS_PER_DEAL),
 });
