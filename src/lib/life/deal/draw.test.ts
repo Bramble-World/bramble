@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BIG_CITY_SHARE,
   CAST_MAX,
   CAST_MIN,
   START_MAX,
@@ -231,6 +232,31 @@ describe('drawLife', () => {
   it('only ever deals a hometown in the United States, from the list', () => {
     const ids = new Set(WHERE.map((w) => w.id));
     for (const draw of DRAWS) expect(ids.has(draw.where.id)).toBe(true);
+  });
+
+  it('starts a quarter of all lives in a big city, rare hometowns counted', () => {
+    expect(BIG_CITY_SHARE).toBe(0.25);
+    const big = DRAWS.filter((draw) => draw.where.big).length / DRAWS.length;
+    expect(big).toBeGreaterThan(0.23);
+    expect(big).toBeLessThan(0.27);
+  });
+
+  it('has the big cities a player expects, each a city and an ordinary hometown', () => {
+    const big = WHERE.filter((w) => w.big);
+    expect(big.length).toBeGreaterThanOrEqual(15);
+    for (const place of big)
+      expect([place.id, place.size, place.rarity]).toEqual([place.id, 'city', 'common']);
+    for (const id of [
+      'brooklyn-ny',
+      'manhattan-ny',
+      'los-angeles-ca',
+      'chicago',
+      'houston-tx',
+      'atlanta-ga',
+      'miami-fl',
+    ]) {
+      expect(big.some((w) => w.id.startsWith(id) || w.id.includes(id))).toBe(true);
+    }
   });
 
   it('reaches every ingredient: nothing on a list is undealable', () => {

@@ -50,6 +50,14 @@ export const START_JITTER = 4;
 export const CAST_MIN = 4;
 export const CAST_MAX = 6;
 
+/**
+ * How many of all lives start in a big city (`Where.big`), rare hometowns
+ * counted: a quarter (the product owner's call, 2026-12-22). Players had
+ * dealt life after life in mid-size cities and towns, with only two big
+ * cities in the list.
+ */
+export const BIG_CITY_SHARE = 0.25;
+
 /** How often each gender is dealt, out of 100. */
 export const GENDER_WEIGHTS: Record<Gender, number> = { female: 48, male: 48, nonbinary: 4 };
 
@@ -94,7 +102,7 @@ export function drawLife(seed: number, options: DrawOptions = {}): LifeDraw {
   const name = freshName(rng, PEER_NAMES[gender], used, avoid);
 
   const never = options.never ?? new Set<string>();
-  const where = ingredient(rng, WHERE, tiers.where, avoid, never);
+  const where = hometown(rng, tiers.where, avoid, never);
   const family = ingredient(rng, FAMILY, tiers.family, avoid);
   const money = ingredient(
     rng,
@@ -199,6 +207,49 @@ export function rarestOf(parts: readonly Ingredient[]): Rarity {
       RARITIES.indexOf(part.rarity) > RARITIES.indexOf(rarest) ? part.rarity : rarest,
     'common'
   );
+}
+
+/**
+ * The hometown. A rare or legendary one is drawn from its tier as any
+ * ingredient is. An ordinary one is first a big city or not, so big cities are
+ * `BIG_CITY_SHARE` of all lives however many places either list holds; within
+ * each, every place is as likely as the next.
+ */
+function hometown(
+  rng: Rng,
+  rarity: Rarity,
+  avoid: ReadonlySet<string>,
+  never: ReadonlySet<string>
+): Where {
+  if (rarity !== 'common') return ingredient(rng, WHERE, rarity, avoid, never);
+  const big = rng.next() < BIG_CITY_SHARE / commonHometownOdds();
+  const open = (wantBig: boolean) =>
+    WHERE.filter((w) => w.rarity === 'common' && !!w.big === wantBig && !never.has(w.id));
+  const pool = open(big).length ? open(big) : open(!big);
+  // Every ordinary hometown kept out: the whole list, which deals another tier.
+  if (!pool.length) return ingredient(rng, WHERE, rarity, avoid, never);
+  return ingredient(rng, pool, 'common', avoid);
+}
+
+/**
+ * How often a life's hometown is an ordinary one, from the rarity weights and
+ * how `tiersFor` picks which ingredient makes a life rare. Big cities are all
+ * ordinary, so their share of ordinary hometowns is `BIG_CITY_SHARE` over this.
+ */
+export function commonHometownOdds(): number {
+  const total = RARITIES.reduce((sum, r) => sum + RARITY_WEIGHTS[r], 0);
+  const has = (tier: Rarity) => TIERED.filter((kind) => POOLS[kind].some((i) => i.rarity === tier));
+  const share = (kinds: readonly Tiered[]) => (kinds.includes('where') ? 1 / kinds.length : 0);
+  const rareWhere = share(has('rare'));
+  const legendaryKinds = has('legendary');
+  // A legendary life: the hometown is the legendary one, or else the rare one.
+  const legendaryWhere = legendaryKinds.reduce((odds, top) => {
+    const second = top === 'where' ? 1 : share(has('rare').filter((kind) => kind !== top));
+    return odds + second / legendaryKinds.length;
+  }, 0);
+  const notCommon =
+    (RARITY_WEIGHTS.rare * rareWhere + RARITY_WEIGHTS.legendary * legendaryWhere) / total;
+  return 1 - notCommon;
 }
 
 function tiersFor(rarity: Rarity, rng: Rng): Record<Tiered, Rarity> {
