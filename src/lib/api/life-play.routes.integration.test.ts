@@ -1,4 +1,14 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  onTestFinished,
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 import { and, asc, eq, inArray, isNotNull } from 'drizzle-orm';
 
 /**
@@ -404,6 +414,13 @@ describe('a life, beat by beat', () => {
     const start = await sessionRow(sessionId);
     getFakeGenerator().calls.length = 0;
     captured.length = 0;
+    // A disaster after 18 may be fatal by chance; this life has to reach 24
+    // beats (endings are \`life-endings.routes.integration.test.ts\`'s).
+    const fatalOdds = lifePlay.lifeEndOdds.fatal;
+    lifePlay.lifeEndOdds.fatal = 0;
+    onTestFinished(() => {
+      lifePlay.lifeEndOdds.fatal = fatalOdds;
+    });
 
     // Two stages' worth short of the second's turning point (its 13th: unit B3).
     const BEATS = 24;
