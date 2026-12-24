@@ -12,7 +12,9 @@ import { getOrCreateDeal } from '@/lib/services/life/deal.service';
  * A guest may be dealt a life: onboarding deals one before sign-up. Dealing
  * is free (no battery). One model call writes the sheet, so this can take a
  * few seconds and can fail with the generation codes; nothing is kept then,
- * and asking again deals another.
+ * and asking again deals another. Two requests at once write one sheet: the
+ * second waits for the first's and gets it with **200** (or deals itself if
+ * the first fails).
  *
  * 409 `LIFE_IN_PROGRESS` while the player is living a life. 404 for an app
  * that doesn't play lives (`MIN_IOS_BUILD_FOR_LIVES`).

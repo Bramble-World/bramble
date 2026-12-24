@@ -25,8 +25,8 @@ const bodySchema = z.object({
  *
  * The body names the deal and the `rerollsLeft` the app was showing. If a
  * re-roll has replaced that life since, 409 `DEAL_CHANGED` and nothing is
- * used: read the deal again. Two taps at once use one re-roll and both get
- * the same new life.
+ * used: read the deal again. Two taps at once use one re-roll and one model
+ * call, and both get the same new life (the second waits for the first's).
  *
  * 404 `NOT_FOUND` with no open deal of that id (ask for one first), or for an
  * app that doesn't play lives.
