@@ -42,6 +42,27 @@ vi.mock('@/lib/services/auth/auth.service', async (importOriginal) => {
     },
   };
 });
+/**
+ * Redis as the deal's single-flight sees it: real, missing (no client), or
+ * failing every command. Real by default.
+ */
+const redisState = vi.hoisted(() => ({ mode: 'real' as 'real' | 'missing' | 'failing' }));
+vi.mock('@/lib/redis/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/redis/client')>();
+  return {
+    ...actual,
+    redis: (purpose: string) => {
+      if (redisState.mode === 'missing') throw new Error(`REDIS_URL is not set, so ${purpose}.`);
+      if (redisState.mode === 'failing') {
+        return new Proxy(
+          {},
+          { get: () => () => Promise.reject(new Error('Connection is closed.')) }
+        ) as never;
+      }
+      return actual.redis(purpose);
+    },
+  };
+});
 vi.mock('@/lib/analytics/analytics', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/analytics/analytics')>();
   return {
@@ -71,6 +92,8 @@ const { localDate } = await import('@/lib/utils/local-time');
 const { tabBalanceCents } = await import('@/lib/services/phone/tab.service');
 const { STARTING_BALANCE_CENTS } = await import('@/lib/phone/tab/ledger');
 const { startingBalanceCents } = await import('@/lib/life/deal/balance');
+
+const { redis } = await import('@/lib/redis/client');
 
 const dealRoute = await import('@/app/api/v1/life/deal/route');
 const rerollRoute = await import('@/app/api/v1/life/deal/reroll/route');
@@ -189,6 +212,30 @@ function wordsOf(sheet: {
   return [sheet.name, sheet.hometown.city, sheet.title, ...sheet.cast.map((m) => m.name)];
 }
 
+/**
+ * Every model call for a sheet waits `ms` first, so two requests really do
+ * overlap; `fail` makes the first one fail (the provider down) after waiting.
+ */
+function slowDeals(ms: number, options: { fail?: boolean } = {}) {
+  const generator = getFakeGenerator();
+  const run = generator.run.bind(generator);
+  let first = true;
+  vi.spyOn(generator, 'run').mockImplementation(async (...args: Parameters<typeof run>) => {
+    await new Promise((resolve) => setTimeout(resolve, ms));
+    if (options.fail && first) {
+      first = false;
+      throw new Error('provider down');
+    }
+    return run(...args);
+  });
+}
+
+/** The single-flight keys, so no test starts behind another's lock. */
+async function clearDealLocks() {
+  const keys = await redis('tests').keys('life:deal:*');
+  if (keys.length) await redis('tests').del(...keys);
+}
+
 async function cleanUp() {
   await Promise.allSettled(afterWork.splice(0));
   await db.delete(t.users).where(inArray(t.users.clerkId, CLERKS));
@@ -203,7 +250,10 @@ afterAll(cleanUp);
 
 beforeEach(async () => {
   await cleanUp();
+  vi.restoreAllMocks();
   vi.clearAllMocks();
+  redisState.mode = 'real';
+  await clearDealLocks();
   captured.length = 0;
   // Any fixture a test replaced is put back.
   registerFixtures(getFakeGenerator());
@@ -304,6 +354,48 @@ describe('POST /api/v1/life/deal', () => {
     expect(only('life_dealt')).toHaveLength(1);
   });
 
+  it('writes one sheet when two requests overlap: the second waits for the first', async () => {
+    slowDeals(800);
+    const [a, b] = await Promise.all([deal(), deal()]);
+    expect([a.status, b.status].sort()).toEqual([200, 201]);
+    const [one, two] = [(await a.json()).deal, (await b.json()).deal];
+    expect(one).toEqual(two);
+    // One model call between them, and the lock let go after it.
+    expect(getFakeGenerator().calls.map((c) => c.promptName)).toEqual(['life.deal']);
+    expect(await dealsOf(accountA)).toHaveLength(1);
+    expect(only('life_dealt')).toHaveLength(1);
+    expect(await redis('tests').exists(`life:deal:${accountA}`)).toBe(0);
+  });
+
+  it('deals for the waiter when the first request fails', async () => {
+    slowDeals(800, { fail: true });
+    const [a, b] = await Promise.all([deal(), deal()]);
+    expect([a.status, b.status].sort()).toEqual([201, 500]);
+    const dealt = [a, b].find((res) => res.status === 201)!;
+    const [row] = await dealsOf(accountA);
+    expect((await dealt.json()).deal.id).toBe(row.id);
+    // The failed call and the waiter's own.
+    expect(getFakeGenerator().calls).toHaveLength(1);
+    expect(vi.mocked(getFakeGenerator().run)).toHaveBeenCalledTimes(2);
+    expect(only('life_dealt')).toHaveLength(1);
+    expect(await redis('tests').exists(`life:deal:${accountA}`)).toBe(0);
+  });
+
+  it.each(['missing', 'failing'] as const)(
+    'deals as before with Redis %s: both pay, one deal is kept',
+    async (mode) => {
+      redisState.mode = mode;
+      slowDeals(300);
+      const [a, b] = await Promise.all([deal(), deal()]);
+      expect([a.status, b.status].sort()).toEqual([200, 201]);
+      expect((await a.json()).deal.id).toBe((await b.json()).deal.id);
+      // No single-flight without Redis: each request wrote its own sheet.
+      expect(getFakeGenerator().calls).toHaveLength(2);
+      expect(await dealsOf(accountA)).toHaveLength(1);
+      expect(only('life_dealt')).toHaveLength(1);
+    }
+  );
+
   it('keeps nothing when the writing does not cover the draw', async () => {
     getFakeGenerator().register(lifeDealPrompt, ({ vars }) => {
       const writing = fakeLifeWriting(vars.draw);
@@ -384,6 +476,23 @@ describe('POST /api/v1/life/deal/reroll', () => {
     expect((await a.json()).deal.rerollsLeft).toBe(1);
     expect((await b.json()).deal.rerollsLeft).toBe(1);
     expect(only('life_rerolled')).toHaveLength(1);
+  });
+
+  it('writes one sheet when two re-rolls overlap, and both get the new life', async () => {
+    const shown = (await (await deal()).json()).deal;
+    getFakeGenerator().calls.length = 0;
+    slowDeals(800);
+    const [a, b] = await Promise.all([reroll(shown), reroll(shown)]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    const [one, two] = [(await a.json()).deal, (await b.json()).deal];
+    expect(one).toEqual(two);
+    expect(one.rerollsLeft).toBe(1);
+    expect(one.sheet.name).not.toBe(shown.sheet.name);
+    expect(getFakeGenerator().calls.map((c) => c.promptName)).toEqual(['life.deal']);
+    const [row] = await dealsOf(accountA);
+    expect(row.rerollsUsed).toBe(1);
+    expect(only('life_rerolled')).toHaveLength(1);
+    expect(await redis('tests').exists(`life:deal:${accountA}`)).toBe(0);
   });
 
   it('is a 404 with no deal to re-roll', async () => {

@@ -1048,6 +1048,8 @@ have (a repeat costs nothing and deals nothing).
 - Dealing takes one model call (a few seconds). It can fail with the
   generation codes (`GENERATION_UNUSABLE`, `GENERATION_TIMEOUT`,
   `UPSTREAM_BUSY`); nothing is kept then, and asking again deals another.
+- Two requests at once write one life: the second waits for the first's and
+  returns it with `200`. If the first fails, the second deals one itself.
 - **`409 LIFE_IN_PROGRESS`** while the player is living a life.
 - An open deal this server can't read (a sheet from another version) is
   replaced by a new one here, with its re-rolls back; it is never an error.
@@ -1069,7 +1071,8 @@ deal.
   which life the app means. **`409 DEAL_CHANGED`** when it doesn't match the
   deal as it stands (another tap or another device re-rolled it since): nothing
   is used; call `POST /api/v1/life/deal` and show what it returns.
-- Two taps at once use one re-roll, and both get the same new life.
+- Two taps at once use one re-roll, and both get the same new life: the
+  second waits for the first's instead of writing its own.
 - **`409 NO_REROLLS_LEFT`** after two. The deal on offer is unchanged.
 - `404 NOT_FOUND` with no open deal of that id: ask for one first.
 

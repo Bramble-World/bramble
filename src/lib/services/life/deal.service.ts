@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { and, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { db } from '@/index';
 import {
@@ -39,6 +40,7 @@ import {
   NotFoundError,
 } from '@/lib/utils/errors';
 import { localDate } from '@/lib/utils/local-time';
+import { redis } from '@/lib/redis/client';
 import { Executor } from '../executor';
 import { ensureSelfPerson } from '../persons/self';
 import * as sessionWriter from '../sessions/sessions.writer';
@@ -244,6 +246,130 @@ export async function dealSheet(
   throw new GenerationUnusableError('A life could not be dealt');
 }
 
+/**
+ * How long one player's sheet-writing lock lives: every attempt `dealSheet`
+ * may make at its deadline, and a margin for the safety check and the write.
+ * A waiter waits no longer than this; a winner that crashed holding it frees
+ * it by expiry.
+ */
+export const DEAL_LOCK_MS = DEAL_DEADLINE_MS * DEAL_ATTEMPTS + 10_000;
+
+/** How often a request behind another's lock looks for the deal it is writing. */
+const DEAL_WAIT_POLL_MS = 500;
+
+/** How long taking the lock may take before Redis is treated as unavailable. */
+const DEAL_LOCK_TIMEOUT_MS = 1_000;
+
+const dealLockKey = (userId: string) => `life:deal:${userId}`;
+
+/** Deletes the key only while it still holds this token: never a later winner's lock. */
+const RELEASE_SCRIPT = `if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end`;
+
+/** Rejects after `ms`, so a Redis that hangs never holds up a deal. */
+function within<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('Redis did not answer in time')), ms);
+  });
+  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * `held` with the token when this request may write the sheet, `taken` when
+ * another request of this player's is writing one, `unavailable` when Redis
+ * can't say (no client, an error, too slow).
+ */
+async function takeDealLock(
+  userId: string
+): Promise<{ state: 'held'; token: string } | { state: 'taken' | 'unavailable' }> {
+  try {
+    const token = randomUUID();
+    const set = await within(
+      redis('one sheet at a time per player needs it').set(
+        dealLockKey(userId),
+        token,
+        'PX',
+        DEAL_LOCK_MS,
+        'NX'
+      ),
+      DEAL_LOCK_TIMEOUT_MS
+    );
+    return set === 'OK' ? { state: 'held', token } : { state: 'taken' };
+  } catch {
+    return { state: 'unavailable' };
+  }
+}
+
+/** Whether another request still holds the lock; false when Redis can't say. */
+async function dealLockTaken(userId: string): Promise<boolean> {
+  try {
+    const exists = await within(
+      redis('one sheet at a time per player needs it').exists(dealLockKey(userId)),
+      DEAL_LOCK_TIMEOUT_MS
+    );
+    return exists === 1;
+  } catch {
+    return false;
+  }
+}
+
+async function releaseDealLock(userId: string, token: string): Promise<void> {
+  try {
+    await within(
+      redis('one sheet at a time per player needs it').eval(
+        RELEASE_SCRIPT,
+        1,
+        dealLockKey(userId),
+        token
+      ),
+      DEAL_LOCK_TIMEOUT_MS
+    );
+  } catch {
+    // Left to expire: the next request waits at most `DEAL_LOCK_MS`.
+  }
+}
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * One sheet at a time per player: only saves the model call, never decides
+ * what is kept (the transaction and the guarded writes still do that).
+ *
+ * - The request that takes the lock (`SET NX` with a token) checks `settled`
+ *   once more, then runs `write`, and lets go only of its own lock.
+ * - One that finds it taken waits instead of paying: it looks at `settled`
+ *   every `DEAL_WAIT_POLL_MS` and answers with what the other wrote. If the
+ *   lock goes away with nothing settled (the writer failed), it tries to take
+ *   it and write itself. After `DEAL_LOCK_MS` of waiting it writes regardless.
+ * - Without Redis (no client, an error) it writes at once, as before.
+ */
+async function oneSheetAtATime<T>(
+  userId: string,
+  settled: () => Promise<T | null>,
+  write: () => Promise<T>
+): Promise<T> {
+  const giveUpAt = Date.now() + DEAL_LOCK_MS;
+  for (;;) {
+    const lock = await takeDealLock(userId);
+    if (lock.state === 'unavailable') return write();
+    if (lock.state === 'held') {
+      try {
+        // Another request may have written it between our read and our lock.
+        return (await settled()) ?? (await write());
+      } finally {
+        await releaseDealLock(userId, lock.token);
+      }
+    }
+    while (Date.now() < giveUpAt) {
+      await pause(DEAL_WAIT_POLL_MS);
+      const done = await settled();
+      if (done) return done;
+      if (!(await dealLockTaken(userId))) break;
+    }
+    if (Date.now() >= giveUpAt) return write();
+  }
+}
+
 /** A code and a count: never a word of what was written. */
 function logUnusable(attempt: number, reason: string): void {
   console.warn(JSON.stringify({ event: 'life_deal_unusable', attempt, reason }));
@@ -274,9 +400,13 @@ export async function lockPlayer(tx: Executor, userId: string): Promise<void> {
  * The player's open deal, dealt now if they have none.
  *
  * A repeat is not an error: the reveal screen asks again after a lost
- * response and gets the same life, at no cost. Two requests at once may both
- * pay for a sheet; under the player's lock the second finds the first's deal
- * and returns it, so the player only ever sees one.
+ * response and gets the same life, at no cost.
+ *
+ * Two requests at once write one sheet (`oneSheetAtATime`, a per-player Redis
+ * lock): the second waits for the first's deal and returns it with `created:
+ * false`, or deals itself if the first fails. Without Redis both may pay for
+ * a sheet; either way, under the player's lock the second finds the first's
+ * deal and returns it, so the player only ever sees one.
  *
  * Refused with `LIFE_IN_PROGRESS` while the player is living a life.
  */
@@ -285,10 +415,29 @@ export async function getOrCreateDeal(
   deps: DealDeps = {}
 ): Promise<{ deal: OpenDeal; created: boolean }> {
   if (await lifeInProgress(player.id)) throw new LifeInProgressError();
-  const existing = await openDealRow(player.id);
-  const open = existing ? asOpenDeal(existing) : null;
+  const open = await readableOpenDeal(player.id);
   if (open) return { deal: open, created: false };
 
+  return oneSheetAtATime(
+    player.id,
+    async () => {
+      const dealt = await readableOpenDeal(player.id);
+      return dealt ? { deal: dealt, created: false } : null;
+    },
+    () => dealNow(player, deps)
+  );
+}
+
+async function readableOpenDeal(userId: string): Promise<OpenDeal | null> {
+  const row = await openDealRow(userId);
+  return row ? asOpenDeal(row) : null;
+}
+
+/** Writes a sheet and keeps it as the open deal, unless one was kept meanwhile. */
+async function dealNow(
+  player: Player,
+  deps: DealDeps
+): Promise<{ deal: OpenDeal; created: boolean }> {
   const written = await dealSheet(new Set(), deps, await lastLifeDealt(player.id));
 
   const result = await db.transaction(async (tx) => {
@@ -341,9 +490,11 @@ export async function getOrCreateDeal(
  * spending another re-roll on a life the player never saw.
  *
  * `REROLLS_PER_DEAL` per deal, then `NO_REROLLS_LEFT`; 404 with no open deal
- * of that id. The write is guarded on the count that was read, so a double
- * tap uses one re-roll, not two: the loser is answered with the life the
- * winner dealt, which is the re-roll of the sheet it was looking at.
+ * of that id. A double tap uses one re-roll, not two, and writes one sheet:
+ * the second waits behind the first's Redis lock (`oneSheetAtATime`) and is
+ * answered with the life the first dealt, which is the re-roll of the sheet
+ * it was looking at. Without Redis both write a sheet, and the write, guarded
+ * on the count that was read, still keeps only one.
  */
 export async function rerollDeal(
   player: Player,
@@ -357,6 +508,36 @@ export async function rerollDeal(
   if (!isAsSeen(current, seen)) throw new DealChangedError();
   if (current.rerollsUsed >= REROLLS_PER_DEAL) throw new NoRerollsLeftError();
 
+  return oneSheetAtATime(
+    player.id,
+    () => rerolledSince(player.id, current),
+    () => rerollNow(player, current, deps)
+  );
+}
+
+/**
+ * Null while the deal is as it was read; once another re-roll has changed it,
+ * what the loser of a double tap is answered with: the life one re-roll on
+ * (the re-roll of the sheet it saw), `DEAL_CHANGED` if more than one landed,
+ * 404 if it was started or replaced meanwhile.
+ */
+async function rerolledSince(
+  userId: string,
+  current: { id: string; rerollsUsed: number }
+): Promise<OpenDeal | null> {
+  const now = await openDealRow(userId);
+  if (now && now.id === current.id && now.rerollsUsed === current.rerollsUsed) return null;
+  const standing = now && now.id === current.id ? asOpenDeal(now) : null;
+  if (!standing) throw new NotFoundError('Deal', current.id);
+  if (standing.rerollsUsed !== current.rerollsUsed + 1) throw new DealChangedError();
+  return standing;
+}
+
+async function rerollNow(
+  player: Player,
+  current: typeof lifeDeals.$inferSelect,
+  deps: DealDeps
+): Promise<OpenDeal> {
   const written = await dealSheet(new Set(current.seen), deps, await lastLifeDealt(player.id));
 
   const [updated] = await db
@@ -379,10 +560,8 @@ export async function rerollDeal(
   if (!updated) {
     // Another re-roll of the same sheet got there first: its life is the
     // answer. Started meanwhile, there is no open deal left to re-roll.
-    const now = await openDealRow(player.id);
-    const standing = now && now.id === current.id ? asOpenDeal(now) : null;
-    if (!standing) throw new NotFoundError('Deal', seen.dealId);
-    if (standing.rerollsUsed !== current.rerollsUsed + 1) throw new DealChangedError();
+    const standing = await rerolledSince(player.id, current);
+    if (!standing) throw new DealChangedError();
     return standing;
   }
 
